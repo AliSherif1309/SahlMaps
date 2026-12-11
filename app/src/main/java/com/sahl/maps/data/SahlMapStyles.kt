@@ -24,7 +24,8 @@ object SahlMapStyles {
     fun buildStyleJson(
         theme: MapTheme,
         showTraffic: Boolean,
-        tomtomApiKey: String
+        tomtomApiKey: String,
+        labelLanguage: MapsPrefs.LabelLanguage = MapsPrefs.LabelLanguage.AUTO
     ): String {
         val isDark = theme == MapTheme.DOHA_DUSK
 
@@ -39,6 +40,17 @@ object SahlMapStyles {
         val textColor = if (isDark) "#CFE0D9" else "#1B2A26"
         val textHalo = if (isDark) "#131C19" else "#F3F0E6"
         val placeColor = if (isDark) "#D4A359" else "#0E4D3B"
+
+        val preferArabic = when (labelLanguage) {
+            MapsPrefs.LabelLanguage.ARABIC -> true
+            MapsPrefs.LabelLanguage.ENGLISH -> false
+            MapsPrefs.LabelLanguage.AUTO -> java.util.Locale.getDefault().language.equals("ar", ignoreCase = true)
+        }
+        val primaryNameField = if (preferArabic) "name:ar" else "name:en"
+        fun labelExpression(): JSONArray = JSONArray()
+            .put("coalesce")
+            .put(JSONArray().put("get").put(primaryNameField))
+            .put(JSONArray().put("get").put("name"))
 
         val sources = JSONObject().apply {
             put("openmaptiles", JSONObject().apply {
@@ -165,7 +177,7 @@ object SahlMapStyles {
                 put("minzoom", 12)
                 put("layout", JSONObject().apply {
                     put("symbol-placement", "line")
-                    put("text-field", "{name}")
+                    put("text-field", labelExpression())
                     put("text-font", JSONArray().put("Noto Sans Regular"))
                     put("text-size", 11)
                 })
@@ -182,7 +194,7 @@ object SahlMapStyles {
                 put("source", "openmaptiles")
                 put("source-layer", "place")
                 put("layout", JSONObject().apply {
-                    put("text-field", "{name}")
+                    put("text-field", labelExpression())
                     put("text-font", JSONArray().put("Noto Sans Bold"))
                     put("text-size", 13)
                 })

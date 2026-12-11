@@ -1,6 +1,7 @@
 package com.sahl.maps
 
 import android.app.Application
+import com.aly.typography.ArabicFonts
 import com.sahl.maps.data.MapsPrefs
 import com.sahl.maps.data.SavedPlacesStore
 import com.sahl.maps.nav.NavigationEngine
@@ -19,6 +20,7 @@ class SahlMapsApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        ArabicFonts.install(this)
         MapLibre.getInstance(this)
         prefs = MapsPrefs(this)
         savedPlaces = SavedPlacesStore(this)

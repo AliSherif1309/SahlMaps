@@ -70,6 +70,12 @@ class TomTomClientTest {
                       "sectionType": "TRAFFIC",
                       "magnitudeOfDelay": 1,
                       "delayInSeconds": 60
+                    },
+                    {
+                      "startPointIndex": 0,
+                      "endPointIndex": 2,
+                      "sectionType": "SPEED_LIMIT",
+                      "maxSpeedLimitInKmh": 100
                     }
                   ],
                   "guidance": {
@@ -102,7 +108,9 @@ class TomTomClientTest {
         """.trimIndent()
 
         val dest = PlaceResult("k", "Katara", "Doha", GeoPoint(25.3596, 51.5256))
-        val plan = TomTomClient.parseRouteResponse(sample, dest)
+        val plans = TomTomClient.parseRoutesResponse(sample, dest)
+        assertEquals(1, plans.size)
+        val plan = plans[0]
 
         assertEquals(8400, plan.lengthMeters)
         assertEquals(840, plan.travelTimeSeconds)
@@ -114,5 +122,7 @@ class TomTomClientTest {
         assertEquals(2, plan.trafficSections.size)
         assertEquals(CongestionLevel.HEAVY, plan.trafficSections[0].level)
         assertEquals(CongestionLevel.MODERATE, plan.trafficSections[1].level)
+        assertEquals(1, plan.speedLimitSections.size)
+        assertEquals(100, plan.speedLimitSections[0].maxSpeedKmh)
     }
 }

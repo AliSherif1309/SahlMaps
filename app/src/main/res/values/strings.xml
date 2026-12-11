@@ -60,4 +60,25 @@
     <string name="car_recenter_action">Recenter</string>
     <string name="car_mosque_action">Mosque</string>
     <string name="car_navigate_title">Navigate</string>
+    <string name="speed_alert_spoken">Speed limit %1$d kilometers per hour</string>
+    <string name="speed_limit_fmt">Max %1$d</string>
+    <string name="settings_label_lang">Map Road Labels</string>
+    <string name="label_lang_auto">Auto (Device)</string>
+    <string name="label_lang_ar">Arabic (العربية)</string>
+    <string name="label_lang_en">English</string>
+    <string name="settings_avoid_tolls">Avoid Toll Roads</string>
+    <string name="settings_avoid_highways">Avoid Highways</string>
+    <string name="settings_speed_alerts">Speed Limit Voice Alerts</string>
+    <string name="offline_title">Offline Maps</string>
+    <string name="offline_download_btn">Download Current Area (~26 km)</string>
+    <string name="offline_downloading_fmt">Downloading offline map… %1$d%%</string>
+    <string name="offline_saved_fmt">Saved offline: %1$s</string>
+    <string name="offline_delete">Delete</string>
+    <string name="offline_empty">No offline areas saved yet.</string>
+    <string name="update_check_btn">Check for Updates</string>
+    <string name="update_checking">Checking for updates…</string>
+    <string name="update_available_fmt">New version available: %1$s</string>
+    <string name="update_up_to_date_fmt">Up to date (v%1$s)</string>
+    <string name="update_now_btn">Update Now</string>
+    <string name="sahl_union_title">Sahl Apps Family</string>
 </resources>

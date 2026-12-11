@@ -90,3 +90,21 @@ dependencies {
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.8.1")
     testImplementation("org.json:json:20240303")
 }
+
+// Stage SahlTV packaged Thmanyah Sans fonts at build time; installed app stays offline.
+val thmanyahAssets = layout.buildDirectory.dir("generated/thmanyah/assets")
+val prepareThmanyah = tasks.register<Exec>("prepareThmanyah") {
+    workingDir(rootProject.projectDir)
+    commandLine(
+        if (System.getProperty("os.name").lowercase().contains("windows")) "python" else "python3",
+        "tools/prepare_thmanyah.py",
+        "--output",
+        thmanyahAssets.get().asFile.absolutePath
+    )
+    inputs.file(rootProject.file("tools/prepare_thmanyah.py"))
+    outputs.files(listOf("r", "m", "b").map { thmanyahAssets.get().file("thmanyah/$it.bin") })
+}
+android.sourceSets.getByName("main").assets.srcDir(thmanyahAssets)
+tasks.matching { it.name == "preBuild" || it.name.matches(Regex("merge.*Assets")) }.configureEach {
+    dependsOn(prepareThmanyah)
+}

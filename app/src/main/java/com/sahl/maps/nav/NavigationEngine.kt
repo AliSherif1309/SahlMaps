@@ -38,6 +38,7 @@ class NavigationEngine(
 
     private var lastAnnouncedStepIndex: Int = -1
     private var lastRerouteTimeMs: Long = 0L
+    private var lastSpeedAlertTimeMs: Long = 0L
 
     fun apiLanguageTag(): String {
         return if (Locale.getDefault().language.equals("ar", ignoreCase = true)) "ar-SA" else "en-US"
@@ -77,32 +78,18 @@ class NavigationEngine(
         }
         savedPlaces.addRecent(destination)
         scope.launch {
-            val result = client.calculateRoute(
+            val result = client.calculateRoutes(
                 origin = _state.value.currentLocation,
                 destination = destination,
                 language = apiLanguageTag(),
-                apiKey = key
+                apiKey = key,
+                avoidTolls = prefs.avoidTolls,
+                avoidHighways = prefs.avoidHighways,
+                maxAlternatives = if (autoStart) 0 else 2
             )
-            result.onSuccess { plan ->
-                lastAnnouncedStepIndex = -1
-                val firstStepIdx = if (plan.steps.size > 1 && plan.steps[0].maneuver == ManeuverKind.DEPART) 1 else 0
-                val distToStep = plan.steps.getOrNull(firstStepIdx)?.let {
-                    GeoMath.distanceMeters(_state.value.currentLocation, it.point).roundToInt()
-                } ?: plan.lengthMeters
-
-                _state.update {
-                    it.copy(
-                        mode = if (autoStart) NavMode.NAVIGATING else NavMode.PREVIEW,
-                        route = plan,
-                        currentStepIndex = firstStepIdx,
-                        distanceToNextStepMeters = distToStep,
-                        remainingDistanceMeters = plan.lengthMeters,
-                        remainingTimeSeconds = plan.travelTimeSeconds,
-                        trafficDelaySeconds = plan.trafficDelaySeconds,
-                        isRerouting = false,
-                        errorMessage = null
-                    )
-                }
+            result.onSuccess { plans ->
+                val plan = plans.first()
+                applySelectedRoute(plans, 0, autoStart)
                 if (autoStart) {
                     NavigationService.start(appContext)
                     announceCurrentStepIfNeeded()
@@ -115,6 +102,39 @@ class NavigationEngine(
                     )
                 }
             }
+        }
+    }
+
+    fun selectAlternativeRoute(index: Int) {
+        val alts = _state.value.alternatives
+        if (index !in alts.indices) return
+        applySelectedRoute(alts, index, autoStart = false)
+    }
+
+    private fun applySelectedRoute(plans: List<RoutePlan>, index: Int, autoStart: Boolean) {
+        val plan = plans[index]
+        lastAnnouncedStepIndex = -1
+        val firstStepIdx = if (plan.steps.size > 1 && plan.steps[0].maneuver == ManeuverKind.DEPART) 1 else 0
+        val distToStep = plan.steps.getOrNull(firstStepIdx)?.let {
+            GeoMath.distanceMeters(_state.value.currentLocation, it.point).roundToInt()
+        } ?: plan.lengthMeters
+
+        _state.update {
+            it.copy(
+                mode = if (autoStart) NavMode.NAVIGATING else NavMode.PREVIEW,
+                route = plan,
+                alternatives = plans,
+                selectedRouteIndex = index,
+                currentStepIndex = firstStepIdx,
+                distanceToNextStepMeters = distToStep,
+                remainingDistanceMeters = plan.lengthMeters,
+                remainingTimeSeconds = plan.travelTimeSeconds,
+                trafficDelaySeconds = plan.trafficDelaySeconds,
+                currentSpeedLimitKmh = plan.speedLimitSections.firstOrNull()?.maxSpeedKmh,
+                isOverSpeedLimit = false,
+                isRerouting = false,
+                errorMessage = null
+            )
         }
     }
 
@@ -141,11 +161,15 @@ class NavigationEngine(
             it.copy(
                 mode = NavMode.EXPLORE,
                 route = null,
+                alternatives = emptyList(),
+                selectedRouteIndex = 0,
                 currentStepIndex = 0,
                 distanceToNextStepMeters = 0,
                 remainingDistanceMeters = 0,
                 remainingTimeSeconds = 0,
                 trafficDelaySeconds = 0,
+                currentSpeedLimitKmh = null,
+                isOverSpeedLimit = false,
                 isRerouting = false,
                 errorMessage = null
             )
@@ -175,6 +199,7 @@ class NavigationEngine(
                     mode = NavMode.ARRIVED,
                     currentLocation = point,
                     speedKmh = speedKmh,
+                    isOverSpeedLimit = false,
                     distanceToNextStepMeters = 0,
                     remainingDistanceMeters = 0,
                     remainingTimeSeconds = 0
@@ -204,9 +229,23 @@ class NavigationEngine(
         val ratio = if (route.lengthMeters > 0) (remainingDist.toDouble() / route.lengthMeters).coerceIn(0.0, 1.0) else 0.0
         val remainingSec = (route.travelTimeSeconds * ratio).roundToInt()
 
+        // Nearest point index for live speed limit lookup
+        val nearestIdx = findNearestPointIndex(point, route.points)
+        val speedLimit = route.speedLimitSections
+            .firstOrNull { nearestIdx in it.startPointIndex..it.endPointIndex }
+            ?.maxSpeedKmh
+        val overLimit = speedLimit != null && speedKmh > speedLimit + SPEED_ALERT_TOLERANCE_KMH
+
+        val now = System.currentTimeMillis()
+        if (overLimit && prefs.speedAlertsEnabled && !cur.voiceMuted &&
+            (now - lastSpeedAlertTimeMs) > SPEED_ALERT_COOLDOWN_MS
+        ) {
+            lastSpeedAlertTimeMs = now
+            voice?.speak(appContext.getString(R.string.speed_alert_spoken, speedLimit))
+        }
+
         // Off-route detection
         val offRouteDist = GeoMath.distanceToPolylineMeters(point, route.points)
-        val now = System.currentTimeMillis()
         val shouldReroute = offRouteDist > OFF_ROUTE_THRESHOLD_M &&
             !cur.isRerouting &&
             (now - lastRerouteTimeMs) > REROUTE_COOLDOWN_MS
@@ -216,6 +255,8 @@ class NavigationEngine(
                 currentLocation = point,
                 bearingDegrees = if (bearingDeg > 0f) bearingDeg else it.bearingDegrees,
                 speedKmh = speedKmh,
+                currentSpeedLimitKmh = speedLimit,
+                isOverSpeedLimit = overLimit,
                 currentStepIndex = stepIdx,
                 distanceToNextStepMeters = distToStep,
                 remainingDistanceMeters = remainingDist,
@@ -233,6 +274,20 @@ class NavigationEngine(
         }
     }
 
+    private fun findNearestPointIndex(point: GeoPoint, polyline: List<GeoPoint>): Int {
+        if (polyline.isEmpty()) return 0
+        var bestIdx = 0
+        var bestDist = Double.MAX_VALUE
+        for (i in polyline.indices) {
+            val d = GeoMath.distanceMeters(point, polyline[i])
+            if (d < bestDist) {
+                bestDist = d
+                bestIdx = i
+            }
+        }
+        return bestIdx
+    }
+
     private fun announceCurrentStepIfNeeded() {
         val st = _state.value
         if (st.voiceMuted || st.mode != NavMode.NAVIGATING) return
@@ -248,5 +303,7 @@ class NavigationEngine(
         const val STEP_ADVANCE_THRESHOLD_M = 30.0
         const val OFF_ROUTE_THRESHOLD_M = 70.0
         const val REROUTE_COOLDOWN_MS = 12_000L
+        const val SPEED_ALERT_TOLERANCE_KMH = 5
+        const val SPEED_ALERT_COOLDOWN_MS = 25_000L
     }
 }

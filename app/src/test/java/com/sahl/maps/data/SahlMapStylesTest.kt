@@ -33,4 +33,15 @@ class SahlMapStylesTest {
         assertEquals("Sahl Daylight Cream", obj.getString("name"))
         assertFalse(obj.getJSONObject("sources").has("tomtom-traffic"))
     }
+
+    @Test
+    fun arabicLabelLanguage_usesNameArCoalesceExpression() {
+        val json = SahlMapStyles.buildStyleJson(
+            theme = SahlMapStyles.MapTheme.DOHA_DUSK,
+            showTraffic = false,
+            tomtomApiKey = "",
+            labelLanguage = MapsPrefs.LabelLanguage.ARABIC
+        )
+        assertTrue(json.contains("\"name:ar\""))
+    }
 }

@@ -52,6 +52,12 @@ data class TrafficSection(
     val delaySeconds: Int
 )
 
+data class SpeedLimitSection(
+    val startPointIndex: Int,
+    val endPointIndex: Int,
+    val maxSpeedKmh: Int
+)
+
 data class RoutePlan(
     val destination: PlaceResult,
     val points: List<GeoPoint>,
@@ -59,7 +65,8 @@ data class RoutePlan(
     val trafficSections: List<TrafficSection>,
     val lengthMeters: Int,
     val travelTimeSeconds: Int,
-    val trafficDelaySeconds: Int
+    val trafficDelaySeconds: Int,
+    val speedLimitSections: List<SpeedLimitSection> = emptyList()
 )
 
 enum class NavMode {
@@ -74,7 +81,11 @@ data class NavState(
     val currentLocation: GeoPoint = GeoPoint(25.2854, 51.5310), // Doha default until GPS lock
     val bearingDegrees: Float = 0f,
     val speedKmh: Int = 0,
+    val currentSpeedLimitKmh: Int? = null,
+    val isOverSpeedLimit: Boolean = false,
     val route: RoutePlan? = null,
+    val alternatives: List<RoutePlan> = emptyList(),
+    val selectedRouteIndex: Int = 0,
     val currentStepIndex: Int = 0,
     val distanceToNextStepMeters: Int = 0,
     val remainingDistanceMeters: Int = 0,

@@ -121,7 +121,12 @@ class CarMapSurfaceRenderer(
         val theme = if (carContext.isDarkMode) SahlMapStyles.MapTheme.DOHA_DUSK
             else SahlMapStyles.MapTheme.DAYLIGHT_CREAM
         val st = app.navEngine.state.value
-        val styleJson = SahlMapStyles.buildStyleJson(theme, st.showTraffic, app.prefs.tomtomApiKey)
+        val styleJson = SahlMapStyles.buildStyleJson(
+            theme = theme,
+            showTraffic = st.showTraffic,
+            tomtomApiKey = app.prefs.tomtomApiKey,
+            labelLanguage = app.prefs.labelLanguage
+        )
         mlMap.setStyle(Style.Builder().fromJson(styleJson)) { style ->
             MapRouteRenderer.updateUserLocation(style, st.currentLocation)
             MapRouteRenderer.updateRoute(style, st.route)

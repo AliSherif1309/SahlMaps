@@ -13,7 +13,8 @@ import java.net.URLEncoder
  * Lightweight zero-dependency TomTom REST client for:
  * - Fuzzy place search (Arabic & English)
  * - Category search (Mosque, Fuel, etc.)
- * - Live traffic-aware routing with maneuver instructions & congestion sections
+ * - Live traffic-aware routing with alternative routes, avoid tolls/highways,
+ *   speed limit sections, maneuver instructions & congestion sections
  */
 class TomTomClient {
 
@@ -49,13 +50,29 @@ class TomTomClient {
         destination: PlaceResult,
         language: String,
         apiKey: String
-    ): Result<RoutePlan> = withContext(Dispatchers.IO) {
+    ): Result<RoutePlan> = calculateRoutes(origin, destination, language, apiKey, maxAlternatives = 0)
+        .map { it.first() }
+
+    suspend fun calculateRoutes(
+        origin: GeoPoint,
+        destination: PlaceResult,
+        language: String,
+        apiKey: String,
+        avoidTolls: Boolean = false,
+        avoidHighways: Boolean = false,
+        maxAlternatives: Int = 2
+    ): Result<List<RoutePlan>> = withContext(Dispatchers.IO) {
         if (apiKey.isBlank()) return@withContext Result.failure(IllegalStateException("Missing TomTom API key"))
         val coords = "${origin.lat},${origin.lon}:${destination.point.lat},${destination.point.lon}"
+        val avoidParams = buildString {
+            if (avoidTolls) append("&avoid=tollRoads")
+            if (avoidHighways) append("&avoid=motorways")
+        }
+        val altParam = if (maxAlternatives > 0) "&maxAlternatives=${maxAlternatives.coerceAtMost(2)}" else ""
         val url = "https://api.tomtom.com/routing/1/calculateRoute/$coords/json" +
             "?key=$apiKey&traffic=true&routeType=fastest&instructionsType=text" +
-            "&sectionType=traffic&language=$language"
-        runCatching { parseRouteResponse(httpGet(url), destination) }
+            "&sectionType=traffic&sectionType=speedLimit&language=$language$avoidParams$altParam"
+        runCatching { parseRoutesResponse(httpGet(url), destination) }
     }
 
     private fun httpGet(urlString: String): String {
@@ -114,13 +131,23 @@ class TomTomClient {
             }
         }
 
-        fun parseRouteResponse(json: String, destination: PlaceResult): RoutePlan {
+        fun parseRouteResponse(json: String, destination: PlaceResult): RoutePlan =
+            parseRoutesResponse(json, destination).first()
+
+        fun parseRoutesResponse(json: String, destination: PlaceResult): List<RoutePlan> {
             val root = JSONObject(json)
             val routes = root.optJSONArray("routes")
                 ?: throw IllegalStateException("No routes in response")
             if (routes.length() == 0) throw IllegalStateException("Empty routes array")
 
-            val route = routes.getJSONObject(0)
+            return buildList {
+                for (r in 0 until routes.length()) {
+                    add(parseSingleRoute(routes.getJSONObject(r), destination))
+                }
+            }
+        }
+
+        private fun parseSingleRoute(route: JSONObject, destination: PlaceResult): RoutePlan {
             val summary = route.getJSONObject("summary")
             val lengthMeters = summary.optInt("lengthInMeters", 0)
             val travelTimeSeconds = summary.optInt("travelTimeInSeconds", 0)
@@ -165,25 +192,39 @@ class TomTomClient {
             }
 
             val trafficSections = mutableListOf<TrafficSection>()
+            val speedLimitSections = mutableListOf<SpeedLimitSection>()
             val sections = route.optJSONArray("sections")
             if (sections != null) {
                 for (s in 0 until sections.length()) {
                     val sec = sections.getJSONObject(s)
-                    if (!sec.optString("sectionType").equals("TRAFFIC", ignoreCase = true)) continue
-                    val mag = sec.optInt("magnitudeOfDelay", 0)
-                    val level = when {
-                        mag >= 3 -> CongestionLevel.HEAVY
-                        mag >= 1 -> CongestionLevel.MODERATE
-                        else -> CongestionLevel.CLEAR
-                    }
-                    trafficSections.add(
-                        TrafficSection(
-                            startPointIndex = sec.optInt("startPointIndex", 0),
-                            endPointIndex = sec.optInt("endPointIndex", 0),
-                            level = level,
-                            delaySeconds = sec.optInt("delayInSeconds", 0)
+                    val type = sec.optString("sectionType")
+                    if (type.equals("TRAFFIC", ignoreCase = true)) {
+                        val mag = sec.optInt("magnitudeOfDelay", 0)
+                        val level = when {
+                            mag >= 3 -> CongestionLevel.HEAVY
+                            mag >= 1 -> CongestionLevel.MODERATE
+                            else -> CongestionLevel.CLEAR
+                        }
+                        trafficSections.add(
+                            TrafficSection(
+                                startPointIndex = sec.optInt("startPointIndex", 0),
+                                endPointIndex = sec.optInt("endPointIndex", 0),
+                                level = level,
+                                delaySeconds = sec.optInt("delayInSeconds", 0)
+                            )
                         )
-                    )
+                    } else if (type.equals("SPEED_LIMIT", ignoreCase = true)) {
+                        val maxSpeed = sec.optInt("maxSpeedLimitInKmh", 0)
+                        if (maxSpeed > 0) {
+                            speedLimitSections.add(
+                                SpeedLimitSection(
+                                    startPointIndex = sec.optInt("startPointIndex", 0),
+                                    endPointIndex = sec.optInt("endPointIndex", 0),
+                                    maxSpeedKmh = maxSpeed
+                                )
+                            )
+                        }
+                    }
                 }
             }
 
@@ -194,7 +235,8 @@ class TomTomClient {
                 trafficSections = trafficSections,
                 lengthMeters = lengthMeters,
                 travelTimeSeconds = travelTimeSeconds,
-                trafficDelaySeconds = trafficDelaySeconds
+                trafficDelaySeconds = trafficDelaySeconds,
+                speedLimitSections = speedLimitSections
             )
         }
 

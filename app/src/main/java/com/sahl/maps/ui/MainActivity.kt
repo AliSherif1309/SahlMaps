@@ -45,6 +45,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
     private var locationManager: LocationManager? = null
     private var followUser = true
     private var lastAppliedTheme: SahlMapStyles.MapTheme? = null
+    private var lastAppliedLabelLang: MapsPrefs.LabelLanguage? = null
     private var lastAppliedTraffic: Boolean? = null
     private var lastAppliedKey: String? = null
 
@@ -56,6 +57,8 @@ class MainActivity : AppCompatActivity(), LocationListener {
     private lateinit var searchResultsCard: View
     private lateinit var searchResultsList: LinearLayout
     private lateinit var recentsContainer: LinearLayout
+    private lateinit var altRoutesScroll: View
+    private lateinit var altRoutesContainer: LinearLayout
     private lateinit var tvManeuverArrow: TextView
     private lateinit var tvTurnDistance: TextView
     private lateinit var tvTurnInstruction: TextView
@@ -72,6 +75,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
     private lateinit var fabRecenter: FloatingActionButton
     private lateinit var speedCard: View
     private lateinit var tvSpeed: TextView
+    private lateinit var tvSpeedLimit: TextView
 
     private val locationPermLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -89,6 +93,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
         super.onCreate(savedInstanceState)
         app = application as SahlMapsApp
         setContentView(R.layout.activity_main)
+        Updater.scheduleDaily(this)
 
         bindViews()
         mapView.onCreate(savedInstanceState)
@@ -121,6 +126,8 @@ class MainActivity : AppCompatActivity(), LocationListener {
         searchResultsCard = findViewById(R.id.searchResultsCard)
         searchResultsList = findViewById(R.id.searchResultsList)
         recentsContainer = findViewById(R.id.recentsContainer)
+        altRoutesScroll = findViewById(R.id.altRoutesScroll)
+        altRoutesContainer = findViewById(R.id.altRoutesContainer)
         tvManeuverArrow = findViewById(R.id.tvManeuverArrow)
         tvTurnDistance = findViewById(R.id.tvTurnDistance)
         tvTurnInstruction = findViewById(R.id.tvTurnInstruction)
@@ -137,6 +144,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
         fabRecenter = findViewById(R.id.fabRecenter)
         speedCard = findViewById(R.id.speedCard)
         tvSpeed = findViewById(R.id.tvSpeed)
+        tvSpeedLimit = findViewById(R.id.tvSpeedLimit)
     }
 
     private fun setupControls() {
@@ -350,10 +358,50 @@ class MainActivity : AppCompatActivity(), LocationListener {
             btnStartOrEnd.backgroundTintList = ColorStateList.valueOf(
                 ContextCompat.getColor(this, if (isPreview) R.color.sahl_deep_emerald else R.color.sahl_traffic_red)
             )
+
+            // Alternative route chips in Preview mode
+            if (isPreview && st.alternatives.size > 1) {
+                altRoutesScroll.visibility = View.VISIBLE
+                altRoutesContainer.removeAllViews()
+                st.alternatives.forEachIndexed { idx, alt ->
+                    val selected = idx == st.selectedRouteIndex
+                    val chip = Chip(this).apply {
+                        text = "${Formatters.formatDuration(this@MainActivity, alt.travelTimeSeconds)} · ${Formatters.formatDistance(this@MainActivity, alt.lengthMeters)}"
+                        setTextColor(ContextCompat.getColor(this@MainActivity, R.color.sahl_text_dark))
+                        chipBackgroundColor = ColorStateList.valueOf(
+                            ContextCompat.getColor(this@MainActivity, if (selected) R.color.sahl_deep_emerald else R.color.sahl_bg_dark)
+                        )
+                        chipStrokeColor = ColorStateList.valueOf(
+                            ContextCompat.getColor(this@MainActivity, if (selected) R.color.sahl_warm_gold else R.color.sahl_muted_dark)
+                        )
+                        chipStrokeWidth = 2f
+                        setOnClickListener { app.navEngine.selectAlternativeRoute(idx) }
+                    }
+                    altRoutesContainer.addView(chip, LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    ).apply { marginEnd = 12 })
+                }
+            } else {
+                altRoutesScroll.visibility = View.GONE
+            }
         }
 
         if (isNav) {
             tvSpeed.text = st.speedKmh.toString()
+            tvSpeed.setTextColor(
+                ContextCompat.getColor(this, if (st.isOverSpeedLimit) R.color.sahl_traffic_red else R.color.sahl_text_dark)
+            )
+            val limit = st.currentSpeedLimitKmh
+            if (limit != null) {
+                tvSpeedLimit.visibility = View.VISIBLE
+                tvSpeedLimit.text = getString(R.string.speed_limit_fmt, limit)
+                tvSpeedLimit.setTextColor(
+                    ContextCompat.getColor(this, if (st.isOverSpeedLimit) R.color.sahl_traffic_red else R.color.sahl_warm_gold)
+                )
+            } else {
+                tvSpeedLimit.visibility = View.GONE
+            }
             val step = st.currentStep
             tvManeuverArrow.text = maneuverArrow(step?.maneuver)
             tvTurnDistance.text = if (st.mode == NavMode.ARRIVED) getString(R.string.arrived)
@@ -412,14 +460,18 @@ class MainActivity : AppCompatActivity(), LocationListener {
     private fun applyMapStyle(force: Boolean = false) {
         val mlMap = map ?: return
         val theme = app.prefs.mapTheme
+        val labelLang = app.prefs.labelLanguage
         val showTraffic = app.navEngine.state.value.showTraffic
         val key = app.prefs.tomtomApiKey
-        if (!force && theme == lastAppliedTheme && showTraffic == lastAppliedTraffic && key == lastAppliedKey) return
+        if (!force && theme == lastAppliedTheme && labelLang == lastAppliedLabelLang &&
+            showTraffic == lastAppliedTraffic && key == lastAppliedKey
+        ) return
         lastAppliedTheme = theme
+        lastAppliedLabelLang = labelLang
         lastAppliedTraffic = showTraffic
         lastAppliedKey = key
 
-        val styleJson = SahlMapStyles.buildStyleJson(theme, showTraffic, key)
+        val styleJson = SahlMapStyles.buildStyleJson(theme, showTraffic, key, labelLang)
         mlMap.setStyle(Style.Builder().fromJson(styleJson)) { style ->
             val st = app.navEngine.state.value
             MapRouteRenderer.updateUserLocation(style, st.currentLocation)

@@ -60,4 +60,25 @@
     <string name="car_recenter_action">توسيط</string>
     <string name="car_mosque_action">مسجد</string>
     <string name="car_navigate_title">الملاحة</string>
+    <string name="speed_alert_spoken">السرعة القصوى %1$d كيلومتر في الساعة</string>
+    <string name="speed_limit_fmt">الحد %1$d</string>
+    <string name="settings_label_lang">لغة أسماء الطرق</string>
+    <string name="label_lang_auto">تلقائي (لغة الجهاز)</string>
+    <string name="label_lang_ar">العربية</string>
+    <string name="label_lang_en">الإنجليزية</string>
+    <string name="settings_avoid_tolls">تجنّب الطرق برسوم</string>
+    <string name="settings_avoid_highways">تجنّب الطرق السريعة</string>
+    <string name="settings_speed_alerts">تنبيهات السرعة القصوى</string>
+    <string name="offline_title">الخرائط دون اتصال</string>
+    <string name="offline_download_btn">تنزيل المنطقة الحالية (~٢٦ كم)</string>
+    <string name="offline_downloading_fmt">جارٍ تنزيل الخريطة… %1$d%%</string>
+    <string name="offline_saved_fmt">تم الحفظ دون اتصال: %1$s</string>
+    <string name="offline_delete">حذف</string>
+    <string name="offline_empty">لا توجد مناطق محفوظة بعد.</string>
+    <string name="update_check_btn">التحقق من التحديثات</string>
+    <string name="update_checking">جارٍ التحقق من التحديثات…</string>
+    <string name="update_available_fmt">إصدار جديد متاح: %1$s</string>
+    <string name="update_up_to_date_fmt">لديك آخر إصدار (v%1$s)</string>
+    <string name="update_now_btn">حدّث الآن</string>
+    <string name="sahl_union_title">عائلة تطبيقات سهل</string>
 </resources>

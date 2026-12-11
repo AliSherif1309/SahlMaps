@@ -37,6 +37,8 @@ jobs:
           }
       - name: Debug APK
         run: gradle assembleDebug --no-daemon
+      - name: Verify Thmanyah assets in APK
+        run: python3 tools/prepare_thmanyah.py --check-apk app/build/outputs/apk/debug/app-debug.apk
   build:
     if: github.event_name != 'pull_request'
     permissions:
