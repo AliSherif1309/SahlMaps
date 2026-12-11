@@ -3,6 +3,8 @@ package com.sahl.maps.ui
 import android.content.Context
 import com.sahl.maps.R
 import com.sahl.maps.data.GeoPoint
+import com.sahl.maps.data.ManeuverKind
+import com.sahl.maps.data.NavStep
 import com.sahl.maps.nav.PrayerEtaHelper
 import java.text.DateFormat
 import java.util.Date
@@ -42,6 +44,27 @@ object Formatters {
         } else {
             context.getString(R.string.traffic_clear)
         }
+    }
+
+    fun formatStepInstruction(context: Context, step: NavStep?): String {
+        if (step == null) return ""
+        val exitNum = step.roundaboutExitNumber
+        return if (step.maneuver == ManeuverKind.ROUNDABOUT && exitNum != null && exitNum > 0) {
+            "${context.getString(R.string.roundabout_exit_fmt, exitNum)} · ${step.instruction}"
+        } else {
+            step.instruction
+        }
+    }
+
+    fun maneuverIconRes(kind: ManeuverKind?): Int = when (kind) {
+        ManeuverKind.TURN_LEFT, ManeuverKind.SHARP_LEFT -> R.drawable.ic_maneuver_left
+        ManeuverKind.TURN_RIGHT, ManeuverKind.SHARP_RIGHT -> R.drawable.ic_maneuver_right
+        ManeuverKind.SLIGHT_LEFT, ManeuverKind.EXIT_LEFT -> R.drawable.ic_maneuver_slight_left
+        ManeuverKind.SLIGHT_RIGHT, ManeuverKind.EXIT_RIGHT -> R.drawable.ic_maneuver_slight_right
+        ManeuverKind.UTURN -> R.drawable.ic_maneuver_uturn
+        ManeuverKind.ROUNDABOUT -> R.drawable.ic_maneuver_roundabout
+        ManeuverKind.ARRIVE -> R.drawable.ic_maneuver_arrive
+        else -> R.drawable.ic_maneuver_straight
     }
 
     fun formatPrayerHint(context: Context, destination: GeoPoint, remainingSeconds: Int): String? {

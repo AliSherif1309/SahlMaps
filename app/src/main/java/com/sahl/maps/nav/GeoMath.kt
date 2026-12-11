@@ -5,6 +5,17 @@ import java.util.Calendar
 import java.util.TimeZone
 import kotlin.math.*
 
+data class PolylineSnap(
+    val snappedPoint: GeoPoint,
+    val segmentIndex: Int,
+    val distanceOffRouteMeters: Double,
+    val distanceAlongRouteMeters: Double,
+    val totalRouteLengthMeters: Double
+) {
+    val remainingDistanceMeters: Double
+        get() = (totalRouteLengthMeters - distanceAlongRouteMeters).coerceAtLeast(0.0)
+}
+
 object GeoMath {
 
     private const val EARTH_RADIUS_M = 6_371_000.0
@@ -28,35 +39,86 @@ object GeoMath {
     }
 
     /**
-     * Minimum distance in meters from [point] to any segment in [polyline].
+     * Shortest signed angle delta in [-180, 180] from [fromDeg] to [toDeg] for smooth bearing interpolation.
      */
-    fun distanceToPolylineMeters(point: GeoPoint, polyline: List<GeoPoint>): Double {
-        if (polyline.isEmpty()) return Double.MAX_VALUE
-        if (polyline.size == 1) return distanceMeters(point, polyline[0])
-        var best = Double.MAX_VALUE
-        for (i in 0 until polyline.size - 1) {
-            val d = pointToSegmentMeters(point, polyline[i], polyline[i + 1])
-            if (d < best) best = d
-        }
-        return best
+    fun shortestAngleDelta(fromDeg: Float, toDeg: Float): Float {
+        var delta = (toDeg - fromDeg) % 360f
+        if (delta > 180f) delta -= 360f
+        if (delta < -180f) delta += 360f
+        return delta
     }
 
-    private fun pointToSegmentMeters(p: GeoPoint, a: GeoPoint, b: GeoPoint): Double {
-        val cosLat = cos(Math.toRadians(p.lat))
-        val px = p.lon * cosLat
-        val py = p.lat
-        val ax = a.lon * cosLat
-        val ay = a.lat
-        val bx = b.lon * cosLat
-        val by = b.lat
-        val dx = bx - ax
-        val dy = by - ay
-        val lenSq = dx * dx + dy * dy
-        if (lenSq == 0.0) return distanceMeters(p, a)
-        val t = (((px - ax) * dx + (py - ay) * dy) / lenSq).coerceIn(0.0, 1.0)
-        val proj = GeoPoint(a.lat + t * (b.lat - a.lat), a.lon + t * (b.lon - a.lon))
-        return distanceMeters(p, proj)
+    /**
+     * Speed-adaptive navigation camera: city (~16.8 zoom / 48 deg tilt) -> highway (~15.0 zoom / 55 deg tilt).
+     */
+    fun speedAdaptiveCamera(speedKmh: Int): Pair<Double, Double> {
+        val t = ((speedKmh - 30).toDouble() / 80.0).coerceIn(0.0, 1.0)
+        val zoom = 16.8 - (1.8 * t)
+        val tilt = 48.0 + (7.0 * t)
+        return zoom to tilt
     }
+
+    /**
+     * Projects [point] onto the closest segment of [polyline], returning the snapped point,
+     * segment index, off-route distance, and cumulative distance along the route.
+     */
+    fun snapToPolyline(point: GeoPoint, polyline: List<GeoPoint>): PolylineSnap {
+        if (polyline.isEmpty()) {
+            return PolylineSnap(point, 0, Double.MAX_VALUE, 0.0, 0.0)
+        }
+        if (polyline.size == 1) {
+            return PolylineSnap(polyline[0], 0, distanceMeters(point, polyline[0]), 0.0, 0.0)
+        }
+
+        var cumulative = 0.0
+        var bestDist = Double.MAX_VALUE
+        var bestPoint = polyline[0]
+        var bestSegIdx = 0
+        var bestAlong = 0.0
+
+        val cosLat = cos(Math.toRadians(point.lat))
+        val px = point.lon * cosLat
+        val py = point.lat
+
+        for (i in 0 until polyline.size - 1) {
+            val a = polyline[i]
+            val b = polyline[i + 1]
+            val segLen = distanceMeters(a, b)
+
+            val ax = a.lon * cosLat
+            val ay = a.lat
+            val bx = b.lon * cosLat
+            val by = b.lat
+            val dx = bx - ax
+            val dy = by - ay
+            val lenSq = dx * dx + dy * dy
+            val t = if (lenSq == 0.0) 0.0 else (((px - ax) * dx + (py - ay) * dy) / lenSq).coerceIn(0.0, 1.0)
+            val proj = GeoPoint(a.lat + t * (b.lat - a.lat), a.lon + t * (b.lon - a.lon))
+            val d = distanceMeters(point, proj)
+
+            if (d < bestDist) {
+                bestDist = d
+                bestPoint = proj
+                bestSegIdx = i
+                bestAlong = cumulative + segLen * t
+            }
+            cumulative += segLen
+        }
+
+        return PolylineSnap(
+            snappedPoint = bestPoint,
+            segmentIndex = bestSegIdx,
+            distanceOffRouteMeters = bestDist,
+            distanceAlongRouteMeters = bestAlong,
+            totalRouteLengthMeters = cumulative
+        )
+    }
+
+    /**
+     * Minimum distance in meters from [point] to any segment in [polyline].
+     */
+    fun distanceToPolylineMeters(point: GeoPoint, polyline: List<GeoPoint>): Double =
+        snapToPolyline(point, polyline).distanceOffRouteMeters
 }
 
 /**

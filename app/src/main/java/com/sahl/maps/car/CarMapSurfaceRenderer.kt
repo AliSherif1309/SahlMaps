@@ -13,7 +13,9 @@ import com.sahl.maps.SahlMapsApp
 import com.sahl.maps.data.NavMode
 import com.sahl.maps.data.NavState
 import com.sahl.maps.data.SahlMapStyles
+import com.sahl.maps.nav.GeoMath
 import com.sahl.maps.ui.MapRouteRenderer
+import com.sahl.maps.ui.SmoothPuckAnimator
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -29,7 +31,8 @@ import org.maplibre.android.maps.Style
 
 /**
  * Renders Sahl Maps' live MapLibre Native vector map + TomTom live traffic overlay
- * directly onto Android Auto's car display Surface via a VirtualDisplay Presentation.
+ * directly onto Android Auto's car display Surface via a VirtualDisplay Presentation,
+ * with 60fps smooth puck interpolation and speed-adaptive navigation camera.
  */
 class CarMapSurfaceRenderer(
     private val carContext: CarContext,
@@ -42,6 +45,12 @@ class CarMapSurfaceRenderer(
     private var mapView: MapView? = null
     private var map: MapLibreMap? = null
     private var followUser = true
+
+    private val puckAnimator = SmoothPuckAnimator { point, bearing ->
+        map?.getStyle { style ->
+            MapRouteRenderer.updateUserLocation(style, point, bearing)
+        }
+    }
 
     init {
         carContext.getCarService(AppManager::class.java).setSurfaceCallback(this)
@@ -121,47 +130,65 @@ class CarMapSurfaceRenderer(
         val theme = if (carContext.isDarkMode) SahlMapStyles.MapTheme.DOHA_DUSK
             else SahlMapStyles.MapTheme.DAYLIGHT_CREAM
         val st = app.navEngine.state.value
-        val styleJson = SahlMapStyles.buildStyleJson(theme, st.showTraffic, app.prefs.tomtomApiKey)
+        val styleJson = SahlMapStyles.buildStyleJson(
+            theme = theme,
+            showTraffic = st.showTraffic,
+            tomtomApiKey = app.prefs.tomtomApiKey,
+            labelLanguage = app.prefs.labelLanguage,
+            systemDarkMode = carContext.isDarkMode
+        )
         mlMap.setStyle(Style.Builder().fromJson(styleJson)) { style ->
-            MapRouteRenderer.updateUserLocation(style, st.currentLocation)
-            MapRouteRenderer.updateRoute(style, st.route)
+            MapRouteRenderer.updateUserLocation(style, st.displayLocation, st.bearingDegrees)
+            MapRouteRenderer.updateRoute(
+                style = style,
+                route = st.route,
+                alternatives = if (st.mode == NavMode.PREVIEW) st.alternatives else emptyList(),
+                selectedIndex = st.selectedRouteIndex,
+                traversedPointIndex = st.traversedPointIndex
+            )
         }
     }
 
     fun recenter() {
         followUser = true
         val st = app.navEngine.state.value
-        val zoom = if (st.mode == NavMode.NAVIGATING) 16.2 else 14.2
-        val tilt = if (st.mode == NavMode.NAVIGATING) 45.0 else 0.0
+        animateCarCamera(st)
+    }
+
+    private fun renderNavState(st: NavState) {
+        val mlMap = map ?: return
+        puckAnimator.animateTo(st.displayLocation, st.bearingDegrees)
+        mlMap.getStyle { style ->
+            MapRouteRenderer.updateRoute(
+                style = style,
+                route = st.route,
+                alternatives = if (st.mode == NavMode.PREVIEW) st.alternatives else emptyList(),
+                selectedIndex = st.selectedRouteIndex,
+                traversedPointIndex = st.traversedPointIndex
+            )
+        }
+        if (followUser) {
+            animateCarCamera(st)
+        }
+    }
+
+    private fun animateCarCamera(st: NavState) {
+        val (zoom, tilt) = if (st.mode == NavMode.NAVIGATING) {
+            GeoMath.speedAdaptiveCamera(st.speedKmh)
+        } else {
+            14.2 to 0.0
+        }
         val pos = CameraPosition.Builder()
-            .target(LatLng(st.currentLocation.lat, st.currentLocation.lon))
+            .target(LatLng(st.displayLocation.lat, st.displayLocation.lon))
             .zoom(zoom)
-            .bearing(st.bearingDegrees.toDouble())
+            .bearing(if (st.mode == NavMode.NAVIGATING) st.bearingDegrees.toDouble() else 0.0)
             .tilt(tilt)
             .build()
         map?.animateCamera(CameraUpdateFactory.newCameraPosition(pos), 500)
     }
 
-    private fun renderNavState(st: NavState) {
-        val mlMap = map ?: return
-        mlMap.getStyle { style ->
-            MapRouteRenderer.updateUserLocation(style, st.currentLocation)
-            MapRouteRenderer.updateRoute(style, st.route)
-        }
-        if (followUser) {
-            val zoom = if (st.mode == NavMode.NAVIGATING) 16.2 else 14.2
-            val tilt = if (st.mode == NavMode.NAVIGATING) 45.0 else 0.0
-            val pos = CameraPosition.Builder()
-                .target(LatLng(st.currentLocation.lat, st.currentLocation.lon))
-                .zoom(zoom)
-                .bearing(st.bearingDegrees.toDouble())
-                .tilt(tilt)
-                .build()
-            mlMap.animateCamera(CameraUpdateFactory.newCameraPosition(pos), 500)
-        }
-    }
-
     private fun releaseSurface() {
+        puckAnimator.cancel()
         mapView?.let { mv ->
             mv.onPause()
             mv.onStop()

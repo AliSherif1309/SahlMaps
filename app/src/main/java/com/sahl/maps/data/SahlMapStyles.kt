@@ -2,18 +2,24 @@ package com.sahl.maps.data
 
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.Calendar
+import java.util.Locale
 
 /**
  * Generates Sahl Maps' custom MapLibre vector styles:
  * - Doha Dusk (calm dark emerald terrain + warm gold accents)
  * - Daylight Cream (soft warm parchment + crisp emerald labels)
+ * - Auto (follows system dark mode or local sunset/sunrise hours)
  *
- * Uses OpenFreeMap's free worldwide OpenMapTiles vector tiles (no API key required)
- * and layers TomTom's real-time Traffic Flow tiles on top when enabled.
+ * Uses OpenFreeMap's free worldwide OpenMapTiles vector tiles with:
+ * - Zoom-interpolated exponential road widths
+ * - 3D fill-extrusion buildings at zoom >= 15
+ * - Locale-aware Arabic / English road & place labels
+ * - TomTom real-time Traffic Flow tile overlay when enabled
  */
 object SahlMapStyles {
 
-    enum class MapTheme { DOHA_DUSK, DAYLIGHT_CREAM }
+    enum class MapTheme { AUTO, DOHA_DUSK, DAYLIGHT_CREAM }
 
     private const val OPENFREEMAP_TILES = "https://tiles.openfreemap.org/planet"
     private const val OPENFREEMAP_GLYPHS = "https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf"
@@ -21,17 +27,51 @@ object SahlMapStyles {
     fun trafficTileUrl(apiKey: String): String =
         "https://api.tomtom.com/traffic/map/4/tile/flow/relative0/{z}/{x}/{y}.png?tileSize=256&thickness=6&key=$apiKey"
 
+    /**
+     * Resolves [MapTheme.AUTO] to Doha Dusk or Daylight Cream using system dark mode
+     * or local evening/night hours (18:00..05:59).
+     */
+    fun resolveTheme(
+        theme: MapTheme,
+        systemDarkMode: Boolean,
+        hourOfDay: Int = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+    ): MapTheme = when (theme) {
+        MapTheme.DOHA_DUSK -> MapTheme.DOHA_DUSK
+        MapTheme.DAYLIGHT_CREAM -> MapTheme.DAYLIGHT_CREAM
+        MapTheme.AUTO -> if (systemDarkMode || hourOfDay >= 18 || hourOfDay < 6) {
+            MapTheme.DOHA_DUSK
+        } else {
+            MapTheme.DAYLIGHT_CREAM
+        }
+    }
+
+    private fun expZoomWidth(base: Double, vararg stops: Pair<Int, Double>): JSONArray {
+        return JSONArray().apply {
+            put("interpolate")
+            put(JSONArray().put("exponential").put(base))
+            put(JSONArray().put("zoom"))
+            for ((z, w) in stops) {
+                put(z)
+                put(w)
+            }
+        }
+    }
+
     fun buildStyleJson(
         theme: MapTheme,
         showTraffic: Boolean,
-        tomtomApiKey: String
+        tomtomApiKey: String,
+        labelLanguage: MapsPrefs.LabelLanguage = MapsPrefs.LabelLanguage.AUTO,
+        systemDarkMode: Boolean = true
     ): String {
-        val isDark = theme == MapTheme.DOHA_DUSK
+        val resolved = resolveTheme(theme, systemDarkMode)
+        val isDark = resolved == MapTheme.DOHA_DUSK
 
         val bg = if (isDark) "#131C19" else "#F3F0E6"
         val water = if (isDark) "#0C2326" else "#C9E2E1"
         val park = if (isDark) "#152A23" else "#DDECE2"
         val building = if (isDark) "#192622" else "#E9E4D6"
+        val building3d = if (isDark) "#1F302B" else "#DFD9C8"
         val roadMinor = if (isDark) "#1F2D28" else "#FFFFFF"
         val roadMajor = if (isDark) "#2A3E37" else "#FFFDF7"
         val roadHighway = if (isDark) "#334C43" else "#F7E7C6"
@@ -39,6 +79,17 @@ object SahlMapStyles {
         val textColor = if (isDark) "#CFE0D9" else "#1B2A26"
         val textHalo = if (isDark) "#131C19" else "#F3F0E6"
         val placeColor = if (isDark) "#D4A359" else "#0E4D3B"
+
+        val preferArabic = when (labelLanguage) {
+            MapsPrefs.LabelLanguage.ARABIC -> true
+            MapsPrefs.LabelLanguage.ENGLISH -> false
+            MapsPrefs.LabelLanguage.AUTO -> Locale.getDefault().language.equals("ar", ignoreCase = true)
+        }
+        val primaryNameField = if (preferArabic) "name:ar" else "name:en"
+        fun labelExpression(): JSONArray = JSONArray()
+            .put("coalesce")
+            .put(JSONArray().put("get").put(primaryNameField))
+            .put(JSONArray().put("get").put("name"))
 
         val sources = JSONObject().apply {
             put("openmaptiles", JSONObject().apply {
@@ -84,18 +135,40 @@ object SahlMapStyles {
                 put("source-layer", "water")
                 put("paint", JSONObject().put("fill-color", water))
             })
+            // 2D building footprints at mid-zoom (13..15)
             put(JSONObject().apply {
-                put("id", "buildings")
+                put("id", "buildings-2d")
                 put("type", "fill")
                 put("source", "openmaptiles")
                 put("source-layer", "building")
                 put("minzoom", 13)
+                put("maxzoom", 15)
                 put("paint", JSONObject().apply {
                     put("fill-color", building)
-                    put("fill-opacity", 0.85)
+                    put("fill-opacity", 0.78)
                 })
             })
-            // Road casing
+            // Subtle 3D extruded buildings at zoom >= 15
+            put(JSONObject().apply {
+                put("id", "buildings-3d")
+                put("type", "fill-extrusion")
+                put("source", "openmaptiles")
+                put("source-layer", "building")
+                put("minzoom", 15)
+                put("paint", JSONObject().apply {
+                    put("fill-extrusion-color", building3d)
+                    put("fill-extrusion-height", JSONArray()
+                        .put("coalesce")
+                        .put(JSONArray().put("get").put("render_height"))
+                        .put(12))
+                    put("fill-extrusion-base", JSONArray()
+                        .put("coalesce")
+                        .put(JSONArray().put("get").put("render_min_height"))
+                        .put(0))
+                    put("fill-extrusion-opacity", if (isDark) 0.72 else 0.62)
+                })
+            })
+            // Road casing (zoom-interpolated exponential)
             put(JSONObject().apply {
                 put("id", "road-casing")
                 put("type", "line")
@@ -105,7 +178,7 @@ object SahlMapStyles {
                 put("layout", JSONObject().put("line-cap", "round").put("line-join", "round"))
                 put("paint", JSONObject().apply {
                     put("line-color", roadOutline)
-                    put("line-width", 7.5)
+                    put("line-width", expZoomWidth(1.5, 6 to 1.2, 11 to 3.8, 14 to 8.5, 18 to 20.0))
                 })
             })
             // Minor roads
@@ -118,7 +191,7 @@ object SahlMapStyles {
                 put("layout", JSONObject().put("line-cap", "round").put("line-join", "round"))
                 put("paint", JSONObject().apply {
                     put("line-color", roadMinor)
-                    put("line-width", 2.5)
+                    put("line-width", expZoomWidth(1.5, 11 to 0.8, 14 to 2.8, 18 to 11.0))
                 })
             })
             // Major roads
@@ -131,7 +204,7 @@ object SahlMapStyles {
                 put("layout", JSONObject().put("line-cap", "round").put("line-join", "round"))
                 put("paint", JSONObject().apply {
                     put("line-color", roadMajor)
-                    put("line-width", 5.0)
+                    put("line-width", expZoomWidth(1.5, 8 to 1.0, 12 to 3.2, 15 to 7.2, 18 to 16.0))
                 })
             })
             // Highways
@@ -144,7 +217,7 @@ object SahlMapStyles {
                 put("layout", JSONObject().put("line-cap", "round").put("line-join", "round"))
                 put("paint", JSONObject().apply {
                     put("line-color", roadHighway)
-                    put("line-width", 6.5)
+                    put("line-width", expZoomWidth(1.5, 6 to 1.0, 11 to 3.0, 14 to 7.0, 18 to 18.0))
                 })
             })
             // TomTom live traffic overlay right above roads, below labels
@@ -165,14 +238,14 @@ object SahlMapStyles {
                 put("minzoom", 12)
                 put("layout", JSONObject().apply {
                     put("symbol-placement", "line")
-                    put("text-field", "{name}")
+                    put("text-field", labelExpression())
                     put("text-font", JSONArray().put("Noto Sans Regular"))
-                    put("text-size", 11)
+                    put("text-size", expZoomWidth(1.2, 12 to 10.5, 16 to 13.0))
                 })
                 put("paint", JSONObject().apply {
                     put("text-color", textColor)
                     put("text-halo-color", textHalo)
-                    put("text-halo-width", 1.5)
+                    put("text-halo-width", 1.6)
                 })
             })
             // City & neighborhood labels
@@ -182,9 +255,9 @@ object SahlMapStyles {
                 put("source", "openmaptiles")
                 put("source-layer", "place")
                 put("layout", JSONObject().apply {
-                    put("text-field", "{name}")
+                    put("text-field", labelExpression())
                     put("text-font", JSONArray().put("Noto Sans Bold"))
-                    put("text-size", 13)
+                    put("text-size", expZoomWidth(1.2, 8 to 11.5, 14 to 14.5))
                 })
                 put("paint", JSONObject().apply {
                     put("text-color", placeColor)
