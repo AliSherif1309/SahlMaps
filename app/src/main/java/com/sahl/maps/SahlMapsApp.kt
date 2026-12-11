@@ -1,0 +1,27 @@
+package com.sahl.maps
+
+import android.app.Application
+import com.sahl.maps.data.MapsPrefs
+import com.sahl.maps.data.SavedPlacesStore
+import com.sahl.maps.nav.NavigationEngine
+import org.maplibre.android.MapLibre
+
+class SahlMapsApp : Application() {
+
+    lateinit var prefs: MapsPrefs
+        private set
+
+    lateinit var savedPlaces: SavedPlacesStore
+        private set
+
+    lateinit var navEngine: NavigationEngine
+        private set
+
+    override fun onCreate() {
+        super.onCreate()
+        MapLibre.getInstance(this)
+        prefs = MapsPrefs(this)
+        savedPlaces = SavedPlacesStore(this)
+        navEngine = NavigationEngine(this, prefs, savedPlaces)
+    }
+}

@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="sahl_deep_emerald">#0E4D3B</color>
+    <color name="sahl_deep_emerald_dark">#09382B</color>
+    <color name="sahl_emerald">#0D9488</color>
+    <color name="sahl_warm_gold">#D4A359</color>
+    <color name="sahl_bg_dark">#131C19</color>
+    <color name="sahl_surface_dark">#18221F</color>
+    <color name="sahl_text_dark">#EDEBE4</color>
+    <color name="sahl_muted_dark">#9AB0A8</color>
+    <color name="sahl_bg_light">#F3F0E6</color>
+    <color name="sahl_surface_light">#FFFFFF</color>
+    <color name="sahl_text_light">#1B2A26</color>
+    <color name="sahl_muted_light">#586E66</color>
+    <color name="sahl_traffic_green">#10B981</color>
+    <color name="sahl_traffic_amber">#F59E0B</color>
+    <color name="sahl_traffic_red">#EF4444</color>
+</resources>

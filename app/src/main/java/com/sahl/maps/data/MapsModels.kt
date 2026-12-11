@@ -1,0 +1,93 @@
+package com.sahl.maps.data
+
+data class GeoPoint(
+    val lat: Double,
+    val lon: Double
+)
+
+data class PlaceResult(
+    val id: String,
+    val name: String,
+    val address: String,
+    val point: GeoPoint,
+    val distanceMeters: Double? = null,
+    val category: String? = null
+)
+
+enum class ManeuverKind {
+    STRAIGHT,
+    TURN_LEFT,
+    TURN_RIGHT,
+    SLIGHT_LEFT,
+    SLIGHT_RIGHT,
+    SHARP_LEFT,
+    SHARP_RIGHT,
+    UTURN,
+    ROUNDABOUT,
+    EXIT_RIGHT,
+    EXIT_LEFT,
+    ARRIVE,
+    DEPART
+}
+
+data class NavStep(
+    val point: GeoPoint,
+    val routeOffsetMeters: Int,
+    val maneuver: ManeuverKind,
+    val instruction: String,
+    val street: String = "",
+    val roundaboutExitNumber: Int? = null
+)
+
+enum class CongestionLevel {
+    CLEAR,
+    MODERATE,
+    HEAVY
+}
+
+data class TrafficSection(
+    val startPointIndex: Int,
+    val endPointIndex: Int,
+    val level: CongestionLevel,
+    val delaySeconds: Int
+)
+
+data class RoutePlan(
+    val destination: PlaceResult,
+    val points: List<GeoPoint>,
+    val steps: List<NavStep>,
+    val trafficSections: List<TrafficSection>,
+    val lengthMeters: Int,
+    val travelTimeSeconds: Int,
+    val trafficDelaySeconds: Int
+)
+
+enum class NavMode {
+    EXPLORE,
+    PREVIEW,
+    NAVIGATING,
+    ARRIVED
+}
+
+data class NavState(
+    val mode: NavMode = NavMode.EXPLORE,
+    val currentLocation: GeoPoint = GeoPoint(25.2854, 51.5310), // Doha default until GPS lock
+    val bearingDegrees: Float = 0f,
+    val speedKmh: Int = 0,
+    val route: RoutePlan? = null,
+    val currentStepIndex: Int = 0,
+    val distanceToNextStepMeters: Int = 0,
+    val remainingDistanceMeters: Int = 0,
+    val remainingTimeSeconds: Int = 0,
+    val trafficDelaySeconds: Int = 0,
+    val isRerouting: Boolean = false,
+    val voiceMuted: Boolean = false,
+    val showTraffic: Boolean = true,
+    val errorMessage: String? = null
+) {
+    val currentStep: NavStep?
+        get() = route?.steps?.getOrNull(currentStepIndex)
+
+    val nextStep: NavStep?
+        get() = route?.steps?.getOrNull(currentStepIndex + 1)
+}
