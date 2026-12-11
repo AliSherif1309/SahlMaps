@@ -12,7 +12,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 
 /**
- * Android Auto destination search & saved places screen (SearchTemplate).
+ * Android Auto destination search & Home / Work / Favorites / Recents shortcuts screen.
  */
 class CarSearchScreen(
     carContext: CarContext,
@@ -20,8 +20,10 @@ class CarSearchScreen(
     private val initialCategory: String? = null
 ) : Screen(carContext) {
 
+    private data class ShortcutItem(val title: String, val subtitle: String, val place: PlaceResult)
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private var results: List<PlaceResult> = buildInitialList()
+    private var results: List<ShortcutItem> = buildInitialShortcuts()
     private var isLoading = false
 
     init {
@@ -29,7 +31,7 @@ class CarSearchScreen(
             isLoading = true
             scope.launch {
                 app.navEngine.searchCategory(initialCategory).onSuccess { found ->
-                    results = found
+                    results = found.map { ShortcutItem(it.name, it.address, it) }
                 }
                 isLoading = false
                 invalidate()
@@ -37,25 +39,57 @@ class CarSearchScreen(
         }
     }
 
-    private fun buildInitialList(): List<PlaceResult> = buildList {
-        app.savedPlaces.home?.let { add(it) }
-        app.savedPlaces.work?.let { add(it) }
-        addAll(app.savedPlaces.getRecents())
-    }.distinctBy { it.id }
+    private fun buildInitialShortcuts(): List<ShortcutItem> {
+        val seen = HashSet<String>()
+        return buildList {
+            app.savedPlaces.home?.let { home ->
+                if (seen.add(home.id)) {
+                    add(ShortcutItem(
+                        title = "${carContext.getString(R.string.chip_home)} · ${home.name}",
+                        subtitle = home.address,
+                        place = home
+                    ))
+                }
+            }
+            app.savedPlaces.work?.let { work ->
+                if (seen.add(work.id)) {
+                    add(ShortcutItem(
+                        title = "${carContext.getString(R.string.chip_work)} · ${work.name}",
+                        subtitle = work.address,
+                        place = work
+                    ))
+                }
+            }
+            app.savedPlaces.getFavorites().forEach { fav ->
+                if (seen.add(fav.id)) {
+                    add(ShortcutItem(
+                        title = fav.name,
+                        subtitle = fav.address.ifBlank { carContext.getString(R.string.favorites_section) },
+                        place = fav
+                    ))
+                }
+            }
+            app.savedPlaces.getRecents().forEach { rec ->
+                if (seen.add(rec.id)) {
+                    add(ShortcutItem(rec.name, rec.address, rec))
+                }
+            }
+        }
+    }
 
     override fun onGetTemplate(): Template {
         val listBuilder = ItemList.Builder()
             .setNoItemsMessage(carContext.getString(R.string.no_results))
 
-        results.take(6).forEach { place ->
+        results.take(6).forEach { item ->
             val rowBuilder = Row.Builder()
-                .setTitle(place.name)
+                .setTitle(item.title)
                 .setOnClickListener {
-                    app.navEngine.previewRouteTo(place, autoStart = true)
+                    app.navEngine.previewRouteTo(item.place, autoStart = true)
                     screenManager.pop()
                 }
-            if (place.address.isNotBlank()) {
-                rowBuilder.addText(place.address)
+            if (item.subtitle.isNotBlank()) {
+                rowBuilder.addText(item.subtitle)
             }
             listBuilder.addItem(rowBuilder.build())
         }
@@ -63,6 +97,10 @@ class CarSearchScreen(
         return SearchTemplate.Builder(object : SearchTemplate.SearchCallback {
             override fun onSearchTextChanged(searchText: String) {
                 if (searchText.length >= 3) performSearch(searchText)
+                else if (searchText.isBlank()) {
+                    results = buildInitialShortcuts()
+                    invalidate()
+                }
             }
 
             override fun onSearchSubmitted(searchText: String) {
@@ -81,7 +119,7 @@ class CarSearchScreen(
         invalidate()
         scope.launch {
             app.navEngine.searchPlaces(query).onSuccess { found ->
-                results = found
+                results = found.map { ShortcutItem(it.name, it.address, it) }
             }
             isLoading = false
             invalidate()

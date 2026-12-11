@@ -19,6 +19,7 @@ import androidx.core.content.ContextCompat
 import com.sahl.maps.R
 import com.sahl.maps.SahlMapsApp
 import com.sahl.maps.data.GeoPoint
+import com.sahl.maps.ui.Formatters
 import com.sahl.maps.ui.MainActivity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -37,25 +38,35 @@ class NavigationService : Service(), LocationListener {
     override fun onCreate() {
         super.onCreate()
         ensureChannel()
-        startForeground(NOTIF_ID, buildNotification(getString(R.string.notif_nav_title), ""))
+        startForeground(NOTIF_ID, buildNotification(getString(R.string.notif_nav_title), "", muted = false))
         startLocationUpdates()
 
         val engine = (application as SahlMapsApp).navEngine
         scope.launch {
             engine.state.collectLatest { st ->
-                val title = st.currentStep?.instruction ?: getString(R.string.notif_nav_title)
-                val min = (st.remainingTimeSeconds / 60).coerceAtLeast(1)
-                val sub = st.route?.destination?.name?.let { "$it · ${getString(R.string.eta_min_fmt, min)}" }.orEmpty()
+                val stepText = st.currentStep?.instruction ?: getString(R.string.notif_nav_title)
+                val distText = if (st.distanceToNextStepMeters > 0) {
+                    "${Formatters.formatDistance(this@NavigationService, st.distanceToNextStepMeters)} · $stepText"
+                } else stepText
+                val eta = Formatters.formatDuration(this@NavigationService, st.remainingTimeSeconds)
+                val sub = st.route?.destination?.name?.let { "$it · $eta" }.orEmpty()
                 val nm = getSystemService(NotificationManager::class.java)
-                nm.notify(NOTIF_ID, buildNotification(title, sub))
+                nm.notify(NOTIF_ID, buildNotification(distText, sub, muted = st.voiceMuted))
             }
         }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == ACTION_STOP) {
-            stopSelf()
-            return START_NOT_STICKY
+        val engine = (application as SahlMapsApp).navEngine
+        when (intent?.action) {
+            ACTION_STOP, ACTION_END_NAV -> {
+                engine.stopNavigation()
+                stopSelf()
+                return START_NOT_STICKY
+            }
+            ACTION_TOGGLE_MUTE -> {
+                engine.toggleVoiceMute()
+            }
         }
         return START_STICKY
     }
@@ -101,19 +112,37 @@ class NavigationService : Service(), LocationListener {
         }
     }
 
-    private fun buildNotification(title: String, text: String): Notification {
+    private fun buildNotification(title: String, text: String, muted: Boolean): Notification {
         val openIntent = PendingIntent.getActivity(
             this, 0,
             Intent(this, MainActivity::class.java),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
+        val muteIntent = PendingIntent.getService(
+            this, 1,
+            Intent(this, NavigationService::class.java).setAction(ACTION_TOGGLE_MUTE),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+        val endIntent = PendingIntent.getService(
+            this, 2,
+            Intent(this, NavigationService::class.java).setAction(ACTION_END_NAV),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+
+        val muteLabel = getString(if (muted) R.string.notif_unmute else R.string.notif_mute)
+        val muteIcon = if (muted) R.drawable.ic_voice_off else R.drawable.ic_voice
+
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_notification_small)
             .setColor(ContextCompat.getColor(this, R.color.sahl_deep_emerald))
+            .setColorized(true)
             .setContentTitle(title)
             .setContentText(text)
             .setOngoing(true)
+            .setOnlyAlertOnce(true)
             .setContentIntent(openIntent)
+            .addAction(muteIcon, muteLabel, muteIntent)
+            .addAction(R.drawable.ic_close, getString(R.string.end_navigation), endIntent)
             .build()
     }
 
@@ -121,6 +150,8 @@ class NavigationService : Service(), LocationListener {
         private const val CHANNEL_ID = "sahl_maps_nav"
         private const val NOTIF_ID = 4201
         private const val ACTION_STOP = "com.sahl.maps.STOP_NAV"
+        private const val ACTION_TOGGLE_MUTE = "com.sahl.maps.TOGGLE_MUTE"
+        private const val ACTION_END_NAV = "com.sahl.maps.END_NAV"
 
         fun start(context: Context) {
             val intent = Intent(context, NavigationService::class.java)

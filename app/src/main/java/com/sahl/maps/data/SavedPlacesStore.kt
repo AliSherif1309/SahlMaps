@@ -18,8 +18,44 @@ class SavedPlacesStore(context: Context) {
         get() = readPlace(KEY_WORK)
         set(value) = writePlace(KEY_WORK, value)
 
-    fun getRecents(): List<PlaceResult> {
-        val raw = prefs.getString(KEY_RECENTS, null) ?: return emptyList()
+    fun getFavorites(): List<PlaceResult> = readList(KEY_FAVORITES)
+
+    fun isFavorite(place: PlaceResult): Boolean =
+        getFavorites().any { samePlace(it, place) }
+
+    fun toggleFavorite(place: PlaceResult): Boolean {
+        val current = getFavorites()
+        val exists = current.any { samePlace(it, place) }
+        val updated = if (exists) {
+            current.filterNot { samePlace(it, place) }
+        } else {
+            buildList {
+                add(place)
+                addAll(current.take(MAX_FAVORITES - 1))
+            }
+        }
+        writeList(KEY_FAVORITES, updated)
+        return !exists
+    }
+
+    fun getRecents(): List<PlaceResult> = readList(KEY_RECENTS)
+
+    fun addRecent(place: PlaceResult) {
+        val updated = buildList {
+            add(place)
+            getRecents()
+                .filterNot { samePlace(it, place) }
+                .take(MAX_RECENTS - 1)
+                .forEach { add(it) }
+        }
+        writeList(KEY_RECENTS, updated)
+    }
+
+    private fun samePlace(a: PlaceResult, b: PlaceResult): Boolean =
+        a.id == b.id || (a.name == b.name && a.address == b.address)
+
+    private fun readList(key: String): List<PlaceResult> {
+        val raw = prefs.getString(key, null) ?: return emptyList()
         return runCatching {
             val arr = JSONArray(raw)
             buildList {
@@ -30,17 +66,10 @@ class SavedPlacesStore(context: Context) {
         }.getOrDefault(emptyList())
     }
 
-    fun addRecent(place: PlaceResult) {
-        val updated = buildList {
-            add(place)
-            getRecents()
-                .filterNot { it.id == place.id || (it.name == place.name && it.address == place.address) }
-                .take(MAX_RECENTS - 1)
-                .forEach { add(it) }
-        }
+    private fun writeList(key: String, list: List<PlaceResult>) {
         val arr = JSONArray()
-        updated.forEach { arr.put(toJson(it)) }
-        prefs.edit().putString(KEY_RECENTS, arr.toString()).apply()
+        list.forEach { arr.put(toJson(it)) }
+        prefs.edit().putString(key, arr.toString()).apply()
     }
 
     private fun readPlace(key: String): PlaceResult? {
@@ -82,7 +111,9 @@ class SavedPlacesStore(context: Context) {
     companion object {
         private const val KEY_HOME = "home"
         private const val KEY_WORK = "work"
+        private const val KEY_FAVORITES = "favorites"
         private const val KEY_RECENTS = "recents"
         private const val MAX_RECENTS = 12
+        private const val MAX_FAVORITES = 24
     }
 }

@@ -75,6 +75,27 @@ class TomTomClient {
         runCatching { parseRoutesResponse(httpGet(url), destination) }
     }
 
+    suspend fun reverseGeocode(
+        lat: Double,
+        lon: Double,
+        language: String,
+        apiKey: String
+    ): Result<PlaceResult> = withContext(Dispatchers.IO) {
+        if (apiKey.isBlank()) {
+            return@withContext Result.success(
+                PlaceResult(
+                    id = "pin:$lat,$lon",
+                    name = "${"%.5f".format(lat)}, ${"%.5f".format(lon)}",
+                    address = "",
+                    point = GeoPoint(lat, lon)
+                )
+            )
+        }
+        val url = "https://api.tomtom.com/search/2/reverseGeocode/$lat,$lon.json" +
+            "?key=$apiKey&language=$language"
+        runCatching { parseReverseGeocodeResponse(httpGet(url), lat, lon) }
+    }
+
     private fun httpGet(urlString: String): String {
         val conn = (URL(urlString).openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
@@ -96,6 +117,24 @@ class TomTomClient {
     }
 
     companion object {
+
+        fun parseReverseGeocodeResponse(json: String, lat: Double, lon: Double): PlaceResult {
+            val root = JSONObject(json)
+            val addresses = root.optJSONArray("addresses")
+            val first = if (addresses != null && addresses.length() > 0) addresses.getJSONObject(0) else null
+            val addr = first?.optJSONObject("address")
+            val freeform = addr?.optString("freeformAddress").orEmpty()
+            val street = addr?.optString("streetNameAndNumber")?.takeIf { it.isNotBlank() }
+                ?: addr?.optString("streetName")?.takeIf { it.isNotBlank() }
+                ?: addr?.optString("municipalitySubdivision")?.takeIf { it.isNotBlank() }
+            val name = street ?: freeform.ifBlank { "${"%.5f".format(lat)}, ${"%.5f".format(lon)}" }
+            return PlaceResult(
+                id = "pin:$lat,$lon",
+                name = name,
+                address = freeform,
+                point = GeoPoint(lat, lon)
+            )
+        }
 
         fun parseSearchResponse(json: String): List<PlaceResult> {
             val root = JSONObject(json)

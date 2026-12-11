@@ -1,13 +1,23 @@
 package com.sahl.maps.ui
 
+import android.animation.ValueAnimator
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Path
+import android.view.animation.DecelerateInterpolator
 import com.sahl.maps.data.CongestionLevel
 import com.sahl.maps.data.GeoPoint
 import com.sahl.maps.data.RoutePlan
+import com.sahl.maps.nav.GeoMath
 import org.maplibre.android.maps.Style
+import org.maplibre.android.style.expressions.Expression
 import org.maplibre.android.style.layers.CircleLayer
 import org.maplibre.android.style.layers.LineLayer
 import org.maplibre.android.style.layers.Property
 import org.maplibre.android.style.layers.PropertyFactory.*
+import org.maplibre.android.style.layers.SymbolLayer
 import org.maplibre.android.style.sources.GeoJsonSource
 import org.maplibre.geojson.Feature
 import org.maplibre.geojson.FeatureCollection
@@ -16,40 +26,119 @@ import org.maplibre.geojson.Point
 
 /**
  * Shared MapLibre overlay renderer for both Phone and Android Auto:
- * - Warm Gold route casing (#D4A359)
- * - Live traffic-colored route segments (emerald green / amber / red)
- * - Destination gold marker + user location emerald/gold puck
+ * - Inactive alternative routes in muted emerald/slate
+ * - Dimmed already-traversed route polyline behind the user
+ * - Warm Gold route casing (#D4A359) + live traffic segments ahead
+ * - Directional Emerald & Gold chevron puck + subtle accuracy halo
+ * - Destination pin & long-press dropped pin
  */
 object MapRouteRenderer {
 
+    private const val IMG_PUCK_CHEVRON = "sahl-puck-chevron"
+
+    private const val SRC_ALT_ROUTES = "sahl-alt-routes-src"
+    private const val SRC_ROUTE_TRAVERSED = "sahl-route-traversed-src"
     private const val SRC_ROUTE_BASE = "sahl-route-base-src"
     private const val SRC_ROUTE_TRAFFIC_MOD = "sahl-route-mod-src"
     private const val SRC_ROUTE_TRAFFIC_HEAVY = "sahl-route-heavy-src"
     private const val SRC_USER = "sahl-user-src"
     private const val SRC_DEST = "sahl-dest-src"
+    private const val SRC_DROPPED_PIN = "sahl-dropped-pin-src"
 
+    private const val LYR_ALT_ROUTES = "sahl-alt-routes"
+    private const val LYR_ROUTE_TRAVERSED = "sahl-route-traversed"
     private const val LYR_ROUTE_CASING = "sahl-route-casing"
     private const val LYR_ROUTE_CLEAR = "sahl-route-clear"
     private const val LYR_ROUTE_MOD = "sahl-route-mod"
     private const val LYR_ROUTE_HEAVY = "sahl-route-heavy"
     private const val LYR_DEST_RING = "sahl-dest-ring"
     private const val LYR_DEST_DOT = "sahl-dest-dot"
+    private const val LYR_DROPPED_RING = "sahl-dropped-ring"
+    private const val LYR_DROPPED_DOT = "sahl-dropped-dot"
     private const val LYR_USER_HALO = "sahl-user-halo"
-    private const val LYR_USER_DOT = "sahl-user-dot"
+    private const val LYR_USER_CHEVRON = "sahl-user-chevron"
+
+    private val chevronBitmap: Bitmap by lazy { createChevronBitmap() }
+
+    private fun createChevronBitmap(): Bitmap {
+        val size = 96
+        val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+        val cx = size / 2f
+        val cy = size / 2f
+
+        // Deep emerald circular base
+        val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#0E4D3B")
+            style = Paint.Style.FILL
+        }
+        canvas.drawCircle(cx, cy, 34f, fillPaint)
+
+        // Warm gold ring
+        val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#D4A359")
+            style = Paint.Style.STROKE
+            strokeWidth = 6f
+        }
+        canvas.drawCircle(cx, cy, 34f, ringPaint)
+
+        // Directional chevron arrow pointing north (0 deg)
+        val arrowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#EDEBE4")
+            style = Paint.Style.FILL
+        }
+        val path = Path().apply {
+            moveTo(cx, cy - 22f)
+            lineTo(cx + 16f, cy + 16f)
+            lineTo(cx, cy + 7f)
+            lineTo(cx - 16f, cy + 16f)
+            close()
+        }
+        canvas.drawPath(path, arrowPaint)
+        return bmp
+    }
 
     fun ensureLayers(style: Style) {
         if (style.getSource(SRC_ROUTE_BASE) != null) return
 
+        style.addImage(IMG_PUCK_CHEVRON, chevronBitmap)
+
+        style.addSource(GeoJsonSource(SRC_ALT_ROUTES))
+        style.addSource(GeoJsonSource(SRC_ROUTE_TRAVERSED))
         style.addSource(GeoJsonSource(SRC_ROUTE_BASE))
         style.addSource(GeoJsonSource(SRC_ROUTE_TRAFFIC_MOD))
         style.addSource(GeoJsonSource(SRC_ROUTE_TRAFFIC_HEAVY))
         style.addSource(GeoJsonSource(SRC_DEST))
+        style.addSource(GeoJsonSource(SRC_DROPPED_PIN))
         style.addSource(GeoJsonSource(SRC_USER))
 
+        // Inactive alternative routes (muted emerald/slate)
+        style.addLayer(
+            LineLayer(LYR_ALT_ROUTES, SRC_ALT_ROUTES).withProperties(
+                lineColor("#4D6E64"),
+                lineOpacity(0.68f),
+                lineWidth(6.5f),
+                lineCap(Property.LINE_CAP_ROUND),
+                lineJoin(Property.LINE_JOIN_ROUND)
+            )
+        )
+
+        // Already-traversed portion dimmed behind the user
+        style.addLayer(
+            LineLayer(LYR_ROUTE_TRAVERSED, SRC_ROUTE_TRAVERSED).withProperties(
+                lineColor("#5B706A"),
+                lineOpacity(0.42f),
+                lineWidth(6.0f),
+                lineCap(Property.LINE_CAP_ROUND),
+                lineJoin(Property.LINE_JOIN_ROUND)
+            )
+        )
+
+        // Active route ahead: warm gold casing + traffic colors
         style.addLayer(
             LineLayer(LYR_ROUTE_CASING, SRC_ROUTE_BASE).withProperties(
                 lineColor("#D4A359"),
-                lineWidth(11f),
+                lineWidth(11.5f),
                 lineCap(Property.LINE_CAP_ROUND),
                 lineJoin(Property.LINE_JOIN_ROUND)
             )
@@ -95,52 +184,113 @@ object MapRouteRenderer {
             )
         )
 
-        // User location emerald & gold puck
+        // Long-press dropped pin
         style.addLayer(
-            CircleLayer(LYR_USER_HALO, SRC_USER).withProperties(
-                circleRadius(16f),
+            CircleLayer(LYR_DROPPED_RING, SRC_DROPPED_PIN).withProperties(
+                circleRadius(9.5f),
                 circleColor("#0D9488"),
-                circleOpacity(0.24f)
-            )
-        )
-        style.addLayer(
-            CircleLayer(LYR_USER_DOT, SRC_USER).withProperties(
-                circleRadius(8.5f),
-                circleColor("#0E4D3B"),
                 circleStrokeColor("#D4A359"),
                 circleStrokeWidth(2.5f)
             )
         )
+        style.addLayer(
+            CircleLayer(LYR_DROPPED_DOT, SRC_DROPPED_PIN).withProperties(
+                circleRadius(3f),
+                circleColor("#EDEBE4")
+            )
+        )
+
+        // User location subtle accuracy halo + directional emerald/gold chevron
+        style.addLayer(
+            CircleLayer(LYR_USER_HALO, SRC_USER).withProperties(
+                circleRadius(22f),
+                circleColor("#0D9488"),
+                circleOpacity(0.20f)
+            )
+        )
+        style.addLayer(
+            SymbolLayer(LYR_USER_CHEVRON, SRC_USER).withProperties(
+                iconImage(IMG_PUCK_CHEVRON),
+                iconSize(0.55f),
+                iconRotate(Expression.get("bearing")),
+                iconRotationAlignment(Property.ICON_ROTATION_ALIGNMENT_MAP),
+                iconPitchAlignment(Property.ICON_PITCH_ALIGNMENT_MAP),
+                iconAllowOverlap(true),
+                iconIgnorePlacement(true)
+            )
+        )
     }
 
-    fun updateUserLocation(style: Style, point: GeoPoint) {
+    fun updateUserLocation(style: Style, point: GeoPoint, bearingDeg: Float = 0f) {
         ensureLayers(style)
         val src = style.getSourceAs<GeoJsonSource>(SRC_USER) ?: return
-        src.setGeoJson(Feature.fromGeometry(Point.fromLngLat(point.lon, point.lat)))
+        val feature = Feature.fromGeometry(Point.fromLngLat(point.lon, point.lat)).apply {
+            addNumberProperty("bearing", bearingDeg)
+        }
+        src.setGeoJson(feature)
     }
 
-    fun updateRoute(style: Style, route: RoutePlan?) {
+    fun updateDroppedPin(style: Style, point: GeoPoint?) {
         ensureLayers(style)
+        val src = style.getSourceAs<GeoJsonSource>(SRC_DROPPED_PIN) ?: return
+        if (point == null) {
+            src.setGeoJson(FeatureCollection.fromFeatures(emptyList()))
+        } else {
+            src.setGeoJson(Feature.fromGeometry(Point.fromLngLat(point.lon, point.lat)))
+        }
+    }
+
+    fun updateRoute(
+        style: Style,
+        route: RoutePlan?,
+        alternatives: List<RoutePlan> = emptyList(),
+        selectedIndex: Int = 0,
+        traversedPointIndex: Int = 0
+    ) {
+        ensureLayers(style)
+        val altSrc = style.getSourceAs<GeoJsonSource>(SRC_ALT_ROUTES) ?: return
+        val travSrc = style.getSourceAs<GeoJsonSource>(SRC_ROUTE_TRAVERSED) ?: return
         val baseSrc = style.getSourceAs<GeoJsonSource>(SRC_ROUTE_BASE) ?: return
         val modSrc = style.getSourceAs<GeoJsonSource>(SRC_ROUTE_TRAFFIC_MOD) ?: return
         val heavySrc = style.getSourceAs<GeoJsonSource>(SRC_ROUTE_TRAFFIC_HEAVY) ?: return
         val destSrc = style.getSourceAs<GeoJsonSource>(SRC_DEST) ?: return
 
         if (route == null || route.points.size < 2) {
-            baseSrc.setGeoJson(FeatureCollection.fromFeatures(emptyList()))
-            modSrc.setGeoJson(FeatureCollection.fromFeatures(emptyList()))
-            heavySrc.setGeoJson(FeatureCollection.fromFeatures(emptyList()))
-            destSrc.setGeoJson(FeatureCollection.fromFeatures(emptyList()))
+            val empty = FeatureCollection.fromFeatures(emptyList())
+            altSrc.setGeoJson(empty)
+            travSrc.setGeoJson(empty)
+            baseSrc.setGeoJson(empty)
+            modSrc.setGeoJson(empty)
+            heavySrc.setGeoJson(empty)
+            destSrc.setGeoJson(empty)
             return
         }
 
+        // Render inactive alternative routes in muted emerald/slate
+        val altFeatures = alternatives.mapIndexedNotNull { idx, alt ->
+            if (idx == selectedIndex || alt.points.size < 2) return@mapIndexedNotNull null
+            Feature.fromGeometry(LineString.fromLngLats(alt.points.map { Point.fromLngLat(it.lon, it.lat) }))
+        }
+        altSrc.setGeoJson(FeatureCollection.fromFeatures(altFeatures))
+
         val allPts = route.points.map { Point.fromLngLat(it.lon, it.lat) }
-        baseSrc.setGeoJson(Feature.fromGeometry(LineString.fromLngLats(allPts)))
+        val splitIdx = traversedPointIndex.coerceIn(0, allPts.lastIndex - 1)
+
+        // Dimmed traversed portion behind user
+        if (splitIdx >= 1) {
+            travSrc.setGeoJson(Feature.fromGeometry(LineString.fromLngLats(allPts.subList(0, splitIdx + 1))))
+        } else {
+            travSrc.setGeoJson(FeatureCollection.fromFeatures(emptyList()))
+        }
+
+        // Remaining active route ahead
+        val aheadPts = allPts.subList(splitIdx, allPts.size)
+        baseSrc.setGeoJson(Feature.fromGeometry(LineString.fromLngLats(aheadPts)))
 
         val modFeatures = mutableListOf<Feature>()
         val heavyFeatures = mutableListOf<Feature>()
         for (sec in route.trafficSections) {
-            val start = sec.startPointIndex.coerceIn(0, allPts.lastIndex)
+            val start = sec.startPointIndex.coerceIn(splitIdx, allPts.lastIndex)
             val end = sec.endPointIndex.coerceIn(start, allPts.lastIndex)
             if (end - start < 1) continue
             val seg = Feature.fromGeometry(LineString.fromLngLats(allPts.subList(start, end + 1)))
@@ -157,5 +307,52 @@ object MapRouteRenderer {
                 Point.fromLngLat(route.destination.point.lon, route.destination.point.lat)
             )
         )
+    }
+}
+
+/**
+ * 60fps ValueAnimator interpolating puck latitude, longitude, and shortest-angle bearing
+ * smoothly between GPS fixes on both Phone and Android Auto.
+ */
+class SmoothPuckAnimator(
+    private val onFrame: (GeoPoint, Float) -> Unit
+) {
+    private var animator: ValueAnimator? = null
+    private var currentPoint: GeoPoint? = null
+    private var currentBearing: Float = 0f
+
+    fun animateTo(target: GeoPoint, targetBearing: Float) {
+        val startPt = currentPoint
+        if (startPt == null) {
+            currentPoint = target
+            currentBearing = targetBearing
+            onFrame(target, targetBearing)
+            return
+        }
+        val startBearing = currentBearing
+        val bearingDelta = GeoMath.shortestAngleDelta(startBearing, targetBearing)
+
+        animator?.cancel()
+        animator = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = 550L
+            interpolator = DecelerateInterpolator()
+            addUpdateListener { va ->
+                val f = va.animatedValue as Float
+                val pt = GeoPoint(
+                    lat = startPt.lat + (target.lat - startPt.lat) * f,
+                    lon = startPt.lon + (target.lon - startPt.lon) * f
+                )
+                val b = ((startBearing + bearingDelta * f) + 360f) % 360f
+                currentPoint = pt
+                currentBearing = b
+                onFrame(pt, b)
+            }
+            start()
+        }
+    }
+
+    fun cancel() {
+        animator?.cancel()
+        animator = null
     }
 }

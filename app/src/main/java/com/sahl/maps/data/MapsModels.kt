@@ -79,13 +79,16 @@ enum class NavMode {
 data class NavState(
     val mode: NavMode = NavMode.EXPLORE,
     val currentLocation: GeoPoint = GeoPoint(25.2854, 51.5310), // Doha default until GPS lock
+    val snappedLocation: GeoPoint? = null,
     val bearingDegrees: Float = 0f,
     val speedKmh: Int = 0,
     val currentSpeedLimitKmh: Int? = null,
     val isOverSpeedLimit: Boolean = false,
+    val routeId: Long = 0L,
     val route: RoutePlan? = null,
     val alternatives: List<RoutePlan> = emptyList(),
     val selectedRouteIndex: Int = 0,
+    val traversedPointIndex: Int = 0,
     val currentStepIndex: Int = 0,
     val distanceToNextStepMeters: Int = 0,
     val remainingDistanceMeters: Int = 0,
@@ -96,6 +99,9 @@ data class NavState(
     val showTraffic: Boolean = true,
     val errorMessage: String? = null
 ) {
+    val displayLocation: GeoPoint
+        get() = snappedLocation ?: currentLocation
+
     val currentStep: NavStep?
         get() = route?.steps?.getOrNull(currentStepIndex)
 

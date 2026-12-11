@@ -61,9 +61,10 @@ class CarNavigationScreen(
         val actionStripBuilder = ActionStrip.Builder()
 
         if (st.mode == NavMode.NAVIGATING) {
+            val voiceIconRes = if (st.voiceMuted) R.drawable.ic_voice_off else R.drawable.ic_voice
             actionStripBuilder.addAction(
                 Action.Builder()
-                    .setIcon(CarIcon.Builder(IconCompat.createWithResource(carContext, R.drawable.ic_voice)).build())
+                    .setIcon(CarIcon.Builder(IconCompat.createWithResource(carContext, voiceIconRes)).build())
                     .setOnClickListener {
                         app.navEngine.toggleVoiceMute()
                         invalidate()
@@ -148,12 +149,21 @@ class CarNavigationScreen(
         return builder.build()
     }
 
+    private fun buildManeuver(kind: ManeuverKind?, exitNum: Int?): Maneuver {
+        val type = toCarManeuverType(kind)
+        val mb = Maneuver.Builder(type)
+        if (kind == ManeuverKind.ROUNDABOUT && exitNum != null && exitNum > 0) {
+            mb.setRoundaboutExitNumber(exitNum)
+        }
+        return mb.build()
+    }
+
     private fun buildRoutingInfo(st: NavState): RoutingInfo {
         if (st.isRerouting) {
             return RoutingInfo.Builder().setLoading(true).build()
         }
         val step = st.currentStep
-        val maneuver = Maneuver.Builder(toCarManeuverType(step?.maneuver)).build()
+        val maneuver = buildManeuver(step?.maneuver, step?.roundaboutExitNumber)
         val carStep = Step.Builder(step?.instruction ?: carContext.getString(R.string.car_navigate_title))
             .setManeuver(maneuver)
             .apply {
@@ -166,7 +176,7 @@ class CarNavigationScreen(
             .setCurrentStep(carStep, dist)
 
         st.nextStep?.let { next ->
-            val nextManeuver = Maneuver.Builder(toCarManeuverType(next.maneuver)).build()
+            val nextManeuver = buildManeuver(next.maneuver, next.roundaboutExitNumber)
             val nextCarStep = Step.Builder(next.instruction)
                 .setManeuver(nextManeuver)
                 .build()

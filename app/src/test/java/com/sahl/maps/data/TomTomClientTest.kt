@@ -37,7 +37,28 @@ class TomTomClientTest {
     }
 
     @Test
-    fun parseRouteResponse_parsesStepsAndTrafficSections() {
+    fun parseReverseGeocodeResponse_parsesStreetAndFreeformAddress() {
+        val sample = """
+            {
+              "addresses": [
+                {
+                  "address": {
+                    "streetName": "Al Corniche St",
+                    "freeformAddress": "Al Corniche St, Doha, Qatar"
+                  }
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val place = TomTomClient.parseReverseGeocodeResponse(sample, 25.2854, 51.5310)
+        assertEquals("Al Corniche St", place.name)
+        assertEquals("Al Corniche St, Doha, Qatar", place.address)
+        assertEquals(25.2854, place.point.lat, 1e-4)
+    }
+
+    @Test
+    fun parseRoutesResponse_parsesAlternativesRoundaboutExitAndSpeedLimits() {
         val sample = """
             {
               "routes": [
@@ -90,8 +111,9 @@ class TomTomClientTest {
                       {
                         "routeOffsetInMeters": 450,
                         "point": { "latitude": 25.3200, "longitude": 51.5280 },
-                        "maneuver": "KEEP_RIGHT",
-                        "message": "Keep right onto Lusail Expy",
+                        "maneuver": "ROUNDABOUT_RIGHT",
+                        "roundaboutExitNumber": 2,
+                        "message": "At the roundabout take the 2nd exit",
                         "street": "Lusail Expy"
                       },
                       {
@@ -102,6 +124,21 @@ class TomTomClientTest {
                       }
                     ]
                   }
+                },
+                {
+                  "summary": {
+                    "lengthInMeters": 9600,
+                    "travelTimeInSeconds": 980,
+                    "trafficDelayInSeconds": 60
+                  },
+                  "legs": [
+                    {
+                      "points": [
+                        { "latitude": 25.2854, "longitude": 51.5310 },
+                        { "latitude": 25.3596, "longitude": 51.5256 }
+                      ]
+                    }
+                  ]
                 }
               ]
             }
@@ -109,20 +146,19 @@ class TomTomClientTest {
 
         val dest = PlaceResult("k", "Katara", "Doha", GeoPoint(25.3596, 51.5256))
         val plans = TomTomClient.parseRoutesResponse(sample, dest)
-        assertEquals(1, plans.size)
-        val plan = plans[0]
+        assertEquals(2, plans.size)
 
-        assertEquals(8400, plan.lengthMeters)
-        assertEquals(840, plan.travelTimeSeconds)
-        assertEquals(240, plan.trafficDelaySeconds)
-        assertEquals(3, plan.points.size)
-        assertEquals(3, plan.steps.size)
-        assertEquals(ManeuverKind.SLIGHT_RIGHT, plan.steps[1].maneuver)
-        assertEquals(ManeuverKind.ARRIVE, plan.steps[2].maneuver)
-        assertEquals(2, plan.trafficSections.size)
-        assertEquals(CongestionLevel.HEAVY, plan.trafficSections[0].level)
-        assertEquals(CongestionLevel.MODERATE, plan.trafficSections[1].level)
-        assertEquals(1, plan.speedLimitSections.size)
-        assertEquals(100, plan.speedLimitSections[0].maxSpeedKmh)
+        val primary = plans[0]
+        assertEquals(8400, primary.lengthMeters)
+        assertEquals(840, primary.travelTimeSeconds)
+        assertEquals(240, primary.trafficDelaySeconds)
+        assertEquals(ManeuverKind.ROUNDABOUT, primary.steps[1].maneuver)
+        assertEquals(2, primary.steps[1].roundaboutExitNumber)
+        assertEquals(CongestionLevel.HEAVY, primary.trafficSections[0].level)
+        assertEquals(100, primary.speedLimitSections[0].maxSpeedKmh)
+
+        val alt = plans[1]
+        assertEquals(9600, alt.lengthMeters)
+        assertEquals(980, alt.travelTimeSeconds)
     }
 }

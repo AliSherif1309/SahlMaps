@@ -4,29 +4,42 @@ import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
+import android.content.res.Configuration
 import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
 import android.net.Uri
 import android.os.Bundle
+import android.text.Editable
+import android.text.TextWatcher
+import android.view.Gravity
 import android.view.View
 import android.view.inputmethod.EditorInfo
 import android.widget.EditText
 import android.widget.ImageButton
+import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ProgressBar
+import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.lifecycleScope
+import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.chip.Chip
 import com.google.android.material.floatingactionbutton.FloatingActionButton
 import com.sahl.maps.R
 import com.sahl.maps.SahlMapsApp
 import com.sahl.maps.data.*
+import com.sahl.maps.nav.GeoMath
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import org.maplibre.android.camera.CameraPosition
@@ -36,6 +49,7 @@ import org.maplibre.android.geometry.LatLngBounds
 import org.maplibre.android.maps.MapLibreMap
 import org.maplibre.android.maps.MapView
 import org.maplibre.android.maps.Style
+import kotlin.math.abs
 
 class MainActivity : AppCompatActivity(), LocationListener {
 
@@ -43,26 +57,48 @@ class MainActivity : AppCompatActivity(), LocationListener {
     private lateinit var mapView: MapView
     private var map: MapLibreMap? = null
     private var locationManager: LocationManager? = null
+
     private var followUser = true
+    private var isOverviewMode = false
+    private var isExploreCollapsed = false
+    private var lastFittedRouteId: Long = -1L
+    private var searchJob: Job? = null
+
     private var lastAppliedTheme: SahlMapStyles.MapTheme? = null
     private var lastAppliedLabelLang: MapsPrefs.LabelLanguage? = null
     private var lastAppliedTraffic: Boolean? = null
     private var lastAppliedKey: String? = null
 
+    private val puckAnimator = SmoothPuckAnimator { point, bearing ->
+        map?.getStyle { style ->
+            MapRouteRenderer.updateUserLocation(style, point, bearing)
+        }
+    }
+
+    private lateinit var topOverlayContainer: View
+    private lateinit var bottomOverlayContainer: View
     private lateinit var exploreTopGroup: View
     private lateinit var navTopGroup: View
+    private lateinit var maneuverBannerCard: View
     private lateinit var exploreBottomGroup: View
+    private lateinit var exploreHandleHeader: View
     private lateinit var navBottomGroup: View
+    private lateinit var previewOptionsScroll: View
+    private lateinit var chipPreviewAvoidTolls: Chip
+    private lateinit var chipPreviewAvoidHighways: Chip
     private lateinit var searchInput: EditText
+    private lateinit var searchProgress: ProgressBar
+    private lateinit var btnClearSearch: ImageButton
     private lateinit var searchResultsCard: View
     private lateinit var searchResultsList: LinearLayout
     private lateinit var recentsContainer: LinearLayout
     private lateinit var altRoutesScroll: View
     private lateinit var altRoutesContainer: LinearLayout
-    private lateinit var tvManeuverArrow: TextView
+    private lateinit var ivManeuverIcon: ImageView
     private lateinit var tvTurnDistance: TextView
     private lateinit var tvTurnInstruction: TextView
     private lateinit var tvThenInstruction: TextView
+    private lateinit var prayerEtaPillCard: View
     private lateinit var tvPrayerEtaPill: TextView
     private lateinit var tvDestinationTitle: TextView
     private lateinit var tvEtaMain: TextView
@@ -70,8 +106,11 @@ class MainActivity : AppCompatActivity(), LocationListener {
     private lateinit var tvEtaSub: TextView
     private lateinit var btnStartOrEnd: MaterialButton
     private lateinit var btnCancelPreview: MaterialButton
+    private lateinit var btnRecenterPill: MaterialButton
+    private lateinit var fabCompass: FloatingActionButton
     private lateinit var fabTraffic: FloatingActionButton
     private lateinit var fabVoice: FloatingActionButton
+    private lateinit var fabOverview: FloatingActionButton
     private lateinit var fabRecenter: FloatingActionButton
     private lateinit var speedCard: View
     private lateinit var tvSpeed: TextView
@@ -91,18 +130,22 @@ class MainActivity : AppCompatActivity(), LocationListener {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        WindowCompat.setDecorFitsSystemWindows(window, false)
         app = application as SahlMapsApp
         setContentView(R.layout.activity_main)
         Updater.scheduleDaily(this)
 
         bindViews()
+        applyEdgeToEdgeInsets()
         mapView.onCreate(savedInstanceState)
         mapView.getMapAsync { mlMap ->
             map = mlMap
             mlMap.uiSettings.isAttributionEnabled = false
             mlMap.uiSettings.isLogoEnabled = false
+            mlMap.uiSettings.isCompassEnabled = false
+            setupMapListeners(mlMap)
             applyMapStyle(force = true)
-            centerOn(app.navEngine.state.value.currentLocation, zoom = 13.5)
+            centerOn(app.navEngine.state.value.displayLocation, zoom = 13.8)
         }
 
         setupControls()
@@ -118,20 +161,30 @@ class MainActivity : AppCompatActivity(), LocationListener {
 
     private fun bindViews() {
         mapView = findViewById(R.id.mapView)
+        topOverlayContainer = findViewById(R.id.topOverlayContainer)
+        bottomOverlayContainer = findViewById(R.id.bottomOverlayContainer)
         exploreTopGroup = findViewById(R.id.exploreTopGroup)
         navTopGroup = findViewById(R.id.navTopGroup)
+        maneuverBannerCard = findViewById(R.id.maneuverBannerCard)
         exploreBottomGroup = findViewById(R.id.exploreBottomGroup)
+        exploreHandleHeader = findViewById(R.id.exploreHandleHeader)
         navBottomGroup = findViewById(R.id.navBottomGroup)
+        previewOptionsScroll = findViewById(R.id.previewOptionsScroll)
+        chipPreviewAvoidTolls = findViewById(R.id.chipPreviewAvoidTolls)
+        chipPreviewAvoidHighways = findViewById(R.id.chipPreviewAvoidHighways)
         searchInput = findViewById(R.id.searchInput)
+        searchProgress = findViewById(R.id.searchProgress)
+        btnClearSearch = findViewById(R.id.btnClearSearch)
         searchResultsCard = findViewById(R.id.searchResultsCard)
         searchResultsList = findViewById(R.id.searchResultsList)
         recentsContainer = findViewById(R.id.recentsContainer)
         altRoutesScroll = findViewById(R.id.altRoutesScroll)
         altRoutesContainer = findViewById(R.id.altRoutesContainer)
-        tvManeuverArrow = findViewById(R.id.tvManeuverArrow)
+        ivManeuverIcon = findViewById(R.id.ivManeuverIcon)
         tvTurnDistance = findViewById(R.id.tvTurnDistance)
         tvTurnInstruction = findViewById(R.id.tvTurnInstruction)
         tvThenInstruction = findViewById(R.id.tvThenInstruction)
+        prayerEtaPillCard = findViewById(R.id.prayerEtaPillCard)
         tvPrayerEtaPill = findViewById(R.id.tvPrayerEtaPill)
         tvDestinationTitle = findViewById(R.id.tvDestinationTitle)
         tvEtaMain = findViewById(R.id.tvEtaMain)
@@ -139,12 +192,89 @@ class MainActivity : AppCompatActivity(), LocationListener {
         tvEtaSub = findViewById(R.id.tvEtaSub)
         btnStartOrEnd = findViewById(R.id.btnStartOrEnd)
         btnCancelPreview = findViewById(R.id.btnCancelPreview)
+        btnRecenterPill = findViewById(R.id.btnRecenterPill)
+        fabCompass = findViewById(R.id.fabCompass)
         fabTraffic = findViewById(R.id.fabTraffic)
         fabVoice = findViewById(R.id.fabVoice)
+        fabOverview = findViewById(R.id.fabOverview)
         fabRecenter = findViewById(R.id.fabRecenter)
         speedCard = findViewById(R.id.speedCard)
         tvSpeed = findViewById(R.id.tvSpeed)
         tvSpeedLimit = findViewById(R.id.tvSpeedLimit)
+    }
+
+    private fun applyEdgeToEdgeInsets() {
+        val dp12 = (12 * resources.displayMetrics.density).toInt()
+        val dp16 = (16 * resources.displayMetrics.density).toInt()
+        ViewCompat.setOnApplyWindowInsetsListener(findViewById(R.id.rootContainer)) { _, insets ->
+            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+            topOverlayContainer.setPaddingRelative(dp12, bars.top + dp12, dp12, 0)
+            bottomOverlayContainer.setPaddingRelative(dp12, 0, dp12, bars.bottom + dp16)
+            insets
+        }
+    }
+
+    private fun setupMapListeners(mlMap: MapLibreMap) {
+        mlMap.addOnMoveListener(object : MapLibreMap.OnMoveListener {
+            override fun onMoveBegin(detector: org.maplibre.android.gestures.MoveGestureDetector) {
+                if (followUser) {
+                    followUser = false
+                    updateRecenterPillVisibility()
+                }
+            }
+
+            override fun onMove(detector: org.maplibre.android.gestures.MoveGestureDetector) = Unit
+            override fun onMoveEnd(detector: org.maplibre.android.gestures.MoveGestureDetector) = Unit
+        })
+
+        mlMap.addOnCameraMoveListener {
+            val bearing = mlMap.cameraPosition.bearing.toFloat()
+            val showCompass = abs(bearing) > 2f && abs(bearing - 360f) > 2f
+            fabCompass.visibility = if (showCompass) View.VISIBLE else View.GONE
+            if (showCompass) {
+                fabCompass.rotation = -bearing
+            }
+        }
+
+        // Tap an inactive alternative route directly on the map in Preview mode
+        mlMap.addOnMapClickListener { latLng ->
+            val st = app.navEngine.state.value
+            if (st.mode == NavMode.PREVIEW && st.alternatives.size > 1) {
+                val tapPt = GeoPoint(latLng.latitude, latLng.longitude)
+                var bestIdx = -1
+                var bestDist = 140.0 // meters tap tolerance
+                st.alternatives.forEachIndexed { idx, alt ->
+                    val d = GeoMath.distanceToPolylineMeters(tapPt, alt.points)
+                    if (d < bestDist) {
+                        bestDist = d
+                        bestIdx = idx
+                    }
+                }
+                if (bestIdx >= 0 && bestIdx != st.selectedRouteIndex) {
+                    app.navEngine.selectAlternativeRoute(bestIdx)
+                    return@addOnMapClickListener true
+                }
+            }
+            false
+        }
+
+        // Long-press anywhere on the map to drop a pin & reverse geocode
+        mlMap.addOnMapLongClickListener { latLng ->
+            val pinPoint = GeoPoint(latLng.latitude, latLng.longitude)
+            mlMap.getStyle { style -> MapRouteRenderer.updateDroppedPin(style, pinPoint) }
+            lifecycleScope.launch {
+                val place = app.navEngine.reverseGeocode(pinPoint.lat, pinPoint.lon).getOrElse {
+                    PlaceResult(
+                        id = "pin:${pinPoint.lat},${pinPoint.lon}",
+                        name = getString(R.string.dropped_pin_title),
+                        address = "${"%.5f".format(pinPoint.lat)}, ${"%.5f".format(pinPoint.lon)}",
+                        point = pinPoint
+                    )
+                }
+                showPlaceActionSheet(place)
+            }
+            true
+        }
     }
 
     private fun setupControls() {
@@ -152,11 +282,51 @@ class MainActivity : AppCompatActivity(), LocationListener {
             startActivity(Intent(this, SettingsActivity::class.java))
         }
 
+        // Debounced (300ms) live typeahead search + clear button
+        searchInput.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+            override fun afterTextChanged(s: Editable?) {
+                val q = s?.toString().orEmpty()
+                btnClearSearch.visibility = if (q.isNotEmpty()) View.VISIBLE else View.GONE
+                searchJob?.cancel()
+                if (q.trim().length < 2) {
+                    searchResultsCard.visibility = View.GONE
+                    searchProgress.visibility = View.GONE
+                    return
+                }
+                searchJob = lifecycleScope.launch {
+                    delay(300L)
+                    runSearch(q, showErrorToast = false)
+                }
+            }
+        })
+
+        btnClearSearch.setOnClickListener {
+            searchJob?.cancel()
+            searchInput.text.clear()
+            searchResultsCard.visibility = View.GONE
+            searchProgress.visibility = View.GONE
+        }
+
         searchInput.setOnEditorActionListener { _, actionId, _ ->
             if (actionId == EditorInfo.IME_ACTION_SEARCH) {
-                runSearch(searchInput.text.toString())
+                searchJob?.cancel()
+                runSearch(searchInput.text.toString(), showErrorToast = true)
                 true
             } else false
+        }
+
+        // Collapsible / peekable Explore bottom sheet
+        exploreHandleHeader.setOnClickListener {
+            isExploreCollapsed = !isExploreCollapsed
+            recentsContainer.visibility = if (isExploreCollapsed) View.GONE else View.VISIBLE
+            updateMapPadding(isNav = false)
+        }
+
+        // Tappable maneuver banner opens Turn List bottom sheet
+        maneuverBannerCard.setOnClickListener {
+            showTurnListSheet()
         }
 
         findViewById<Chip>(R.id.chipHome).setOnClickListener {
@@ -179,6 +349,27 @@ class MainActivity : AppCompatActivity(), LocationListener {
             runCategorySearch("petrol station")
         }
 
+        chipPreviewAvoidTolls.isChecked = app.prefs.avoidTolls
+        chipPreviewAvoidHighways.isChecked = app.prefs.avoidHighways
+        chipPreviewAvoidTolls.setOnCheckedChangeListener { _, checked ->
+            if (app.prefs.avoidTolls != checked) {
+                app.prefs.avoidTolls = checked
+                app.navEngine.recalculatePreviewIfActive()
+            }
+        }
+        chipPreviewAvoidHighways.setOnCheckedChangeListener { _, checked ->
+            if (app.prefs.avoidHighways != checked) {
+                app.prefs.avoidHighways = checked
+                app.navEngine.recalculatePreviewIfActive()
+            }
+        }
+
+        fabCompass.setOnClickListener {
+            val cur = map?.cameraPosition ?: return@setOnClickListener
+            val northPos = CameraPosition.Builder(cur).bearing(0.0).build()
+            map?.animateCamera(CameraUpdateFactory.newCameraPosition(northPos), 450)
+        }
+
         fabTraffic.setOnClickListener {
             val on = app.navEngine.toggleTraffic()
             applyMapStyle(force = true)
@@ -189,36 +380,81 @@ class MainActivity : AppCompatActivity(), LocationListener {
             app.navEngine.toggleVoiceMute()
         }
 
-        fabRecenter.setOnClickListener {
-            followUser = true
+        fabOverview.setOnClickListener {
             val st = app.navEngine.state.value
-            centerOn(st.currentLocation, zoom = if (st.mode == NavMode.NAVIGATING) 16.5 else 14.5, bearing = st.bearingDegrees)
+            val route = st.route ?: return@setOnClickListener
+            isOverviewMode = !isOverviewMode
+            if (isOverviewMode) {
+                followUser = false
+                fitRouteBounds(route.points)
+            } else {
+                recenterActiveCamera()
+            }
+            updateRecenterPillVisibility()
         }
 
+        val recenterAction = View.OnClickListener { recenterActiveCamera() }
+        fabRecenter.setOnClickListener(recenterAction)
+        btnRecenterPill.setOnClickListener(recenterAction)
+
         btnCancelPreview.setOnClickListener {
+            lastFittedRouteId = -1L
+            isOverviewMode = false
+            map?.getStyle { MapRouteRenderer.updateDroppedPin(it, null) }
             app.navEngine.stopNavigation()
         }
 
         btnStartOrEnd.setOnClickListener {
             when (app.navEngine.state.value.mode) {
-                NavMode.PREVIEW -> app.navEngine.startNavigation()
-                NavMode.NAVIGATING, NavMode.ARRIVED -> app.navEngine.stopNavigation()
+                NavMode.PREVIEW -> {
+                    isOverviewMode = false
+                    followUser = true
+                    app.navEngine.startNavigation()
+                }
+                NavMode.NAVIGATING, NavMode.ARRIVED -> {
+                    lastFittedRouteId = -1L
+                    isOverviewMode = false
+                    app.navEngine.stopNavigation()
+                }
                 NavMode.EXPLORE -> Unit
             }
         }
     }
 
-    private fun runSearch(query: String) {
+    private fun recenterActiveCamera() {
+        followUser = true
+        isOverviewMode = false
+        updateRecenterPillVisibility()
+        val st = app.navEngine.state.value
+        if (st.mode == NavMode.NAVIGATING) {
+            val (zoom, tilt) = GeoMath.speedAdaptiveCamera(st.speedKmh)
+            centerOn(st.displayLocation, zoom = zoom, bearing = st.bearingDegrees, tilt = tilt)
+        } else {
+            centerOn(st.displayLocation, zoom = 15.0, bearing = 0f, tilt = 0.0)
+        }
+    }
+
+    private fun updateRecenterPillVisibility() {
+        val st = app.navEngine.state.value
+        btnRecenterPill.visibility = if (!followUser && (st.mode == NavMode.NAVIGATING || st.mode == NavMode.EXPLORE)) {
+            View.VISIBLE
+        } else View.GONE
+    }
+
+    private fun runSearch(query: String, showErrorToast: Boolean) {
         if (query.isBlank()) return
         if (app.prefs.tomtomApiKey.isBlank()) {
-            Toast.makeText(this, R.string.missing_api_key, Toast.LENGTH_LONG).show()
+            if (showErrorToast) Toast.makeText(this, R.string.missing_api_key, Toast.LENGTH_LONG).show()
             return
         }
+        searchProgress.visibility = View.VISIBLE
         lifecycleScope.launch {
-            app.navEngine.searchPlaces(query).onSuccess { results ->
-                showSearchResults(results)
+            val res = app.navEngine.searchPlaces(query)
+            searchProgress.visibility = View.GONE
+            res.onSuccess { results ->
+                showSearchResults(results, showEmptyToast = showErrorToast)
             }.onFailure {
-                Toast.makeText(this@MainActivity, R.string.search_error, Toast.LENGTH_SHORT).show()
+                if (showErrorToast) Toast.makeText(this@MainActivity, R.string.search_error, Toast.LENGTH_SHORT).show()
             }
         }
     }
@@ -228,42 +464,34 @@ class MainActivity : AppCompatActivity(), LocationListener {
             Toast.makeText(this, R.string.missing_api_key, Toast.LENGTH_LONG).show()
             return
         }
+        searchProgress.visibility = View.VISIBLE
         lifecycleScope.launch {
-            app.navEngine.searchCategory(category).onSuccess { results ->
-                showSearchResults(results)
+            val res = app.navEngine.searchCategory(category)
+            searchProgress.visibility = View.GONE
+            res.onSuccess { results ->
+                showSearchResults(results, showEmptyToast = true)
             }.onFailure {
                 Toast.makeText(this@MainActivity, R.string.search_error, Toast.LENGTH_SHORT).show()
             }
         }
     }
 
-    private fun showSearchResults(results: List<PlaceResult>) {
+    private fun showSearchResults(results: List<PlaceResult>, showEmptyToast: Boolean) {
         searchResultsList.removeAllViews()
         if (results.isEmpty()) {
             searchResultsCard.visibility = View.GONE
-            Toast.makeText(this, R.string.no_results, Toast.LENGTH_SHORT).show()
+            if (showEmptyToast) Toast.makeText(this, R.string.no_results, Toast.LENGTH_SHORT).show()
             return
         }
         searchResultsCard.visibility = View.VISIBLE
         results.take(6).forEach { place ->
-            val row = buildPlaceRow(place)
+            val row = buildPlaceRow(place, isFav = app.savedPlaces.isFavorite(place))
             row.setOnClickListener {
                 searchResultsCard.visibility = View.GONE
                 app.navEngine.previewRouteTo(place)
             }
             row.setOnLongClickListener {
-                AlertDialog.Builder(this)
-                    .setTitle(place.name)
-                    .setItems(arrayOf(getString(R.string.chip_home), getString(R.string.chip_work))) { _, which ->
-                        if (which == 0) {
-                            app.savedPlaces.home = place
-                            Toast.makeText(this, R.string.saved_as_home, Toast.LENGTH_SHORT).show()
-                        } else {
-                            app.savedPlaces.work = place
-                            Toast.makeText(this, R.string.saved_as_work, Toast.LENGTH_SHORT).show()
-                        }
-                    }
-                    .show()
+                showPlaceActionSheet(place)
                 true
             }
             searchResultsList.addView(row)
@@ -272,8 +500,11 @@ class MainActivity : AppCompatActivity(), LocationListener {
 
     private fun refreshRecents() {
         recentsContainer.removeAllViews()
+        val favorites = app.savedPlaces.getFavorites()
         val recents = app.savedPlaces.getRecents()
-        if (recents.isEmpty()) {
+            .filterNot { r -> favorites.any { it.id == r.id } }
+
+        if (favorites.isEmpty() && recents.isEmpty()) {
             val empty = TextView(this).apply {
                 text = getString(R.string.no_recent_places)
                 setTextColor(ContextCompat.getColor(this@MainActivity, R.color.sahl_muted_dark))
@@ -282,32 +513,229 @@ class MainActivity : AppCompatActivity(), LocationListener {
             recentsContainer.addView(empty)
             return
         }
-        recents.take(4).forEach { place ->
-            val row = buildPlaceRow(place)
+
+        favorites.take(3).forEach { place ->
+            val row = buildPlaceRow(place, isFav = true)
             row.setOnClickListener { app.navEngine.previewRouteTo(place) }
+            row.setOnLongClickListener { showPlaceActionSheet(place); true }
+            recentsContainer.addView(row)
+        }
+        recents.take(3).forEach { place ->
+            val row = buildPlaceRow(place, isFav = false)
+            row.setOnClickListener { app.navEngine.previewRouteTo(place) }
+            row.setOnLongClickListener { showPlaceActionSheet(place); true }
             recentsContainer.addView(row)
         }
     }
 
-    private fun buildPlaceRow(place: PlaceResult): View {
+    private fun buildPlaceRow(place: PlaceResult, isFav: Boolean): View {
+        val textCol = ContextCompat.getColor(this, R.color.sahl_text_dark)
+        val mutedCol = ContextCompat.getColor(this, R.color.sahl_muted_dark)
         return LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(16, 14, 16, 14)
-            addView(TextView(this@MainActivity).apply {
-                text = place.name
-                setTextColor(ContextCompat.getColor(this@MainActivity, R.color.sahl_text_dark))
-                textSize = 14f
-                setTypeface(typeface, android.graphics.Typeface.BOLD)
-            })
-            if (place.address.isNotBlank()) {
-                addView(TextView(this@MainActivity).apply {
-                    text = place.address
-                    setTextColor(ContextCompat.getColor(this@MainActivity, R.color.sahl_muted_dark))
-                    textSize = 12f
-                    maxLines = 1
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(12, 12, 12, 12)
+            if (isFav) {
+                addView(ImageView(this@MainActivity).apply {
+                    setImageResource(R.drawable.ic_star)
+                    layoutParams = LinearLayout.LayoutParams(42, 42).apply { marginEnd = 16 }
                 })
             }
+            val textColWrap = LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(TextView(this@MainActivity).apply {
+                    text = place.name
+                    setTextColor(textCol)
+                    textSize = 14f
+                    setTypeface(typeface, android.graphics.Typeface.BOLD)
+                    maxLines = 1
+                })
+                if (place.address.isNotBlank()) {
+                    addView(TextView(this@MainActivity).apply {
+                        text = place.address
+                        setTextColor(mutedCol)
+                        textSize = 12f
+                        maxLines = 1
+                    })
+                }
+            }
+            addView(textColWrap, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
         }
+    }
+
+    /**
+     * Sahl-styled BottomSheetDialog for dropped pins & long-pressed places:
+     * Navigate, Favorite, Save as Home / Work, and Share.
+     */
+    private fun showPlaceActionSheet(place: PlaceResult) {
+        val sheet = BottomSheetDialog(this)
+        val bg = ContextCompat.getColor(this, R.color.sahl_surface_dark)
+        val textCol = ContextCompat.getColor(this, R.color.sahl_text_dark)
+        val mutedCol = ContextCompat.getColor(this, R.color.sahl_muted_dark)
+        val goldCol = ContextCompat.getColor(this, R.color.sahl_warm_gold)
+        val emeraldCol = ContextCompat.getColor(this, R.color.sahl_deep_emerald)
+
+        val distMeters = GeoMath.distanceMeters(app.navEngine.state.value.displayLocation, place.point).toInt()
+        val isFav = app.savedPlaces.isFavorite(place)
+
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(bg)
+            setPadding(44, 36, 44, 48)
+
+            addView(TextView(this@MainActivity).apply {
+                text = place.name
+                setTextColor(goldCol)
+                textSize = 18f
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
+            })
+            addView(TextView(this@MainActivity).apply {
+                val distStr = Formatters.formatDistance(this@MainActivity, distMeters)
+                text = if (place.address.isNotBlank()) "$distStr · ${place.address}" else distStr
+                setTextColor(mutedCol)
+                textSize = 13f
+                setPadding(0, 6, 0, 24)
+            })
+
+            addView(MaterialButton(this@MainActivity).apply {
+                text = getString(R.string.action_navigate)
+                setBackgroundColor(emeraldCol)
+                setTextColor(textCol)
+                setOnClickListener {
+                    sheet.dismiss()
+                    app.navEngine.previewRouteTo(place)
+                }
+            }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+
+            val row = LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                setPadding(0, 16, 0, 8)
+            }
+            row.addView(MaterialButton(this@MainActivity).apply {
+                text = getString(if (isFav) R.string.action_remove_favorite else R.string.action_save_favorite)
+                setBackgroundColor(ContextCompat.getColor(this@MainActivity, R.color.sahl_bg_dark))
+                setTextColor(goldCol)
+                setOnClickListener {
+                    val added = app.savedPlaces.toggleFavorite(place)
+                    Toast.makeText(
+                        this@MainActivity,
+                        if (added) R.string.saved_to_favorites else R.string.removed_from_favorites,
+                        Toast.LENGTH_SHORT
+                    ).show()
+                    refreshRecents()
+                    sheet.dismiss()
+                }
+            }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = 10 })
+
+            row.addView(MaterialButton(this@MainActivity).apply {
+                text = getString(R.string.action_share)
+                setBackgroundColor(ContextCompat.getColor(this@MainActivity, R.color.sahl_bg_dark))
+                setTextColor(textCol)
+                setOnClickListener {
+                    val shareText = "${place.name}\nhttps://maps.google.com/?q=${place.point.lat},${place.point.lon}"
+                    startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_TEXT, shareText)
+                    }, place.name))
+                    sheet.dismiss()
+                }
+            }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            addView(row)
+
+            val hwRow = LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                setPadding(0, 6, 0, 0)
+            }
+            hwRow.addView(MaterialButton(this@MainActivity).apply {
+                text = getString(R.string.chip_home)
+                setBackgroundColor(ContextCompat.getColor(this@MainActivity, R.color.sahl_bg_dark))
+                setTextColor(textCol)
+                setOnClickListener {
+                    app.savedPlaces.home = place
+                    Toast.makeText(this@MainActivity, R.string.saved_as_home, Toast.LENGTH_SHORT).show()
+                    sheet.dismiss()
+                }
+            }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = 10 })
+
+            hwRow.addView(MaterialButton(this@MainActivity).apply {
+                text = getString(R.string.chip_work)
+                setBackgroundColor(ContextCompat.getColor(this@MainActivity, R.color.sahl_bg_dark))
+                setTextColor(textCol)
+                setOnClickListener {
+                    app.savedPlaces.work = place
+                    Toast.makeText(this@MainActivity, R.string.saved_as_work, Toast.LENGTH_SHORT).show()
+                    sheet.dismiss()
+                }
+            }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            addView(hwRow)
+        }
+
+        sheet.setOnDismissListener {
+            map?.getStyle { MapRouteRenderer.updateDroppedPin(it, null) }
+        }
+        sheet.setContentView(root)
+        sheet.show()
+    }
+
+    /**
+     * Tappable turn-list BottomSheetDialog showing all upcoming maneuvers with vector icons.
+     */
+    private fun showTurnListSheet() {
+        val st = app.navEngine.state.value
+        val route = st.route ?: return
+        val upcoming = route.steps.drop(st.currentStepIndex.coerceAtLeast(0))
+        if (upcoming.isEmpty()) return
+
+        val sheet = BottomSheetDialog(this)
+        val bg = ContextCompat.getColor(this, R.color.sahl_surface_dark)
+        val textCol = ContextCompat.getColor(this, R.color.sahl_text_dark)
+        val mutedCol = ContextCompat.getColor(this, R.color.sahl_muted_dark)
+        val goldCol = ContextCompat.getColor(this, R.color.sahl_warm_gold)
+
+        val scroll = ScrollView(this).apply { setBackgroundColor(bg) }
+        val col = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(40, 32, 40, 48)
+            addView(TextView(this@MainActivity).apply {
+                text = getString(R.string.turn_list_title)
+                setTextColor(goldCol)
+                textSize = 17f
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
+                setPadding(0, 0, 0, 18)
+            })
+        }
+
+        upcoming.forEach { step ->
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(0, 14, 0, 14)
+                addView(ImageView(this@MainActivity).apply {
+                    setImageResource(Formatters.maneuverIconRes(step.maneuver))
+                    imageTintList = ColorStateList.valueOf(goldCol)
+                    layoutParams = LinearLayout.LayoutParams(56, 56).apply { marginEnd = 24 }
+                })
+                addView(LinearLayout(this@MainActivity).apply {
+                    orientation = LinearLayout.VERTICAL
+                    addView(TextView(this@MainActivity).apply {
+                        text = Formatters.formatStepInstruction(this@MainActivity, step)
+                        setTextColor(textCol)
+                        textSize = 14f
+                    })
+                    if (step.street.isNotBlank()) {
+                        addView(TextView(this@MainActivity).apply {
+                            text = step.street
+                            setTextColor(mutedCol)
+                            textSize = 12f
+                        })
+                    }
+                }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            }
+            col.addView(row)
+        }
+        scroll.addView(col)
+        sheet.setContentView(scroll)
+        sheet.show()
     }
 
     private fun observeNavState() {
@@ -327,6 +755,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
         val trafficTint = if (st.showTraffic) R.color.sahl_traffic_green else R.color.sahl_muted_dark
         fabTraffic.imageTintList = ColorStateList.valueOf(ContextCompat.getColor(this, trafficTint))
 
+        fabVoice.setImageResource(if (st.voiceMuted) R.drawable.ic_voice_off else R.drawable.ic_voice)
         val voiceTint = if (st.voiceMuted) R.color.sahl_muted_dark else R.color.sahl_warm_gold
         fabVoice.imageTintList = ColorStateList.valueOf(ContextCompat.getColor(this, voiceTint))
 
@@ -337,9 +766,12 @@ class MainActivity : AppCompatActivity(), LocationListener {
         navTopGroup.visibility = if (isNav) View.VISIBLE else View.GONE
         exploreBottomGroup.visibility = if (st.mode == NavMode.EXPLORE) View.VISIBLE else View.GONE
         navBottomGroup.visibility = if (isPreview || isNav) View.VISIBLE else View.GONE
+        previewOptionsScroll.visibility = if (isPreview) View.VISIBLE else View.GONE
         fabVoice.visibility = if (isNav) View.VISIBLE else View.GONE
+        fabOverview.visibility = if (isNav) View.VISIBLE else View.GONE
         speedCard.visibility = if (isNav) View.VISIBLE else View.GONE
         btnCancelPreview.visibility = if (isPreview) View.VISIBLE else View.GONE
+        updateRecenterPillVisibility()
 
         if (st.mode == NavMode.EXPLORE) {
             refreshRecents()
@@ -402,20 +834,21 @@ class MainActivity : AppCompatActivity(), LocationListener {
             } else {
                 tvSpeedLimit.visibility = View.GONE
             }
+
             val step = st.currentStep
-            tvManeuverArrow.text = maneuverArrow(step?.maneuver)
+            ivManeuverIcon.setImageResource(Formatters.maneuverIconRes(step?.maneuver))
             tvTurnDistance.text = if (st.mode == NavMode.ARRIVED) getString(R.string.arrived)
                 else Formatters.formatDistance(this, st.distanceToNextStepMeters)
             tvTurnInstruction.text = when {
                 st.isRerouting -> getString(R.string.rerouting)
                 st.mode == NavMode.ARRIVED -> st.route?.destination?.name.orEmpty()
-                else -> step?.instruction.orEmpty()
+                else -> Formatters.formatStepInstruction(this, step)
             }
 
             val next = st.nextStep
             if (next != null && st.mode == NavMode.NAVIGATING) {
                 tvThenInstruction.visibility = View.VISIBLE
-                tvThenInstruction.text = "${getString(R.string.then_prefix)}: ${next.instruction}"
+                tvThenInstruction.text = "${getString(R.string.then_prefix)}: ${Formatters.formatStepInstruction(this, next)}"
             } else {
                 tvThenInstruction.visibility = View.GONE
             }
@@ -426,35 +859,51 @@ class MainActivity : AppCompatActivity(), LocationListener {
             } else null
 
             if (prayerText != null) {
-                tvPrayerEtaPill.visibility = View.VISIBLE
-                tvPrayerEtaPill.text = "🕌 $prayerText"
+                prayerEtaPillCard.visibility = View.VISIBLE
+                tvPrayerEtaPill.text = prayerText
             } else {
-                tvPrayerEtaPill.visibility = View.GONE
+                prayerEtaPillCard.visibility = View.GONE
             }
         }
 
-        // Update MapLibre layers
+        // Smooth 60fps puck interpolation + route layers update
+        puckAnimator.animateTo(st.displayLocation, st.bearingDegrees)
         map?.getStyle { style ->
-            MapRouteRenderer.updateUserLocation(style, st.currentLocation)
-            MapRouteRenderer.updateRoute(style, st.route)
+            MapRouteRenderer.updateRoute(
+                style = style,
+                route = st.route,
+                alternatives = if (isPreview) st.alternatives else emptyList(),
+                selectedIndex = st.selectedRouteIndex,
+                traversedPointIndex = st.traversedPointIndex
+            )
         }
 
+        updateMapPadding(isNav)
+
+        // Fit preview bounds ONCE per route selection (not on every GPS update)
         if (isPreview && st.route != null && st.route.points.size >= 2) {
-            fitRouteBounds(st.route.points)
-        } else if (followUser && isNav) {
-            centerOn(st.currentLocation, zoom = 16.5, bearing = st.bearingDegrees, tilt = 45.0)
+            if (st.routeId != lastFittedRouteId) {
+                lastFittedRouteId = st.routeId
+                fitRouteBounds(st.route.points)
+            }
+        } else if (followUser && isNav && !isOverviewMode) {
+            val (zoom, tilt) = GeoMath.speedAdaptiveCamera(st.speedKmh)
+            centerOn(st.displayLocation, zoom = zoom, bearing = st.bearingDegrees, tilt = tilt)
         }
     }
 
-    private fun maneuverArrow(kind: ManeuverKind?): String = when (kind) {
-        ManeuverKind.TURN_LEFT, ManeuverKind.SHARP_LEFT -> "↰"
-        ManeuverKind.TURN_RIGHT, ManeuverKind.SHARP_RIGHT -> "↱"
-        ManeuverKind.SLIGHT_LEFT, ManeuverKind.EXIT_LEFT -> "↖"
-        ManeuverKind.SLIGHT_RIGHT, ManeuverKind.EXIT_RIGHT -> "↗"
-        ManeuverKind.UTURN -> "↶"
-        ManeuverKind.ROUNDABOUT -> "↻"
-        ManeuverKind.ARRIVE -> "★"
-        else -> "↑"
+    private fun updateMapPadding(isNav: Boolean) {
+        val mlMap = map ?: return
+        val topPad = topOverlayContainer.height.coerceAtLeast(180)
+        val bottomPad = bottomOverlayContainer.height.coerceAtLeast(180)
+        // During navigation, push camera target into lower third for generous forward look-ahead
+        val extraLookAhead = if (isNav) (mapView.height * 0.22f).toInt() else 0
+        mlMap.setPadding(0, topPad + extraLookAhead, 0, bottomPad)
+    }
+
+    private fun isSystemDarkMode(): Boolean {
+        val uiMode = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
+        return uiMode == Configuration.UI_MODE_NIGHT_YES
     }
 
     private fun applyMapStyle(force: Boolean = false) {
@@ -471,11 +920,23 @@ class MainActivity : AppCompatActivity(), LocationListener {
         lastAppliedTraffic = showTraffic
         lastAppliedKey = key
 
-        val styleJson = SahlMapStyles.buildStyleJson(theme, showTraffic, key, labelLang)
+        val styleJson = SahlMapStyles.buildStyleJson(
+            theme = theme,
+            showTraffic = showTraffic,
+            tomtomApiKey = key,
+            labelLanguage = labelLang,
+            systemDarkMode = isSystemDarkMode()
+        )
         mlMap.setStyle(Style.Builder().fromJson(styleJson)) { style ->
             val st = app.navEngine.state.value
-            MapRouteRenderer.updateUserLocation(style, st.currentLocation)
-            MapRouteRenderer.updateRoute(style, st.route)
+            MapRouteRenderer.updateUserLocation(style, st.displayLocation, st.bearingDegrees)
+            MapRouteRenderer.updateRoute(
+                style = style,
+                route = st.route,
+                alternatives = if (st.mode == NavMode.PREVIEW) st.alternatives else emptyList(),
+                selectedIndex = st.selectedRouteIndex,
+                traversedPointIndex = st.traversedPointIndex
+            )
         }
     }
 
@@ -486,14 +947,14 @@ class MainActivity : AppCompatActivity(), LocationListener {
             .bearing(bearing.toDouble())
             .tilt(tilt)
             .build()
-        map?.animateCamera(CameraUpdateFactory.newCameraPosition(pos), 600)
+        map?.animateCamera(CameraUpdateFactory.newCameraPosition(pos), 550)
     }
 
     private fun fitRouteBounds(points: List<GeoPoint>) {
         val builder = LatLngBounds.Builder()
         points.forEach { builder.include(LatLng(it.lat, it.lon)) }
         runCatching {
-            map?.animateCamera(CameraUpdateFactory.newLatLngBounds(builder.build(), 120), 700)
+            map?.animateCamera(CameraUpdateFactory.newLatLngBounds(builder.build(), 120), 650)
         }
     }
 
@@ -514,7 +975,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
             val q = Uri.decode(ssp.substringAfter("q=", ""))
             if (q.isNotBlank()) {
                 searchInput.setText(q)
-                runSearch(q)
+                runSearch(q, showErrorToast = true)
             }
         }
     }
@@ -542,7 +1003,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
             app.navEngine.onLocationUpdate(GeoPoint(last.latitude, last.longitude), last.bearing, last.speed)
         }
         if (lm.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
-            lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 2500L, 5f, this)
+            lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1500L, 3f, this)
         }
     }
 
@@ -562,12 +1023,15 @@ class MainActivity : AppCompatActivity(), LocationListener {
     override fun onResume() {
         super.onResume()
         mapView.onResume()
+        chipPreviewAvoidTolls.isChecked = app.prefs.avoidTolls
+        chipPreviewAvoidHighways.isChecked = app.prefs.avoidHighways
         applyMapStyle()
         refreshRecents()
     }
 
     override fun onPause() {
         super.onPause()
+        puckAnimator.cancel()
         mapView.onPause()
     }
 
@@ -584,6 +1048,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
 
     override fun onDestroy() {
         super.onDestroy()
+        puckAnimator.cancel()
         mapView.onDestroy()
     }
 

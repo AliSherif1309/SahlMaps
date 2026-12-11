@@ -12,11 +12,14 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.max
 import kotlin.math.roundToInt
 
 /**
  * Shared navigation state machine powering both Phone UI and Android Auto simultaneously.
+ * Features polyline snapping, true along-route remaining distance/ETA, distance-tiered
+ * voice prompts (500m, 150m, maneuver), and automatic off-route rerouting.
  */
 class NavigationEngine(
     private val appContext: Context,
@@ -27,6 +30,7 @@ class NavigationEngine(
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val voice: VoiceGuidance? = if (enableVoice) VoiceGuidance(appContext) else null
+    private val routeIdCounter = AtomicLong(1L)
 
     private val _state = MutableStateFlow(
         NavState(
@@ -36,7 +40,9 @@ class NavigationEngine(
     )
     val state: StateFlow<NavState> = _state.asStateFlow()
 
-    private var lastAnnouncedStepIndex: Int = -1
+    // Tracks which distance tiers have already been spoken for the current step index
+    private var lastPromptStepIndex: Int = -1
+    private val spokenTiersForStep = HashSet<Int>()
     private var lastRerouteTimeMs: Long = 0L
     private var lastSpeedAlertTimeMs: Long = 0L
 
@@ -70,6 +76,17 @@ class NavigationEngine(
         return client.searchCategory(category, _state.value.currentLocation, apiLanguageTag(), prefs.tomtomApiKey)
     }
 
+    suspend fun reverseGeocode(lat: Double, lon: Double): Result<PlaceResult> {
+        return client.reverseGeocode(lat, lon, apiLanguageTag(), prefs.tomtomApiKey)
+    }
+
+    fun recalculatePreviewIfActive() {
+        val cur = _state.value
+        if (cur.mode == NavMode.PREVIEW && cur.route != null) {
+            previewRouteTo(cur.route.destination, autoStart = false)
+        }
+    }
+
     fun previewRouteTo(destination: PlaceResult, autoStart: Boolean = false) {
         val key = prefs.tomtomApiKey
         if (key.isBlank()) {
@@ -88,11 +105,10 @@ class NavigationEngine(
                 maxAlternatives = if (autoStart) 0 else 2
             )
             result.onSuccess { plans ->
-                val plan = plans.first()
                 applySelectedRoute(plans, 0, autoStart)
                 if (autoStart) {
                     NavigationService.start(appContext)
-                    announceCurrentStepIfNeeded()
+                    announceTieredPromptIfNeeded()
                 }
             }.onFailure { err ->
                 _state.update {
@@ -113,18 +129,23 @@ class NavigationEngine(
 
     private fun applySelectedRoute(plans: List<RoutePlan>, index: Int, autoStart: Boolean) {
         val plan = plans[index]
-        lastAnnouncedStepIndex = -1
+        resetPromptTracking()
         val firstStepIdx = if (plan.steps.size > 1 && plan.steps[0].maneuver == ManeuverKind.DEPART) 1 else 0
-        val distToStep = plan.steps.getOrNull(firstStepIdx)?.let {
-            GeoMath.distanceMeters(_state.value.currentLocation, it.point).roundToInt()
-        } ?: plan.lengthMeters
+        val distToStep = plan.steps.getOrNull(firstStepIdx)?.routeOffsetMeters
+            ?.takeIf { it > 0 }
+            ?: plan.steps.getOrNull(firstStepIdx)?.let {
+                GeoMath.distanceMeters(_state.value.currentLocation, it.point).roundToInt()
+            } ?: plan.lengthMeters
 
         _state.update {
             it.copy(
                 mode = if (autoStart) NavMode.NAVIGATING else NavMode.PREVIEW,
+                routeId = routeIdCounter.incrementAndGet(),
                 route = plan,
                 alternatives = plans,
                 selectedRouteIndex = index,
+                traversedPointIndex = 0,
+                snappedLocation = null,
                 currentStepIndex = firstStepIdx,
                 distanceToNextStepMeters = distToStep,
                 remainingDistanceMeters = plan.lengthMeters,
@@ -140,10 +161,11 @@ class NavigationEngine(
 
     fun startNavigation() {
         val route = _state.value.route ?: return
-        lastAnnouncedStepIndex = -1
+        resetPromptTracking()
         _state.update {
             it.copy(
                 mode = NavMode.NAVIGATING,
+                traversedPointIndex = 0,
                 remainingDistanceMeters = route.lengthMeters,
                 remainingTimeSeconds = route.travelTimeSeconds,
                 trafficDelaySeconds = route.trafficDelaySeconds,
@@ -151,18 +173,20 @@ class NavigationEngine(
             )
         }
         NavigationService.start(appContext)
-        announceCurrentStepIfNeeded()
+        announceTieredPromptIfNeeded()
     }
 
     fun stopNavigation() {
         NavigationService.stop(appContext)
-        lastAnnouncedStepIndex = -1
+        resetPromptTracking()
         _state.update {
             it.copy(
                 mode = NavMode.EXPLORE,
                 route = null,
                 alternatives = emptyList(),
                 selectedRouteIndex = 0,
+                traversedPointIndex = 0,
+                snappedLocation = null,
                 currentStepIndex = 0,
                 distanceToNextStepMeters = 0,
                 remainingDistanceMeters = 0,
@@ -184,6 +208,7 @@ class NavigationEngine(
             _state.update {
                 it.copy(
                     currentLocation = point,
+                    snappedLocation = null,
                     bearingDegrees = if (bearingDeg > 0f) bearingDeg else it.bearingDegrees,
                     speedKmh = speedKmh
                 )
@@ -198,6 +223,8 @@ class NavigationEngine(
                 it.copy(
                     mode = NavMode.ARRIVED,
                     currentLocation = point,
+                    snappedLocation = route.destination.point,
+                    traversedPointIndex = route.points.lastIndex.coerceAtLeast(0),
                     speedKmh = speedKmh,
                     isOverSpeedLimit = false,
                     distanceToNextStepMeters = 0,
@@ -210,11 +237,23 @@ class NavigationEngine(
             return
         }
 
-        // Advance step when close to the current maneuver waypoint
+        // Snap GPS fix to active route polyline for true along-route progress
+        val snap = GeoMath.snapToPolyline(point, route.points)
+        val isOnRoute = snap.distanceOffRouteMeters <= OFF_ROUTE_THRESHOLD_M
+        val snappedPos = if (isOnRoute) snap.snappedPoint else point
+        val alongDist = snap.distanceAlongRouteMeters
+        val totalLen = snap.totalRouteLengthMeters.takeIf { it > 1.0 } ?: route.lengthMeters.toDouble().coerceAtLeast(1.0)
+        val remainingDist = snap.remainingDistanceMeters.roundToInt()
+        val ratio = (remainingDist.toDouble() / totalLen).coerceIn(0.0, 1.0)
+        val remainingSec = (route.travelTimeSeconds * ratio).roundToInt()
+
+        // Reliable along-route step progression
         var stepIdx = cur.currentStepIndex.coerceIn(0, max(0, route.steps.lastIndex))
         while (stepIdx < route.steps.lastIndex) {
-            val stepDist = GeoMath.distanceMeters(point, route.steps[stepIdx].point)
-            if (stepDist <= STEP_ADVANCE_THRESHOLD_M) {
+            val step = route.steps[stepIdx]
+            val passedByOffset = step.routeOffsetMeters > 0 && alongDist >= (step.routeOffsetMeters - STEP_ADVANCE_THRESHOLD_M)
+            val passedByProximity = GeoMath.distanceMeters(snappedPos, step.point) <= STEP_ADVANCE_THRESHOLD_M
+            if (passedByOffset || passedByProximity) {
                 stepIdx++
             } else {
                 break
@@ -222,17 +261,23 @@ class NavigationEngine(
         }
 
         val activeStep = route.steps.getOrNull(stepIdx)
-        val distToStep = activeStep?.let { GeoMath.distanceMeters(point, it.point).roundToInt() }
-            ?: distToDest.roundToInt()
+        val distToStep = if (activeStep != null && activeStep.routeOffsetMeters > 0) {
+            (activeStep.routeOffsetMeters - alongDist).roundToInt().coerceAtLeast(0)
+        } else {
+            activeStep?.let { GeoMath.distanceMeters(snappedPos, it.point).roundToInt() } ?: remainingDist
+        }
 
-        val remainingDist = max(distToStep, distToDest.roundToInt())
-        val ratio = if (route.lengthMeters > 0) (remainingDist.toDouble() / route.lengthMeters).coerceIn(0.0, 1.0) else 0.0
-        val remainingSec = (route.travelTimeSeconds * ratio).roundToInt()
+        // Segment-aligned bearing when moving slowly or GPS bearing is missing
+        val effectiveBearing = when {
+            bearingDeg > 0f -> bearingDeg
+            snap.segmentIndex < route.points.lastIndex ->
+                GeoMath.bearingDegrees(route.points[snap.segmentIndex], route.points[snap.segmentIndex + 1])
+            else -> cur.bearingDegrees
+        }
 
-        // Nearest point index for live speed limit lookup
-        val nearestIdx = findNearestPointIndex(point, route.points)
+        // Live speed limit lookup from snapped segment index
         val speedLimit = route.speedLimitSections
-            .firstOrNull { nearestIdx in it.startPointIndex..it.endPointIndex }
+            .firstOrNull { snap.segmentIndex in it.startPointIndex..it.endPointIndex }
             ?.maxSpeedKmh
         val overLimit = speedLimit != null && speedKmh > speedLimit + SPEED_ALERT_TOLERANCE_KMH
 
@@ -244,19 +289,19 @@ class NavigationEngine(
             voice?.speak(appContext.getString(R.string.speed_alert_spoken, speedLimit))
         }
 
-        // Off-route detection
-        val offRouteDist = GeoMath.distanceToPolylineMeters(point, route.points)
-        val shouldReroute = offRouteDist > OFF_ROUTE_THRESHOLD_M &&
+        val shouldReroute = !isOnRoute &&
             !cur.isRerouting &&
             (now - lastRerouteTimeMs) > REROUTE_COOLDOWN_MS
 
         _state.update {
             it.copy(
                 currentLocation = point,
-                bearingDegrees = if (bearingDeg > 0f) bearingDeg else it.bearingDegrees,
+                snappedLocation = snappedPos,
+                bearingDegrees = effectiveBearing,
                 speedKmh = speedKmh,
                 currentSpeedLimitKmh = speedLimit,
                 isOverSpeedLimit = overLimit,
+                traversedPointIndex = snap.segmentIndex,
                 currentStepIndex = stepIdx,
                 distanceToNextStepMeters = distToStep,
                 remainingDistanceMeters = remainingDist,
@@ -270,40 +315,52 @@ class NavigationEngine(
             if (!cur.voiceMuted) voice?.speak(appContext.getString(R.string.rerouting))
             previewRouteTo(route.destination, autoStart = true)
         } else {
-            announceCurrentStepIfNeeded()
+            announceTieredPromptIfNeeded()
         }
     }
 
-    private fun findNearestPointIndex(point: GeoPoint, polyline: List<GeoPoint>): Int {
-        if (polyline.isEmpty()) return 0
-        var bestIdx = 0
-        var bestDist = Double.MAX_VALUE
-        for (i in polyline.indices) {
-            val d = GeoMath.distanceMeters(point, polyline[i])
-            if (d < bestDist) {
-                bestDist = d
-                bestIdx = i
-            }
-        }
-        return bestIdx
+    private fun resetPromptTracking() {
+        lastPromptStepIndex = -1
+        spokenTiersForStep.clear()
     }
 
-    private fun announceCurrentStepIfNeeded() {
+    private fun announceTieredPromptIfNeeded() {
         val st = _state.value
         if (st.voiceMuted || st.mode != NavMode.NAVIGATING) return
         val step = st.currentStep ?: return
-        if (st.currentStepIndex != lastAnnouncedStepIndex) {
-            lastAnnouncedStepIndex = st.currentStepIndex
-            voice?.speak(step.instruction)
+        if (st.currentStepIndex != lastPromptStepIndex) {
+            lastPromptStepIndex = st.currentStepIndex
+            spokenTiersForStep.clear()
+        }
+        val d = st.distanceToNextStepMeters
+        val tier = when {
+            d <= TIER_NOW_M -> TIER_NOW_M
+            d <= TIER_150_M -> TIER_150_M
+            d <= TIER_500_M -> TIER_500_M
+            spokenTiersForStep.isEmpty() -> TIER_INITIAL
+            else -> return
+        }
+        if (spokenTiersForStep.add(tier)) {
+            val prompt = when (tier) {
+                TIER_500_M -> appContext.getString(R.string.voice_in_meters_fmt, 500, step.instruction)
+                TIER_150_M -> appContext.getString(R.string.voice_in_meters_fmt, 150, step.instruction)
+                else -> step.instruction
+            }
+            voice?.speak(prompt)
         }
     }
 
     companion object {
         const val ARRIVAL_THRESHOLD_M = 35.0
-        const val STEP_ADVANCE_THRESHOLD_M = 30.0
+        const val STEP_ADVANCE_THRESHOLD_M = 28.0
         const val OFF_ROUTE_THRESHOLD_M = 70.0
         const val REROUTE_COOLDOWN_MS = 12_000L
         const val SPEED_ALERT_TOLERANCE_KMH = 5
         const val SPEED_ALERT_COOLDOWN_MS = 25_000L
+
+        private const val TIER_INITIAL = 1000
+        private const val TIER_500_M = 500
+        private const val TIER_150_M = 150
+        private const val TIER_NOW_M = 45
     }
 }

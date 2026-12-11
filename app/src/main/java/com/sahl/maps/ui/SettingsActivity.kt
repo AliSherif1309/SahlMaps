@@ -87,6 +87,11 @@ class SettingsActivity : AppCompatActivity() {
             textSize = 14f
             setTypeface(typeface, android.graphics.Typeface.BOLD)
         })
+        val rbAuto = RadioButton(this).apply {
+            text = getString(R.string.theme_auto)
+            setTextColor(textCol)
+            isChecked = prefs.mapTheme == SahlMapStyles.MapTheme.AUTO
+        }
         val rbDark = RadioButton(this).apply {
             text = getString(R.string.theme_doha_dusk)
             setTextColor(textCol)
@@ -98,6 +103,7 @@ class SettingsActivity : AppCompatActivity() {
             isChecked = prefs.mapTheme == SahlMapStyles.MapTheme.DAYLIGHT_CREAM
         }
         col.addView(RadioGroup(this).apply {
+            addView(rbAuto)
             addView(rbDark)
             addView(rbLight)
             setPadding(0, 6, 0, 20)
@@ -177,8 +183,11 @@ class SettingsActivity : AppCompatActivity() {
             setTextColor(textCol)
             setOnClickListener {
                 prefs.tomtomApiKey = apiKeyEdit.text.toString().trim()
-                prefs.mapTheme = if (rbLight.isChecked) SahlMapStyles.MapTheme.DAYLIGHT_CREAM
-                    else SahlMapStyles.MapTheme.DOHA_DUSK
+                prefs.mapTheme = when {
+                    rbAuto.isChecked -> SahlMapStyles.MapTheme.AUTO
+                    rbLight.isChecked -> SahlMapStyles.MapTheme.DAYLIGHT_CREAM
+                    else -> SahlMapStyles.MapTheme.DOHA_DUSK
+                }
                 prefs.labelLanguage = when {
                     rbLangAr.isChecked -> MapsPrefs.LabelLanguage.ARABIC
                     rbLangEn.isChecked -> MapsPrefs.LabelLanguage.ENGLISH

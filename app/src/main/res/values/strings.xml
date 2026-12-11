@@ -81,4 +81,24 @@
     <string name="update_up_to_date_fmt">Up to date (v%1$s)</string>
     <string name="update_now_btn">Update Now</string>
     <string name="sahl_union_title">Sahl Apps Family</string>
+    <string name="voice_in_meters_fmt">In %1$d meters, %2$s</string>
+    <string name="roundabout_exit_fmt">Exit %1$d</string>
+    <string name="notif_mute">Mute</string>
+    <string name="notif_unmute">Unmute</string>
+    <string name="theme_auto">Auto (System / Sunset)</string>
+    <string name="recenter_pill">Recenter</string>
+    <string name="compass_north">Reset North</string>
+    <string name="route_overview">Overview</string>
+    <string name="turn_list_title">Upcoming Turns</string>
+    <string name="dropped_pin_title">Dropped Pin</string>
+    <string name="action_navigate">Navigate</string>
+    <string name="action_save_favorite">Favorite</string>
+    <string name="action_remove_favorite">Saved</string>
+    <string name="action_share">Share</string>
+    <string name="saved_to_favorites">Saved to Favorites</string>
+    <string name="removed_from_favorites">Removed from Favorites</string>
+    <string name="favorites_section">Favorites</string>
+    <string name="chip_avoid_tolls">No Tolls</string>
+    <string name="chip_avoid_highways">No Highways</string>
+    <string name="clear_search">Clear</string>
 </resources>

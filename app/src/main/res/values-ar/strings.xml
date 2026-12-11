@@ -81,4 +81,24 @@
     <string name="update_up_to_date_fmt">لديك آخر إصدار (v%1$s)</string>
     <string name="update_now_btn">حدّث الآن</string>
     <string name="sahl_union_title">عائلة تطبيقات سهل</string>
+    <string name="voice_in_meters_fmt">بعد %1$d متر، %2$s</string>
+    <string name="roundabout_exit_fmt">المخرج %1$d</string>
+    <string name="notif_mute">كتم</string>
+    <string name="notif_unmute">تشغيل الصوت</string>
+    <string name="theme_auto">تلقائي (النظام / الغروب)</string>
+    <string name="recenter_pill">توسيط</string>
+    <string name="compass_north">إعادة للشمال</string>
+    <string name="route_overview">نظرة عامة</string>
+    <string name="turn_list_title">الانعطافات القادمة</string>
+    <string name="dropped_pin_title">دبوس على الخريطة</string>
+    <string name="action_navigate">ملاحة</string>
+    <string name="action_save_favorite">المفضلة</string>
+    <string name="action_remove_favorite">محفوظ</string>
+    <string name="action_share">مشاركة</string>
+    <string name="saved_to_favorites">تم الحفظ في المفضلة</string>
+    <string name="removed_from_favorites">تمت الإزالة من المفضلة</string>
+    <string name="favorites_section">المفضلة</string>
+    <string name="chip_avoid_tolls">بدون رسوم</string>
+    <string name="chip_avoid_highways">بدون سريع</string>
+    <string name="clear_search">مسح</string>
 </resources>
