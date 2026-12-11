@@ -16,9 +16,33 @@ data class PolylineSnap(
         get() = (totalRouteLengthMeters - distanceAlongRouteMeters).coerceAtLeast(0.0)
 }
 
+/**
+ * Pure GPS fix quality filter used by NavigationService so low-accuracy or stale network
+ * fixes cannot cause puck jitter when a fresh GPS fix (< 5s) is available.
+ */
+object GpsFilter {
+    const val MAX_ACCURACY_WHEN_RECENT_GPS_M = 35f
+    const val RECENT_GPS_WINDOW_MS = 5_000L
+
+    fun shouldAccept(
+        isGpsProvider: Boolean,
+        accuracyMeters: Float,
+        timestampMs: Long,
+        lastGpsFixMs: Long
+    ): Boolean {
+        val hasRecentGps = lastGpsFixMs > 0L && (timestampMs - lastGpsFixMs) < RECENT_GPS_WINDOW_MS
+        if (!isGpsProvider && hasRecentGps) return false
+        if (hasRecentGps && accuracyMeters > MAX_ACCURACY_WHEN_RECENT_GPS_M) return false
+        return true
+    }
+}
+
 object GeoMath {
 
     private const val EARTH_RADIUS_M = 6_371_000.0
+    const val LOCAL_WINDOW_BACK = 5
+    const val LOCAL_WINDOW_FORWARD = 40
+    const val LOCAL_FALLBACK_THRESHOLD_M = 45.0
 
     fun distanceMeters(a: GeoPoint, b: GeoPoint): Double {
         val dLat = Math.toRadians(b.lat - a.lat)
@@ -59,10 +83,17 @@ object GeoMath {
     }
 
     /**
-     * Projects [point] onto the closest segment of [polyline], returning the snapped point,
-     * segment index, off-route distance, and cumulative distance along the route.
+     * Projects [point] onto [polyline].
+     * When [hintSegmentIndex] is provided, searches a forward-biased local window
+     * `[hint - 5, hint + 40]` first and only falls back to a full-route scan if
+     * off-route distance exceeds 45m — preventing backward/return-leg jumps on U-turns
+     * and cloverleaf interchanges.
      */
-    fun snapToPolyline(point: GeoPoint, polyline: List<GeoPoint>): PolylineSnap {
+    fun snapToPolyline(
+        point: GeoPoint,
+        polyline: List<GeoPoint>,
+        hintSegmentIndex: Int? = null
+    ): PolylineSnap {
         if (polyline.isEmpty()) {
             return PolylineSnap(point, 0, Double.MAX_VALUE, 0.0, 0.0)
         }
@@ -70,20 +101,47 @@ object GeoMath {
             return PolylineSnap(polyline[0], 0, distanceMeters(point, polyline[0]), 0.0, 0.0)
         }
 
-        var cumulative = 0.0
+        val segCount = polyline.size - 1
+        val cumDist = DoubleArray(polyline.size)
+        for (i in 0 until segCount) {
+            cumDist[i + 1] = cumDist[i] + distanceMeters(polyline[i], polyline[i + 1])
+        }
+        val totalLen = cumDist[segCount]
+
+        if (hintSegmentIndex != null) {
+            val clampedHint = hintSegmentIndex.coerceIn(0, segCount - 1)
+            val startSeg = (clampedHint - LOCAL_WINDOW_BACK).coerceAtLeast(0)
+            val endSeg = (clampedHint + LOCAL_WINDOW_FORWARD).coerceAtMost(segCount - 1)
+            val localSnap = scanRange(point, polyline, cumDist, totalLen, startSeg, endSeg)
+            if (localSnap.distanceOffRouteMeters <= LOCAL_FALLBACK_THRESHOLD_M) {
+                return localSnap
+            }
+        }
+
+        return scanRange(point, polyline, cumDist, totalLen, 0, segCount - 1)
+    }
+
+    private fun scanRange(
+        point: GeoPoint,
+        polyline: List<GeoPoint>,
+        cumDist: DoubleArray,
+        totalLen: Double,
+        startSeg: Int,
+        endSeg: Int
+    ): PolylineSnap {
         var bestDist = Double.MAX_VALUE
-        var bestPoint = polyline[0]
-        var bestSegIdx = 0
-        var bestAlong = 0.0
+        var bestPoint = polyline[startSeg]
+        var bestSegIdx = startSeg
+        var bestAlong = cumDist[startSeg]
 
         val cosLat = cos(Math.toRadians(point.lat))
         val px = point.lon * cosLat
         val py = point.lat
 
-        for (i in 0 until polyline.size - 1) {
+        for (i in startSeg..endSeg) {
             val a = polyline[i]
             val b = polyline[i + 1]
-            val segLen = distanceMeters(a, b)
+            val segLen = cumDist[i + 1] - cumDist[i]
 
             val ax = a.lon * cosLat
             val ay = a.lat
@@ -100,9 +158,8 @@ object GeoMath {
                 bestDist = d
                 bestPoint = proj
                 bestSegIdx = i
-                bestAlong = cumulative + segLen * t
+                bestAlong = cumDist[i] + segLen * t
             }
-            cumulative += segLen
         }
 
         return PolylineSnap(
@@ -110,7 +167,7 @@ object GeoMath {
             segmentIndex = bestSegIdx,
             distanceOffRouteMeters = bestDist,
             distanceAlongRouteMeters = bestAlong,
-            totalRouteLengthMeters = cumulative
+            totalRouteLengthMeters = totalLen
         )
     }
 

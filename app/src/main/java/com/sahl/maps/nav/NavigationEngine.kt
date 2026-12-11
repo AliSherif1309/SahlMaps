@@ -200,16 +200,23 @@ class NavigationEngine(
         }
     }
 
-    fun onLocationUpdate(point: GeoPoint, bearingDeg: Float, speedMps: Float) {
+    fun onLocationUpdate(
+        point: GeoPoint,
+        bearingDeg: Float,
+        speedMps: Float,
+        accuracyMeters: Float = 15f
+    ) {
         val speedKmh = max(0, (speedMps * 3.6f).roundToInt())
         val cur = _state.value
+        val hasValidBearing = speedKmh >= MIN_BEARING_SPEED_KMH && bearingDeg > 0f
 
         if (cur.mode != NavMode.NAVIGATING || cur.route == null) {
             _state.update {
                 it.copy(
                     currentLocation = point,
                     snappedLocation = null,
-                    bearingDegrees = if (bearingDeg > 0f) bearingDeg else it.bearingDegrees,
+                    accuracyMeters = accuracyMeters,
+                    bearingDegrees = if (hasValidBearing) bearingDeg else it.bearingDegrees,
                     speedKmh = speedKmh
                 )
             }
@@ -224,6 +231,7 @@ class NavigationEngine(
                     mode = NavMode.ARRIVED,
                     currentLocation = point,
                     snappedLocation = route.destination.point,
+                    accuracyMeters = accuracyMeters,
                     traversedPointIndex = route.points.lastIndex.coerceAtLeast(0),
                     speedKmh = speedKmh,
                     isOverSpeedLimit = false,
@@ -237,8 +245,8 @@ class NavigationEngine(
             return
         }
 
-        // Snap GPS fix to active route polyline for true along-route progress
-        val snap = GeoMath.snapToPolyline(point, route.points)
+        // Forward-biased polyline snap prevents backward jumps on U-turns / cloverleafs
+        val snap = GeoMath.snapToPolyline(point, route.points, hintSegmentIndex = cur.traversedPointIndex)
         val isOnRoute = snap.distanceOffRouteMeters <= OFF_ROUTE_THRESHOLD_M
         val snappedPos = if (isOnRoute) snap.snappedPoint else point
         val alongDist = snap.distanceAlongRouteMeters
@@ -267,9 +275,10 @@ class NavigationEngine(
             activeStep?.let { GeoMath.distanceMeters(snappedPos, it.point).roundToInt() } ?: remainingDist
         }
 
-        // Segment-aligned bearing when moving slowly or GPS bearing is missing
+        // Ignore low-speed GPS bearing noise (< 3 km/h); align to active route segment if moving slowly
         val effectiveBearing = when {
-            bearingDeg > 0f -> bearingDeg
+            hasValidBearing -> bearingDeg
+            speedKmh < MIN_BEARING_SPEED_KMH -> cur.bearingDegrees
             snap.segmentIndex < route.points.lastIndex ->
                 GeoMath.bearingDegrees(route.points[snap.segmentIndex], route.points[snap.segmentIndex + 1])
             else -> cur.bearingDegrees
@@ -297,6 +306,7 @@ class NavigationEngine(
             it.copy(
                 currentLocation = point,
                 snappedLocation = snappedPos,
+                accuracyMeters = accuracyMeters,
                 bearingDegrees = effectiveBearing,
                 speedKmh = speedKmh,
                 currentSpeedLimitKmh = speedLimit,
@@ -357,6 +367,7 @@ class NavigationEngine(
         const val REROUTE_COOLDOWN_MS = 12_000L
         const val SPEED_ALERT_TOLERANCE_KMH = 5
         const val SPEED_ALERT_COOLDOWN_MS = 25_000L
+        const val MIN_BEARING_SPEED_KMH = 3
 
         private const val TIER_INITIAL = 1000
         private const val TIER_500_M = 500

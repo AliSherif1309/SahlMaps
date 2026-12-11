@@ -29,9 +29,51 @@ class GeoMathTest {
         assertTrue("Expected off-route < 30m, got ${snap.distanceOffRouteMeters}", snap.distanceOffRouteMeters < 30.0)
         assertEquals(25.2904, snap.snappedPoint.lat, 1e-4)
         assertEquals(51.5310, snap.snappedPoint.lon, 1e-4)
-        // Along distance should be ~1/4 of total 2-segment length (~556m of ~2224m)
         assertTrue(snap.distanceAlongRouteMeters in 500.0..620.0)
         assertTrue(snap.remainingDistanceMeters in 1600.0..1750.0)
+    }
+
+    @Test
+    fun snapToPolyline_forwardBiasedHintPreventsUTurnJump() {
+        // Build a long U-turn / loop polyline: 50 segments north (0..49), turnaround, then 50 segments south (51..100)
+        // Outbound leg runs at lon=51.5310; return leg runs parallel 15m east at lon=51.53115
+        val points = mutableListOf<GeoPoint>()
+        for (i in 0..50) {
+            points.add(GeoPoint(25.2800 + i * 0.0005, 51.5310))
+        }
+        for (i in 50 downTo 0) {
+            points.add(GeoPoint(25.2800 + i * 0.0005, 51.53115))
+        }
+
+        // Car is near segment 5 on the outbound leg, slightly closer to the return leg (segment 95)
+        val gps = GeoPoint(25.2800 + 5 * 0.0005, 51.53112)
+
+        // Without hint, full-route scan snaps to the return leg (~segment 95)
+        val fullScan = GeoMath.snapToPolyline(gps, points, hintSegmentIndex = null)
+        assertTrue("Full scan should pick closer return leg, got seg ${fullScan.segmentIndex}", fullScan.segmentIndex > 80)
+
+        // With forward-biased hint=4, local window [0..44] keeps the car on the outbound leg (~segment 5)
+        val hinted = GeoMath.snapToPolyline(gps, points, hintSegmentIndex = 4)
+        assertTrue("Hinted snap should stay on outbound leg, got seg ${hinted.segmentIndex}", hinted.segmentIndex in 3..7)
+        assertTrue(hinted.distanceOffRouteMeters < 20.0)
+
+        // If car truly jumped far away (>45m from local window), it falls back to full-route scan
+        val farOnReturn = GeoPoint(25.2800 + 5 * 0.0005, 51.5320) // ~100m east, still closer to return leg
+        val fallback = GeoMath.snapToPolyline(farOnReturn, points, hintSegmentIndex = 4)
+        assertTrue("Fallback should scan full route when >45m off local window", fallback.segmentIndex > 80)
+    }
+
+    @Test
+    fun gpsFilter_rejectsLowAccuracyOrNetworkWhenRecentGpsExists() {
+        val t0 = 100_000L
+        // Reject network provider when GPS fix was 2s ago
+        assertFalse(GpsFilter.shouldAccept(isGpsProvider = false, accuracyMeters = 12f, timestampMs = t0 + 2_000L, lastGpsFixMs = t0))
+        // Reject low-accuracy GPS fix (>35m) when recent GPS fix exists (<5s)
+        assertFalse(GpsFilter.shouldAccept(isGpsProvider = true, accuracyMeters = 48f, timestampMs = t0 + 2_000L, lastGpsFixMs = t0))
+        // Accept good GPS fix (<=35m)
+        assertTrue(GpsFilter.shouldAccept(isGpsProvider = true, accuracyMeters = 12f, timestampMs = t0 + 1_000L, lastGpsFixMs = t0))
+        // Accept fix when last GPS is stale (>=5s)
+        assertTrue(GpsFilter.shouldAccept(isGpsProvider = true, accuracyMeters = 42f, timestampMs = t0 + 6_000L, lastGpsFixMs = t0))
     }
 
     @Test

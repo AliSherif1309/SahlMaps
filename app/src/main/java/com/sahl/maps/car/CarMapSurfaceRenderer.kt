@@ -46,9 +46,9 @@ class CarMapSurfaceRenderer(
     private var map: MapLibreMap? = null
     private var followUser = true
 
-    private val puckAnimator = SmoothPuckAnimator { point, bearing ->
+    private val puckAnimator = SmoothPuckAnimator { point, bearing, accuracy ->
         map?.getStyle { style ->
-            MapRouteRenderer.updateUserLocation(style, point, bearing)
+            MapRouteRenderer.updateUserLocation(style, point, bearing, accuracy)
         }
     }
 
@@ -138,7 +138,7 @@ class CarMapSurfaceRenderer(
             systemDarkMode = carContext.isDarkMode
         )
         mlMap.setStyle(Style.Builder().fromJson(styleJson)) { style ->
-            MapRouteRenderer.updateUserLocation(style, st.displayLocation, st.bearingDegrees)
+            MapRouteRenderer.updateUserLocation(style, st.displayLocation, st.bearingDegrees, st.accuracyMeters)
             MapRouteRenderer.updateRoute(
                 style = style,
                 route = st.route,
@@ -157,7 +157,7 @@ class CarMapSurfaceRenderer(
 
     private fun renderNavState(st: NavState) {
         val mlMap = map ?: return
-        puckAnimator.animateTo(st.displayLocation, st.bearingDegrees)
+        puckAnimator.animateTo(st.displayLocation, st.bearingDegrees, st.accuracyMeters)
         mlMap.getStyle { style ->
             MapRouteRenderer.updateRoute(
                 style = style,
