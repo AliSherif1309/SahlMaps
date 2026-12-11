@@ -1,0 +1,12 @@
+.gradle/
+build/
+app/build/
+local.properties
+*.apk
+*.keystore
+*.jks
+.idea/
+*.iml
+build.log
+notes.txt
+SHA256SUMS.txt

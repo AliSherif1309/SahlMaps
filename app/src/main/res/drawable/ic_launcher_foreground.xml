@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Subtle gold ring -->
+    <path
+        android:pathData="M54,22 A32,32 0 1,1 53.99,22 Z"
+        android:strokeWidth="2.5"
+        android:strokeColor="#D4A359"
+        android:fillColor="#00000000" />
+    <!-- Gold navigation arrow -->
+    <path
+        android:fillColor="#D4A359"
+        android:pathData="M54,32 L70,71 L54,63 L38,71 Z" />
+</vector>
