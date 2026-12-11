@@ -14,7 +14,9 @@ import android.text.Editable
 import android.text.TextWatcher
 import android.view.Gravity
 import android.view.View
+import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
 import android.widget.ImageButton
 import android.widget.ImageView
@@ -57,21 +59,26 @@ class MainActivity : AppCompatActivity(), LocationListener {
     private lateinit var mapView: MapView
     private var map: MapLibreMap? = null
     private var locationManager: LocationManager? = null
+    private var isPassiveLocationRunning = false
 
     private var followUser = true
     private var isOverviewMode = false
     private var isExploreCollapsed = false
     private var lastFittedRouteId: Long = -1L
+    private var lastRenderedMode: NavMode? = null
+    private var recentsDirty = true
+    private var lastPaddingKey: String? = null
     private var searchJob: Job? = null
+    private var autoRecenterJob: Job? = null
 
     private var lastAppliedTheme: SahlMapStyles.MapTheme? = null
     private var lastAppliedLabelLang: MapsPrefs.LabelLanguage? = null
     private var lastAppliedTraffic: Boolean? = null
     private var lastAppliedKey: String? = null
 
-    private val puckAnimator = SmoothPuckAnimator { point, bearing ->
+    private val puckAnimator = SmoothPuckAnimator { point, bearing, accuracy ->
         map?.getStyle { style ->
-            MapRouteRenderer.updateUserLocation(style, point, bearing)
+            MapRouteRenderer.updateUserLocation(style, point, bearing, accuracy)
         }
     }
 
@@ -217,6 +224,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
     private fun setupMapListeners(mlMap: MapLibreMap) {
         mlMap.addOnMoveListener(object : MapLibreMap.OnMoveListener {
             override fun onMoveBegin(detector: org.maplibre.android.gestures.MoveGestureDetector) {
+                autoRecenterJob?.cancel()
                 if (followUser) {
                     followUser = false
                     updateRecenterPillVisibility()
@@ -224,7 +232,9 @@ class MainActivity : AppCompatActivity(), LocationListener {
             }
 
             override fun onMove(detector: org.maplibre.android.gestures.MoveGestureDetector) = Unit
-            override fun onMoveEnd(detector: org.maplibre.android.gestures.MoveGestureDetector) = Unit
+            override fun onMoveEnd(detector: org.maplibre.android.gestures.MoveGestureDetector) {
+                scheduleAutoRecenterIfNavigating()
+            }
         })
 
         mlMap.addOnCameraMoveListener {
@@ -238,6 +248,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
 
         // Tap an inactive alternative route directly on the map in Preview mode
         mlMap.addOnMapClickListener { latLng ->
+            hideKeyboard()
             val st = app.navEngine.state.value
             if (st.mode == NavMode.PREVIEW && st.alternatives.size > 1) {
                 val tapPt = GeoPoint(latLng.latitude, latLng.longitude)
@@ -260,6 +271,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
 
         // Long-press anywhere on the map to drop a pin & reverse geocode
         mlMap.addOnMapLongClickListener { latLng ->
+            hideKeyboard()
             val pinPoint = GeoPoint(latLng.latitude, latLng.longitude)
             mlMap.getStyle { style -> MapRouteRenderer.updateDroppedPin(style, pinPoint) }
             lifecycleScope.launch {
@@ -275,6 +287,25 @@ class MainActivity : AppCompatActivity(), LocationListener {
             }
             true
         }
+    }
+
+    private fun scheduleAutoRecenterIfNavigating() {
+        autoRecenterJob?.cancel()
+        val st = app.navEngine.state.value
+        if (st.mode == NavMode.NAVIGATING && !followUser && !isOverviewMode) {
+            autoRecenterJob = lifecycleScope.launch {
+                delay(AUTO_RECENTER_DELAY_MS)
+                if (app.navEngine.state.value.mode == NavMode.NAVIGATING && !followUser && !isOverviewMode) {
+                    recenterActiveCamera()
+                }
+            }
+        }
+    }
+
+    private fun hideKeyboard() {
+        searchInput.clearFocus()
+        val imm = getSystemService(InputMethodManager::class.java)
+        imm?.hideSoftInputFromWindow(searchInput.windowToken, 0)
     }
 
     private fun setupControls() {
@@ -383,6 +414,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
         fabOverview.setOnClickListener {
             val st = app.navEngine.state.value
             val route = st.route ?: return@setOnClickListener
+            autoRecenterJob?.cancel()
             isOverviewMode = !isOverviewMode
             if (isOverviewMode) {
                 followUser = false
@@ -398,6 +430,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
         btnRecenterPill.setOnClickListener(recenterAction)
 
         btnCancelPreview.setOnClickListener {
+            autoRecenterJob?.cancel()
             lastFittedRouteId = -1L
             isOverviewMode = false
             map?.getStyle { MapRouteRenderer.updateDroppedPin(it, null) }
@@ -405,6 +438,8 @@ class MainActivity : AppCompatActivity(), LocationListener {
         }
 
         btnStartOrEnd.setOnClickListener {
+            hideKeyboard()
+            autoRecenterJob?.cancel()
             when (app.navEngine.state.value.mode) {
                 NavMode.PREVIEW -> {
                     isOverviewMode = false
@@ -422,6 +457,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
     }
 
     private fun recenterActiveCamera() {
+        autoRecenterJob?.cancel()
         followUser = true
         isOverviewMode = false
         updateRecenterPillVisibility()
@@ -487,10 +523,13 @@ class MainActivity : AppCompatActivity(), LocationListener {
         results.take(6).forEach { place ->
             val row = buildPlaceRow(place, isFav = app.savedPlaces.isFavorite(place))
             row.setOnClickListener {
+                hideKeyboard()
                 searchResultsCard.visibility = View.GONE
+                recentsDirty = true
                 app.navEngine.previewRouteTo(place)
             }
             row.setOnLongClickListener {
+                hideKeyboard()
                 showPlaceActionSheet(place)
                 true
             }
@@ -761,6 +800,20 @@ class MainActivity : AppCompatActivity(), LocationListener {
 
         val isNav = st.mode == NavMode.NAVIGATING || st.mode == NavMode.ARRIVED
         val isPreview = st.mode == NavMode.PREVIEW
+        val modeChanged = st.mode != lastRenderedMode
+        lastRenderedMode = st.mode
+
+        // Keep screen awake during active turn-by-turn navigation
+        if (st.mode == NavMode.NAVIGATING) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            stopPassiveLocation()
+        } else {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            autoRecenterJob?.cancel()
+            if (!isPassiveLocationRunning) {
+                startPassiveLocation()
+            }
+        }
 
         exploreTopGroup.visibility = if (isNav) View.GONE else View.VISIBLE
         navTopGroup.visibility = if (isNav) View.VISIBLE else View.GONE
@@ -773,7 +826,8 @@ class MainActivity : AppCompatActivity(), LocationListener {
         btnCancelPreview.visibility = if (isPreview) View.VISIBLE else View.GONE
         updateRecenterPillVisibility()
 
-        if (st.mode == NavMode.EXPLORE) {
+        if (st.mode == NavMode.EXPLORE && (modeChanged || recentsDirty)) {
+            recentsDirty = false
             refreshRecents()
         }
 
@@ -867,7 +921,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
         }
 
         // Smooth 60fps puck interpolation + route layers update
-        puckAnimator.animateTo(st.displayLocation, st.bearingDegrees)
+        puckAnimator.animateTo(st.displayLocation, st.bearingDegrees, st.accuracyMeters)
         map?.getStyle { style ->
             MapRouteRenderer.updateRoute(
                 style = style,
@@ -896,8 +950,10 @@ class MainActivity : AppCompatActivity(), LocationListener {
         val mlMap = map ?: return
         val topPad = topOverlayContainer.height.coerceAtLeast(180)
         val bottomPad = bottomOverlayContainer.height.coerceAtLeast(180)
-        // During navigation, push camera target into lower third for generous forward look-ahead
         val extraLookAhead = if (isNav) (mapView.height * 0.22f).toInt() else 0
+        val key = "$isNav:$isExploreCollapsed:$topPad:$bottomPad:$extraLookAhead"
+        if (key == lastPaddingKey) return
+        lastPaddingKey = key
         mlMap.setPadding(0, topPad + extraLookAhead, 0, bottomPad)
     }
 
@@ -929,7 +985,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
         )
         mlMap.setStyle(Style.Builder().fromJson(styleJson)) { style ->
             val st = app.navEngine.state.value
-            MapRouteRenderer.updateUserLocation(style, st.displayLocation, st.bearingDegrees)
+            MapRouteRenderer.updateUserLocation(style, st.displayLocation, st.bearingDegrees, st.accuracyMeters)
             MapRouteRenderer.updateRoute(
                 style = style,
                 route = st.route,
@@ -983,7 +1039,9 @@ class MainActivity : AppCompatActivity(), LocationListener {
     private fun requestLocationIfNeeded() {
         val fine = ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION)
         if (fine == PackageManager.PERMISSION_GRANTED) {
-            startPassiveLocation()
+            if (app.navEngine.state.value.mode != NavMode.NAVIGATING) {
+                startPassiveLocation()
+            }
         } else {
             locationPermLauncher.launch(
                 arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
@@ -992,6 +1050,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
     }
 
     private fun startPassiveLocation() {
+        if (isPassiveLocationRunning) return
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION)
             != PackageManager.PERMISSION_GRANTED
         ) return
@@ -1000,18 +1059,32 @@ class MainActivity : AppCompatActivity(), LocationListener {
         val last = lm.getLastKnownLocation(LocationManager.GPS_PROVIDER)
             ?: lm.getLastKnownLocation(LocationManager.NETWORK_PROVIDER)
         if (last != null) {
-            app.navEngine.onLocationUpdate(GeoPoint(last.latitude, last.longitude), last.bearing, last.speed)
+            app.navEngine.onLocationUpdate(
+                point = GeoPoint(last.latitude, last.longitude),
+                bearingDeg = if (last.hasBearing()) last.bearing else 0f,
+                speedMps = if (last.hasSpeed()) last.speed else 0f,
+                accuracyMeters = if (last.hasAccuracy()) last.accuracy else 15f
+            )
         }
         if (lm.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
             lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1500L, 3f, this)
+            isPassiveLocationRunning = true
         }
     }
 
+    private fun stopPassiveLocation() {
+        if (!isPassiveLocationRunning) return
+        locationManager?.removeUpdates(this)
+        isPassiveLocationRunning = false
+    }
+
     override fun onLocationChanged(location: Location) {
+        if (app.navEngine.state.value.mode == NavMode.NAVIGATING) return
         app.navEngine.onLocationUpdate(
-            GeoPoint(location.latitude, location.longitude),
-            location.bearing,
-            location.speed
+            point = GeoPoint(location.latitude, location.longitude),
+            bearingDeg = if (location.hasBearing()) location.bearing else 0f,
+            speedMps = if (location.hasSpeed()) location.speed else 0f,
+            accuracyMeters = if (location.hasAccuracy()) location.accuracy else 15f
         )
     }
 
@@ -1026,18 +1099,26 @@ class MainActivity : AppCompatActivity(), LocationListener {
         chipPreviewAvoidTolls.isChecked = app.prefs.avoidTolls
         chipPreviewAvoidHighways.isChecked = app.prefs.avoidHighways
         applyMapStyle()
-        refreshRecents()
+        recentsDirty = true
+        if (app.navEngine.state.value.mode == NavMode.EXPLORE) {
+            refreshRecents()
+            recentsDirty = false
+        }
+        if (app.navEngine.state.value.mode != NavMode.NAVIGATING) {
+            startPassiveLocation()
+        }
     }
 
     override fun onPause() {
         super.onPause()
+        autoRecenterJob?.cancel()
         puckAnimator.cancel()
         mapView.onPause()
     }
 
     override fun onStop() {
         super.onStop()
-        locationManager?.removeUpdates(this)
+        stopPassiveLocation()
         mapView.onStop()
     }
 
@@ -1048,6 +1129,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
 
     override fun onDestroy() {
         super.onDestroy()
+        autoRecenterJob?.cancel()
         puckAnimator.cancel()
         mapView.onDestroy()
     }
@@ -1055,5 +1137,9 @@ class MainActivity : AppCompatActivity(), LocationListener {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         mapView.onSaveInstanceState(outState)
+    }
+
+    companion object {
+        private const val AUTO_RECENTER_DELAY_MS = 8_000L
     }
 }

@@ -203,7 +203,7 @@ object MapRouteRenderer {
         // User location subtle accuracy halo + directional emerald/gold chevron
         style.addLayer(
             CircleLayer(LYR_USER_HALO, SRC_USER).withProperties(
-                circleRadius(22f),
+                circleRadius(Expression.get("haloRadius")),
                 circleColor("#0D9488"),
                 circleOpacity(0.20f)
             )
@@ -221,11 +221,19 @@ object MapRouteRenderer {
         )
     }
 
-    fun updateUserLocation(style: Style, point: GeoPoint, bearingDeg: Float = 0f) {
+    fun updateUserLocation(
+        style: Style,
+        point: GeoPoint,
+        bearingDeg: Float = 0f,
+        accuracyMeters: Float = 15f
+    ) {
         ensureLayers(style)
         val src = style.getSourceAs<GeoJsonSource>(SRC_USER) ?: return
+        val clampedAcc = accuracyMeters.coerceIn(6f, 45f)
+        val haloRadiusDp = 14f + ((clampedAcc - 6f) / 39f) * 22f
         val feature = Feature.fromGeometry(Point.fromLngLat(point.lon, point.lat)).apply {
             addNumberProperty("bearing", bearingDeg)
+            addNumberProperty("haloRadius", haloRadiusDp)
         }
         src.setGeoJson(feature)
     }
@@ -311,31 +319,51 @@ object MapRouteRenderer {
 }
 
 /**
- * 60fps ValueAnimator interpolating puck latitude, longitude, and shortest-angle bearing
- * smoothly between GPS fixes on both Phone and Android Auto.
+ * 60fps continuous ValueAnimator using LinearInterpolator with adaptive duration matching
+ * the last GPS fix interval (clamped 700..1200ms) so motion never stutters between fixes.
  */
 class SmoothPuckAnimator(
-    private val onFrame: (GeoPoint, Float) -> Unit
+    private val onFrame: (GeoPoint, Float, Float) -> Unit
 ) {
     private var animator: ValueAnimator? = null
     private var currentPoint: GeoPoint? = null
     private var currentBearing: Float = 0f
+    private var currentAccuracy: Float = 15f
+    private var lastFixTimeMs: Long = 0L
 
-    fun animateTo(target: GeoPoint, targetBearing: Float) {
+    fun animateTo(target: GeoPoint, targetBearing: Float, targetAccuracy: Float = 15f) {
+        val now = System.currentTimeMillis()
         val startPt = currentPoint
         if (startPt == null) {
             currentPoint = target
             currentBearing = targetBearing
-            onFrame(target, targetBearing)
+            currentAccuracy = targetAccuracy
+            lastFixTimeMs = now
+            onFrame(target, targetBearing, targetAccuracy)
             return
         }
+
+        val bearingDelta = GeoMath.shortestAngleDelta(currentBearing, targetBearing)
+        val unchangedPos = kotlin.math.abs(target.lat - startPt.lat) < 1e-7 &&
+            kotlin.math.abs(target.lon - startPt.lon) < 1e-7
+        val unchangedBearing = kotlin.math.abs(bearingDelta) < 0.5f
+        val unchangedAcc = kotlin.math.abs(targetAccuracy - currentAccuracy) < 1f
+        if (unchangedPos && unchangedBearing && unchangedAcc) {
+            return
+        }
+
+        val adaptiveDurationMs = if (lastFixTimeMs > 0L) {
+            (now - lastFixTimeMs).coerceIn(700L, 1200L)
+        } else 950L
+        lastFixTimeMs = now
+
         val startBearing = currentBearing
-        val bearingDelta = GeoMath.shortestAngleDelta(startBearing, targetBearing)
+        val startAcc = currentAccuracy
 
         animator?.cancel()
         animator = ValueAnimator.ofFloat(0f, 1f).apply {
-            duration = 550L
-            interpolator = DecelerateInterpolator()
+            duration = adaptiveDurationMs
+            interpolator = android.view.animation.LinearInterpolator()
             addUpdateListener { va ->
                 val f = va.animatedValue as Float
                 val pt = GeoPoint(
@@ -343,9 +371,11 @@ class SmoothPuckAnimator(
                     lon = startPt.lon + (target.lon - startPt.lon) * f
                 )
                 val b = ((startBearing + bearingDelta * f) + 360f) % 360f
+                val acc = startAcc + (targetAccuracy - startAcc) * f
                 currentPoint = pt
                 currentBearing = b
-                onFrame(pt, b)
+                currentAccuracy = acc
+                onFrame(pt, b, acc)
             }
             start()
         }

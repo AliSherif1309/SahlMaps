@@ -80,6 +80,7 @@ data class NavState(
     val mode: NavMode = NavMode.EXPLORE,
     val currentLocation: GeoPoint = GeoPoint(25.2854, 51.5310), // Doha default until GPS lock
     val snappedLocation: GeoPoint? = null,
+    val accuracyMeters: Float = 15f,
     val bearingDegrees: Float = 0f,
     val speedKmh: Int = 0,
     val currentSpeedLimitKmh: Int? = null,
