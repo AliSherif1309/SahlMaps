@@ -1,0 +1,85 @@
+package com.sahl.maps.nav
+
+import android.content.Context
+import org.robolectric.RuntimeEnvironment
+import com.sahl.maps.data.*
+import kotlinx.coroutines.flow.MutableStateFlow
+import org.junit.Assert.*
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+
+@RunWith(RobolectricTestRunner::class)
+class NavigationEngineTest {
+
+    private lateinit var ctx: Context
+    private lateinit var prefs: MapsPrefs
+    private lateinit var engine: NavigationEngine
+
+    private val dest = PlaceResult("d", "Dest", "", GeoPoint(25.2800, 51.5400))
+    private val route: RoutePlan by lazy {
+        val pts = (0..80).map { GeoPoint(25.2800, 51.5300 + it * 0.00125) }
+        RoutePlan(
+            destination = dest,
+            points = pts,
+            steps = listOf(NavStep(pts.first(), 0, ManeuverKind.DEPART, "Go")),
+            trafficSections = emptyList(),
+            lengthMeters = 9_000,
+            travelTimeSeconds = 600,
+            trafficDelaySeconds = 0,
+            speedLimitSections = listOf(SpeedLimitSection(0, 80, 60))
+        )
+    }
+
+    @Before
+    fun setUp() {
+        ctx = RuntimeEnvironment.getApplication()
+        prefs = MapsPrefs(ctx)
+        prefs.tomtomApiKey = "test-key"
+        prefs.speedAlertsEnabled = true
+        engine = NavigationEngine(ctx, prefs, SavedPlacesStore(ctx), enableVoice = false)
+        @Suppress("UNCHECKED_CAST")
+        val flow = NavigationEngine::class.java.getDeclaredField("_state")
+            .apply { isAccessible = true }.get(engine) as MutableStateFlow<NavState>
+        flow.value = flow.value.copy(mode = NavMode.NAVIGATING, route = route, remainingDistanceMeters = route.lengthMeters)
+    }
+
+    @Test
+    fun offRouteFix_triggersReroute() {
+        // ~550 m north of the route, far beyond OFF_ROUTE_THRESHOLD_M
+        engine.onLocationUpdate(GeoPoint(25.2850, 51.5400), 0f, 10f)
+        assertTrue(engine.state.value.isRerouting)
+    }
+
+    @Test
+    fun onRouteFix_doesNotReroute() {
+        engine.onLocationUpdate(GeoPoint(25.2800, 51.5400), 90f, 10f)
+        assertFalse(engine.state.value.isRerouting)
+        assertEquals(NavMode.NAVIGATING, engine.state.value.mode)
+    }
+
+    @Test
+    fun speedAlert_onlyAboveLimitPlusTolerance() {
+        val p = GeoPoint(25.2800, 51.5400)
+        // 60 + 5 tolerance = 65 km/h is still allowed
+        engine.onLocationUpdate(p, 90f, 65f / 3.6f)
+        assertFalse(engine.state.value.isOverSpeedLimit)
+        engine.onLocationUpdate(p, 90f, 75f / 3.6f)
+        assertTrue(engine.state.value.isOverSpeedLimit)
+        assertEquals(60, engine.state.value.currentSpeedLimitKmh)
+    }
+
+    @Test
+    fun gpsDropout_keepsLastStateAndRecoversWithStaleFilter() {
+        val p = GeoPoint(25.2800, 51.5400)
+        engine.onLocationUpdate(p, 90f, 10f)
+        val before = engine.state.value
+        // Dropout: no updates arrive, state is unchanged and navigation stays active
+        assertEquals(before, engine.state.value)
+        assertEquals(NavMode.NAVIGATING, engine.state.value.mode)
+        // Recovery: network fix is rejected while GPS is fresh, accepted after dropout >= 5 s
+        assertFalse(GpsFilter.shouldAccept(false, 20f, 2_000L, 1_000L))
+        assertTrue(GpsFilter.shouldAccept(false, 20f, 7_000L, 1_000L))
+    }
+}

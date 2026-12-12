@@ -42,8 +42,6 @@
     <string name="settings_api_key_label">TomTom API Key (Free 2,500 req/day)</string>
     <string name="settings_api_key_hint">Paste your developer.tomtom.com key</string>
     <string name="settings_api_key_help">Free tier needs no credit card. Powers live traffic flow tiles, traffic-aware routing, and place search.</string>
-    <string name="settings_save">Save Settings</string>
-    <string name="settings_saved">Settings saved</string>
     <string name="settings_theme_label">Map Theme</string>
     <string name="theme_doha_dusk">Doha Dusk (Dark)</string>
     <string name="theme_daylight_cream">Daylight Cream (Light)</string>
@@ -51,7 +49,7 @@
     <string name="settings_prayer_eta_label">Prayer-Aware ETA Pill</string>
     <string name="settings_traffic_label">Show Live Traffic Layer</string>
     <string name="settings_auto_title">Android Auto Setup (APK)</string>
-    <string name="settings_auto_help">For sideloaded Sahl APKs: open Android Auto settings on your phone → tap Version 10 times to enable Developer Mode → enable Unknown Sources.</string>
+    <string name="settings_auto_help">For sideloaded Sahl APKs: open Android Auto settings on your phone, tap Version 10 times to enable Developer Mode, then enable Unknown Sources.</string>
     <string name="notif_channel_nav">Turn-by-turn navigation</string>
     <string name="notif_nav_title">Sahl Maps Navigation</string>
     <string name="car_search_action">Search</string>
@@ -80,7 +78,7 @@
     <string name="update_available_fmt">New version available: %1$s</string>
     <string name="update_up_to_date_fmt">Up to date (v%1$s)</string>
     <string name="update_now_btn">Update Now</string>
-    <string name="sahl_union_title">Sahl Apps Family</string>
+    <string name="sahl_union_title">Sahl Union</string>
     <string name="voice_in_meters_fmt">In %1$d meters, %2$s</string>
     <string name="roundabout_exit_fmt">Exit %1$d</string>
     <string name="notif_mute">Mute</string>
@@ -118,4 +116,16 @@
     <string name="parking_update_here">Update Here</string>
     <string name="share_eta_btn">Share ETA</string>
     <string name="share_eta_text_fmt">On my way to %1$s · Arriving %2$s (%3$s)</string>
+    <string name="settings_header">Settings</string>
+    <string name="settings_back">Back</string>
+    <string name="settings_section_navigation">Navigation</string>
+    <string name="settings_advanced_title">Advanced / TomTom API Key</string>
+    <string name="settings_key_save">Save Key</string>
+    <string name="settings_key_show">Show key</string>
+    <string name="settings_key_hide">Hide key</string>
+    <string name="settings_key_saved">API key saved</string>
+    <string name="gps_off_banner">Location is turned off. Enable GPS to track your position.</string>
+    <string name="gps_off_action">Enable</string>
+    <string name="notif_loc_error_title">Navigation stopped</string>
+    <string name="notif_loc_error_text">Location permission or GPS is off. Enable it and start again.</string>
 </resources>
