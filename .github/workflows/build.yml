@@ -10,7 +10,6 @@ permissions:
 jobs:
   validate:
     name: PR validation
-    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -40,20 +39,24 @@ jobs:
       - name: Verify Thmanyah assets in APK
         run: python3 tools/prepare_thmanyah.py --check-apk app/build/outputs/apk/debug/app-debug.apk
   build:
-    if: github.event_name != 'pull_request'
+    needs: validate
     permissions:
       contents: write
     runs-on: ubuntu-latest
+    if: github.event_name != 'pull_request'
     steps:
       - uses: actions/checkout@v4
-      - name: Restore signing key
+      - name: Require signing secrets
         env:
           KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
+          KEYSTORE_PASS: ${{ secrets.KEYSTORE_PASS }}
         run: |
-          if [ -n "$KEYSTORE_B64" ]; then
-            echo "$KEYSTORE_B64" | base64 -d > $RUNNER_TEMP/release.keystore
-            echo "KEYSTORE_FILE=$RUNNER_TEMP/release.keystore" >> $GITHUB_ENV
+          if [ -z "$KEYSTORE_B64" ] || [ -z "$KEYSTORE_PASS" ]; then
+            echo "::error::Signing secrets missing; refusing to publish an unsigned release."
+            exit 1
           fi
+          echo "$KEYSTORE_B64" | base64 -d > $RUNNER_TEMP/release.keystore
+          echo "KEYSTORE_FILE=$RUNNER_TEMP/release.keystore" >> $GITHUB_ENV
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -61,16 +64,10 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.9"
-      - name: Unit tests
-        run: gradle testDebugUnitTest --no-daemon
-      - name: Build APK
+      - name: Build signed release APK
         run: |
           set -o pipefail
-          if [ -n "$KEYSTORE_FILE" ]; then
-            gradle assembleRelease --no-daemon 2>&1 | tee build.log
-          else
-            gradle assembleDebug --no-daemon 2>&1 | tee build.log
-          fi
+          gradle assembleRelease --no-daemon 2>&1 | tee build.log
         env:
           KEYSTORE_PASS: ${{ secrets.KEYSTORE_PASS }}
           TOMTOM_API_KEY: ${{ secrets.TOMTOM_API_KEY }}
@@ -78,11 +75,9 @@ jobs:
         env:
           MSG: ${{ github.event.head_commit.message }}
         run: |
-          if ls app/build/outputs/apk/release/*.apk 1> /dev/null 2>&1; then
-            cp app/build/outputs/apk/release/*.apk SahlMaps-v1.${{ github.run_number }}.apk
-          else
-            cp app/build/outputs/apk/debug/*.apk SahlMaps-v1.${{ github.run_number }}-debug.apk
-          fi
+          ls app/build/outputs/apk/release/*.apk
+          cp app/build/outputs/apk/release/*.apk SahlMaps-v1.${{ github.run_number }}.apk
+          python3 tools/prepare_thmanyah.py --check-apk SahlMaps-v1.${{ github.run_number }}.apk
           sha256sum SahlMaps-*.apk > SHA256SUMS.txt
           printf '%s\n' "$MSG" | head -n 1 > notes.txt
       - uses: softprops/action-gh-release@v2

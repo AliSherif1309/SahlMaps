@@ -10,7 +10,6 @@ import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.view.Gravity
 import android.view.View
-import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -102,28 +101,41 @@ object SahlUnionSection {
                 val tile = LinearLayout(context).apply {
                     orientation = LinearLayout.VERTICAL
                     gravity = Gravity.CENTER_HORIZONTAL
-                    setPadding(dp(6f), dp(4f), dp(10f), dp(4f))
+                    setPadding(dp(4f), dp(4f), dp(4f), dp(4f))
 
-                    val frame = FrameLayout(context).apply {
-                        background = rounded(emerald, 14f, gold)
-                        addView(ImageView(context).apply {
-                            scaleType = ImageView.ScaleType.FIT_CENTER
-                            if (app.icon != null) {
-                                setImageDrawable(app.icon)
-                                if (app.isBadgeGlyph) imageTintList = ColorStateList.valueOf(Color.WHITE)
-                            } else {
-                                setImageResource(R.drawable.ic_notification_small)
+                    // Single crisp rounded frame: launcher icons already carry their own frame,
+                    // so the icon is only clipped (never wrapped in a second gold/emerald box).
+                    val icon = ImageView(context).apply {
+                        scaleType = ImageView.ScaleType.FIT_CENTER
+                        clipToOutline = true
+                        outlineProvider = object : android.view.ViewOutlineProvider() {
+                            override fun getOutline(view: View, outline: android.graphics.Outline) {
+                                outline.setRoundRect(0, 0, view.width, view.height, dp(13f).toFloat())
                             }
-                        }, FrameLayout.LayoutParams(dp(28f), dp(28f), Gravity.CENTER))
+                        }
+                        if (app.icon != null) {
+                            setImageDrawable(app.icon)
+                            if (app.isBadgeGlyph) {
+                                background = rounded(emerald, 13f)
+                                setPadding(dp(4f), dp(4f), dp(4f), dp(4f))
+                                imageTintList = ColorStateList.valueOf(Color.WHITE)
+                            }
+                        } else {
+                            background = rounded(emerald, 13f)
+                            setPadding(dp(4f), dp(4f), dp(4f), dp(4f))
+                            setImageResource(R.drawable.ic_notification_small)
+                        }
                     }
-                    addView(frame, LinearLayout.LayoutParams(dp(52f), dp(52f)))
+                    addView(icon, LinearLayout.LayoutParams(dp(52f), dp(52f)))
                     addView(TextView(context).apply {
                         text = app.label
                         setTextColor(textCol)
-                        textSize = 12f
+                        textSize = 11f
                         gravity = Gravity.CENTER
+                        maxLines = 1
+                        ellipsize = android.text.TextUtils.TruncateAt.END
                         setPadding(0, dp(4f), 0, 0)
-                    })
+                    }, LinearLayout.LayoutParams(dp(72f), LinearLayout.LayoutParams.WRAP_CONTENT))
                     setOnClickListener {
                         context.packageManager.getLaunchIntentForPackage(app.packageName)?.let {
                             context.startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))

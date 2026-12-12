@@ -1,6 +1,13 @@
 package com.sahl.maps.ui
 
 import android.os.Bundle
+import android.text.InputType
+import android.text.method.PasswordTransformationMethod
+import android.view.Gravity
+import android.view.View
+import android.widget.ImageButton
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.RadioButton
@@ -42,181 +49,154 @@ class SettingsActivity : AppCompatActivity() {
         val goldCol = ContextCompat.getColor(this, R.color.sahl_warm_gold)
         val emeraldCol = ContextCompat.getColor(this, R.color.sahl_deep_emerald)
 
-        val root = ScrollView(this).apply { setBackgroundColor(bg) }
+        val density = resources.displayMetrics.density
+        fun dp(v: Float) = (v * density).toInt()
+        val strokeCol = 0x40D4A359
+
+        // Sticky top app bar (back arrow + "Settings") – insets applied below.
+        val topBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setBackgroundColor(cardBg)
+            elevation = dp(4f).toFloat()
+        }
+        val backBtn = ImageButton(this).apply {
+            setImageResource(androidx.appcompat.R.drawable.abc_ic_ab_back_material)
+            imageTintList = android.content.res.ColorStateList.valueOf(goldCol)
+            background = null
+            contentDescription = getString(R.string.settings_back)
+            // abc back arrow auto-mirrors in RTL
+            setOnClickListener { finish() }
+        }
+        topBar.addView(backBtn, LinearLayout.LayoutParams(dp(48f), dp(56f)))
+        topBar.addView(TextView(this).apply {
+            text = getString(R.string.settings_header)
+            setTextColor(goldCol)
+            textSize = 20f
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+        }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+
+        val scroll = ScrollView(this).apply {
+            setBackgroundColor(bg)
+            isFillViewport = true
+            clipToPadding = false
+        }
         val col = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(40, 96, 40, 72)
+            setPadding(dp(16f), dp(16f), dp(16f), dp(24f))
         }
-        root.addView(col)
+        scroll.addView(col)
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(bg)
+            addView(topBar, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+            addView(scroll, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
+        }
+        androidx.core.view.WindowCompat.setDecorFitsSystemWindows(window, false)
+        ViewCompat.setOnApplyWindowInsetsListener(root) { _, insets ->
+            val bars = insets.getInsets(
+                WindowInsetsCompat.Type.statusBars() or WindowInsetsCompat.Type.navigationBars() or
+                    WindowInsetsCompat.Type.displayCutout()
+            )
+            val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
+            topBar.setPadding(bars.left, bars.top, bars.right, 0)
+            scroll.setPadding(bars.left, 0, bars.right, maxOf(bars.bottom, ime.bottom))
+            insets
+        }
 
-        col.addView(TextView(this).apply {
-            text = getString(R.string.settings_title)
-            setTextColor(goldCol)
-            textSize = 22f
-            setTypeface(typeface, android.graphics.Typeface.BOLD)
-            setPadding(0, 0, 0, 24)
-        })
-
-        // TomTom API Key
-        col.addView(TextView(this).apply {
-            text = getString(R.string.settings_api_key_label)
-            setTextColor(textCol)
-            textSize = 14f
-            setTypeface(typeface, android.graphics.Typeface.BOLD)
-        })
-        val apiKeyEdit = EditText(this).apply {
-            setText(prefs.tomtomApiKey)
-            hint = getString(R.string.settings_api_key_hint)
-            setTextColor(textCol)
-            setHintTextColor(mutedCol)
-            setBackgroundColor(cardBg)
-            setPadding(24, 24, 24, 24)
-        }
-        col.addView(apiKeyEdit)
-        col.addView(TextView(this).apply {
-            text = getString(R.string.settings_api_key_help)
-            setTextColor(mutedCol)
-            textSize = 12f
-            setPadding(0, 8, 0, 24)
-        })
-
-        // Map Theme
-        col.addView(TextView(this).apply {
-            text = getString(R.string.settings_theme_label)
-            setTextColor(textCol)
-            textSize = 14f
-            setTypeface(typeface, android.graphics.Typeface.BOLD)
-        })
-        val rbAuto = RadioButton(this).apply {
-            text = getString(R.string.theme_auto)
-            setTextColor(textCol)
-            isChecked = prefs.mapTheme == SahlMapStyles.MapTheme.AUTO
-        }
-        val rbDark = RadioButton(this).apply {
-            text = getString(R.string.theme_doha_dusk)
-            setTextColor(textCol)
-            isChecked = prefs.mapTheme == SahlMapStyles.MapTheme.DOHA_DUSK
-        }
-        val rbLight = RadioButton(this).apply {
-            text = getString(R.string.theme_daylight_cream)
-            setTextColor(textCol)
-            isChecked = prefs.mapTheme == SahlMapStyles.MapTheme.DAYLIGHT_CREAM
-        }
-        col.addView(RadioGroup(this).apply {
-            addView(rbAuto)
-            addView(rbDark)
-            addView(rbLight)
-            setPadding(0, 6, 0, 20)
-        })
-
-        // Map Road Labels Language
-        col.addView(TextView(this).apply {
-            text = getString(R.string.settings_label_lang)
-            setTextColor(textCol)
-            textSize = 14f
-            setTypeface(typeface, android.graphics.Typeface.BOLD)
-        })
-        val rbLangAuto = RadioButton(this).apply {
-            text = getString(R.string.label_lang_auto)
-            setTextColor(textCol)
-            isChecked = prefs.labelLanguage == MapsPrefs.LabelLanguage.AUTO
-        }
-        val rbLangAr = RadioButton(this).apply {
-            text = getString(R.string.label_lang_ar)
-            setTextColor(textCol)
-            isChecked = prefs.labelLanguage == MapsPrefs.LabelLanguage.ARABIC
-        }
-        val rbLangEn = RadioButton(this).apply {
-            text = getString(R.string.label_lang_en)
-            setTextColor(textCol)
-            isChecked = prefs.labelLanguage == MapsPrefs.LabelLanguage.ENGLISH
-        }
-        col.addView(RadioGroup(this).apply {
-            addView(rbLangAuto)
-            addView(rbLangAr)
-            addView(rbLangEn)
-            setPadding(0, 6, 0, 20)
-        })
-
-        // Navigation & Route Switches
-        val swTraffic = MaterialSwitch(this).apply {
-            text = getString(R.string.settings_traffic_label)
-            setTextColor(textCol)
-            isChecked = prefs.showTraffic
-        }
-        val swVoice = MaterialSwitch(this).apply {
-            text = getString(R.string.settings_voice_label)
-            setTextColor(textCol)
-            isChecked = prefs.voiceEnabled
-        }
-        val swPrayer = MaterialSwitch(this).apply {
-            text = getString(R.string.settings_prayer_eta_label)
-            setTextColor(textCol)
-            isChecked = prefs.prayerEtaEnabled
-        }
-        val swSpeedAlerts = MaterialSwitch(this).apply {
-            text = getString(R.string.settings_speed_alerts)
-            setTextColor(textCol)
-            isChecked = prefs.speedAlertsEnabled
-        }
-        val swAvoidTolls = MaterialSwitch(this).apply {
-            text = getString(R.string.settings_avoid_tolls)
-            setTextColor(textCol)
-            isChecked = prefs.avoidTolls
-        }
-        val swAvoidHighways = MaterialSwitch(this).apply {
-            text = getString(R.string.settings_avoid_highways)
-            setTextColor(textCol)
-            isChecked = prefs.avoidHighways
-        }
-        col.addView(swTraffic)
-        col.addView(swVoice)
-        col.addView(swPrayer)
-        col.addView(swSpeedAlerts)
-        col.addView(swAvoidTolls)
-        col.addView(swAvoidHighways)
-
-        // Save button
-        val saveBtn = MaterialButton(this).apply {
-            text = getString(R.string.settings_save)
-            setBackgroundColor(emeraldCol)
-            setTextColor(textCol)
-            setOnClickListener {
-                prefs.tomtomApiKey = apiKeyEdit.text.toString().trim()
-                prefs.mapTheme = when {
-                    rbAuto.isChecked -> SahlMapStyles.MapTheme.AUTO
-                    rbLight.isChecked -> SahlMapStyles.MapTheme.DAYLIGHT_CREAM
-                    else -> SahlMapStyles.MapTheme.DOHA_DUSK
-                }
-                prefs.labelLanguage = when {
-                    rbLangAr.isChecked -> MapsPrefs.LabelLanguage.ARABIC
-                    rbLangEn.isChecked -> MapsPrefs.LabelLanguage.ENGLISH
-                    else -> MapsPrefs.LabelLanguage.AUTO
-                }
-                prefs.showTraffic = swTraffic.isChecked
-                prefs.voiceEnabled = swVoice.isChecked
-                prefs.prayerEtaEnabled = swPrayer.isChecked
-                prefs.speedAlertsEnabled = swSpeedAlerts.isChecked
-                prefs.avoidTolls = swAvoidTolls.isChecked
-                prefs.avoidHighways = swAvoidHighways.isChecked
-                Toast.makeText(this@SettingsActivity, R.string.settings_saved, Toast.LENGTH_SHORT).show()
-                finish()
+        fun card(title: String?, strokeColor: Int = strokeCol, build: LinearLayout.() -> Unit): MaterialCardView {
+            val inner = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(16f), dp(14f), dp(16f), dp(14f))
+                if (title != null) addView(TextView(this@SettingsActivity).apply {
+                    text = title
+                    setTextColor(goldCol)
+                    textSize = 15f
+                    setTypeface(typeface, android.graphics.Typeface.BOLD)
+                    setPadding(0, 0, 0, dp(6f))
+                })
+                build()
+            }
+            return MaterialCardView(this).apply {
+                setCardBackgroundColor(cardBg)
+                radius = dp(14f).toFloat()
+                this.strokeColor = strokeColor
+                strokeWidth = dp(1f)
+                addView(inner)
             }
         }
-        col.addView(saveBtn, LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT,
-            LinearLayout.LayoutParams.WRAP_CONTENT
-        ).apply { topMargin = 28; bottomMargin = 28 })
+        fun addCard(c: View) = col.addView(c, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { bottomMargin = dp(12f) })
+        fun radio(label: String, checked: Boolean) = RadioButton(this).apply {
+            text = label
+            setTextColor(textCol)
+            isChecked = checked
+            id = View.generateViewId()
+        }
+        fun toggle(label: String, checked: Boolean, onChange: (Boolean) -> Unit) = MaterialSwitch(this).apply {
+            text = label
+            setTextColor(textCol)
+            isChecked = checked
+            minHeight = dp(48f)
+            setOnCheckedChangeListener { _, v -> onChange(v) }
+        }
+
+        // Map Theme (auto-saved on change)
+        val rbAuto = radio(getString(R.string.theme_auto), prefs.mapTheme == SahlMapStyles.MapTheme.AUTO)
+        val rbDark = radio(getString(R.string.theme_doha_dusk), prefs.mapTheme == SahlMapStyles.MapTheme.DOHA_DUSK)
+        val rbLight = radio(getString(R.string.theme_daylight_cream), prefs.mapTheme == SahlMapStyles.MapTheme.DAYLIGHT_CREAM)
+        addCard(card(getString(R.string.settings_theme_label)) {
+            addView(RadioGroup(this@SettingsActivity).apply {
+                addView(rbAuto); addView(rbDark); addView(rbLight)
+                setOnCheckedChangeListener { _, checkedId ->
+                    prefs.mapTheme = when (checkedId) {
+                        rbAuto.id -> SahlMapStyles.MapTheme.AUTO
+                        rbLight.id -> SahlMapStyles.MapTheme.DAYLIGHT_CREAM
+                        else -> SahlMapStyles.MapTheme.DOHA_DUSK
+                    }
+                }
+            })
+        })
+
+        // Map Road Labels Language (auto-saved on change)
+        val rbLangAuto = radio(getString(R.string.label_lang_auto), prefs.labelLanguage == MapsPrefs.LabelLanguage.AUTO)
+        val rbLangAr = radio(getString(R.string.label_lang_ar), prefs.labelLanguage == MapsPrefs.LabelLanguage.ARABIC)
+        val rbLangEn = radio(getString(R.string.label_lang_en), prefs.labelLanguage == MapsPrefs.LabelLanguage.ENGLISH)
+        addCard(card(getString(R.string.settings_label_lang)) {
+            addView(RadioGroup(this@SettingsActivity).apply {
+                addView(rbLangAuto); addView(rbLangAr); addView(rbLangEn)
+                setOnCheckedChangeListener { _, checkedId ->
+                    prefs.labelLanguage = when (checkedId) {
+                        rbLangAr.id -> MapsPrefs.LabelLanguage.ARABIC
+                        rbLangEn.id -> MapsPrefs.LabelLanguage.ENGLISH
+                        else -> MapsPrefs.LabelLanguage.AUTO
+                    }
+                }
+            })
+        })
+
+        // Navigation toggles (auto-saved on change)
+        addCard(card(getString(R.string.settings_section_navigation)) {
+            addView(toggle(getString(R.string.settings_traffic_label), prefs.showTraffic) { prefs.showTraffic = it })
+            addView(toggle(getString(R.string.settings_voice_label), prefs.voiceEnabled) { prefs.voiceEnabled = it })
+            addView(toggle(getString(R.string.settings_prayer_eta_label), prefs.prayerEtaEnabled) { prefs.prayerEtaEnabled = it })
+            addView(toggle(getString(R.string.settings_speed_alerts), prefs.speedAlertsEnabled) { prefs.speedAlertsEnabled = it })
+            addView(toggle(getString(R.string.settings_avoid_tolls), prefs.avoidTolls) { prefs.avoidTolls = it })
+            addView(toggle(getString(R.string.settings_avoid_highways), prefs.avoidHighways) { prefs.avoidHighways = it })
+        })
 
         // Offline Maps Card
         val offlineCard = MaterialCardView(this).apply {
             setCardBackgroundColor(cardBg)
-            radius = 28f
-            strokeColor = 0x40D4A359
-            strokeWidth = 2
+            radius = dp(14f).toFloat()
+            strokeColor = strokeCol
+            strokeWidth = dp(1f)
             val inner = LinearLayout(this@SettingsActivity).apply {
                 orientation = LinearLayout.VERTICAL
-                setPadding(32, 28, 32, 28)
+                setPadding(dp(16f), dp(14f), dp(16f), dp(14f))
                 addView(TextView(this@SettingsActivity).apply {
                     text = getString(R.string.offline_title)
                     setTextColor(goldCol)
@@ -266,7 +246,7 @@ class SettingsActivity : AppCompatActivity() {
         col.addView(offlineCard, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT,
             LinearLayout.LayoutParams.WRAP_CONTENT
-        ).apply { bottomMargin = 24 })
+        ).apply { bottomMargin = dp(12f) })
 
         // In-App Auto-Updater Card
         val updateStatus = TextView(this).apply {
@@ -301,37 +281,37 @@ class SettingsActivity : AppCompatActivity() {
         }
         col.addView(MaterialCardView(this).apply {
             setCardBackgroundColor(cardBg)
-            radius = 28f
-            strokeColor = 0x40D4A359
-            strokeWidth = 2
+            radius = dp(14f).toFloat()
+            strokeColor = strokeCol
+            strokeWidth = dp(1f)
             addView(LinearLayout(this@SettingsActivity).apply {
                 orientation = LinearLayout.VERTICAL
-                setPadding(32, 24, 32, 24)
+                setPadding(dp(16f), dp(12f), dp(16f), dp(12f))
                 addView(updateStatus)
                 addView(updateBtn)
             })
         }, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT,
             LinearLayout.LayoutParams.WRAP_CONTENT
-        ).apply { bottomMargin = 24 })
+        ).apply { bottomMargin = dp(12f) })
 
         // Sahl Union Family Card
         SahlUnionSection.buildCard(this)?.let { unionView ->
             col.addView(unionView, LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = 24 })
+            ).apply { bottomMargin = dp(12f) })
         }
 
         // Android Auto Sideloading Guide Card
         val autoCard = MaterialCardView(this).apply {
             setCardBackgroundColor(cardBg)
-            radius = 28f
-            strokeColor = goldCol
-            strokeWidth = 2
+            radius = dp(14f).toFloat()
+            strokeColor = strokeCol
+            strokeWidth = dp(1f)
             val inner = LinearLayout(this@SettingsActivity).apply {
                 orientation = LinearLayout.VERTICAL
-                setPadding(32, 28, 32, 28)
+                setPadding(dp(16f), dp(14f), dp(16f), dp(14f))
                 addView(TextView(this@SettingsActivity).apply {
                     text = getString(R.string.settings_auto_title)
                     setTextColor(goldCol)
@@ -347,7 +327,82 @@ class SettingsActivity : AppCompatActivity() {
             }
             addView(inner)
         }
-        col.addView(autoCard)
+        addCard(autoCard)
+
+        // Advanced / TomTom API Key (collapsed, masked, dedicated Save Key button)
+        val apiKeyEdit = EditText(this).apply {
+            setText(prefs.tomtomApiKey)
+            hint = getString(R.string.settings_api_key_hint)
+            setTextColor(textCol)
+            setHintTextColor(mutedCol)
+            setBackgroundColor(bg)
+            setPadding(dp(12f), dp(12f), dp(12f), dp(12f))
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            transformationMethod = PasswordTransformationMethod.getInstance()
+            setSingleLine()
+            textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+        }
+        val advBody = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+            addView(TextView(this@SettingsActivity).apply {
+                text = getString(R.string.settings_api_key_label)
+                setTextColor(textCol)
+                textSize = 13f
+                setPadding(0, dp(8f), 0, dp(6f))
+            })
+            val keyRow = LinearLayout(this@SettingsActivity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            keyRow.addView(apiKeyEdit, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            val toggleBtn = MaterialButton(this@SettingsActivity, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply {
+                text = getString(R.string.settings_key_show)
+                setTextColor(goldCol)
+                var shown = false
+                setOnClickListener {
+                    shown = !shown
+                    apiKeyEdit.transformationMethod =
+                        if (shown) null else PasswordTransformationMethod.getInstance()
+                    apiKeyEdit.setSelection(apiKeyEdit.text.length)
+                    text = getString(if (shown) R.string.settings_key_hide else R.string.settings_key_show)
+                }
+            }
+            keyRow.addView(toggleBtn, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { marginStart = dp(8f) })
+            addView(keyRow)
+            addView(TextView(this@SettingsActivity).apply {
+                text = getString(R.string.settings_api_key_help)
+                setTextColor(mutedCol)
+                textSize = 12f
+                setPadding(0, dp(8f), 0, dp(8f))
+            })
+            addView(MaterialButton(this@SettingsActivity).apply {
+                text = getString(R.string.settings_key_save)
+                setBackgroundColor(emeraldCol)
+                setTextColor(textCol)
+                setOnClickListener {
+                    prefs.tomtomApiKey = apiKeyEdit.text.toString().trim()
+                    Toast.makeText(this@SettingsActivity, R.string.settings_key_saved, Toast.LENGTH_SHORT).show()
+                }
+            })
+        }
+        addCard(card(null) {
+            val header = TextView(this@SettingsActivity).apply {
+                text = getString(R.string.settings_advanced_title)
+                setTextColor(goldCol)
+                textSize = 15f
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
+                minHeight = dp(40f)
+                gravity = Gravity.CENTER_VERTICAL
+                setOnClickListener {
+                    advBody.visibility = if (advBody.visibility == View.GONE) View.VISIBLE else View.GONE
+                }
+            }
+            addView(header)
+            addView(advBody)
+        })
 
         setContentView(root)
         refreshOfflineList(textCol, mutedCol)
