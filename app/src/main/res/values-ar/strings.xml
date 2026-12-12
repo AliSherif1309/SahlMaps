@@ -101,4 +101,21 @@
     <string name="chip_avoid_tolls">بدون رسوم</string>
     <string name="chip_avoid_highways">بدون سريع</string>
     <string name="clear_search">مسح</string>
+    <string name="incident_ahead_spoken">تنبيه مروري أمامك: %1$s</string>
+    <string name="incident_delay_fmt">تأخير: +%1$d د</string>
+    <string name="incident_card_title">تنبيه مروري</string>
+    <string name="add_stop_title">إضافة محطة على الطريق</string>
+    <string name="add_stop_action">إضافة محطة</string>
+    <string name="stop_pharmacy">صيدلية</string>
+    <string name="stop_coffee">قهوة</string>
+    <string name="stop_added_fmt">تمت إضافة المحطة: %1$s</string>
+    <string name="chip_parking">موقف السيارة</string>
+    <string name="chip_save_parking">حفظ الموقف</string>
+    <string name="parking_saved_toast">تم حفظ موقف السيارة</string>
+    <string name="parking_cleared_toast">تم مسح موقع الموقف</string>
+    <string name="parking_saved_at_fmt">محفوظ الساعة %1$s</string>
+    <string name="parking_route_back">التوجه للسيارة</string>
+    <string name="parking_update_here">تحديث هنا</string>
+    <string name="share_eta_btn">مشاركة الوصول</string>
+    <string name="share_eta_text_fmt">في طريقي إلى %1$s · الوصول %2$s (%3$s)</string>
 </resources>

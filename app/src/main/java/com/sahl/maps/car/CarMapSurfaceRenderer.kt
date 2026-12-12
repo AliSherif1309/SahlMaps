@@ -138,6 +138,7 @@ class CarMapSurfaceRenderer(
             systemDarkMode = carContext.isDarkMode
         )
         mlMap.setStyle(Style.Builder().fromJson(styleJson)) { style ->
+            MapRouteRenderer.updateIncidents(style, st.incidents)
             MapRouteRenderer.updateUserLocation(style, st.displayLocation, st.bearingDegrees, st.accuracyMeters)
             MapRouteRenderer.updateRoute(
                 style = style,
@@ -159,6 +160,7 @@ class CarMapSurfaceRenderer(
         val mlMap = map ?: return
         puckAnimator.animateTo(st.displayLocation, st.bearingDegrees, st.accuracyMeters)
         mlMap.getStyle { style ->
+            MapRouteRenderer.updateIncidents(style, st.incidents)
             MapRouteRenderer.updateRoute(
                 style = style,
                 route = st.route,

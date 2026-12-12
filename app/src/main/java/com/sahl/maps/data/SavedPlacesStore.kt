@@ -108,11 +108,38 @@ class SavedPlacesStore(context: Context) {
         )
     }
 
+    var parkedCar: ParkedCar?
+        get() {
+            val raw = prefs.getString(KEY_PARKED_CAR, null) ?: return null
+            return runCatching {
+                val obj = JSONObject(raw)
+                val lat = obj.optDouble("lat", Double.NaN)
+                val lon = obj.optDouble("lon", Double.NaN)
+                val ts = obj.optLong("ts", 0L)
+                if (lat.isNaN() || lon.isNaN() || ts <= 0L) null
+                else ParkedCar(GeoPoint(lat, lon), ts, obj.optString("address", ""))
+            }.getOrNull()
+        }
+        set(value) {
+            if (value == null) {
+                prefs.edit().remove(KEY_PARKED_CAR).apply()
+            } else {
+                val obj = JSONObject().apply {
+                    put("lat", value.point.lat)
+                    put("lon", value.point.lon)
+                    put("ts", value.savedAtMillis)
+                    put("address", value.address)
+                }
+                prefs.edit().putString(KEY_PARKED_CAR, obj.toString()).apply()
+            }
+        }
+
     companion object {
         private const val KEY_HOME = "home"
         private const val KEY_WORK = "work"
         private const val KEY_FAVORITES = "favorites"
         private const val KEY_RECENTS = "recents"
+        private const val KEY_PARKED_CAR = "parked_car"
         private const val MAX_RECENTS = 12
         private const val MAX_FAVORITES = 24
     }

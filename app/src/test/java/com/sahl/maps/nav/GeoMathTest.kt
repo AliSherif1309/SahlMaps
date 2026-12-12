@@ -83,6 +83,53 @@ class GeoMathTest {
     }
 
     @Test
+    fun findUpcomingIncident_detectsIncidentWithin80mAnd1500mAhead() {
+        val route = listOf(
+            GeoPoint(25.2800, 51.5310),
+            GeoPoint(25.2850, 51.5310), // ~556m north
+            GeoPoint(25.2900, 51.5310), // ~1112m north
+            GeoPoint(25.3100, 51.5310)  // ~3336m north
+        )
+        val tooFarOffRoute = com.sahl.maps.data.TrafficIncident(
+            id = "far-off",
+            kind = com.sahl.maps.data.IncidentKind.ACCIDENT,
+            point = GeoPoint(25.2850, 51.5330), // ~200m east
+            description = "Side street accident",
+            delaySeconds = 120
+        )
+        val tooFarAhead = com.sahl.maps.data.TrafficIncident(
+            id = "far-ahead",
+            kind = com.sahl.maps.data.IncidentKind.CLOSURE,
+            point = GeoPoint(25.3050, 51.5310), // ~2.7km ahead
+            description = "Distant closure",
+            delaySeconds = 300
+        )
+        val rightAhead = com.sahl.maps.data.TrafficIncident(
+            id = "ahead",
+            kind = com.sahl.maps.data.IncidentKind.ROADWORK,
+            point = GeoPoint(25.2870, 51.5312), // ~780m ahead, ~20m off route
+            description = "Roadwork ahead",
+            delaySeconds = 180
+        )
+
+        val found = GeoMath.findUpcomingIncident(
+            incidents = listOf(tooFarOffRoute, tooFarAhead, rightAhead),
+            routePoints = route,
+            traversedPointIndex = 0
+        )
+        assertNotNull(found)
+        assertEquals("ahead", found?.id)
+
+        // Once traversed past segment 2, the earlier incident is no longer ahead
+        val afterPassing = GeoMath.findUpcomingIncident(
+            incidents = listOf(rightAhead),
+            routePoints = route,
+            traversedPointIndex = 2
+        )
+        assertNull(afterPassing)
+    }
+
+    @Test
     fun speedAdaptiveCamera_transitionsFromCityToHighway() {
         val (cityZoom, cityTilt) = GeoMath.speedAdaptiveCamera(25)
         val (hwyZoom, hwyTilt) = GeoMath.speedAdaptiveCamera(115)

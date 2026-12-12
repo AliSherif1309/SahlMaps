@@ -35,12 +35,17 @@ import org.maplibre.geojson.Point
 object MapRouteRenderer {
 
     private const val IMG_PUCK_CHEVRON = "sahl-puck-chevron"
+    private const val IMG_INC_ACCIDENT = "sahl-inc-accident"
+    private const val IMG_INC_ROADWORK = "sahl-inc-roadwork"
+    private const val IMG_INC_CLOSURE = "sahl-inc-closure"
+    private const val IMG_INC_JAM = "sahl-inc-jam"
 
     private const val SRC_ALT_ROUTES = "sahl-alt-routes-src"
     private const val SRC_ROUTE_TRAVERSED = "sahl-route-traversed-src"
     private const val SRC_ROUTE_BASE = "sahl-route-base-src"
     private const val SRC_ROUTE_TRAFFIC_MOD = "sahl-route-mod-src"
     private const val SRC_ROUTE_TRAFFIC_HEAVY = "sahl-route-heavy-src"
+    private const val SRC_INCIDENTS = "sahl-incidents-src"
     private const val SRC_USER = "sahl-user-src"
     private const val SRC_DEST = "sahl-dest-src"
     private const val SRC_DROPPED_PIN = "sahl-dropped-pin-src"
@@ -51,6 +56,7 @@ object MapRouteRenderer {
     private const val LYR_ROUTE_CLEAR = "sahl-route-clear"
     private const val LYR_ROUTE_MOD = "sahl-route-mod"
     private const val LYR_ROUTE_HEAVY = "sahl-route-heavy"
+    private const val LYR_INCIDENTS = "sahl-incidents"
     private const val LYR_DEST_RING = "sahl-dest-ring"
     private const val LYR_DEST_DOT = "sahl-dest-dot"
     private const val LYR_DROPPED_RING = "sahl-dropped-ring"
@@ -59,6 +65,38 @@ object MapRouteRenderer {
     private const val LYR_USER_CHEVRON = "sahl-user-chevron"
 
     private val chevronBitmap: Bitmap by lazy { createChevronBitmap() }
+    private val accidentBitmap: Bitmap by lazy { createIncidentBadgeBitmap("#EF4444", "!") }
+    private val roadworkBitmap: Bitmap by lazy { createIncidentBadgeBitmap("#F59E0B", "▲") }
+    private val closureBitmap: Bitmap by lazy { createIncidentBadgeBitmap("#DC2626", "×") }
+    private val jamBitmap: Bitmap by lazy { createIncidentBadgeBitmap("#D97706", "=") }
+
+    private fun createIncidentBadgeBitmap(bgHex: String, glyph: String): Bitmap {
+        val size = 64
+        val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+        val cx = size / 2f
+        val cy = size / 2f
+        val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor(bgHex)
+            style = Paint.Style.FILL
+        }
+        val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#EDEBE4")
+            style = Paint.Style.STROKE
+            strokeWidth = 4f
+        }
+        val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            textSize = 30f
+            textAlign = Paint.Align.CENTER
+            isFakeBoldText = true
+        }
+        canvas.drawCircle(cx, cy, 24f, bgPaint)
+        canvas.drawCircle(cx, cy, 24f, borderPaint)
+        val fm = textPaint.fontMetrics
+        canvas.drawText(glyph, cx, cy - (fm.ascent + fm.descent) / 2f, textPaint)
+        return bmp
+    }
 
     private fun createChevronBitmap(): Bitmap {
         val size = 96
@@ -102,12 +140,17 @@ object MapRouteRenderer {
         if (style.getSource(SRC_ROUTE_BASE) != null) return
 
         style.addImage(IMG_PUCK_CHEVRON, chevronBitmap)
+        style.addImage(IMG_INC_ACCIDENT, accidentBitmap)
+        style.addImage(IMG_INC_ROADWORK, roadworkBitmap)
+        style.addImage(IMG_INC_CLOSURE, closureBitmap)
+        style.addImage(IMG_INC_JAM, jamBitmap)
 
         style.addSource(GeoJsonSource(SRC_ALT_ROUTES))
         style.addSource(GeoJsonSource(SRC_ROUTE_TRAVERSED))
         style.addSource(GeoJsonSource(SRC_ROUTE_BASE))
         style.addSource(GeoJsonSource(SRC_ROUTE_TRAFFIC_MOD))
         style.addSource(GeoJsonSource(SRC_ROUTE_TRAFFIC_HEAVY))
+        style.addSource(GeoJsonSource(SRC_INCIDENTS))
         style.addSource(GeoJsonSource(SRC_DEST))
         style.addSource(GeoJsonSource(SRC_DROPPED_PIN))
         style.addSource(GeoJsonSource(SRC_USER))
@@ -168,6 +211,16 @@ object MapRouteRenderer {
             )
         )
 
+        // Live TomTom Traffic Incidents markers
+        style.addLayer(
+            SymbolLayer(LYR_INCIDENTS, SRC_INCIDENTS).withProperties(
+                iconImage(Expression.get("icon")),
+                iconSize(0.62f),
+                iconAllowOverlap(true),
+                iconIgnorePlacement(true)
+            )
+        )
+
         // Destination gold pin
         style.addLayer(
             CircleLayer(LYR_DEST_RING, SRC_DEST).withProperties(
@@ -219,6 +272,24 @@ object MapRouteRenderer {
                 iconIgnorePlacement(true)
             )
         )
+    }
+
+    fun updateIncidents(style: Style, incidents: List<com.sahl.maps.data.TrafficIncident>) {
+        ensureLayers(style)
+        val src = style.getSourceAs<GeoJsonSource>(SRC_INCIDENTS) ?: return
+        val features = incidents.map { inc ->
+            val icon = when (inc.kind) {
+                com.sahl.maps.data.IncidentKind.ACCIDENT -> IMG_INC_ACCIDENT
+                com.sahl.maps.data.IncidentKind.ROADWORK -> IMG_INC_ROADWORK
+                com.sahl.maps.data.IncidentKind.CLOSURE -> IMG_INC_CLOSURE
+                else -> IMG_INC_JAM
+            }
+            Feature.fromGeometry(Point.fromLngLat(inc.point.lon, inc.point.lat)).apply {
+                addStringProperty("icon", icon)
+                addStringProperty("id", inc.id)
+            }
+        }
+        src.setGeoJson(FeatureCollection.fromFeatures(features))
     }
 
     fun updateUserLocation(
