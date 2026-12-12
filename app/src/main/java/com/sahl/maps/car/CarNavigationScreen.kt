@@ -99,13 +99,24 @@ class CarNavigationScreen(
                 .build()
         )
 
-        // Recenter
-        actionStripBuilder.addAction(
-            Action.Builder()
-                .setIcon(CarIcon.Builder(IconCompat.createWithResource(carContext, R.drawable.ic_recenter)).build())
-                .setOnClickListener { mapRenderer.recenter() }
-                .build()
-        )
+        // 3rd action: Add Stop along route while navigating, or Recenter in Explore/Preview
+        if (st.mode == NavMode.NAVIGATING) {
+            actionStripBuilder.addAction(
+                Action.Builder()
+                    .setIcon(CarIcon.Builder(IconCompat.createWithResource(carContext, R.drawable.ic_add_stop)).build())
+                    .setOnClickListener {
+                        screenManager.push(CarSearchScreen(carContext, app, initialCategory = "mosque", asWaypoint = true))
+                    }
+                    .build()
+            )
+        } else {
+            actionStripBuilder.addAction(
+                Action.Builder()
+                    .setIcon(CarIcon.Builder(IconCompat.createWithResource(carContext, R.drawable.ic_recenter)).build())
+                    .setOnClickListener { mapRenderer.recenter() }
+                    .build()
+            )
+        }
 
         // 4th action: End navigation OR Start preview OR Nearest Mosque
         when (st.mode) {
@@ -137,9 +148,20 @@ class CarNavigationScreen(
             }
         }
 
+        val mapActionStrip = ActionStrip.Builder()
+            .addAction(Action.PAN)
+            .addAction(
+                Action.Builder()
+                    .setIcon(CarIcon.Builder(IconCompat.createWithResource(carContext, R.drawable.ic_recenter)).build())
+                    .setOnClickListener { mapRenderer.recenter() }
+                    .build()
+            )
+            .build()
+
         val builder = NavigationTemplate.Builder()
             .setBackgroundColor(emeraldBg)
             .setActionStrip(actionStripBuilder.build())
+            .setMapActionStrip(mapActionStrip)
 
         if (st.mode == NavMode.NAVIGATING || st.mode == NavMode.PREVIEW) {
             builder.setNavigationInfo(buildRoutingInfo(st))

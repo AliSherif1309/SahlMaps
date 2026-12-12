@@ -161,4 +161,65 @@ class TomTomClientTest {
         assertEquals(9600, alt.lengthMeters)
         assertEquals(980, alt.travelTimeSeconds)
     }
+
+    @Test
+    fun parseIncidentsResponse_parsesPointAndLineStringIncidents() {
+        val sample = """
+            {
+              "incidents": [
+                {
+                  "type": "Feature",
+                  "geometry": { "type": "Point", "coordinates": [51.5310, 25.2950] },
+                  "properties": {
+                    "id": "inc-1",
+                    "iconCategory": 1,
+                    "delay": 300,
+                    "roadNumbers": ["Corniche St"],
+                    "events": [{ "description": "Multi-vehicle accident" }]
+                  }
+                },
+                {
+                  "type": "Feature",
+                  "geometry": { "type": "LineString", "coordinates": [[51.5280, 25.3200], [51.5270, 25.3250]] },
+                  "properties": {
+                    "id": "inc-2",
+                    "iconCategory": 9,
+                    "delay": 180,
+                    "roadNumbers": ["Lusail Expy"],
+                    "events": [{ "description": "Roadworks lane closed" }]
+                  }
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val incidents = TomTomClient.parseIncidentsResponse(sample)
+        assertEquals(2, incidents.size)
+        assertEquals(IncidentKind.ACCIDENT, incidents[0].kind)
+        assertEquals("Multi-vehicle accident", incidents[0].description)
+        assertEquals(300, incidents[0].delaySeconds)
+        assertEquals("Corniche St", incidents[0].roadName)
+        assertEquals(25.2950, incidents[0].point.lat, 1e-4)
+
+        assertEquals(IncidentKind.ROADWORK, incidents[1].kind)
+        assertEquals(25.3200, incidents[1].point.lat, 1e-4)
+    }
+
+    @Test
+    fun buildRouteUrl_includesWaypointsAndAvoidParameters() {
+        val url = TomTomClient.buildRouteUrl(
+            origin = GeoPoint(25.2854, 51.5310),
+            destination = GeoPoint(25.3596, 51.5256),
+            waypoints = listOf(GeoPoint(25.3100, 51.5290)),
+            language = "ar-SA",
+            apiKey = "KEY123",
+            avoidTolls = true,
+            avoidHighways = false,
+            maxAlternatives = 2
+        )
+        assertTrue(url.contains("25.2854,51.531:25.31,51.529:25.3596,51.5256"))
+        assertTrue(url.contains("avoid=tollRoads"))
+        assertFalse(url.contains("maxAlternatives="))
+        assertTrue(url.contains("language=ar-SA"))
+    }
 }

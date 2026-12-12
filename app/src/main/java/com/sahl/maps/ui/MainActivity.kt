@@ -107,16 +107,22 @@ class MainActivity : AppCompatActivity(), LocationListener {
     private lateinit var tvThenInstruction: TextView
     private lateinit var prayerEtaPillCard: View
     private lateinit var tvPrayerEtaPill: TextView
+    private lateinit var incidentBannerCard: View
+    private lateinit var tvIncidentBanner: TextView
+    private lateinit var tripTrafficBar: TripTrafficBarView
+    private lateinit var chipParking: Chip
     private lateinit var tvDestinationTitle: TextView
     private lateinit var tvEtaMain: TextView
     private lateinit var tvTrafficBadge: TextView
     private lateinit var tvEtaSub: TextView
+    private lateinit var btnShareEta: ImageButton
     private lateinit var btnStartOrEnd: MaterialButton
     private lateinit var btnCancelPreview: MaterialButton
     private lateinit var btnRecenterPill: MaterialButton
     private lateinit var fabCompass: FloatingActionButton
     private lateinit var fabTraffic: FloatingActionButton
     private lateinit var fabVoice: FloatingActionButton
+    private lateinit var fabAddStop: FloatingActionButton
     private lateinit var fabOverview: FloatingActionButton
     private lateinit var fabRecenter: FloatingActionButton
     private lateinit var speedCard: View
@@ -193,16 +199,22 @@ class MainActivity : AppCompatActivity(), LocationListener {
         tvThenInstruction = findViewById(R.id.tvThenInstruction)
         prayerEtaPillCard = findViewById(R.id.prayerEtaPillCard)
         tvPrayerEtaPill = findViewById(R.id.tvPrayerEtaPill)
+        incidentBannerCard = findViewById(R.id.incidentBannerCard)
+        tvIncidentBanner = findViewById(R.id.tvIncidentBanner)
+        tripTrafficBar = findViewById(R.id.tripTrafficBar)
+        chipParking = findViewById(R.id.chipParking)
         tvDestinationTitle = findViewById(R.id.tvDestinationTitle)
         tvEtaMain = findViewById(R.id.tvEtaMain)
         tvTrafficBadge = findViewById(R.id.tvTrafficBadge)
         tvEtaSub = findViewById(R.id.tvEtaSub)
+        btnShareEta = findViewById(R.id.btnShareEta)
         btnStartOrEnd = findViewById(R.id.btnStartOrEnd)
         btnCancelPreview = findViewById(R.id.btnCancelPreview)
         btnRecenterPill = findViewById(R.id.btnRecenterPill)
         fabCompass = findViewById(R.id.fabCompass)
         fabTraffic = findViewById(R.id.fabTraffic)
         fabVoice = findViewById(R.id.fabVoice)
+        fabAddStop = findViewById(R.id.fabAddStop)
         fabOverview = findViewById(R.id.fabOverview)
         fabRecenter = findViewById(R.id.fabRecenter)
         speedCard = findViewById(R.id.speedCard)
@@ -246,12 +258,26 @@ class MainActivity : AppCompatActivity(), LocationListener {
             }
         }
 
-        // Tap an inactive alternative route directly on the map in Preview mode
+        mlMap.addOnCameraIdleListener {
+            refreshIncidentsForVisibleBounds(force = false)
+        }
+
+        // Tap an incident marker OR an inactive alternative route directly on the map
         mlMap.addOnMapClickListener { latLng ->
             hideKeyboard()
+            val tapPt = GeoPoint(latLng.latitude, latLng.longitude)
             val st = app.navEngine.state.value
+
+            // Check incident markers first
+            val tappedIncident = st.incidents
+                .minByOrNull { GeoMath.distanceMeters(tapPt, it.point) }
+                ?.takeIf { GeoMath.distanceMeters(tapPt, it.point) <= 120.0 }
+            if (tappedIncident != null) {
+                showIncidentSheet(tappedIncident)
+                return@addOnMapClickListener true
+            }
+
             if (st.mode == NavMode.PREVIEW && st.alternatives.size > 1) {
-                val tapPt = GeoPoint(latLng.latitude, latLng.longitude)
                 var bestIdx = -1
                 var bestDist = 140.0 // meters tap tolerance
                 st.alternatives.forEachIndexed { idx, alt ->
@@ -287,6 +313,18 @@ class MainActivity : AppCompatActivity(), LocationListener {
             }
             true
         }
+    }
+
+    private fun refreshIncidentsForVisibleBounds(force: Boolean) {
+        val mlMap = map ?: return
+        val bounds = mlMap.projection.visibleRegion.latLngBounds
+        app.navEngine.refreshIncidentsIfDue(
+            minLon = bounds.lonWest,
+            minLat = bounds.latSouth,
+            maxLon = bounds.lonEast,
+            maxLat = bounds.latNorth,
+            force = force
+        )
     }
 
     private fun scheduleAutoRecenterIfNavigating() {
@@ -360,6 +398,15 @@ class MainActivity : AppCompatActivity(), LocationListener {
             showTurnListSheet()
         }
 
+        // Tappable Prayer-Aware ETA pill immediately opens Mosques along the active route
+        prayerEtaPillCard.setOnClickListener {
+            showAddStopSheet(initialCategory = "mosque")
+        }
+
+        incidentBannerCard.setOnClickListener {
+            app.navEngine.state.value.upcomingIncident?.let { showIncidentSheet(it) }
+        }
+
         findViewById<Chip>(R.id.chipHome).setOnClickListener {
             val home = app.savedPlaces.home
             if (home != null) app.navEngine.previewRouteTo(home)
@@ -378,6 +425,17 @@ class MainActivity : AppCompatActivity(), LocationListener {
 
         findViewById<Chip>(R.id.chipFuel).setOnClickListener {
             runCategorySearch("petrol station")
+        }
+
+        chipParking.setOnClickListener {
+            val parked = app.savedPlaces.parkedCar
+            if (parked != null) {
+                showParkingSheet(parked)
+            } else {
+                app.navEngine.saveParkedCarHere()
+                refreshParkingChip()
+                Toast.makeText(this, R.string.parking_saved_toast, Toast.LENGTH_SHORT).show()
+            }
         }
 
         chipPreviewAvoidTolls.isChecked = app.prefs.avoidTolls
@@ -404,11 +462,20 @@ class MainActivity : AppCompatActivity(), LocationListener {
         fabTraffic.setOnClickListener {
             val on = app.navEngine.toggleTraffic()
             applyMapStyle(force = true)
+            if (on) refreshIncidentsForVisibleBounds(force = true)
             Toast.makeText(this, if (on) R.string.traffic_on else R.string.traffic_off, Toast.LENGTH_SHORT).show()
         }
 
         fabVoice.setOnClickListener {
             app.navEngine.toggleVoiceMute()
+        }
+
+        fabAddStop.setOnClickListener {
+            showAddStopSheet(initialCategory = null)
+        }
+
+        btnShareEta.setOnClickListener {
+            shareActiveEta()
         }
 
         fabOverview.setOnClickListener {
@@ -777,6 +844,234 @@ class MainActivity : AppCompatActivity(), LocationListener {
         sheet.show()
     }
 
+    private fun showIncidentSheet(inc: TrafficIncident) {
+        val sheet = BottomSheetDialog(this)
+        val bg = ContextCompat.getColor(this, R.color.sahl_surface_dark)
+        val textCol = ContextCompat.getColor(this, R.color.sahl_text_dark)
+        val mutedCol = ContextCompat.getColor(this, R.color.sahl_muted_dark)
+        val amberCol = ContextCompat.getColor(this, R.color.sahl_traffic_amber)
+
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(bg)
+            setPadding(44, 36, 44, 48)
+            addView(TextView(this@MainActivity).apply {
+                text = if (inc.roadName.isNotBlank()) "${getString(R.string.incident_card_title)} · ${inc.roadName}"
+                else getString(R.string.incident_card_title)
+                setTextColor(amberCol)
+                textSize = 17f
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
+            })
+            addView(TextView(this@MainActivity).apply {
+                text = inc.description
+                setTextColor(textCol)
+                textSize = 15f
+                setPadding(0, 12, 0, 8)
+            })
+            if (inc.delaySeconds >= 60) {
+                addView(TextView(this@MainActivity).apply {
+                    text = getString(R.string.incident_delay_fmt, inc.delaySeconds / 60)
+                    setTextColor(mutedCol)
+                    textSize = 13f
+                })
+            }
+        }
+        sheet.setContentView(root)
+        sheet.show()
+    }
+
+    private fun showAddStopSheet(initialCategory: String?) {
+        val sheet = BottomSheetDialog(this)
+        val bg = ContextCompat.getColor(this, R.color.sahl_surface_dark)
+        val textCol = ContextCompat.getColor(this, R.color.sahl_text_dark)
+        val mutedCol = ContextCompat.getColor(this, R.color.sahl_muted_dark)
+        val goldCol = ContextCompat.getColor(this, R.color.sahl_warm_gold)
+        val emeraldCol = ContextCompat.getColor(this, R.color.sahl_deep_emerald)
+
+        val resultsBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, 16, 0, 0)
+        }
+        val statusText = TextView(this).apply {
+            setTextColor(mutedCol)
+            textSize = 13f
+            setPadding(0, 10, 0, 6)
+        }
+
+        fun loadCategory(query: String) {
+            statusText.text = getString(R.string.update_checking)
+            resultsBox.removeAllViews()
+            lifecycleScope.launch {
+                val res = app.navEngine.searchStopsAlongRoute(query)
+                res.onSuccess { stops ->
+                    resultsBox.removeAllViews()
+                    if (stops.isEmpty()) {
+                        statusText.text = getString(R.string.no_results)
+                        return@onSuccess
+                    }
+                    statusText.text = ""
+                    stops.take(6).forEach { stop ->
+                        val row = buildPlaceRow(stop, isFav = false)
+                        row.setOnClickListener {
+                            app.navEngine.addWaypointStop(stop)
+                            Toast.makeText(
+                                this@MainActivity,
+                                getString(R.string.stop_added_fmt, stop.name),
+                                Toast.LENGTH_SHORT
+                            ).show()
+                            sheet.dismiss()
+                        }
+                        resultsBox.addView(row)
+                    }
+                }.onFailure {
+                    statusText.text = getString(R.string.search_error)
+                }
+            }
+        }
+
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(bg)
+            setPadding(40, 32, 40, 48)
+            addView(TextView(this@MainActivity).apply {
+                text = getString(R.string.add_stop_title)
+                setTextColor(goldCol)
+                textSize = 17f
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
+                setPadding(0, 0, 0, 14)
+            })
+
+            val categories = listOf(
+                getString(R.string.chip_mosque) to "mosque",
+                getString(R.string.chip_fuel) to "petrol station",
+                getString(R.string.stop_pharmacy) to "pharmacy",
+                getString(R.string.stop_coffee) to "coffee"
+            )
+            val chipRow = LinearLayout(this@MainActivity).apply { orientation = LinearLayout.HORIZONTAL }
+            categories.forEach { (label, query) ->
+                chipRow.addView(Chip(this@MainActivity).apply {
+                    text = label
+                    setTextColor(textCol)
+                    chipBackgroundColor = ColorStateList.valueOf(emeraldCol)
+                    chipStrokeColor = ColorStateList.valueOf(goldCol)
+                    chipStrokeWidth = 2f
+                    setOnClickListener { loadCategory(query) }
+                }, LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { marginEnd = 12 })
+            }
+            addView(android.widget.HorizontalScrollView(this@MainActivity).apply {
+                isHorizontalScrollBarEnabled = false
+                addView(chipRow)
+            })
+            addView(statusText)
+            addView(ScrollView(this@MainActivity).apply { addView(resultsBox) })
+        }
+
+        sheet.setContentView(root)
+        sheet.show()
+        loadCategory(initialCategory ?: "mosque")
+    }
+
+    private fun showParkingSheet(parked: ParkedCar) {
+        val sheet = BottomSheetDialog(this)
+        val bg = ContextCompat.getColor(this, R.color.sahl_surface_dark)
+        val textCol = ContextCompat.getColor(this, R.color.sahl_text_dark)
+        val mutedCol = ContextCompat.getColor(this, R.color.sahl_muted_dark)
+        val goldCol = ContextCompat.getColor(this, R.color.sahl_warm_gold)
+        val emeraldCol = ContextCompat.getColor(this, R.color.sahl_deep_emerald)
+
+        val dist = GeoMath.distanceMeters(app.navEngine.state.value.displayLocation, parked.point).toInt()
+        val timeStr = java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT)
+            .format(java.util.Date(parked.savedAtMillis))
+
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(bg)
+            setPadding(44, 36, 44, 48)
+            addView(TextView(this@MainActivity).apply {
+                text = getString(R.string.chip_parking)
+                setTextColor(goldCol)
+                textSize = 18f
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
+            })
+            addView(TextView(this@MainActivity).apply {
+                val distStr = Formatters.formatDistance(this@MainActivity, dist)
+                val savedStr = getString(R.string.parking_saved_at_fmt, timeStr)
+                text = if (parked.address.isNotBlank()) "$distStr · $savedStr · ${parked.address}"
+                else "$distStr · $savedStr"
+                setTextColor(mutedCol)
+                textSize = 13f
+                setPadding(0, 8, 0, 22)
+            })
+            addView(MaterialButton(this@MainActivity).apply {
+                text = getString(R.string.parking_route_back)
+                setBackgroundColor(emeraldCol)
+                setTextColor(textCol)
+                setOnClickListener {
+                    sheet.dismiss()
+                    app.navEngine.previewRouteTo(
+                        PlaceResult(
+                            id = "parked_car",
+                            name = getString(R.string.chip_parking),
+                            address = parked.address,
+                            point = parked.point
+                        )
+                    )
+                }
+            }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+
+            val row = LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                setPadding(0, 14, 0, 0)
+            }
+            row.addView(MaterialButton(this@MainActivity).apply {
+                text = getString(R.string.parking_update_here)
+                setBackgroundColor(ContextCompat.getColor(this@MainActivity, R.color.sahl_bg_dark))
+                setTextColor(goldCol)
+                setOnClickListener {
+                    app.navEngine.saveParkedCarHere()
+                    refreshParkingChip()
+                    Toast.makeText(this@MainActivity, R.string.parking_saved_toast, Toast.LENGTH_SHORT).show()
+                    sheet.dismiss()
+                }
+            }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = 10 })
+
+            row.addView(MaterialButton(this@MainActivity).apply {
+                text = getString(R.string.clear_search)
+                setBackgroundColor(ContextCompat.getColor(this@MainActivity, R.color.sahl_bg_dark))
+                setTextColor(ContextCompat.getColor(this@MainActivity, R.color.sahl_traffic_red))
+                setOnClickListener {
+                    app.savedPlaces.parkedCar = null
+                    refreshParkingChip()
+                    Toast.makeText(this@MainActivity, R.string.parking_cleared_toast, Toast.LENGTH_SHORT).show()
+                    sheet.dismiss()
+                }
+            }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            addView(row)
+        }
+        sheet.setContentView(root)
+        sheet.show()
+    }
+
+    private fun refreshParkingChip() {
+        val hasParked = app.savedPlaces.parkedCar != null
+        chipParking.text = getString(if (hasParked) R.string.chip_parking else R.string.chip_save_parking)
+    }
+
+    private fun shareActiveEta() {
+        val st = app.navEngine.state.value
+        val destName = st.route?.destination?.name ?: return
+        val arrivalClock = Formatters.formatArrivalClock(st.remainingTimeSeconds)
+        val durationStr = Formatters.formatDuration(this, st.remainingTimeSeconds)
+        val text = getString(R.string.share_eta_text_fmt, destName, arrivalClock, durationStr)
+        startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TEXT, text)
+        }, getString(R.string.share_eta_btn)))
+    }
+
     private fun observeNavState() {
         lifecycleScope.launch {
             app.navEngine.state.collectLatest { st ->
@@ -821,7 +1116,10 @@ class MainActivity : AppCompatActivity(), LocationListener {
         navBottomGroup.visibility = if (isPreview || isNav) View.VISIBLE else View.GONE
         previewOptionsScroll.visibility = if (isPreview) View.VISIBLE else View.GONE
         fabVoice.visibility = if (isNav) View.VISIBLE else View.GONE
+        fabAddStop.visibility = if (st.mode == NavMode.NAVIGATING) View.VISIBLE else View.GONE
         fabOverview.visibility = if (isNav) View.VISIBLE else View.GONE
+        tripTrafficBar.visibility = if (st.mode == NavMode.NAVIGATING) View.VISIBLE else View.GONE
+        btnShareEta.visibility = if (st.mode == NavMode.NAVIGATING) View.VISIBLE else View.GONE
         speedCard.visibility = if (isNav) View.VISIBLE else View.GONE
         btnCancelPreview.visibility = if (isPreview) View.VISIBLE else View.GONE
         updateRecenterPillVisibility()
@@ -829,6 +1127,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
         if (st.mode == NavMode.EXPLORE && (modeChanged || recentsDirty)) {
             recentsDirty = false
             refreshRecents()
+            refreshParkingChip()
         }
 
         if (isPreview || isNav) {
@@ -874,6 +1173,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
         }
 
         if (isNav) {
+            tripTrafficBar.update(st.route, st.traversedPointIndex)
             tvSpeed.text = st.speedKmh.toString()
             tvSpeed.setTextColor(
                 ContextCompat.getColor(this, if (st.isOverSpeedLimit) R.color.sahl_traffic_red else R.color.sahl_text_dark)
@@ -918,11 +1218,20 @@ class MainActivity : AppCompatActivity(), LocationListener {
             } else {
                 prayerEtaPillCard.visibility = View.GONE
             }
+
+            val inc = st.upcomingIncident
+            if (inc != null && st.mode == NavMode.NAVIGATING) {
+                incidentBannerCard.visibility = View.VISIBLE
+                tvIncidentBanner.text = inc.description
+            } else {
+                incidentBannerCard.visibility = View.GONE
+            }
         }
 
-        // Smooth 60fps puck interpolation + route layers update
+        // Smooth 60fps puck interpolation + route & incident layers update
         puckAnimator.animateTo(st.displayLocation, st.bearingDegrees, st.accuracyMeters)
         map?.getStyle { style ->
+            MapRouteRenderer.updateIncidents(style, st.incidents)
             MapRouteRenderer.updateRoute(
                 style = style,
                 route = st.route,
@@ -985,6 +1294,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
         )
         mlMap.setStyle(Style.Builder().fromJson(styleJson)) { style ->
             val st = app.navEngine.state.value
+            MapRouteRenderer.updateIncidents(style, st.incidents)
             MapRouteRenderer.updateUserLocation(style, st.displayLocation, st.bearingDegrees, st.accuracyMeters)
             MapRouteRenderer.updateRoute(
                 style = style,
@@ -993,6 +1303,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
                 selectedIndex = st.selectedRouteIndex,
                 traversedPointIndex = st.traversedPointIndex
             )
+            refreshIncidentsForVisibleBounds(force = false)
         }
     }
 

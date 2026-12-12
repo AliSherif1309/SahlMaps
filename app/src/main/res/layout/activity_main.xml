@@ -152,9 +152,23 @@
                         android:id="@+id/chipFuel"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
+                        android:layout_marginEnd="6dp"
                         android:text="@string/chip_fuel"
                         android:textColor="@color/sahl_text_dark"
                         app:chipBackgroundColor="@color/sahl_surface_dark"
+                        app:chipStrokeColor="#40D4A359"
+                        app:chipStrokeWidth="1dp" />
+
+                    <com.google.android.material.chip.Chip
+                        android:id="@+id/chipParking"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="@string/chip_save_parking"
+                        android:textColor="@color/sahl_text_dark"
+                        app:chipBackgroundColor="@color/sahl_surface_dark"
+                        app:chipIcon="@drawable/ic_parking"
+                        app:chipIconSize="16dp"
+                        app:chipIconTint="@color/sahl_warm_gold"
                         app:chipStrokeColor="#40D4A359"
                         app:chipStrokeWidth="1dp" />
                 </LinearLayout>
@@ -304,10 +318,60 @@
                         android:textStyle="bold" />
                 </LinearLayout>
             </com.google.android.material.card.MaterialCardView>
+
+            <!-- Upcoming Traffic Incident Warning Pill -->
+            <com.google.android.material.card.MaterialCardView
+                android:id="@+id/incidentBannerCard"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:visibility="gone"
+                app:cardBackgroundColor="@color/sahl_surface_dark"
+                app:cardCornerRadius="14dp"
+                app:strokeColor="#80F59E0B"
+                app:strokeWidth="1dp">
+
+                <LinearLayout
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal"
+                    android:paddingStart="10dp"
+                    android:paddingTop="5dp"
+                    android:paddingEnd="12dp"
+                    android:paddingBottom="5dp">
+
+                    <ImageView
+                        android:layout_width="15dp"
+                        android:layout_height="15dp"
+                        android:contentDescription="@string/incident_card_title"
+                        android:src="@drawable/ic_warning" />
+
+                    <TextView
+                        android:id="@+id/tvIncidentBanner"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="6dp"
+                        android:ellipsize="end"
+                        android:maxLines="1"
+                        android:textColor="@color/sahl_traffic_amber"
+                        android:textSize="12sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
+            </com.google.android.material.card.MaterialCardView>
         </LinearLayout>
     </LinearLayout>
 
-    <!-- Right Action Rail (Compass, Traffic, Voice, Overview, Recenter, Speed) -->
+    <!-- Waze-style Live Trip Traffic Bar docked along map start edge -->
+    <com.sahl.maps.ui.TripTrafficBarView
+        android:id="@+id/tripTrafficBar"
+        android:layout_width="18dp"
+        android:layout_height="210dp"
+        android:layout_gravity="start|center_vertical"
+        android:layout_marginStart="8dp"
+        android:visibility="gone" />
+
+    <!-- Right Action Rail (Compass, Traffic, Voice, Add Stop, Overview, Recenter, Speed) -->
     <LinearLayout
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
@@ -350,6 +414,18 @@
             app:backgroundTint="@color/sahl_surface_dark"
             app:fabSize="mini"
             app:tint="@color/sahl_text_dark" />
+
+        <com.google.android.material.floatingactionbutton.FloatingActionButton
+            android:id="@+id/fabAddStop"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="10dp"
+            android:contentDescription="@string/add_stop_action"
+            android:src="@drawable/ic_add_stop"
+            android:visibility="gone"
+            app:backgroundTint="@color/sahl_deep_emerald"
+            app:fabSize="mini"
+            app:tint="@color/sahl_warm_gold" />
 
         <com.google.android.material.floatingactionbutton.FloatingActionButton
             android:id="@+id/fabOverview"
@@ -619,6 +695,17 @@
                                 android:textColor="@color/sahl_muted_dark"
                                 android:textSize="13sp" />
                         </LinearLayout>
+
+                        <ImageButton
+                            android:id="@+id/btnShareEta"
+                            android:layout_width="42dp"
+                            android:layout_height="42dp"
+                            android:layout_marginEnd="6dp"
+                            android:background="?attr/selectableItemBackgroundBorderless"
+                            android:contentDescription="@string/share_eta_btn"
+                            android:src="@drawable/ic_share"
+                            android:visibility="gone"
+                            app:tint="@color/sahl_warm_gold" />
 
                         <com.google.android.material.button.MaterialButton
                             android:id="@+id/btnCancelPreview"

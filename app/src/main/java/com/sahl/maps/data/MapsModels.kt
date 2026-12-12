@@ -14,6 +14,29 @@ data class PlaceResult(
     val category: String? = null
 )
 
+data class ParkedCar(
+    val point: GeoPoint,
+    val savedAtMillis: Long,
+    val address: String = ""
+)
+
+enum class IncidentKind {
+    ACCIDENT,
+    ROADWORK,
+    CLOSURE,
+    JAM,
+    OTHER
+}
+
+data class TrafficIncident(
+    val id: String,
+    val kind: IncidentKind,
+    val point: GeoPoint,
+    val description: String,
+    val delaySeconds: Int,
+    val roadName: String = ""
+)
+
 enum class ManeuverKind {
     STRAIGHT,
     TURN_LEFT,
@@ -66,7 +89,8 @@ data class RoutePlan(
     val lengthMeters: Int,
     val travelTimeSeconds: Int,
     val trafficDelaySeconds: Int,
-    val speedLimitSections: List<SpeedLimitSection> = emptyList()
+    val speedLimitSections: List<SpeedLimitSection> = emptyList(),
+    val waypoints: List<PlaceResult> = emptyList()
 )
 
 enum class NavMode {
@@ -89,12 +113,15 @@ data class NavState(
     val route: RoutePlan? = null,
     val alternatives: List<RoutePlan> = emptyList(),
     val selectedRouteIndex: Int = 0,
+    val waypoints: List<PlaceResult> = emptyList(),
     val traversedPointIndex: Int = 0,
     val currentStepIndex: Int = 0,
     val distanceToNextStepMeters: Int = 0,
     val remainingDistanceMeters: Int = 0,
     val remainingTimeSeconds: Int = 0,
     val trafficDelaySeconds: Int = 0,
+    val incidents: List<TrafficIncident> = emptyList(),
+    val upcomingIncident: TrafficIncident? = null,
     val isRerouting: Boolean = false,
     val voiceMuted: Boolean = false,
     val showTraffic: Boolean = true,

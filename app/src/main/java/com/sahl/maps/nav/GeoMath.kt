@@ -176,6 +176,35 @@ object GeoMath {
      */
     fun distanceToPolylineMeters(point: GeoPoint, polyline: List<GeoPoint>): Double =
         snapToPolyline(point, polyline).distanceOffRouteMeters
+
+    /**
+     * Detects the closest traffic incident within [maxOffRouteMeters] (default 80m) of the
+     * remaining route polyline and within [maxAheadMeters] (default 1500m) ahead of the user.
+     */
+    fun findUpcomingIncident(
+        incidents: List<com.sahl.maps.data.TrafficIncident>,
+        routePoints: List<GeoPoint>,
+        traversedPointIndex: Int,
+        maxOffRouteMeters: Double = 80.0,
+        maxAheadMeters: Double = 1500.0
+    ): com.sahl.maps.data.TrafficIncident? {
+        if (incidents.isEmpty() || routePoints.size < 2) return null
+        val startIdx = traversedPointIndex.coerceIn(0, routePoints.lastIndex - 1)
+        val remaining = routePoints.subList(startIdx, routePoints.size)
+        var best: com.sahl.maps.data.TrafficIncident? = null
+        var bestAhead = Double.MAX_VALUE
+        for (inc in incidents) {
+            val snap = snapToPolyline(inc.point, remaining)
+            if (snap.distanceOffRouteMeters <= maxOffRouteMeters &&
+                snap.distanceAlongRouteMeters in 1.0..maxAheadMeters &&
+                snap.distanceAlongRouteMeters < bestAhead
+            ) {
+                bestAhead = snap.distanceAlongRouteMeters
+                best = inc
+            }
+        }
+        return best
+    }
 }
 
 /**

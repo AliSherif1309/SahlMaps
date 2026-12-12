@@ -1,5 +1,6 @@
 package com.sahl.maps.data
 
+import com.sahl.maps.nav.GeoMath
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -11,10 +12,11 @@ import java.net.URLEncoder
 
 /**
  * Lightweight zero-dependency TomTom REST client for:
- * - Fuzzy place search (Arabic & English)
- * - Category search (Mosque, Fuel, etc.)
- * - Live traffic-aware routing with alternative routes, avoid tolls/highways,
- *   speed limit sections, maneuver instructions & congestion sections
+ * - Fuzzy place search & category search (Arabic & English)
+ * - Along-route corridor POI search (Mosque, Fuel, Pharmacy, Coffee)
+ * - Reverse geocoding
+ * - Live traffic-aware routing with optional intermediate waypoints & alternatives
+ * - Live Traffic Incidents v5 (/traffic/services/5/incidentDetails)
  */
 class TomTomClient {
 
@@ -36,13 +38,52 @@ class TomTomClient {
         categoryQuery: String,
         near: GeoPoint,
         language: String,
-        apiKey: String
+        apiKey: String,
+        radiusMeters: Int = 15000
     ): Result<List<PlaceResult>> = withContext(Dispatchers.IO) {
         if (apiKey.isBlank()) return@withContext Result.failure(IllegalStateException("Missing TomTom API key"))
         val encoded = URLEncoder.encode(categoryQuery.trim(), "UTF-8")
         val url = "https://api.tomtom.com/search/2/poiSearch/$encoded.json" +
-            "?key=$apiKey&limit=8&lat=${near.lat}&lon=${near.lon}&radius=15000&language=$language"
+            "?key=$apiKey&limit=8&lat=${near.lat}&lon=${near.lon}&radius=$radiusMeters&language=$language"
         runCatching { parseSearchResponse(httpGet(url)) }
+    }
+
+    /**
+     * Corridor POI search sampled along the remaining route polyline, deduplicated and
+     * sorted by proximity to the route so mid-trip stops require minimal detour.
+     */
+    suspend fun searchAlongRoute(
+        categoryQuery: String,
+        remainingPoints: List<GeoPoint>,
+        language: String,
+        apiKey: String
+    ): Result<List<PlaceResult>> = withContext(Dispatchers.IO) {
+        if (apiKey.isBlank()) return@withContext Result.failure(IllegalStateException("Missing TomTom API key"))
+        if (remainingPoints.isEmpty()) return@withContext Result.success(emptyList())
+
+        val sampleIndices = when {
+            remainingPoints.size <= 2 -> listOf(0)
+            else -> listOf(
+                (remainingPoints.size * 0.25).toInt(),
+                (remainingPoints.size * 0.55).toInt(),
+                (remainingPoints.size * 0.80).toInt()
+            ).distinct()
+        }
+
+        val combined = LinkedHashMap<String, PlaceResult>()
+        for (idx in sampleIndices) {
+            val anchor = remainingPoints[idx.coerceIn(0, remainingPoints.lastIndex)]
+            searchCategory(categoryQuery, anchor, language, apiKey, radiusMeters = 3500).onSuccess { list ->
+                list.forEach { p -> combined.putIfAbsent(p.id, p) }
+            }
+        }
+        val sorted = combined.values
+            .map { p -> p to GeoMath.distanceToPolylineMeters(p.point, remainingPoints) }
+            .filter { (_, detourDist) -> detourDist <= 2500.0 }
+            .sortedBy { it.second }
+            .map { (p, detourDist) -> p.copy(distanceMeters = detourDist) }
+            .take(8)
+        Result.success(sorted)
     }
 
     suspend fun calculateRoute(
@@ -60,19 +101,40 @@ class TomTomClient {
         apiKey: String,
         avoidTolls: Boolean = false,
         avoidHighways: Boolean = false,
-        maxAlternatives: Int = 2
+        maxAlternatives: Int = 2,
+        waypoints: List<GeoPoint> = emptyList()
     ): Result<List<RoutePlan>> = withContext(Dispatchers.IO) {
         if (apiKey.isBlank()) return@withContext Result.failure(IllegalStateException("Missing TomTom API key"))
-        val coords = "${origin.lat},${origin.lon}:${destination.point.lat},${destination.point.lon}"
-        val avoidParams = buildString {
-            if (avoidTolls) append("&avoid=tollRoads")
-            if (avoidHighways) append("&avoid=motorways")
-        }
-        val altParam = if (maxAlternatives > 0) "&maxAlternatives=${maxAlternatives.coerceAtMost(2)}" else ""
-        val url = "https://api.tomtom.com/routing/1/calculateRoute/$coords/json" +
-            "?key=$apiKey&traffic=true&routeType=fastest&instructionsType=text" +
-            "&sectionType=traffic&sectionType=speedLimit&language=$language$avoidParams$altParam"
+        val url = buildRouteUrl(
+            origin = origin,
+            destination = destination.point,
+            waypoints = waypoints,
+            language = language,
+            apiKey = apiKey,
+            avoidTolls = avoidTolls,
+            avoidHighways = avoidHighways,
+            maxAlternatives = if (waypoints.isNotEmpty()) 0 else maxAlternatives
+        )
         runCatching { parseRoutesResponse(httpGet(url), destination) }
+    }
+
+    suspend fun fetchTrafficIncidents(
+        minLon: Double,
+        minLat: Double,
+        maxLon: Double,
+        maxLat: Double,
+        language: String,
+        apiKey: String
+    ): Result<List<TrafficIncident>> = withContext(Dispatchers.IO) {
+        if (apiKey.isBlank()) return@withContext Result.success(emptyList())
+        val bbox = "$minLon,$minLat,$maxLon,$maxLat"
+        val fields = URLEncoder.encode(
+            "{incidents{type,geometry{type,coordinates},properties{id,iconCategory,delay,roadNumbers,events{description}}}}",
+            "UTF-8"
+        )
+        val url = "https://api.tomtom.com/traffic/services/5/incidentDetails" +
+            "?key=$apiKey&bbox=$bbox&fields=$fields&language=$language"
+        runCatching { parseIncidentsResponse(httpGet(url)) }
     }
 
     suspend fun reverseGeocode(
@@ -117,6 +179,92 @@ class TomTomClient {
     }
 
     companion object {
+
+        fun buildRouteUrl(
+            origin: GeoPoint,
+            destination: GeoPoint,
+            waypoints: List<GeoPoint> = emptyList(),
+            language: String,
+            apiKey: String,
+            avoidTolls: Boolean = false,
+            avoidHighways: Boolean = false,
+            maxAlternatives: Int = 2
+        ): String {
+            val allStops = buildList {
+                add(origin)
+                addAll(waypoints)
+                add(destination)
+            }
+            val coords = allStops.joinToString(":") { "${it.lat},${it.lon}" }
+            val avoidParams = buildString {
+                if (avoidTolls) append("&avoid=tollRoads")
+                if (avoidHighways) append("&avoid=motorways")
+            }
+            val altParam = if (maxAlternatives > 0 && waypoints.isEmpty()) {
+                "&maxAlternatives=${maxAlternatives.coerceAtMost(2)}"
+            } else ""
+            return "https://api.tomtom.com/routing/1/calculateRoute/$coords/json" +
+                "?key=$apiKey&traffic=true&routeType=fastest&instructionsType=text" +
+                "&sectionType=traffic&sectionType=speedLimit&language=$language$avoidParams$altParam"
+        }
+
+        fun parseIncidentsResponse(json: String): List<TrafficIncident> {
+            val root = JSONObject(json)
+            val arr = root.optJSONArray("incidents") ?: return emptyList()
+            return buildList {
+                for (i in 0 until arr.length()) {
+                    val item = arr.optJSONObject(i) ?: continue
+                    val geom = item.optJSONObject("geometry") ?: continue
+                    val coords = geom.optJSONArray("coordinates") ?: continue
+                    val geomType = geom.optString("type")
+                    val pt = when (geomType) {
+                        "Point" -> {
+                            val lon = coords.optDouble(0, Double.NaN)
+                            val lat = coords.optDouble(1, Double.NaN)
+                            if (lat.isNaN() || lon.isNaN()) null else GeoPoint(lat, lon)
+                        }
+                        "LineString" -> {
+                            val first = coords.optJSONArray(0)
+                            val lon = first?.optDouble(0, Double.NaN) ?: Double.NaN
+                            val lat = first?.optDouble(1, Double.NaN) ?: Double.NaN
+                            if (lat.isNaN() || lon.isNaN()) null else GeoPoint(lat, lon)
+                        }
+                        else -> null
+                    } ?: continue
+
+                    val props = item.optJSONObject("properties") ?: continue
+                    val id = props.optString("id").ifBlank { "inc_${i}_${pt.lat}_${pt.lon}" }
+                    val iconCat = props.optInt("iconCategory", 0)
+                    val kind = when (iconCat) {
+                        1 -> IncidentKind.ACCIDENT
+                        6 -> IncidentKind.JAM
+                        7, 8 -> IncidentKind.CLOSURE
+                        9 -> IncidentKind.ROADWORK
+                        else -> IncidentKind.OTHER
+                    }
+                    val delay = props.optInt("delay", 0).coerceAtLeast(0)
+                    val roadNumbers = props.optJSONArray("roadNumbers")
+                    val roadName = if (roadNumbers != null && roadNumbers.length() > 0) {
+                        roadNumbers.optString(0, "")
+                    } else ""
+                    val events = props.optJSONArray("events")
+                    val desc = if (events != null && events.length() > 0) {
+                        events.optJSONObject(0)?.optString("description").orEmpty()
+                    } else ""
+
+                    add(
+                        TrafficIncident(
+                            id = id,
+                            kind = kind,
+                            point = pt,
+                            description = desc.ifBlank { kind.name.lowercase().replaceFirstChar { it.uppercase() } },
+                            delaySeconds = delay,
+                            roadName = roadName
+                        )
+                    )
+                }
+            }
+        }
 
         fun parseReverseGeocodeResponse(json: String, lat: Double, lon: Double): PlaceResult {
             val root = JSONObject(json)

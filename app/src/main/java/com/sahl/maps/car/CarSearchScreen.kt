@@ -17,7 +17,8 @@ import kotlinx.coroutines.launch
 class CarSearchScreen(
     carContext: CarContext,
     private val app: SahlMapsApp,
-    private val initialCategory: String? = null
+    private val initialCategory: String? = null,
+    private val asWaypoint: Boolean = false
 ) : Screen(carContext) {
 
     private data class ShortcutItem(val title: String, val subtitle: String, val place: PlaceResult)
@@ -30,7 +31,12 @@ class CarSearchScreen(
         if (initialCategory != null) {
             isLoading = true
             scope.launch {
-                app.navEngine.searchCategory(initialCategory).onSuccess { found ->
+                val res = if (asWaypoint) {
+                    app.navEngine.searchStopsAlongRoute(initialCategory)
+                } else {
+                    app.navEngine.searchCategory(initialCategory)
+                }
+                res.onSuccess { found ->
                     results = found.map { ShortcutItem(it.name, it.address, it) }
                 }
                 isLoading = false
@@ -85,7 +91,11 @@ class CarSearchScreen(
             val rowBuilder = Row.Builder()
                 .setTitle(item.title)
                 .setOnClickListener {
-                    app.navEngine.previewRouteTo(item.place, autoStart = true)
+                    if (asWaypoint) {
+                        app.navEngine.addWaypointStop(item.place)
+                    } else {
+                        app.navEngine.previewRouteTo(item.place, autoStart = true)
+                    }
                     screenManager.pop()
                 }
             if (item.subtitle.isNotBlank()) {

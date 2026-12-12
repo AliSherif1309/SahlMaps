@@ -101,4 +101,21 @@
     <string name="chip_avoid_tolls">No Tolls</string>
     <string name="chip_avoid_highways">No Highways</string>
     <string name="clear_search">Clear</string>
+    <string name="incident_ahead_spoken">Traffic alert ahead: %1$s</string>
+    <string name="incident_delay_fmt">Delay: +%1$d min</string>
+    <string name="incident_card_title">Traffic Incident</string>
+    <string name="add_stop_title">Add Stop Along Route</string>
+    <string name="add_stop_action">Add Stop</string>
+    <string name="stop_pharmacy">Pharmacy</string>
+    <string name="stop_coffee">Coffee</string>
+    <string name="stop_added_fmt">Added stop: %1$s</string>
+    <string name="chip_parking">Parked Car</string>
+    <string name="chip_save_parking">Save Parking</string>
+    <string name="parking_saved_toast">Parking spot saved</string>
+    <string name="parking_cleared_toast">Parking pin cleared</string>
+    <string name="parking_saved_at_fmt">Saved at %1$s</string>
+    <string name="parking_route_back">Route to Car</string>
+    <string name="parking_update_here">Update Here</string>
+    <string name="share_eta_btn">Share ETA</string>
+    <string name="share_eta_text_fmt">On my way to %1$s · Arriving %2$s (%3$s)</string>
 </resources>

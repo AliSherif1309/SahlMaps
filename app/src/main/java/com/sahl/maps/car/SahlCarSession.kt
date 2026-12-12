@@ -19,6 +19,7 @@ class SahlCarSession : Session() {
 
         lifecycle.addObserver(object : DefaultLifecycleObserver {
             override fun onDestroy(owner: LifecycleOwner) {
+                app.navEngine.saveParkedCarHere()
                 renderer.release()
                 mapRenderer = null
             }
