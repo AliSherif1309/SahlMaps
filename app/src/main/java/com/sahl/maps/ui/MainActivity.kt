@@ -319,10 +319,10 @@ class MainActivity : AppCompatActivity(), LocationListener {
         val mlMap = map ?: return
         val bounds = mlMap.projection.visibleRegion.latLngBounds
         app.navEngine.refreshIncidentsIfDue(
-            minLon = bounds.lonWest,
-            minLat = bounds.latSouth,
-            maxLon = bounds.lonEast,
-            maxLat = bounds.latNorth,
+            minLon = bounds.longitudeWest,
+            minLat = bounds.latitudeSouth,
+            maxLon = bounds.longitudeEast,
+            maxLat = bounds.latitudeNorth,
             force = force
         )
     }
