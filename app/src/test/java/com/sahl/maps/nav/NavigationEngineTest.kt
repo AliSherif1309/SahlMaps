@@ -20,7 +20,7 @@ class NavigationEngineTest {
     private lateinit var prefs: MapsPrefs
     private lateinit var engine: NavigationEngine
 
-    private val dest = PlaceResult("d", "Dest", "", GeoPoint(25.2800, 51.5400))
+    private val dest = PlaceResult("d", "Dest", "", GeoPoint(25.2800, 51.6300))
     private val route: RoutePlan by lazy {
         val pts = (0..80).map { GeoPoint(25.2800, 51.5300 + it * 0.00125) }
         RoutePlan(
