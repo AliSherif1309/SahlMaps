@@ -7,6 +7,7 @@ import com.sahl.maps.data.MapsPrefs
 import com.sahl.maps.data.RoadReportsStore
 import com.sahl.maps.data.SavedPlacesStore
 import com.sahl.maps.nav.NavigationEngine
+import com.sahl.maps.ui.NavAvatarRenderer
 import org.maplibre.android.MapLibre
 
 class SahlMapsApp : Application() {
@@ -28,6 +29,7 @@ class SahlMapsApp : Application() {
         CrashLogStore.install(this)
         ArabicFonts.install(this)
         MapLibre.getInstance(this)
+        NavAvatarRenderer.init(this)
         prefs = MapsPrefs(this)
         savedPlaces = SavedPlacesStore(this)
         roadReports = RoadReportsStore(this)

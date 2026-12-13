@@ -58,14 +58,13 @@ object MapRouteRenderer {
     private const val IMG_REP_CAMERA = "sahl-rep-camera"
     private const val IMG_REP_HAZARD = "sahl-rep-hazard"
     private const val IMG_REP_ROADWORK = "sahl-rep-roadwork"
-    private const val IMG_TURN_ARROW = "sahl-turn-arrow-img"
+    private const val IMG_ROUTE_CHEVRON = "sahl-route-chevron-img"
 
     private const val SRC_ALT_ROUTES = "sahl-alt-routes-src"
     private const val SRC_ROUTE_TRAVERSED = "sahl-route-traversed-src"
     private const val SRC_ROUTE_BASE = "sahl-route-base-src"
     private const val SRC_ROUTE_TRAFFIC_MOD = "sahl-route-mod-src"
     private const val SRC_ROUTE_TRAFFIC_HEAVY = "sahl-route-heavy-src"
-    private const val SRC_TURN_ARROW = "sahl-turn-arrow-src"
     private const val SRC_INCIDENTS = "sahl-incidents-src"
     private const val SRC_REPORTS = "sahl-reports-src"
     private const val SRC_USER = "sahl-user-src"
@@ -74,13 +73,12 @@ object MapRouteRenderer {
 
     private const val LYR_ALT_ROUTES = "sahl-alt-routes"
     private const val LYR_ROUTE_TRAVERSED = "sahl-route-traversed"
-    private const val LYR_ROUTE_GLOW = "sahl-route-glow"
+    private const val LYR_ROUTE_SHADOW = "sahl-route-shadow"
     private const val LYR_ROUTE_CASING = "sahl-route-casing"
     private const val LYR_ROUTE_CLEAR = "sahl-route-clear"
-    private const val LYR_ROUTE_SPINE = "sahl-route-spine"
     private const val LYR_ROUTE_MOD = "sahl-route-mod"
     private const val LYR_ROUTE_HEAVY = "sahl-route-heavy"
-    private const val LYR_TURN_ARROW = "sahl-turn-arrow"
+    private const val LYR_ROUTE_CHEVRONS = "sahl-route-chevrons"
     private const val LYR_INCIDENTS = "sahl-incidents"
     private const val LYR_REPORTS = "sahl-reports"
     private const val LYR_DEST_GLOW = "sahl-dest-glow"
@@ -387,57 +385,37 @@ object MapRouteRenderer {
         return proj.projected to bearing
     }
 
-    private fun turnArrowBitmap(): Bitmap {
-        val cached = badgeCache[IMG_TURN_ARROW]
+    private fun routeChevronBitmap(): Bitmap {
+        val cached = badgeCache[IMG_ROUTE_CHEVRON]
         if (cached != null && !cached.isRecycled) return cached
-        val fresh = createTurnArrowBitmap()
-        badgeCache[IMG_TURN_ARROW] = fresh
+        val fresh = createRouteChevronBitmap()
+        badgeCache[IMG_ROUTE_CHEVRON] = fresh
         return fresh
     }
 
-    private fun createTurnArrowBitmap(): Bitmap {
-        val size = 128
+    private fun createRouteChevronBitmap(): Bitmap {
+        val size = 48
         val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
-        val cx = size / 2f
-
-        val arrowPath = Path().apply {
-            moveTo(cx, 16f)
-            lineTo(106f, 64f)
-            lineTo(80f, 64f)
-            lineTo(80f, 112f)
-            lineTo(48f, 112f)
-            lineTo(48f, 64f)
-            lineTo(22f, 64f)
-            close()
+        // Right-pointing (+X) chevron so MapLibre SYMBOL_PLACEMENT_LINE aligns it forward along the route
+        val chevron = Path().apply {
+            moveTo(15f, 11f)
+            lineTo(33f, 24f)
+            lineTo(15f, 37f)
         }
-
-        // Soft drop shadow on asphalt/ribbon
-        canvas.save()
-        canvas.translate(0f, 4f)
-        canvas.drawPath(arrowPath, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = 0x66000000
-            style = Paint.Style.FILL
-        })
-        canvas.restore()
-
-        // Crisp dark-emerald outline so arrow stands out cleanly
-        canvas.drawPath(arrowPath, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#0B3B2E")
+        canvas.drawPath(chevron, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0x55061410
             style = Paint.Style.STROKE
-            strokeWidth = 8f
+            strokeWidth = 7.5f
+            strokeCap = Paint.Cap.ROUND
             strokeJoin = Paint.Join.ROUND
         })
-
-        // White-to-warm-gold luxury directional fill
-        canvas.drawPath(arrowPath, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.FILL
-            shader = LinearGradient(
-                cx, 16f, cx, 112f,
-                Color.parseColor("#FFFFFF"),
-                Color.parseColor("#F3D392"),
-                Shader.TileMode.CLAMP
-            )
+        canvas.drawPath(chevron, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xE8FFF8EC.toInt()
+            style = Paint.Style.STROKE
+            strokeWidth = 5.0f
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
         })
         return bmp
     }
@@ -604,14 +582,13 @@ object MapRouteRenderer {
             addImageIfValid(style, IMG_REP_CAMERA, incidentBadgeBitmap(IMG_REP_CAMERA, "#DB2777", "◉"))
             addImageIfValid(style, IMG_REP_HAZARD, incidentBadgeBitmap(IMG_REP_HAZARD, "#EA580C", "▲"))
             addImageIfValid(style, IMG_REP_ROADWORK, incidentBadgeBitmap(IMG_REP_ROADWORK, "#D97706", "⚒"))
-            addImageIfValid(style, IMG_TURN_ARROW, turnArrowBitmap())
+            addImageIfValid(style, IMG_ROUTE_CHEVRON, routeChevronBitmap())
 
             addSourceIfMissing(style, GeoJsonSource(SRC_ALT_ROUTES))
             addSourceIfMissing(style, GeoJsonSource(SRC_ROUTE_TRAVERSED))
             addSourceIfMissing(style, GeoJsonSource(SRC_ROUTE_BASE))
             addSourceIfMissing(style, GeoJsonSource(SRC_ROUTE_TRAFFIC_MOD))
             addSourceIfMissing(style, GeoJsonSource(SRC_ROUTE_TRAFFIC_HEAVY))
-            addSourceIfMissing(style, GeoJsonSource(SRC_TURN_ARROW))
             addSourceIfMissing(style, GeoJsonSource(SRC_INCIDENTS))
             addSourceIfMissing(style, GeoJsonSource(SRC_REPORTS))
             addSourceIfMissing(style, GeoJsonSource(SRC_DEST))
@@ -642,14 +619,15 @@ object MapRouteRenderer {
                 )
             )
 
-            // Active route ahead: translucent emerald-teal bloom + dark-emerald hairline casing + rich core + luminous center spine
+            // Flagship Sahl route ribbon: subtle dark ground shadow + hairline champagne-gold casing + rich emerald core + directional chevrons
             addLayerIfMissing(
                 style,
-                LineLayer(LYR_ROUTE_GLOW, SRC_ROUTE_BASE).withProperties(
-                    lineColor("#0D9488"),
-                    lineWidth(zoomWidthExpr(1.4f, 8 to 14f, 13 to 24f, 17 to 36f)),
-                    lineOpacity(0.24f),
-                    lineBlur(10f),
+                LineLayer(LYR_ROUTE_SHADOW, SRC_ROUTE_BASE).withProperties(
+                    lineColor("#060A0D"),
+                    lineOpacity(0.42f),
+                    lineWidth(zoomWidthExpr(1.4f, 8 to 8.5f, 13 to 15.0f, 17 to 22.0f)),
+                    lineBlur(2.2f),
+                    lineTranslate(arrayOf(0f, 2.5f)),
                     lineCap(Property.LINE_CAP_ROUND),
                     lineJoin(Property.LINE_JOIN_ROUND)
                 )
@@ -657,8 +635,8 @@ object MapRouteRenderer {
             addLayerIfMissing(
                 style,
                 LineLayer(LYR_ROUTE_CASING, SRC_ROUTE_BASE).withProperties(
-                    lineColor("#0B3B2E"),
-                    lineWidth(zoomWidthExpr(1.4f, 8 to 6.8f, 13 to 11.8f, 17 to 16.5f)),
+                    lineColor("#D8B46A"),
+                    lineWidth(zoomWidthExpr(1.4f, 8 to 6.2f, 13 to 11.4f, 17 to 16.4f)),
                     lineCap(Property.LINE_CAP_ROUND),
                     lineJoin(Property.LINE_JOIN_ROUND)
                 )
@@ -666,19 +644,8 @@ object MapRouteRenderer {
             addLayerIfMissing(
                 style,
                 LineLayer(LYR_ROUTE_CLEAR, SRC_ROUTE_BASE).withProperties(
-                    lineColor("#0F9D8A"),
-                    lineWidth(zoomWidthExpr(1.4f, 8 to 4.5f, 13 to 8.5f, 17 to 12.5f)),
-                    lineCap(Property.LINE_CAP_ROUND),
-                    lineJoin(Property.LINE_JOIN_ROUND)
-                )
-            )
-            addLayerIfMissing(
-                style,
-                LineLayer(LYR_ROUTE_SPINE, SRC_ROUTE_BASE).withProperties(
-                    lineColor("#7CE8D8"),
-                    lineOpacity(0.45f),
-                    lineWidth(zoomWidthExpr(1.4f, 8 to 1.2f, 13 to 2.2f, 17 to 3.4f)),
-                    lineBlur(0.8f),
+                    lineColor("#12B588"),
+                    lineWidth(zoomWidthExpr(1.4f, 8 to 4.4f, 13 to 8.8f, 17 to 13.0f)),
                     lineCap(Property.LINE_CAP_ROUND),
                     lineJoin(Property.LINE_JOIN_ROUND)
                 )
@@ -687,7 +654,7 @@ object MapRouteRenderer {
                 style,
                 LineLayer(LYR_ROUTE_MOD, SRC_ROUTE_TRAFFIC_MOD).withProperties(
                     lineColor("#F59E0B"),
-                    lineWidth(zoomWidthExpr(1.4f, 8 to 4.5f, 13 to 8.5f, 17 to 12.5f)),
+                    lineWidth(zoomWidthExpr(1.4f, 8 to 4.4f, 13 to 8.8f, 17 to 13.0f)),
                     lineCap(Property.LINE_CAP_ROUND),
                     lineJoin(Property.LINE_JOIN_ROUND)
                 )
@@ -696,22 +663,24 @@ object MapRouteRenderer {
                 style,
                 LineLayer(LYR_ROUTE_HEAVY, SRC_ROUTE_TRAFFIC_HEAVY).withProperties(
                     lineColor("#EF4444"),
-                    lineWidth(zoomWidthExpr(1.4f, 8 to 4.5f, 13 to 8.5f, 17 to 12.5f)),
+                    lineWidth(zoomWidthExpr(1.4f, 8 to 4.4f, 13 to 8.8f, 17 to 13.0f)),
                     lineCap(Property.LINE_CAP_ROUND),
                     lineJoin(Property.LINE_JOIN_ROUND)
                 )
             )
             addLayerIfMissing(
                 style,
-                SymbolLayer(LYR_TURN_ARROW, SRC_TURN_ARROW).withProperties(
-                    iconImage(IMG_TURN_ARROW),
-                    iconSize(zoomWidthExpr(1.4f, 10 to 0.34f, 14 to 0.56f, 18 to 0.82f)),
-                    iconRotate(Expression.coalesce(Expression.get("bearing"), Expression.literal(0.0))),
+                SymbolLayer(LYR_ROUTE_CHEVRONS, SRC_ROUTE_BASE).withProperties(
+                    symbolPlacement(Property.SYMBOL_PLACEMENT_LINE),
+                    symbolSpacing(110f),
+                    iconImage(IMG_ROUTE_CHEVRON),
+                    iconSize(zoomWidthExpr(1.4f, 11 to 0.24f, 15 to 0.36f, 18 to 0.48f)),
+                    iconOpacity(0.84f),
                     iconRotationAlignment(Property.ICON_ROTATION_ALIGNMENT_MAP),
                     iconPitchAlignment(Property.ICON_PITCH_ALIGNMENT_MAP),
-                    iconAllowOverlap(true),
-                    iconIgnorePlacement(true)
-                )
+                    iconAllowOverlap(false),
+                    iconIgnorePlacement(false)
+                ).apply { minZoom = 11f }
             )
 
             // Live TomTom Traffic Incidents markers
@@ -921,7 +890,6 @@ object MapRouteRenderer {
             val baseSrc = style.getSourceAs<GeoJsonSource>(SRC_ROUTE_BASE) ?: return@runOnMainIfLoaded
             val modSrc = style.getSourceAs<GeoJsonSource>(SRC_ROUTE_TRAFFIC_MOD) ?: return@runOnMainIfLoaded
             val heavySrc = style.getSourceAs<GeoJsonSource>(SRC_ROUTE_TRAFFIC_HEAVY) ?: return@runOnMainIfLoaded
-            val turnArrowSrc = style.getSourceAs<GeoJsonSource>(SRC_TURN_ARROW)
             val destSrc = style.getSourceAs<GeoJsonSource>(SRC_DEST) ?: return@runOnMainIfLoaded
 
             val validRoutePts = route?.points
@@ -944,7 +912,6 @@ object MapRouteRenderer {
                 baseSrc.setGeoJson(empty)
                 modSrc.setGeoJson(empty)
                 heavySrc.setGeoJson(empty)
-                turnArrowSrc?.setGeoJson(empty)
                 destSrc.setGeoJson(empty)
                 return@runOnMainIfLoaded
             }
@@ -1113,37 +1080,14 @@ object MapRouteRenderer {
         }
     }
 
+    @Suppress("UNUSED_PARAMETER")
     fun updateTurnArrow(
         style: Style,
         maneuverPoint: GeoPoint?,
         distanceToStepMeters: Int,
         hintSegmentIndex: Int = 0
     ) {
-        runOnMainIfLoaded(style) {
-            ensureLayers(style)
-            val src = style.getSourceAs<GeoJsonSource>(SRC_TURN_ARROW) ?: return@runOnMainIfLoaded
-            val smoothedPts = cachedSmoothedPoints
-            if (maneuverPoint == null || distanceToStepMeters !in 12..800 || smoothedPts.size < 2) {
-                src.setGeoJson(FeatureCollection.fromFeatures(emptyList()))
-                return@runOnMainIfLoaded
-            }
-            val mappedHint = if (cachedOrigToSmoothed.isNotEmpty()) {
-                val clamped = hintSegmentIndex.coerceIn(0, cachedOrigToSmoothed.lastIndex)
-                cachedOrigToSmoothed[clamped]
-            } else {
-                hintSegmentIndex
-            }
-            val placement = computeTurnArrowPlacement(smoothedPts, maneuverPoint, mappedHint)
-            if (placement == null) {
-                src.setGeoJson(FeatureCollection.fromFeatures(emptyList()))
-                return@runOnMainIfLoaded
-            }
-            val (pos, bearing) = placement
-            val feat = Feature.fromGeometry(Point.fromLngLat(pos.lon, pos.lat)).apply {
-                addNumberProperty("bearing", bearing)
-            }
-            src.setGeoJson(feat)
-        }
+        // Replaced by integrated route-line directional chevrons (LYR_ROUTE_CHEVRONS).
     }
 }
 

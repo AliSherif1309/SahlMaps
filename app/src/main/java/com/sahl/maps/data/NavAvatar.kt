@@ -4,15 +4,15 @@ import com.sahl.maps.R
 import kotlin.math.pow
 
 /**
- * Selectable navigation avatar styles rendered purely via Android Canvas/Path.
+ * Selectable navigation avatar styles rendered via bespoke 3D WebP assets (with Canvas fallback).
  */
-enum class NavAvatarStyle(val labelRes: Int) {
-    FLOATING_ARROW_3D(R.string.avatar_style_floating_arrow),
+enum class NavAvatarStyle(val labelRes: Int, val drawableRes3d: Int? = null) {
+    FLOATING_ARROW_3D(R.string.avatar_style_floating_arrow, R.drawable.ic_nav_sahl_arrow_3d),
     SHARP_GOLD_ARROW(R.string.avatar_style_sharp_gold),
     CLASSIC_RING(R.string.avatar_style_classic_ring),
-    SUV_4X4(R.string.avatar_style_suv),
-    SEDAN(R.string.avatar_style_sedan),
-    SPORT_COUPE(R.string.avatar_style_sport),
+    SUV_4X4(R.string.avatar_style_suv, R.drawable.ic_nav_sahl_suv_3d),
+    SEDAN(R.string.avatar_style_sedan, R.drawable.ic_nav_sahl_sedan_3d),
+    SPORT_COUPE(R.string.avatar_style_sport, R.drawable.ic_nav_sahl_sport_3d),
     PICKUP_4X4(R.string.avatar_style_pickup)
 }
 

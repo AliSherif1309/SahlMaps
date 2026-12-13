@@ -15,7 +15,7 @@ class SahlMapStylesTest {
         )
         val obj = JSONObject(json)
         assertEquals(8, obj.getInt("version"))
-        assertEquals("Sahl Doha Dusk", obj.getString("name"))
+        assertEquals("Sahl Doha Obsidian", obj.getString("name"))
         val sources = obj.getJSONObject("sources")
         assertTrue(sources.has("openmaptiles"))
         assertTrue(sources.has("tomtom-traffic"))
@@ -23,7 +23,24 @@ class SahlMapStylesTest {
         assertTrue(json.contains("\"fill-extrusion\""))
         assertTrue(json.contains("\"exponential\""))
         assertTrue(json.contains("\"road-minor-casing\""))
+        assertTrue(json.contains("\"road-secondary\""))
+        assertTrue(json.contains("\"road-primary\""))
         assertTrue(json.contains("\"symbol-spacing\""))
+        for (hex in listOf("#0E1216", "#08161C", "#11221C", "#171E24", "#232B33", "#2E3842", "#3A4652", "#465463", "#090C0F")) {
+            assertTrue("Missing Doha Obsidian color $hex", json.contains(hex))
+        }
+    }
+
+    @Test
+    fun daylightCreamStyle_remainsCrispAndHarmonious() {
+        val json = SahlMapStyles.buildStyleJson(
+            theme = SahlMapStyles.MapTheme.DAYLIGHT_CREAM,
+            showTraffic = false,
+            tomtomApiKey = ""
+        )
+        val obj = JSONObject(json)
+        assertEquals("Sahl Daylight Cream", obj.getString("name"))
+        assertTrue(json.contains("#F3F0E6"))
     }
 
     @Test

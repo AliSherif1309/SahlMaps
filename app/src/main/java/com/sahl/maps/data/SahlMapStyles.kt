@@ -67,18 +67,19 @@ object SahlMapStyles {
         val resolved = resolveTheme(theme, systemDarkMode)
         val isDark = resolved == MapTheme.DOHA_DUSK
 
-        val bg = if (isDark) "#111A17" else "#F3F0E6"
-        val water = if (isDark) "#0B2226" else "#C9E2E1"
-        val park = if (isDark) "#142B23" else "#DDECE2"
-        val building = if (isDark) "#182521" else "#E9E4D6"
-        val building3d = if (isDark) "#1D2D28" else "#DFD9C8"
-        val roadMinor = if (isDark) "#2A3E36" else "#FFFFFF"
-        val roadMajor = if (isDark) "#385349" else "#FFFDF8"
-        val roadHighway = if (isDark) "#46685B" else "#F7E2B8"
-        val roadOutline = if (isDark) "#0A120F" else "#CFC6B2"
-        val textColor = if (isDark) "#E4EFEA" else "#182622"
-        val textHalo = if (isDark) "#0D1512" else "#F8F5EE"
-        val placeColor = if (isDark) "#D4A359" else "#0E4D3B"
+        val bg = if (isDark) "#0E1216" else "#F3F0E6"
+        val water = if (isDark) "#08161C" else "#C9E2E1"
+        val park = if (isDark) "#11221C" else "#DDECE2"
+        val building = if (isDark) "#151B21" else "#E9E4D6"
+        val building3d = if (isDark) "#171E24" else "#DFD9C8"
+        val roadResidential = if (isDark) "#232B33" else "#FFFFFF"
+        val roadSecondary = if (isDark) "#2E3842" else "#FFFDF8"
+        val roadPrimary = if (isDark) "#3A4652" else "#FFF9EB"
+        val roadMotorway = if (isDark) "#465463" else "#F7E2B8"
+        val roadOutline = if (isDark) "#090C0F" else "#CFC6B2"
+        val textColor = if (isDark) "#F1F5F9" else "#182622"
+        val textHalo = if (isDark) "#090C0F" else "#F8F5EE"
+        val placeColor = if (isDark) "#E2C27D" else "#0E4D3B"
 
         val preferArabic = when (labelLanguage) {
             MapsPrefs.LabelLanguage.ARABIC -> true
@@ -145,7 +146,7 @@ object SahlMapStyles {
                 put("maxzoom", 15)
                 put("paint", JSONObject().apply {
                     put("fill-color", building)
-                    put("fill-opacity", 0.78)
+                    put("fill-opacity", if (isDark) 0.65 else 0.78)
                 })
             })
             // Subtle 3D extruded buildings at zoom >= 15
@@ -165,7 +166,7 @@ object SahlMapStyles {
                         .put("coalesce")
                         .put(JSONArray().put("get").put("render_min_height"))
                         .put(0))
-                    put("fill-extrusion-opacity", if (isDark) 0.60 else 0.56)
+                    put("fill-extrusion-opacity", if (isDark) 0.42 else 0.56)
                 })
             })
             // Road casing (zoom-interpolated exponential)
@@ -195,7 +196,7 @@ object SahlMapStyles {
                     put("line-width", expZoomWidth(1.5, 13 to 3.6, 15 to 6.2, 18 to 14.0))
                 })
             })
-            // Minor roads
+            // Minor / residential roads
             put(JSONObject().apply {
                 put("id", "road-minor")
                 put("type", "line")
@@ -204,24 +205,37 @@ object SahlMapStyles {
                 put("filter", JSONArray().put("in").put("class").put("minor").put("service").put("tertiary"))
                 put("layout", JSONObject().put("line-cap", "round").put("line-join", "round"))
                 put("paint", JSONObject().apply {
-                    put("line-color", roadMinor)
+                    put("line-color", roadResidential)
                     put("line-width", expZoomWidth(1.5, 11 to 0.8, 14 to 2.8, 18 to 11.0))
                 })
             })
-            // Major roads
+            // Secondary roads
             put(JSONObject().apply {
-                put("id", "road-major")
+                put("id", "road-secondary")
                 put("type", "line")
                 put("source", "openmaptiles")
                 put("source-layer", "transportation")
-                put("filter", JSONArray().put("in").put("class").put("primary").put("secondary"))
+                put("filter", JSONArray().put("==").put("class").put("secondary"))
                 put("layout", JSONObject().put("line-cap", "round").put("line-join", "round"))
                 put("paint", JSONObject().apply {
-                    put("line-color", roadMajor)
-                    put("line-width", expZoomWidth(1.5, 8 to 1.0, 12 to 3.2, 15 to 7.2, 18 to 16.0))
+                    put("line-color", roadSecondary)
+                    put("line-width", expZoomWidth(1.5, 8 to 0.9, 12 to 2.8, 15 to 6.5, 18 to 14.5))
                 })
             })
-            // Highways
+            // Primary roads
+            put(JSONObject().apply {
+                put("id", "road-primary")
+                put("type", "line")
+                put("source", "openmaptiles")
+                put("source-layer", "transportation")
+                put("filter", JSONArray().put("==").put("class").put("primary"))
+                put("layout", JSONObject().put("line-cap", "round").put("line-join", "round"))
+                put("paint", JSONObject().apply {
+                    put("line-color", roadPrimary)
+                    put("line-width", expZoomWidth(1.5, 8 to 1.0, 12 to 3.4, 15 to 7.4, 18 to 16.5))
+                })
+            })
+            // Highways / motorways
             put(JSONObject().apply {
                 put("id", "road-highway")
                 put("type", "line")
@@ -230,7 +244,7 @@ object SahlMapStyles {
                 put("filter", JSONArray().put("in").put("class").put("motorway").put("trunk"))
                 put("layout", JSONObject().put("line-cap", "round").put("line-join", "round"))
                 put("paint", JSONObject().apply {
-                    put("line-color", roadHighway)
+                    put("line-color", roadMotorway)
                     put("line-width", expZoomWidth(1.5, 6 to 1.0, 11 to 3.0, 14 to 7.0, 18 to 18.0))
                 })
             })
@@ -262,8 +276,8 @@ object SahlMapStyles {
                 put("paint", JSONObject().apply {
                     put("text-color", textColor)
                     put("text-halo-color", textHalo)
-                    put("text-halo-width", 2.2)
-                    put("text-halo-blur", 0.6)
+                    put("text-halo-width", 2.4)
+                    put("text-halo-blur", 0.5)
                 })
             })
             // City & neighborhood labels
@@ -287,7 +301,7 @@ object SahlMapStyles {
 
         return JSONObject().apply {
             put("version", 8)
-            put("name", if (isDark) "Sahl Doha Dusk" else "Sahl Daylight Cream")
+            put("name", if (isDark) "Sahl Doha Obsidian" else "Sahl Daylight Cream")
             put("glyphs", OPENFREEMAP_GLYPHS)
             put("sources", sources)
             put("layers", layers)
