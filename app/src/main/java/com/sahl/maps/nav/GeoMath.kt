@@ -211,13 +211,16 @@ object GeoMath {
      * used for 3D navigation camera look-ahead so the car sits in the lower third of the viewport.
      */
     fun projectPoint(origin: GeoPoint, bearingDeg: Double, distanceMeters: Double): GeoPoint {
-        if (distanceMeters <= 0.0) return origin
+        if (!origin.lat.isFinite() || !origin.lon.isFinite() ||
+            !bearingDeg.isFinite() || !distanceMeters.isFinite() || distanceMeters <= 0.0
+        ) return origin
         val angDist = distanceMeters / EARTH_RADIUS_M
         val brng = Math.toRadians(bearingDeg)
         val lat1 = Math.toRadians(origin.lat)
         val lon1 = Math.toRadians(origin.lon)
 
-        val lat2 = asin(sin(lat1) * cos(angDist) + cos(lat1) * sin(angDist) * cos(brng))
+        val sinLat2 = (sin(lat1) * cos(angDist) + cos(lat1) * sin(angDist) * cos(brng)).coerceIn(-1.0, 1.0)
+        val lat2 = asin(sinLat2)
         val lon2 = lon1 + atan2(
             sin(brng) * sin(angDist) * cos(lat1),
             cos(angDist) - sin(lat1) * sin(lat2)
@@ -273,6 +276,7 @@ object PrayerEtaHelper {
         etaMillis: Long,
         timeZone: TimeZone = TimeZone.getDefault()
     ): PrayerArrivalHint? {
+        if (!location.lat.isFinite() || !location.lon.isFinite()) return null
         val cal = Calendar.getInstance(timeZone).apply { timeInMillis = etaMillis }
         val dayOfYear = cal.get(Calendar.DAY_OF_YEAR)
         val tzHours = timeZone.getOffset(etaMillis) / 3_600_000.0
@@ -308,6 +312,7 @@ object PrayerEtaHelper {
         )
 
         val upcoming = schedule
+            .filter { (_, h) -> h.isFinite() }
             .map { (p, h) -> p to ((h - arrivalHour) * 60.0).roundToInt() }
             .firstOrNull { (_, diffMin) -> diffMin in 5..60 }
             ?: return null

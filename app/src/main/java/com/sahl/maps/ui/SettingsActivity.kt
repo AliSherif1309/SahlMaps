@@ -32,6 +32,7 @@ import com.google.android.material.materialswitch.MaterialSwitch
 import com.sahl.maps.BuildConfig
 import com.sahl.maps.R
 import com.sahl.maps.SahlMapsApp
+import com.sahl.maps.data.CrashLogStore
 import com.sahl.maps.data.MapsPrefs
 import com.sahl.maps.data.OfflineRegionManager
 import com.sahl.maps.data.SahlMapStyles
@@ -559,6 +560,31 @@ class SettingsActivity : AppCompatActivity() {
                 setOnClickListener {
                     prefs.tomtomApiKey = apiKeyEdit.text.toString().trim()
                     Toast.makeText(this@SettingsActivity, R.string.settings_key_saved, Toast.LENGTH_SHORT).show()
+                }
+            })
+            addView(buildHairlineDivider(this@SettingsActivity, pal).apply {
+                (layoutParams as? LinearLayout.LayoutParams)?.apply {
+                    topMargin = dp(this@SettingsActivity, 12f)
+                    bottomMargin = dp(this@SettingsActivity, 12f)
+                }
+            })
+            addView(MaterialButton(this@SettingsActivity, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply {
+                text = getString(R.string.crash_report_title)
+                setTextColor(accentTitle)
+                strokeColor = ColorStateList.valueOf(pal.stroke)
+                cornerRadius = dp(this@SettingsActivity, 14f)
+                setOnClickListener {
+                    val log = CrashLogStore.readLastCrash(this@SettingsActivity)
+                    if (log != null) {
+                        CrashReportDialog.show(
+                            activity = this@SettingsActivity,
+                            palette = pal,
+                            crashText = log,
+                            markSeenOnDismiss = true
+                        )
+                    } else {
+                        Toast.makeText(this@SettingsActivity, R.string.crash_report_empty, Toast.LENGTH_SHORT).show()
+                    }
                 }
             })
         }

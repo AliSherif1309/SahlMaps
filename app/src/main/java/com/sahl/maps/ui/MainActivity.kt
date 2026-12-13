@@ -125,13 +125,17 @@ class MainActivity : AppCompatActivity(), LocationListener {
 
     private var pendingJumpBounds: LatLngBounds? = null
     private var activeOfflineDownload: OfflineRegionManager.DownloadHandle? = null
+    private var crashDialogChecked = false
 
     private fun palette(): SahlUiPalette =
         currentPalette ?: SahlUiPalette.of(this, isSystemDarkMode()).also { currentPalette = it }
 
     private val puckAnimator = SmoothPuckAnimator { point, bearing, accuracy ->
-        map?.getStyle { style ->
-            MapRouteRenderer.updateUserLocation(style, point, bearing, accuracy)
+        if (isFinishing || isDestroyed) return@SmoothPuckAnimator
+        runCatching {
+            map?.getStyle { style ->
+                MapRouteRenderer.updateUserLocation(style, point, bearing, accuracy)
+            }
         }
     }
 
@@ -310,18 +314,21 @@ class MainActivity : AppCompatActivity(), LocationListener {
         }
         mapView.onCreate(savedInstanceState)
         mapView.getMapAsync { mlMap ->
-            map = mlMap
-            mlMap.uiSettings.isAttributionEnabled = false
-            mlMap.uiSettings.isLogoEnabled = false
-            mlMap.uiSettings.isCompassEnabled = false
-            setupMapListeners(mlMap)
-            applyMapStyle(force = true)
-            val jump = pendingJumpBounds
-            if (jump != null) {
-                pendingJumpBounds = null
-                jumpToBounds(jump)
-            } else {
-                centerOn(app.navEngine.state.value.displayLocation, zoom = 13.8)
+            if (isFinishing || isDestroyed) return@getMapAsync
+            runCatching {
+                map = mlMap
+                mlMap.uiSettings.isAttributionEnabled = false
+                mlMap.uiSettings.isLogoEnabled = false
+                mlMap.uiSettings.isCompassEnabled = false
+                setupMapListeners(mlMap)
+                applyMapStyle(force = true)
+                val jump = pendingJumpBounds
+                if (jump != null) {
+                    pendingJumpBounds = null
+                    jumpToBounds(jump)
+                } else {
+                    centerOn(app.navEngine.state.value.displayLocation, zoom = 13.8)
+                }
             }
         }
 
@@ -330,12 +337,27 @@ class MainActivity : AppCompatActivity(), LocationListener {
         requestLocationIfNeeded()
         handleGeoIntent(intent)
         handleJumpIntent(intent)
+        rootContainer.post { showPendingCrashReportIfNeeded() }
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         handleGeoIntent(intent)
         handleJumpIntent(intent)
+    }
+
+    private fun showPendingCrashReportIfNeeded() {
+        if (crashDialogChecked || isFinishing || isDestroyed) return
+        crashDialogChecked = true
+        val crashText = CrashLogStore.readPendingCrash(this) ?: return
+        val isDark = SahlMapStyles.resolveTheme(app.prefs.mapTheme, isSystemDarkMode()) == SahlMapStyles.MapTheme.DOHA_DUSK
+        val pal = currentPalette ?: SahlUiPalette.of(this, isDark)
+        CrashReportDialog.show(
+            activity = this,
+            palette = pal,
+            crashText = crashText,
+            markSeenOnDismiss = true
+        )
     }
 
     private fun bindViews() {
@@ -751,7 +773,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
     private fun refreshIncidentsForVisibleBounds(force: Boolean) {
         if (!isNetworkOnline) return
         val mlMap = map ?: return
-        val bounds = mlMap.projection.visibleRegion.latLngBounds
+        val bounds = runCatching { mlMap.projection.visibleRegion.latLngBounds }.getOrNull() ?: return
         app.navEngine.refreshIncidentsIfDue(
             minLon = bounds.longitudeWest,
             minLat = bounds.latitudeSouth,
@@ -1020,15 +1042,15 @@ class MainActivity : AppCompatActivity(), LocationListener {
                 NavMode.PREVIEW -> {
                     isOverviewMode = false
                     followUser = true
-                    app.navEngine.startNavigation()
+                    runCatching { app.navEngine.startNavigation() }
                     if (!NavigationService.hasLocationPermission(this)) {
-                        requestLocationIfNeeded()
+                        runCatching { requestLocationIfNeeded() }
                     }
                 }
                 NavMode.NAVIGATING, NavMode.ARRIVED -> {
                     lastFittedRouteId = -1L
                     isOverviewMode = false
-                    app.navEngine.stopNavigation()
+                    runCatching { app.navEngine.stopNavigation() }
                 }
                 NavMode.EXPLORE -> Unit
             }
@@ -2579,7 +2601,9 @@ class MainActivity : AppCompatActivity(), LocationListener {
     private fun observeNavState() {
         lifecycleScope.launch {
             app.navEngine.state.collectLatest { st ->
-                renderState(st)
+                if (!isFinishing && !isDestroyed) {
+                    renderState(st)
+                }
             }
         }
     }
@@ -2863,16 +2887,19 @@ class MainActivity : AppCompatActivity(), LocationListener {
             st.bearingDegrees
         }
         puckAnimator.animateTo(st.displayLocation, effectiveBearing, st.accuracyMeters)
-        map?.getStyle { style ->
-            MapRouteRenderer.updateIncidents(style, st.incidents)
-            MapRouteRenderer.updateRoadReports(style, st.roadReports)
-            MapRouteRenderer.updateRoute(
-                style = style,
-                route = st.route,
-                alternatives = if (isPreview) st.alternatives else emptyList(),
-                selectedIndex = st.selectedRouteIndex,
-                traversedPointIndex = st.traversedPointIndex
-            )
+        runCatching {
+            map?.getStyle { style ->
+                if (isFinishing || isDestroyed) return@getStyle
+                MapRouteRenderer.updateIncidents(style, st.incidents)
+                MapRouteRenderer.updateRoadReports(style, st.roadReports)
+                MapRouteRenderer.updateRoute(
+                    style = style,
+                    route = st.route,
+                    alternatives = if (isPreview) st.alternatives else emptyList(),
+                    selectedIndex = st.selectedRouteIndex,
+                    traversedPointIndex = st.traversedPointIndex
+                )
+            }
         }
 
         updateMapPadding(isNav)
@@ -3066,24 +3093,29 @@ class MainActivity : AppCompatActivity(), LocationListener {
             labelLanguage = labelLang,
             systemDarkMode = isSystemDarkMode()
         )
-        mlMap.setStyle(Style.Builder().fromJson(styleJson)) { style ->
-            val st = app.navEngine.state.value
-            val avStyle = app.prefs.navAvatarStyle
-            val avColor = app.prefs.navAvatarColor
-            lastAppliedAvatarStyle = avStyle
-            lastAppliedAvatarColor = avColor
-            MapRouteRenderer.updateAvatarAppearance(style, avStyle, avColor)
-            MapRouteRenderer.updateIncidents(style, st.incidents)
-            MapRouteRenderer.updateRoadReports(style, st.roadReports)
-            MapRouteRenderer.updateUserLocation(style, st.displayLocation, st.bearingDegrees, st.accuracyMeters)
-            MapRouteRenderer.updateRoute(
-                style = style,
-                route = st.route,
-                alternatives = if (st.mode == NavMode.PREVIEW) st.alternatives else emptyList(),
-                selectedIndex = st.selectedRouteIndex,
-                traversedPointIndex = st.traversedPointIndex
-            )
-            refreshIncidentsForVisibleBounds(force = false)
+        runCatching {
+            mlMap.setStyle(Style.Builder().fromJson(styleJson)) { style ->
+                if (isFinishing || isDestroyed || !style.isFullyLoaded) return@setStyle
+                runCatching {
+                    val st = app.navEngine.state.value
+                    val avStyle = app.prefs.navAvatarStyle
+                    val avColor = app.prefs.navAvatarColor
+                    lastAppliedAvatarStyle = avStyle
+                    lastAppliedAvatarColor = avColor
+                    MapRouteRenderer.updateAvatarAppearance(style, avStyle, avColor)
+                    MapRouteRenderer.updateIncidents(style, st.incidents)
+                    MapRouteRenderer.updateRoadReports(style, st.roadReports)
+                    MapRouteRenderer.updateUserLocation(style, st.displayLocation, st.bearingDegrees, st.accuracyMeters)
+                    MapRouteRenderer.updateRoute(
+                        style = style,
+                        route = st.route,
+                        alternatives = if (st.mode == NavMode.PREVIEW) st.alternatives else emptyList(),
+                        selectedIndex = st.selectedRouteIndex,
+                        traversedPointIndex = st.traversedPointIndex
+                    )
+                    refreshIncidentsForVisibleBounds(force = false)
+                }
+            }
         }
     }
 
@@ -3163,9 +3195,11 @@ class MainActivity : AppCompatActivity(), LocationListener {
                 startPassiveLocation()
             }
         } else {
-            locationPermLauncher.launch(
-                arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
-            )
+            runCatching {
+                locationPermLauncher.launch(
+                    arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
+                )
+            }
         }
     }
 
@@ -3180,12 +3214,12 @@ class MainActivity : AppCompatActivity(), LocationListener {
             lm.getLastKnownLocation(LocationManager.GPS_PROVIDER)
                 ?: lm.getLastKnownLocation(LocationManager.NETWORK_PROVIDER)
         }.getOrNull()
-        if (last != null) {
+        if (last != null && last.latitude.isFinite() && last.longitude.isFinite()) {
             app.navEngine.onLocationUpdate(
                 point = GeoPoint(last.latitude, last.longitude),
-                bearingDeg = if (last.hasBearing()) last.bearing else 0f,
-                speedMps = if (last.hasSpeed()) last.speed else 0f,
-                accuracyMeters = if (last.hasAccuracy()) last.accuracy else 15f
+                bearingDeg = if (last.hasBearing() && last.bearing.isFinite()) last.bearing else 0f,
+                speedMps = if (last.hasSpeed() && last.speed.isFinite()) last.speed else 0f,
+                accuracyMeters = if (last.hasAccuracy() && last.accuracy.isFinite()) last.accuracy else 15f
             )
         }
         val gpsOn = runCatching { lm.isProviderEnabled(LocationManager.GPS_PROVIDER) }.getOrDefault(false)
@@ -3214,12 +3248,15 @@ class MainActivity : AppCompatActivity(), LocationListener {
     }
 
     private fun showGpsOffBanner() {
+        if (isFinishing || isDestroyed) return
         if (gpsOffSnackbar?.isShownOrQueued == true) return
-        gpsOffSnackbar = Snackbar.make(
-            findViewById(R.id.rootContainer), R.string.gps_off_banner, Snackbar.LENGTH_INDEFINITE
-        ).setAction(R.string.gps_off_action) {
-            runCatching { startActivity(Intent(android.provider.Settings.ACTION_LOCATION_SOURCE_SETTINGS)) }
-        }.also { it.show() }
+        runCatching {
+            gpsOffSnackbar = Snackbar.make(
+                rootContainer, R.string.gps_off_banner, Snackbar.LENGTH_INDEFINITE
+            ).setAction(R.string.gps_off_action) {
+                runCatching { startActivity(Intent(android.provider.Settings.ACTION_LOCATION_SOURCE_SETTINGS)) }
+            }.also { it.show() }
+        }
     }
 
     private fun dismissGpsOffBanner() {
@@ -3237,11 +3274,12 @@ class MainActivity : AppCompatActivity(), LocationListener {
 
     override fun onLocationChanged(location: Location) {
         if (app.navEngine.state.value.mode == NavMode.NAVIGATING) return
+        if (!location.latitude.isFinite() || !location.longitude.isFinite()) return
         app.navEngine.onLocationUpdate(
             point = GeoPoint(location.latitude, location.longitude),
-            bearingDeg = if (location.hasBearing()) location.bearing else 0f,
-            speedMps = if (location.hasSpeed()) location.speed else 0f,
-            accuracyMeters = if (location.hasAccuracy()) location.accuracy else 15f
+            bearingDeg = if (location.hasBearing() && location.bearing.isFinite()) location.bearing else 0f,
+            speedMps = if (location.hasSpeed() && location.speed.isFinite()) location.speed else 0f,
+            accuracyMeters = if (location.hasAccuracy() && location.accuracy.isFinite()) location.accuracy else 15f
         )
     }
 

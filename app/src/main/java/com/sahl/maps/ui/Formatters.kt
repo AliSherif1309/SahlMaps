@@ -67,16 +67,17 @@ object Formatters {
         else -> R.drawable.ic_maneuver_straight
     }
 
-    fun formatPrayerHint(context: Context, destination: GeoPoint, remainingSeconds: Int): String? {
-        val etaMs = System.currentTimeMillis() + remainingSeconds.coerceAtLeast(0) * 1000L
-        val hint = PrayerEtaHelper.computeHint(destination, etaMs) ?: return null
-        val nameRes = when (hint.prayer) {
-            PrayerEtaHelper.Prayer.FAJR -> R.string.prayer_fajr
-            PrayerEtaHelper.Prayer.DHUHR -> R.string.prayer_dhuhr
-            PrayerEtaHelper.Prayer.ASR -> R.string.prayer_asr
-            PrayerEtaHelper.Prayer.MAGHRIB -> R.string.prayer_maghrib
-            PrayerEtaHelper.Prayer.ISHA -> R.string.prayer_isha
-        }
-        return context.getString(R.string.prayer_eta_fmt, hint.minutesBeforePrayer, context.getString(nameRes))
-    }
+    fun formatPrayerHint(context: Context, destination: GeoPoint, remainingSeconds: Int): String? =
+        runCatching {
+            val etaMs = System.currentTimeMillis() + remainingSeconds.coerceAtLeast(0) * 1000L
+            val hint = PrayerEtaHelper.computeHint(destination, etaMs) ?: return@runCatching null
+            val nameRes = when (hint.prayer) {
+                PrayerEtaHelper.Prayer.FAJR -> R.string.prayer_fajr
+                PrayerEtaHelper.Prayer.DHUHR -> R.string.prayer_dhuhr
+                PrayerEtaHelper.Prayer.ASR -> R.string.prayer_asr
+                PrayerEtaHelper.Prayer.MAGHRIB -> R.string.prayer_maghrib
+                PrayerEtaHelper.Prayer.ISHA -> R.string.prayer_isha
+            }
+            context.getString(R.string.prayer_eta_fmt, hint.minutesBeforePrayer, context.getString(nameRes))
+        }.getOrNull()
 }

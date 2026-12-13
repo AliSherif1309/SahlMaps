@@ -210,4 +210,9 @@
     <string name="saved_place_use_current">استخدام الموقع الحالي</string>
     <string name="saved_place_cleared">تم مسح الموقع المحفوظ</string>
     <string name="exact_coords_title">إحداثيات دقيقة</string>
+    <string name="crash_report_title">تقرير آخر تعطل</string>
+    <string name="crash_report_copy">نسخ السجل</string>
+    <string name="crash_report_dismiss">إغلاق</string>
+    <string name="crash_report_copied">تم نسخ سجل التعطل</string>
+    <string name="crash_report_empty">لا يوجد تقرير تعطل مسجّل.</string>
 </resources>
