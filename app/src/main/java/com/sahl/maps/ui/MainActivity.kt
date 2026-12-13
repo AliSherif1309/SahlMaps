@@ -130,11 +130,34 @@ class MainActivity : AppCompatActivity(), LocationListener {
     private fun palette(): SahlUiPalette =
         currentPalette ?: SahlUiPalette.of(this, isSystemDarkMode()).also { currentPalette = it }
 
-    private val puckAnimator = SmoothPuckAnimator { point, bearing, accuracy ->
-        if (isFinishing || isDestroyed) return@SmoothPuckAnimator
+    private val navFrameLoop = ChoreographerNavLoop { frame ->
+        if (isFinishing || isDestroyed) return@ChoreographerNavLoop
+        val mlMap = map ?: return@ChoreographerNavLoop
         runCatching {
-            map?.getStyle { style ->
-                MapRouteRenderer.updateUserLocation(style, point, bearing, accuracy)
+            mlMap.getStyle { style ->
+                if (!style.isFullyLoaded) return@getStyle
+                MapRouteRenderer.updateUserLocation(
+                    style,
+                    frame.puckPoint,
+                    frame.puckBearing,
+                    frame.puckAccuracy
+                )
+                if (frame.isActiveNav) {
+                    MapRouteRenderer.trimActiveRouteToPoint(
+                        style,
+                        frame.puckPoint,
+                        frame.hintSegmentIndex
+                    )
+                }
+            }
+            if (frame.isActiveNav && followUser && !isOverviewMode) {
+                val pos = CameraPosition.Builder()
+                    .target(LatLng(frame.cameraTarget.lat, frame.cameraTarget.lon))
+                    .zoom(frame.cameraZoom)
+                    .bearing(frame.cameraBearing.toDouble())
+                    .tilt(frame.cameraPitch)
+                    .build()
+                mlMap.moveCamera(CameraUpdateFactory.newCameraPosition(pos))
             }
         }
     }
@@ -309,7 +332,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
             lastCompassBearing = heading
             val st = app.navEngine.state.value
             if (bearingSelector.shouldUseCompass(st.speedKmh, st.isSimulating, compassFollowMode)) {
-                puckAnimator.updateBearingImmediate(heading)
+                navFrameLoop.updateBearingImmediate(heading)
             }
         }
         mapView.onCreate(savedInstanceState)
@@ -514,11 +537,13 @@ class MainActivity : AppCompatActivity(), LocationListener {
             topOverlayBottom = topOverlayContainer.bottom,
             gapPx = dp(this, 10f)
         )
+        updateRightRailTranslation()
     }
 
     private fun updateRightRailTranslation() {
-        val offsetPx = NavHudTransitionHelper.computeRightRailOffsetPx(
-            mode = app.navEngine.state.value.mode,
+        val mode = app.navEngine.state.value.mode
+        var offsetPx = NavHudTransitionHelper.computeRightRailOffsetPx(
+            mode = mode,
             rootHeight = rootContainer.height,
             sheetTop = exploreBottomSheet.top,
             bottomOverlayHeight = bottomOverlayContainer.height,
@@ -527,6 +552,17 @@ class MainActivity : AppCompatActivity(), LocationListener {
             dp96 = dp(this, 96f),
             dp6 = dp(this, 6f)
         )
+        if (mode == NavMode.NAVIGATING && fabCompass.visibility == View.VISIBLE && rightActionRail.top > 0) {
+            val fabBottom = if (fabCompass.bottom > 0) {
+                fabCompass.bottom
+            } else {
+                val lp = fabCompass.layoutParams as? ViewGroup.MarginLayoutParams
+                (lp?.topMargin ?: 0) + fabCompass.measuredHeight
+            }
+            val minDockTop = fabBottom + dp(this, 10f)
+            val maxOffset = (rightActionRail.top - minDockTop).coerceAtLeast(0)
+            offsetPx = minOf(offsetPx, maxOffset)
+        }
         rightActionRail.translationY = -offsetPx.toFloat()
     }
 
@@ -671,13 +707,16 @@ class MainActivity : AppCompatActivity(), LocationListener {
             }
 
             override fun onMove(detector: org.maplibre.android.gestures.MoveGestureDetector) = Unit
-            override fun onMoveEnd(detector: org.maplibre.android.gestures.MoveGestureDetector) {
-                scheduleAutoRecenterIfNavigating()
-            }
+            override fun onMoveEnd(detector: org.maplibre.android.gestures.MoveGestureDetector) = Unit
         })
 
         mlMap.addOnScaleListener(object : MapLibreMap.OnScaleListener {
             override fun onScaleBegin(detector: org.maplibre.android.gestures.StandardScaleGestureDetector) {
+                autoRecenterJob?.cancel()
+                if (followUser) {
+                    followUser = false
+                    updateRecenterPillVisibility()
+                }
                 if (app.navEngine.state.value.mode == NavMode.EXPLORE &&
                     exploreSheetBehavior?.state != BottomSheetBehavior.STATE_COLLAPSED
                 ) {
@@ -692,9 +731,14 @@ class MainActivity : AppCompatActivity(), LocationListener {
         mlMap.addOnCameraMoveListener {
             val bearing = mlMap.cameraPosition.bearing.toFloat()
             val showCompass = abs(bearing) > 2f && abs(bearing - 360f) > 2f
-            fabCompass.visibility = if (showCompass) View.VISIBLE else View.GONE
+            val newVis = if (showCompass) View.VISIBLE else View.GONE
+            val visChanged = fabCompass.visibility != newVis
+            fabCompass.visibility = newVis
             if (showCompass) {
                 fabCompass.rotation = -bearing
+            }
+            if (visChanged) {
+                updateRightRailTranslation()
             }
         }
 
@@ -1064,8 +1108,13 @@ class MainActivity : AppCompatActivity(), LocationListener {
         updateRecenterPillVisibility()
         val st = app.navEngine.state.value
         if (st.mode == NavMode.NAVIGATING) {
-            val (zoom, tilt) = GeoMath.speedAdaptiveCamera(st.speedKmh)
-            centerOn(st.displayLocation, zoom = zoom, bearing = st.bearingDegrees, tilt = tilt)
+            val (zoom, tilt) = MapRouteRenderer.navAdaptiveCamera(st.speedKmh.toFloat())
+            navFrameLoop.snapCameraTo(
+                point = st.displayLocation,
+                bearing = st.bearingDegrees,
+                zoom = zoom,
+                pitch = tilt
+            )
         } else {
             centerOn(st.displayLocation, zoom = 15.0, bearing = 0f, tilt = 0.0)
         }
@@ -2886,7 +2935,20 @@ class MainActivity : AppCompatActivity(), LocationListener {
         } else {
             st.bearingDegrees
         }
-        puckAnimator.animateTo(st.displayLocation, effectiveBearing, st.accuracyMeters)
+        val upcomingManeuverPoint = if (isNav) {
+            st.currentStep?.takeIf {
+                it.maneuver != ManeuverKind.ARRIVE && it.maneuver != ManeuverKind.DEPART
+            }?.point
+        } else null
+        navFrameLoop.onLocationFix(
+            target = st.displayLocation,
+            targetBearing = effectiveBearing,
+            targetAccuracy = st.accuracyMeters,
+            speedKmh = st.speedKmh.toFloat(),
+            routePoints = st.route?.points,
+            hintSegmentIndex = st.traversedPointIndex,
+            isActiveNav = isNav
+        )
         runCatching {
             map?.getStyle { style ->
                 if (isFinishing || isDestroyed) return@getStyle
@@ -2899,6 +2961,12 @@ class MainActivity : AppCompatActivity(), LocationListener {
                     selectedIndex = st.selectedRouteIndex,
                     traversedPointIndex = st.traversedPointIndex
                 )
+                MapRouteRenderer.updateTurnArrow(
+                    style = style,
+                    maneuverPoint = upcomingManeuverPoint,
+                    distanceToStepMeters = st.distanceToNextStepMeters,
+                    hintSegmentIndex = st.traversedPointIndex
+                )
             }
         }
 
@@ -2910,13 +2978,6 @@ class MainActivity : AppCompatActivity(), LocationListener {
                 lastFittedRouteId = st.routeId
                 fitRouteBounds(st.route.points)
             }
-        } else if (followUser && isNav && !isOverviewMode) {
-            val (zoom, tilt) = GeoMath.speedAdaptiveCamera(st.speedKmh)
-            val lookAheadM = if (st.mode == NavMode.NAVIGATING) {
-                (30.0 + st.speedKmh * 0.55).coerceIn(30.0, 85.0)
-            } else 0.0
-            val targetPt = GeoMath.projectPoint(st.displayLocation, st.bearingDegrees.toDouble(), lookAheadM)
-            centerOn(targetPt, zoom = zoom, bearing = st.bearingDegrees, tilt = tilt)
         }
     }
 
@@ -3368,7 +3429,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
         super.onPause()
         compassProvider.stop()
         autoRecenterJob?.cancel()
-        puckAnimator.cancel()
+        navFrameLoop.cancel()
         mapView.onPause()
     }
 
@@ -3398,7 +3459,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
         dismissGpsOffBanner()
         super.onDestroy()
         autoRecenterJob?.cancel()
-        puckAnimator.cancel()
+        navFrameLoop.cancel()
         mapView.onDestroy()
     }
 
