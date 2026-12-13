@@ -61,12 +61,14 @@ object MapRouteRenderer {
 
     private const val LYR_ALT_ROUTES = "sahl-alt-routes"
     private const val LYR_ROUTE_TRAVERSED = "sahl-route-traversed"
+    private const val LYR_ROUTE_GLOW = "sahl-route-glow"
     private const val LYR_ROUTE_CASING = "sahl-route-casing"
     private const val LYR_ROUTE_CLEAR = "sahl-route-clear"
     private const val LYR_ROUTE_MOD = "sahl-route-mod"
     private const val LYR_ROUTE_HEAVY = "sahl-route-heavy"
     private const val LYR_INCIDENTS = "sahl-incidents"
     private const val LYR_REPORTS = "sahl-reports"
+    private const val LYR_DEST_GLOW = "sahl-dest-glow"
     private const val LYR_DEST_RING = "sahl-dest-ring"
     private const val LYR_DEST_DOT = "sahl-dest-dot"
     private const val LYR_DROPPED_RING = "sahl-dropped-ring"
@@ -87,65 +89,85 @@ object MapRouteRenderer {
     private val repRoadworkBitmap: Bitmap by lazy { createIncidentBadgeBitmap("#D97706", "⚒") }
 
     private fun createIncidentBadgeBitmap(bgHex: String, glyph: String): Bitmap {
-        val size = 64
+        val size = 72
         val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
         val cx = size / 2f
         val cy = size / 2f
+        val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0x44000000
+            style = Paint.Style.FILL
+        }
         val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.parseColor(bgHex)
             style = Paint.Style.FILL
         }
         val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#EDEBE4")
+            color = Color.parseColor("#F8F6F0")
             style = Paint.Style.STROKE
-            strokeWidth = 4f
+            strokeWidth = 4.5f
         }
         val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE
-            textSize = 30f
+            textSize = 31f
             textAlign = Paint.Align.CENTER
             isFakeBoldText = true
         }
-        canvas.drawCircle(cx, cy, 24f, bgPaint)
-        canvas.drawCircle(cx, cy, 24f, borderPaint)
+        canvas.drawCircle(cx, cy + 2f, 26f, shadowPaint)
+        canvas.drawCircle(cx, cy, 25f, bgPaint)
+        canvas.drawCircle(cx, cy, 25f, borderPaint)
         val fm = textPaint.fontMetrics
         canvas.drawText(glyph, cx, cy - (fm.ascent + fm.descent) / 2f, textPaint)
         return bmp
     }
 
     private fun createChevronBitmap(): Bitmap {
-        val size = 96
+        val size = 108
         val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
         val cx = size / 2f
         val cy = size / 2f
+
+        // Subtle drop shadow
+        val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0x46000000
+            style = Paint.Style.FILL
+        }
+        canvas.drawCircle(cx, cy + 3f, 38f, shadowPaint)
 
         // Deep emerald circular base
         val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.parseColor("#0E4D3B")
             style = Paint.Style.FILL
         }
-        canvas.drawCircle(cx, cy, 34f, fillPaint)
+        canvas.drawCircle(cx, cy, 37f, fillPaint)
 
-        // Warm gold ring
+        // Crisp metallic warm gold outer ring
         val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#D4A359")
+            color = Color.parseColor("#E6B86A")
             style = Paint.Style.STROKE
             strokeWidth = 6f
         }
-        canvas.drawCircle(cx, cy, 34f, ringPaint)
+        canvas.drawCircle(cx, cy, 37f, ringPaint)
+
+        // Subtle inner emerald highlight ring
+        val innerRingPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#33FFFFFF")
+            style = Paint.Style.STROKE
+            strokeWidth = 2f
+        }
+        canvas.drawCircle(cx, cy, 31f, innerRingPaint)
 
         // Directional chevron arrow pointing north (0 deg)
         val arrowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#EDEBE4")
+            color = Color.parseColor("#F8F6F0")
             style = Paint.Style.FILL
         }
         val path = Path().apply {
-            moveTo(cx, cy - 22f)
-            lineTo(cx + 16f, cy + 16f)
-            lineTo(cx, cy + 7f)
-            lineTo(cx - 16f, cy + 16f)
+            moveTo(cx, cy - 23f)
+            lineTo(cx + 17f, cy + 17f)
+            lineTo(cx, cy + 7.5f)
+            lineTo(cx - 17f, cy + 17f)
             close()
         }
         canvas.drawPath(path, arrowPaint)
@@ -200,7 +222,17 @@ object MapRouteRenderer {
             )
         )
 
-        // Active route ahead: warm gold casing + traffic colors
+        // Active route ahead: soft gold outer glow + warm gold casing + traffic colors
+        style.addLayer(
+            LineLayer(LYR_ROUTE_GLOW, SRC_ROUTE_BASE).withProperties(
+                lineColor("#D4A359"),
+                lineWidth(17f),
+                lineOpacity(0.28f),
+                lineBlur(6f),
+                lineCap(Property.LINE_CAP_ROUND),
+                lineJoin(Property.LINE_JOIN_ROUND)
+            )
+        )
         style.addLayer(
             LineLayer(LYR_ROUTE_CASING, SRC_ROUTE_BASE).withProperties(
                 lineColor("#D4A359"),
@@ -254,7 +286,15 @@ object MapRouteRenderer {
             )
         )
 
-        // Destination gold pin
+        // Destination gold pin + soft pulse halo
+        style.addLayer(
+            CircleLayer(LYR_DEST_GLOW, SRC_DEST).withProperties(
+                circleRadius(18f),
+                circleColor("#D4A359"),
+                circleOpacity(0.30f),
+                circleBlur(0.8f)
+            )
+        )
         style.addLayer(
             CircleLayer(LYR_DEST_RING, SRC_DEST).withProperties(
                 circleRadius(10f),
