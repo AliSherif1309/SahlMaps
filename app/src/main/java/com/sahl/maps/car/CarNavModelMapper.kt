@@ -22,21 +22,27 @@ import java.util.TimeZone
  */
 internal object CarNavModelMapper {
 
-    fun buildCarStep(context: Context, step: NavStep?): Step {
+    fun buildCarStep(context: Context, step: NavStep?): Step =
+        buildCarStep(context.getString(R.string.car_navigate_title), step)
+
+    internal fun buildCarStep(fallbackInstruction: String, step: NavStep?): Step {
         val maneuver = buildManeuver(step?.maneuver, step?.roundaboutExitNumber)
-        val builder = Step.Builder(step?.instruction ?: context.getString(R.string.car_navigate_title))
+        val instruction = step?.instruction?.takeIf { it.isNotBlank() } ?: fallbackInstruction
+        val builder = Step.Builder(instruction)
             .setManeuver(maneuver)
         if (!step?.street.isNullOrBlank()) {
             builder.setRoad(step!!.street)
         }
         step?.lanes?.forEach { hint ->
-            val laneBuilder = Lane.Builder()
-            hint.directions.forEach { dir ->
-                laneBuilder.addDirection(
-                    LaneDirection.create(toCarLaneShape(dir), hint.recommended)
-                )
+            if (hint.directions.isNotEmpty()) {
+                val laneBuilder = Lane.Builder()
+                hint.directions.forEach { dir ->
+                    laneBuilder.addDirection(
+                        LaneDirection.create(toCarLaneShape(dir), hint.recommended)
+                    )
+                }
+                builder.addLane(laneBuilder.build())
             }
-            builder.addLane(laneBuilder.build())
         }
         return builder.build()
     }

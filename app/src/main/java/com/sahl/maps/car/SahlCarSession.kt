@@ -121,7 +121,7 @@ class SahlCarSession : Session() {
     private fun buildCarTrip(st: NavState): Trip {
         val route = st.route!!
         val dest = Destination.Builder()
-            .setName(route.destination.name)
+            .setName(route.destination.name.ifBlank { carContext.getString(com.sahl.maps.R.string.car_navigate_title) })
             .apply {
                 if (route.destination.address.isNotBlank()) setAddress(route.destination.address)
             }

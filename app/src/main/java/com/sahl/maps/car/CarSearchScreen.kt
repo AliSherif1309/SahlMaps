@@ -27,11 +27,11 @@ class CarSearchScreen(
     private val asWaypoint: Boolean = false
 ) : Screen(carContext) {
 
-    private data class ShortcutItem(val title: String, val subtitle: String, val place: PlaceResult)
+    internal data class ShortcutItem(val title: String, val subtitle: String, val place: PlaceResult)
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var searchJob: Job? = null
-    private var results: List<ShortcutItem> = buildInitialShortcuts()
+    private var results: List<ShortcutItem> = if (initialCategory != null) emptyList() else buildInitialShortcuts()
     private var isLoading = false
 
     init {
@@ -44,7 +44,7 @@ class CarSearchScreen(
 
         if (initialCategory != null) {
             isLoading = true
-            scope.launch {
+            searchJob = scope.launch {
                 val res = if (asWaypoint) {
                     app.navEngine.searchStopsAlongRoute(initialCategory)
                 } else {
@@ -98,51 +98,45 @@ class CarSearchScreen(
     }
 
     override fun onGetTemplate(): Template {
-        val listBuilder = ItemList.Builder()
-            .setNoItemsMessage(carContext.getString(R.string.no_results))
-
-        results.take(6).forEach { item ->
-            val rowBuilder = Row.Builder()
-                .setTitle(item.title)
-                .setOnClickListener {
-                    if (asWaypoint) {
-                        app.navEngine.addWaypointStop(item.place)
-                    } else {
-                        app.navEngine.previewRouteTo(item.place, autoStart = true)
+        return buildSearchTemplate(
+            results = results,
+            isLoading = isLoading,
+            searchHint = carContext.getString(R.string.search_hint),
+            noItemsMessage = carContext.getString(R.string.no_results),
+            fallbackTitle = carContext.getString(R.string.car_search_action),
+            searchCallback = object : SearchTemplate.SearchCallback {
+                override fun onSearchTextChanged(searchText: String) {
+                    searchJob?.cancel()
+                    val exactPoint = SearchCoordinateHelper.parseCoordinates(searchText)
+                    if (exactPoint != null || searchText.length >= 3) {
+                        searchJob = scope.launch {
+                            delay(if (exactPoint != null) 150L else 350L)
+                            performSearch(searchText)
+                        }
+                    } else if (searchText.isBlank()) {
+                        results = buildInitialShortcuts()
+                        isLoading = false
+                        invalidate()
+                    } else if (isLoading) {
+                        isLoading = false
+                        invalidate()
                     }
-                    screenManager.pop()
                 }
-            if (item.subtitle.isNotBlank()) {
-                rowBuilder.addText(item.subtitle)
-            }
-            listBuilder.addItem(rowBuilder.build())
-        }
 
-        return SearchTemplate.Builder(object : SearchTemplate.SearchCallback {
-            override fun onSearchTextChanged(searchText: String) {
-                searchJob?.cancel()
-                val exactPoint = SearchCoordinateHelper.parseCoordinates(searchText)
-                if (exactPoint != null || searchText.length >= 3) {
-                    searchJob = scope.launch {
-                        delay(if (exactPoint != null) 150L else 350L)
-                        performSearch(searchText)
-                    }
-                } else if (searchText.isBlank()) {
-                    results = buildInitialShortcuts()
-                    invalidate()
+                override fun onSearchSubmitted(searchText: String) {
+                    searchJob?.cancel()
+                    if (searchText.isNotBlank()) performSearch(searchText)
                 }
+            },
+            onItemClick = { place ->
+                if (asWaypoint) {
+                    app.navEngine.addWaypointStop(place)
+                } else {
+                    app.navEngine.previewRouteTo(place, autoStart = true)
+                }
+                screenManager.pop()
             }
-
-            override fun onSearchSubmitted(searchText: String) {
-                searchJob?.cancel()
-                if (searchText.isNotBlank()) performSearch(searchText)
-            }
-        })
-            .setHeaderAction(Action.BACK)
-            .setSearchHint(carContext.getString(R.string.search_hint))
-            .setLoading(isLoading)
-            .setItemList(listBuilder.build())
-            .build()
+        )
     }
 
     private fun performSearch(query: String) {
@@ -158,7 +152,8 @@ class CarSearchScreen(
         }
         isLoading = true
         invalidate()
-        scope.launch {
+        searchJob?.cancel()
+        searchJob = scope.launch {
             app.navEngine.searchPlaces(query).onSuccess { found ->
                 val merged = SearchCoordinateHelper.mergeWithExactCoordinate(exactPlace, found)
                 results = merged.map { ShortcutItem(it.name, it.address, it) }
@@ -169,6 +164,49 @@ class CarSearchScreen(
             }
             isLoading = false
             invalidate()
+        }
+    }
+
+    internal companion object {
+        internal const val MAX_ITEMS = 6
+
+        internal fun buildSearchTemplate(
+            results: List<ShortcutItem>,
+            isLoading: Boolean,
+            searchHint: String,
+            noItemsMessage: String,
+            fallbackTitle: String,
+            searchCallback: SearchTemplate.SearchCallback,
+            onItemClick: (PlaceResult) -> Unit
+        ): SearchTemplate {
+            val builder = SearchTemplate.Builder(searchCallback)
+                .setHeaderAction(Action.BACK)
+                .setSearchHint(searchHint)
+
+            // AndroidX Car App invariant: setLoading(true) and setItemList(...) are mutually exclusive.
+            val showLoadingOnly = isLoading && results.isEmpty()
+            if (showLoadingOnly) {
+                builder.setLoading(true)
+            } else {
+                val listBuilder = ItemList.Builder()
+                    .setNoItemsMessage(noItemsMessage)
+
+                results.take(MAX_ITEMS).forEach { item ->
+                    val safeTitle = item.title.ifBlank { item.subtitle.ifBlank { fallbackTitle } }
+                    val rowBuilder = Row.Builder()
+                        .setTitle(safeTitle)
+                        .setOnClickListener { onItemClick(item.place) }
+                    if (item.subtitle.isNotBlank()) {
+                        rowBuilder.addText(item.subtitle)
+                    }
+                    listBuilder.addItem(rowBuilder.build())
+                }
+
+                builder.setLoading(false)
+                    .setItemList(listBuilder.build())
+            }
+
+            return builder.build()
         }
     }
 }

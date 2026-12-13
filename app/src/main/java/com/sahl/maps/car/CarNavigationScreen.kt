@@ -111,7 +111,9 @@ class CarNavigationScreen(
             .setMapActionStrip(mapActionStrip)
 
         if (st.mode == NavMode.NAVIGATING || st.mode == NavMode.PREVIEW) {
-            builder.setNavigationInfo(buildRoutingInfo(st))
+            builder.setNavigationInfo(
+                buildRoutingInfo(st, carContext.getString(R.string.car_navigate_title))
+            )
             builder.setDestinationTravelEstimate(CarNavModelMapper.buildDestinationEstimate(st))
         }
 
@@ -269,21 +271,6 @@ class CarNavigationScreen(
         ).show()
     }
 
-    private fun buildRoutingInfo(st: NavState): RoutingInfo {
-        if (st.isRerouting) {
-            return RoutingInfo.Builder().setLoading(true).build()
-        }
-        val carStep = CarNavModelMapper.buildCarStep(carContext, st.currentStep)
-        val dist = CarNavModelMapper.toCarDistance(st.distanceToNextStepMeters)
-        val infoBuilder = RoutingInfo.Builder()
-            .setCurrentStep(carStep, dist)
-
-        st.nextStep?.let { next ->
-            infoBuilder.setNextStep(CarNavModelMapper.buildCarStep(carContext, next))
-        }
-        return infoBuilder.build()
-    }
-
     private fun buildActiveAlert(st: NavState): Alert? {
         st.fasterRoute?.let { faster ->
             val savedMin = (faster.savedSeconds / 60).coerceAtLeast(1)
@@ -336,7 +323,7 @@ class CarNavigationScreen(
         st.upcomingIncident?.let { inc ->
             return Alert.Builder(
                 ALERT_ID_INCIDENT,
-                CarText.create(inc.description),
+                CarText.create(inc.description.ifBlank { carContext.getString(R.string.hazard_road) }),
                 10_000L
             )
                 .setIcon(CarIcon.Builder(IconCompat.createWithResource(carContext, R.drawable.ic_warning)).build())
@@ -346,9 +333,24 @@ class CarNavigationScreen(
         return null
     }
 
-    companion object {
+    internal companion object {
         private const val ALERT_ID_FASTER_ROUTE = 101
         private const val ALERT_ID_REPORT = 102
         private const val ALERT_ID_INCIDENT = 103
+
+        internal fun buildRoutingInfo(st: NavState, fallbackTitle: String): RoutingInfo {
+            if (st.isRerouting) {
+                return RoutingInfo.Builder().setLoading(true).build()
+            }
+            val carStep = CarNavModelMapper.buildCarStep(fallbackTitle, st.currentStep)
+            val dist = CarNavModelMapper.toCarDistance(st.distanceToNextStepMeters)
+            val infoBuilder = RoutingInfo.Builder()
+                .setCurrentStep(carStep, dist)
+
+            st.nextStep?.let { next ->
+                infoBuilder.setNextStep(CarNavModelMapper.buildCarStep(fallbackTitle, next))
+            }
+            return infoBuilder.build()
+        }
     }
 }

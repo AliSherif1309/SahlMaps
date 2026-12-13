@@ -34,7 +34,7 @@ class CarQuickStopsScreen(
                     listBuilder.addItem(
                         Row.Builder()
                             .setTitle(carContext.getString(R.string.chip_home))
-                            .addText(home.name)
+                            .apply { if (home.name.isNotBlank()) addText(home.name) }
                             .setImage(CarIcon.Builder(IconCompat.createWithResource(carContext, R.drawable.ic_home)).build())
                             .setOnClickListener {
                                 app.navEngine.previewRouteTo(home, autoStart = true)
@@ -50,7 +50,7 @@ class CarQuickStopsScreen(
                     listBuilder.addItem(
                         Row.Builder()
                             .setTitle(carContext.getString(R.string.chip_work))
-                            .addText(work.name)
+                            .apply { if (work.name.isNotBlank()) addText(work.name) }
                             .setImage(CarIcon.Builder(IconCompat.createWithResource(carContext, R.drawable.ic_work)).build())
                             .setOnClickListener {
                                 app.navEngine.previewRouteTo(work, autoStart = true)
