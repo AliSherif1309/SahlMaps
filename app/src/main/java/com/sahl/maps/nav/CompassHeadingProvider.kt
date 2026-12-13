@@ -176,9 +176,9 @@ class CompassHeadingProvider(
             val smoothed = filter.update(rawDeg)
 
             val now = System.currentTimeMillis()
-            if (now - lastEmitMs < MIN_EMIT_INTERVAL_MS) return
+            if (now - lastEmitMs < MIN_EMIT_INTERVAL_MS) return@runCatching
             if (!lastEmittedDeg.isNaN() && abs(GeoMath.shortestAngleDelta(lastEmittedDeg, smoothed)) < 0.75f) {
-                return
+                return@runCatching
             }
             lastEmitMs = now
             lastEmittedDeg = smoothed

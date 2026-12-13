@@ -59,7 +59,7 @@ object Updater {
     fun scheduleDaily(c: Context) {
         runCatching {
             val i = Intent(c, UpdateCheckReceiver::class.java)
-            if (PendingIntent.getBroadcast(c, 4555, i, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_NO_CREATE) != null) return
+            if (PendingIntent.getBroadcast(c, 4555, i, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_NO_CREATE) != null) return@runCatching
             val pi = PendingIntent.getBroadcast(c, 4555, i, PendingIntent.FLAG_IMMUTABLE)
             c.getSystemService(AlarmManager::class.java)?.setInexactRepeating(
                 AlarmManager.RTC,

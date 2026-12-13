@@ -354,7 +354,13 @@ class StartNavigationTransitionTest {
 
     @Test
     fun navigationService_plainFallbackNotification_buildsValidOngoingNotification() {
+        val app = RuntimeEnvironment.getApplication()
+        Shadows.shadowOf(app).grantPermissions(Manifest.permission.ACCESS_FINE_LOCATION)
+        val lm = app.getSystemService(Context.LOCATION_SERVICE) as LocationManager
+        Shadows.shadowOf(lm).setProviderEnabled(LocationManager.GPS_PROVIDER, true)
+
         val controller = Robolectric.buildService(NavigationService::class.java)
+        controller.create()
         val service = controller.get()
 
         val plainUnmuted = service.buildPlainNotification(
@@ -373,6 +379,8 @@ class StartNavigationTransitionTest {
         )
         assertNotNull(plainMuted)
         assertTrue((plainMuted.flags and Notification.FLAG_ONGOING_EVENT) != 0)
+
+        controller.destroy()
     }
 
     @Test

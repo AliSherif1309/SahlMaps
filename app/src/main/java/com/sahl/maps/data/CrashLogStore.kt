@@ -96,26 +96,27 @@ object CrashLogStore {
         var cur: Throwable? = root
         var depth = 0
         while (cur != null && depth < MAX_CAUSE_DEPTH) {
-            if (!visited.add(cur)) {
-                sb.append("\t[CIRCULAR REFERENCE: ").append(cur.javaClass.name).append("]\n")
+            val current = cur
+            if (!visited.add(current)) {
+                sb.append("\t[CIRCULAR REFERENCE: ").append(current.javaClass.name).append("]\n")
                 break
             }
             if (depth > 0) {
                 sb.append("Caused by: ")
             }
-            sb.append(cur.javaClass.name)
-            val msg = cur.message
+            sb.append(current.javaClass.name)
+            val msg = current.message
             if (!msg.isNullOrBlank()) {
                 sb.append(": ").append(msg)
             }
             sb.append('\n')
 
-            val trace = runCatching { cur.stackTrace }.getOrNull().orEmpty()
+            val trace = runCatching { current.stackTrace }.getOrNull().orEmpty()
             for (frame in trace) {
                 sb.append("\tat ").append(frame).append('\n')
             }
 
-            val suppressed = runCatching { cur.suppressed }.getOrNull().orEmpty()
+            val suppressed = runCatching { current.suppressed }.getOrNull().orEmpty()
             for (sup in suppressed) {
                 if (visited.add(sup)) {
                     sb.append("\tSuppressed: ").append(sup.javaClass.name)
@@ -131,7 +132,7 @@ object CrashLogStore {
                 }
             }
 
-            cur = runCatching { cur.cause }.getOrNull()
+            cur = runCatching { current.cause }.getOrNull()
             depth++
         }
         if (cur != null && depth >= MAX_CAUSE_DEPTH) {
