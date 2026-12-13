@@ -22,8 +22,14 @@ object NavAvatarRenderer {
     const val BITMAP_SIZE = 192
     private val cache = ConcurrentHashMap<Pair<NavAvatarStyle, NavAvatarColor>, Bitmap>()
 
-    fun renderPuckBitmap(style: NavAvatarStyle, color: NavAvatarColor): Bitmap =
-        cache.getOrPut(style to color) { renderInternal(style, color, BITMAP_SIZE) }
+    fun renderPuckBitmap(style: NavAvatarStyle, color: NavAvatarColor): Bitmap {
+        val key = style to color
+        val cached = cache[key]
+        if (cached != null && !cached.isRecycled) return cached
+        val fresh = renderInternal(style, color, BITMAP_SIZE)
+        cache[key] = fresh
+        return fresh
+    }
 
     fun renderPreviewBitmap(
         style: NavAvatarStyle,

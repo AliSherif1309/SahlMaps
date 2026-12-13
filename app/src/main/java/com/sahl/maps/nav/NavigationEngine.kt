@@ -300,10 +300,12 @@ class NavigationEngine(
 
     suspend fun searchPlaces(query: String): Result<List<PlaceResult>> {
         return client.search(query, _state.value.currentLocation, apiLanguageTag(), prefs.tomtomApiKey)
+            .map { SearchCoordinateHelper.deduplicatePlaces(it) }
     }
 
     suspend fun searchCategory(category: String): Result<List<PlaceResult>> {
         return client.searchCategory(category, _state.value.currentLocation, apiLanguageTag(), prefs.tomtomApiKey)
+            .map { SearchCoordinateHelper.deduplicatePlaces(it) }
     }
 
     suspend fun searchStopsAlongRoute(category: String): Result<List<PlaceResult>> {
@@ -315,6 +317,7 @@ class NavigationEngine(
         val startIdx = st.traversedPointIndex.coerceIn(0, route.points.lastIndex)
         val remaining = route.points.subList(startIdx, route.points.size)
         return client.searchAlongRoute(category, remaining, apiLanguageTag(), prefs.tomtomApiKey)
+            .map { SearchCoordinateHelper.deduplicatePlaces(it) }
     }
 
     suspend fun reverseGeocode(lat: Double, lon: Double): Result<PlaceResult> {

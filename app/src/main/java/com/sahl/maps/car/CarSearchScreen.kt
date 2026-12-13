@@ -8,6 +8,7 @@ import androidx.lifecycle.LifecycleOwner
 import com.sahl.maps.R
 import com.sahl.maps.SahlMapsApp
 import com.sahl.maps.data.PlaceResult
+import com.sahl.maps.data.SearchCoordinateHelper
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -120,9 +121,10 @@ class CarSearchScreen(
         return SearchTemplate.Builder(object : SearchTemplate.SearchCallback {
             override fun onSearchTextChanged(searchText: String) {
                 searchJob?.cancel()
-                if (searchText.length >= 3) {
+                val exactPoint = SearchCoordinateHelper.parseCoordinates(searchText)
+                if (exactPoint != null || searchText.length >= 3) {
                     searchJob = scope.launch {
-                        delay(350L)
+                        delay(if (exactPoint != null) 150L else 350L)
                         performSearch(searchText)
                     }
                 } else if (searchText.isBlank()) {
@@ -144,11 +146,26 @@ class CarSearchScreen(
     }
 
     private fun performSearch(query: String) {
+        val exactPoint = SearchCoordinateHelper.parseCoordinates(query)
+        val exactPlace = exactPoint?.let {
+            SearchCoordinateHelper.buildExactCoordPlace(
+                it,
+                carContext.getString(R.string.exact_coords_title)
+            )
+        }
+        if (exactPlace != null) {
+            results = listOf(ShortcutItem(exactPlace.name, exactPlace.address, exactPlace))
+        }
         isLoading = true
         invalidate()
         scope.launch {
             app.navEngine.searchPlaces(query).onSuccess { found ->
-                results = found.map { ShortcutItem(it.name, it.address, it) }
+                val merged = SearchCoordinateHelper.mergeWithExactCoordinate(exactPlace, found)
+                results = merged.map { ShortcutItem(it.name, it.address, it) }
+            }.onFailure {
+                if (exactPlace != null) {
+                    results = listOf(ShortcutItem(exactPlace.name, exactPlace.address, exactPlace))
+                }
             }
             isLoading = false
             invalidate()

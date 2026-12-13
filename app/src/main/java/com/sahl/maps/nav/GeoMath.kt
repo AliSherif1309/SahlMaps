@@ -288,7 +288,7 @@ object PrayerEtaHelper {
         fun hourAngle(altitudeDeg: Double): Double? {
             val cosH = (sin(Math.toRadians(altitudeDeg)) - sin(latRad) * sin(decl)) /
                 (cos(latRad) * cos(decl))
-            if (cosH < -1.0 || cosH > 1.0) return null
+            if (!cosH.isFinite() || cosH < -1.0 || cosH > 1.0) return null
             return Math.toDegrees(acos(cosH)) / 15.0
         }
 

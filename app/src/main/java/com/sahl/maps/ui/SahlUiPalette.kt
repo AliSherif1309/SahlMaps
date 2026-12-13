@@ -160,12 +160,13 @@ fun buildPlaceRow(
         setPadding(dp(context, 10f), dp(context, 10f), dp(context, 10f), dp(context, 10f))
         attachSahlPressSpring()
 
-        val badgeBgColor = if (isFav) {
-            if (palette.isDark) 0x33D4A359 else 0x26D4A359
-        } else {
-            if (palette.isDark) 0x290E4D3B else 0x140E4D3B
+        val isExactCoord = !isFav && com.sahl.maps.data.SearchCoordinateHelper.isExactCoordPlace(place)
+        val badgeBgColor = when {
+            isFav -> if (palette.isDark) 0x33D4A359 else 0x26D4A359
+            isExactCoord -> if (palette.isDark) 0x33D4A359 else 0x20D4A359
+            else -> if (palette.isDark) 0x290E4D3B else 0x140E4D3B
         }
-        val badgeStrokeColor = if (isFav) 0x66D4A359 else palette.hairline
+        val badgeStrokeColor = if (isFav || isExactCoord) 0x66D4A359 else palette.hairline
         val iconBadge = ImageView(context).apply {
             setImageResource(if (isFav) R.drawable.ic_star else R.drawable.ic_pin)
             if (!isFav) {

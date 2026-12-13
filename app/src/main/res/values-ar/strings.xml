@@ -209,4 +209,5 @@
     <string name="saved_place_search_new">البحث عن عنوان جديد</string>
     <string name="saved_place_use_current">استخدام الموقع الحالي</string>
     <string name="saved_place_cleared">تم مسح الموقع المحفوظ</string>
+    <string name="exact_coords_title">إحداثيات دقيقة</string>
 </resources>

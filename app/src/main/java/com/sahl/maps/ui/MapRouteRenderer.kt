@@ -6,6 +6,8 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
+import android.os.Handler
+import android.os.Looper
 import android.view.animation.OvershootInterpolator
 import com.sahl.maps.data.CongestionLevel
 import com.sahl.maps.data.GeoPoint
@@ -19,11 +21,13 @@ import com.sahl.maps.nav.GeoMath
 import org.maplibre.android.maps.Style
 import org.maplibre.android.style.expressions.Expression
 import org.maplibre.android.style.layers.CircleLayer
+import org.maplibre.android.style.layers.Layer
 import org.maplibre.android.style.layers.LineLayer
 import org.maplibre.android.style.layers.Property
 import org.maplibre.android.style.layers.PropertyFactory.*
 import org.maplibre.android.style.layers.SymbolLayer
 import org.maplibre.android.style.sources.GeoJsonSource
+import org.maplibre.android.style.sources.Source
 import org.maplibre.geojson.Feature
 import org.maplibre.geojson.FeatureCollection
 import org.maplibre.geojson.LineString
@@ -127,7 +131,7 @@ object MapRouteRenderer {
         return bmp
     }
 
-    private fun zoomWidthExpr(base: Float, vararg stops: Pair<Int, Float>): Expression {
+    internal fun zoomWidthExpr(base: Float, vararg stops: Pair<Int, Float>): Expression {
         val exprStops = stops.map { (z, w) -> Expression.stop(z, w) }.toTypedArray()
         return Expression.interpolate(
             Expression.exponential(base),
@@ -136,13 +140,31 @@ object MapRouteRenderer {
         )
     }
 
-    private fun puckZoomScaleExpr(): Expression {
+    internal fun puckZoomScaleExpr(): Expression {
         val exprStops = NavPuckScale.STOPS.map { (z, s) -> Expression.stop(z, s) }.toTypedArray()
         return Expression.interpolate(
             Expression.exponential(NavPuckScale.EXPONENTIAL_BASE),
             Expression.zoom(),
             *exprStops
         )
+    }
+
+    private fun addImageIfValid(style: Style, id: String, bitmap: Bitmap) {
+        if (!bitmap.isRecycled) {
+            runCatching { style.addImage(id, bitmap) }
+        }
+    }
+
+    private fun addSourceIfMissing(style: Style, source: Source) {
+        if (style.getSource(source.id) == null) {
+            style.addSource(source)
+        }
+    }
+
+    private fun addLayerIfMissing(style: Style, layer: Layer) {
+        if (style.getLayer(layer.id) == null) {
+            style.addLayer(layer)
+        }
     }
 
     fun updateAvatarAppearance(
@@ -152,44 +174,46 @@ object MapRouteRenderer {
     ) {
         currentAvatarStyle = avatarStyle
         currentAvatarColor = avatarColor
+        if (!style.isFullyLoaded) return
         ensureLayers(style)
-        style.addImage(
-            IMG_PUCK_CHEVRON,
-            NavAvatarRenderer.renderPuckBitmap(avatarStyle, avatarColor)
-        )
+        val bmp = NavAvatarRenderer.renderPuckBitmap(avatarStyle, avatarColor)
+        addImageIfValid(style, IMG_PUCK_CHEVRON, bmp)
     }
 
     fun ensureLayers(style: Style) {
-        if (style.getSource(SRC_ROUTE_BASE) != null) return
+        if (!style.isFullyLoaded) return
+        if (style.getSource(SRC_ROUTE_BASE) != null && style.getLayer(LYR_USER_CHEVRON) != null) return
 
-        style.addImage(
+        addImageIfValid(
+            style,
             IMG_PUCK_CHEVRON,
             NavAvatarRenderer.renderPuckBitmap(currentAvatarStyle, currentAvatarColor)
         )
-        style.addImage(IMG_INC_ACCIDENT, accidentBitmap)
-        style.addImage(IMG_INC_ROADWORK, roadworkBitmap)
-        style.addImage(IMG_INC_CLOSURE, closureBitmap)
-        style.addImage(IMG_INC_JAM, jamBitmap)
-        style.addImage(IMG_REP_ACCIDENT, repAccidentBitmap)
-        style.addImage(IMG_REP_JAM, repJamBitmap)
-        style.addImage(IMG_REP_POLICE, repPoliceBitmap)
-        style.addImage(IMG_REP_CAMERA, repCameraBitmap)
-        style.addImage(IMG_REP_HAZARD, repHazardBitmap)
-        style.addImage(IMG_REP_ROADWORK, repRoadworkBitmap)
+        addImageIfValid(style, IMG_INC_ACCIDENT, accidentBitmap)
+        addImageIfValid(style, IMG_INC_ROADWORK, roadworkBitmap)
+        addImageIfValid(style, IMG_INC_CLOSURE, closureBitmap)
+        addImageIfValid(style, IMG_INC_JAM, jamBitmap)
+        addImageIfValid(style, IMG_REP_ACCIDENT, repAccidentBitmap)
+        addImageIfValid(style, IMG_REP_JAM, repJamBitmap)
+        addImageIfValid(style, IMG_REP_POLICE, repPoliceBitmap)
+        addImageIfValid(style, IMG_REP_CAMERA, repCameraBitmap)
+        addImageIfValid(style, IMG_REP_HAZARD, repHazardBitmap)
+        addImageIfValid(style, IMG_REP_ROADWORK, repRoadworkBitmap)
 
-        style.addSource(GeoJsonSource(SRC_ALT_ROUTES))
-        style.addSource(GeoJsonSource(SRC_ROUTE_TRAVERSED))
-        style.addSource(GeoJsonSource(SRC_ROUTE_BASE))
-        style.addSource(GeoJsonSource(SRC_ROUTE_TRAFFIC_MOD))
-        style.addSource(GeoJsonSource(SRC_ROUTE_TRAFFIC_HEAVY))
-        style.addSource(GeoJsonSource(SRC_INCIDENTS))
-        style.addSource(GeoJsonSource(SRC_REPORTS))
-        style.addSource(GeoJsonSource(SRC_DEST))
-        style.addSource(GeoJsonSource(SRC_DROPPED_PIN))
-        style.addSource(GeoJsonSource(SRC_USER))
+        addSourceIfMissing(style, GeoJsonSource(SRC_ALT_ROUTES))
+        addSourceIfMissing(style, GeoJsonSource(SRC_ROUTE_TRAVERSED))
+        addSourceIfMissing(style, GeoJsonSource(SRC_ROUTE_BASE))
+        addSourceIfMissing(style, GeoJsonSource(SRC_ROUTE_TRAFFIC_MOD))
+        addSourceIfMissing(style, GeoJsonSource(SRC_ROUTE_TRAFFIC_HEAVY))
+        addSourceIfMissing(style, GeoJsonSource(SRC_INCIDENTS))
+        addSourceIfMissing(style, GeoJsonSource(SRC_REPORTS))
+        addSourceIfMissing(style, GeoJsonSource(SRC_DEST))
+        addSourceIfMissing(style, GeoJsonSource(SRC_DROPPED_PIN))
+        addSourceIfMissing(style, GeoJsonSource(SRC_USER))
 
         // Inactive alternative routes (muted emerald/slate)
-        style.addLayer(
+        addLayerIfMissing(
+            style,
             LineLayer(LYR_ALT_ROUTES, SRC_ALT_ROUTES).withProperties(
                 lineColor("#4D6E64"),
                 lineOpacity(0.68f),
@@ -200,7 +224,8 @@ object MapRouteRenderer {
         )
 
         // Already-traversed portion dimmed behind the user
-        style.addLayer(
+        addLayerIfMissing(
+            style,
             LineLayer(LYR_ROUTE_TRAVERSED, SRC_ROUTE_TRAVERSED).withProperties(
                 lineColor("#5B706A"),
                 lineOpacity(0.42f),
@@ -211,7 +236,8 @@ object MapRouteRenderer {
         )
 
         // Active route ahead: soft gold outer glow + warm gold casing + traffic colors
-        style.addLayer(
+        addLayerIfMissing(
+            style,
             LineLayer(LYR_ROUTE_GLOW, SRC_ROUTE_BASE).withProperties(
                 lineColor("#D4A359"),
                 lineWidth(zoomWidthExpr(1.4f, 8 to 12f, 13 to 21f, 17 to 30f)),
@@ -221,7 +247,8 @@ object MapRouteRenderer {
                 lineJoin(Property.LINE_JOIN_ROUND)
             )
         )
-        style.addLayer(
+        addLayerIfMissing(
+            style,
             LineLayer(LYR_ROUTE_CASING, SRC_ROUTE_BASE).withProperties(
                 lineColor("#D4A359"),
                 lineWidth(zoomWidthExpr(1.4f, 8 to 7.5f, 13 to 13f, 17 to 19f)),
@@ -229,7 +256,8 @@ object MapRouteRenderer {
                 lineJoin(Property.LINE_JOIN_ROUND)
             )
         )
-        style.addLayer(
+        addLayerIfMissing(
+            style,
             LineLayer(LYR_ROUTE_CLEAR, SRC_ROUTE_BASE).withProperties(
                 lineColor("#10B981"),
                 lineWidth(zoomWidthExpr(1.4f, 8 to 4.5f, 13 to 8.5f, 17 to 12.5f)),
@@ -237,7 +265,8 @@ object MapRouteRenderer {
                 lineJoin(Property.LINE_JOIN_ROUND)
             )
         )
-        style.addLayer(
+        addLayerIfMissing(
+            style,
             LineLayer(LYR_ROUTE_MOD, SRC_ROUTE_TRAFFIC_MOD).withProperties(
                 lineColor("#F59E0B"),
                 lineWidth(zoomWidthExpr(1.4f, 8 to 4.5f, 13 to 8.5f, 17 to 12.5f)),
@@ -245,7 +274,8 @@ object MapRouteRenderer {
                 lineJoin(Property.LINE_JOIN_ROUND)
             )
         )
-        style.addLayer(
+        addLayerIfMissing(
+            style,
             LineLayer(LYR_ROUTE_HEAVY, SRC_ROUTE_TRAFFIC_HEAVY).withProperties(
                 lineColor("#EF4444"),
                 lineWidth(zoomWidthExpr(1.4f, 8 to 4.5f, 13 to 8.5f, 17 to 12.5f)),
@@ -255,7 +285,8 @@ object MapRouteRenderer {
         )
 
         // Live TomTom Traffic Incidents markers
-        style.addLayer(
+        addLayerIfMissing(
+            style,
             SymbolLayer(LYR_INCIDENTS, SRC_INCIDENTS).withProperties(
                 iconImage(Expression.get("icon")),
                 iconSize(0.62f),
@@ -265,7 +296,8 @@ object MapRouteRenderer {
         )
 
         // Waze-style crowd-sourced Road Reports
-        style.addLayer(
+        addLayerIfMissing(
+            style,
             SymbolLayer(LYR_REPORTS, SRC_REPORTS).withProperties(
                 iconImage(Expression.get("icon")),
                 iconSize(0.70f),
@@ -275,7 +307,8 @@ object MapRouteRenderer {
         )
 
         // Destination gold pin + soft pulse halo
-        style.addLayer(
+        addLayerIfMissing(
+            style,
             CircleLayer(LYR_DEST_GLOW, SRC_DEST).withProperties(
                 circleRadius(18f),
                 circleColor("#D4A359"),
@@ -283,7 +316,8 @@ object MapRouteRenderer {
                 circleBlur(0.8f)
             )
         )
-        style.addLayer(
+        addLayerIfMissing(
+            style,
             CircleLayer(LYR_DEST_RING, SRC_DEST).withProperties(
                 circleRadius(10f),
                 circleColor("#D4A359"),
@@ -291,7 +325,8 @@ object MapRouteRenderer {
                 circleStrokeWidth(2.5f)
             )
         )
-        style.addLayer(
+        addLayerIfMissing(
+            style,
             CircleLayer(LYR_DEST_DOT, SRC_DEST).withProperties(
                 circleRadius(3.5f),
                 circleColor("#0E4D3B")
@@ -299,7 +334,8 @@ object MapRouteRenderer {
         )
 
         // Long-press dropped pin
-        style.addLayer(
+        addLayerIfMissing(
+            style,
             CircleLayer(LYR_DROPPED_RING, SRC_DROPPED_PIN).withProperties(
                 circleRadius(9.5f),
                 circleColor("#0D9488"),
@@ -307,7 +343,8 @@ object MapRouteRenderer {
                 circleStrokeWidth(2.5f)
             )
         )
-        style.addLayer(
+        addLayerIfMissing(
+            style,
             CircleLayer(LYR_DROPPED_DOT, SRC_DROPPED_PIN).withProperties(
                 circleRadius(3f),
                 circleColor("#EDEBE4")
@@ -315,14 +352,16 @@ object MapRouteRenderer {
         )
 
         // User location subtle accuracy halo + directional emerald/gold chevron
-        style.addLayer(
+        addLayerIfMissing(
+            style,
             CircleLayer(LYR_USER_HALO, SRC_USER).withProperties(
                 circleRadius(Expression.get("haloRadius")),
                 circleColor("#0D9488"),
                 circleOpacity(0.20f)
             )
         )
-        style.addLayer(
+        addLayerIfMissing(
+            style,
             SymbolLayer(LYR_USER_CHEVRON, SRC_USER).withProperties(
                 iconImage(IMG_PUCK_CHEVRON),
                 iconSize(puckZoomScaleExpr()),
@@ -336,6 +375,7 @@ object MapRouteRenderer {
     }
 
     fun updateIncidents(style: Style, incidents: List<com.sahl.maps.data.TrafficIncident>) {
+        if (!style.isFullyLoaded) return
         ensureLayers(style)
         val src = style.getSourceAs<GeoJsonSource>(SRC_INCIDENTS) ?: return
         val features = incidents.map { inc ->
@@ -354,6 +394,7 @@ object MapRouteRenderer {
     }
 
     fun updateRoadReports(style: Style, reports: List<RoadReport>) {
+        if (!style.isFullyLoaded) return
         ensureLayers(style)
         val src = style.getSourceAs<GeoJsonSource>(SRC_REPORTS) ?: return
         val features = reports.map { rep ->
@@ -379,29 +420,36 @@ object MapRouteRenderer {
         bearingDeg: Float = 0f,
         accuracyMeters: Float = 15f
     ) {
+        if (!style.isFullyLoaded) return
+        if (!point.lat.isFinite() || !point.lon.isFinite()) return
         ensureLayers(style)
         val src = style.getSourceAs<GeoJsonSource>(SRC_USER) ?: return
-        val clampedAcc = accuracyMeters.coerceIn(6f, 45f)
+        val safeBearing = if (bearingDeg.isFinite()) bearingDeg else 0f
+        val safeAcc = if (accuracyMeters.isFinite()) accuracyMeters else 15f
+        val clampedAcc = safeAcc.coerceIn(6f, 45f)
         val haloRadiusDp = 14f + ((clampedAcc - 6f) / 39f) * 22f
         val feature = Feature.fromGeometry(Point.fromLngLat(point.lon, point.lat)).apply {
-            addNumberProperty("bearing", bearingDeg)
+            addNumberProperty("bearing", safeBearing)
             addNumberProperty("haloRadius", haloRadiusDp)
         }
         src.setGeoJson(feature)
     }
 
     fun updateDroppedPin(style: Style, point: GeoPoint?) {
+        if (!style.isFullyLoaded) return
         ensureLayers(style)
         val src = style.getSourceAs<GeoJsonSource>(SRC_DROPPED_PIN) ?: return
         if (point == null) {
             droppedPinAnimator?.cancel()
             src.setGeoJson(FeatureCollection.fromFeatures(emptyList()))
         } else {
+            if (!point.lat.isFinite() || !point.lon.isFinite()) return
             src.setGeoJson(Feature.fromGeometry(Point.fromLngLat(point.lon, point.lat)))
         }
     }
 
     fun animateDroppedPin(style: Style, point: GeoPoint) {
+        if (!style.isFullyLoaded) return
         updateDroppedPin(style, point)
         val ringLayer = style.getLayerAs<CircleLayer>(LYR_DROPPED_RING) ?: return
         droppedPinAnimator?.cancel()
@@ -409,8 +457,12 @@ object MapRouteRenderer {
             duration = 260L
             interpolator = OvershootInterpolator(1.8f)
             addUpdateListener { va ->
+                if (!style.isFullyLoaded) {
+                    va.cancel()
+                    return@addUpdateListener
+                }
                 val r = va.animatedValue as Float
-                ringLayer.setProperties(circleRadius(r))
+                runCatching { ringLayer.setProperties(circleRadius(r)) }
             }
             start()
         }
@@ -423,6 +475,7 @@ object MapRouteRenderer {
         selectedIndex: Int = 0,
         traversedPointIndex: Int = 0
     ) {
+        if (!style.isFullyLoaded) return
         ensureLayers(style)
         val altSrc = style.getSourceAs<GeoJsonSource>(SRC_ALT_ROUTES) ?: return
         val travSrc = style.getSourceAs<GeoJsonSource>(SRC_ROUTE_TRAVERSED) ?: return
@@ -493,6 +546,7 @@ object MapRouteRenderer {
 class SmoothPuckAnimator(
     private val onFrame: (GeoPoint, Float, Float) -> Unit
 ) {
+    private val mainHandler = Handler(Looper.getMainLooper())
     private var animator: ValueAnimator? = null
     private var currentPoint: GeoPoint? = null
     private var currentBearing: Float = 0f
@@ -500,22 +554,30 @@ class SmoothPuckAnimator(
     private var lastFixTimeMs: Long = 0L
 
     fun animateTo(target: GeoPoint, targetBearing: Float, targetAccuracy: Float = 15f) {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            mainHandler.post { animateTo(target, targetBearing, targetAccuracy) }
+            return
+        }
+        if (!target.lat.isFinite() || !target.lon.isFinite()) return
+        val safeTargetBearing = if (targetBearing.isFinite()) targetBearing else currentBearing
+        val safeTargetAcc = if (targetAccuracy.isFinite()) targetAccuracy else currentAccuracy
+
         val now = System.currentTimeMillis()
         val startPt = currentPoint
         if (startPt == null) {
             currentPoint = target
-            currentBearing = targetBearing
-            currentAccuracy = targetAccuracy
+            currentBearing = safeTargetBearing
+            currentAccuracy = safeTargetAcc
             lastFixTimeMs = now
-            onFrame(target, targetBearing, targetAccuracy)
+            onFrame(target, safeTargetBearing, safeTargetAcc)
             return
         }
 
-        val bearingDelta = GeoMath.shortestAngleDelta(currentBearing, targetBearing)
+        val bearingDelta = GeoMath.shortestAngleDelta(currentBearing, safeTargetBearing)
         val unchangedPos = kotlin.math.abs(target.lat - startPt.lat) < 1e-7 &&
             kotlin.math.abs(target.lon - startPt.lon) < 1e-7
         val unchangedBearing = kotlin.math.abs(bearingDelta) < 0.5f
-        val unchangedAcc = kotlin.math.abs(targetAccuracy - currentAccuracy) < 1f
+        val unchangedAcc = kotlin.math.abs(safeTargetAcc - currentAccuracy) < 1f
         if (unchangedPos && unchangedBearing && unchangedAcc) {
             return
         }
@@ -539,7 +601,7 @@ class SmoothPuckAnimator(
                     lon = startPt.lon + (target.lon - startPt.lon) * f
                 )
                 val b = ((startBearing + bearingDelta * f) + 360f) % 360f
-                val acc = startAcc + (targetAccuracy - startAcc) * f
+                val acc = startAcc + (safeTargetAcc - startAcc) * f
                 currentPoint = pt
                 currentBearing = b
                 currentAccuracy = acc
@@ -550,6 +612,11 @@ class SmoothPuckAnimator(
     }
 
     fun updateBearingImmediate(bearing: Float) {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            mainHandler.post { updateBearingImmediate(bearing) }
+            return
+        }
+        if (!bearing.isFinite()) return
         val pt = currentPoint ?: return
         if (animator?.isRunning == true) return
         val delta = GeoMath.shortestAngleDelta(currentBearing, bearing)
@@ -559,6 +626,10 @@ class SmoothPuckAnimator(
     }
 
     fun cancel() {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            mainHandler.post { cancel() }
+            return
+        }
         animator?.cancel()
         animator = null
     }
