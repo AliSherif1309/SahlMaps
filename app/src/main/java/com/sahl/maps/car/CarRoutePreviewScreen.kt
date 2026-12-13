@@ -5,7 +5,6 @@ import android.text.Spanned
 import androidx.car.app.CarContext
 import androidx.car.app.Screen
 import androidx.car.app.model.Action
-import androidx.car.app.model.Distance
 import androidx.car.app.model.DistanceSpan
 import androidx.car.app.model.DurationSpan
 import androidx.car.app.model.ItemList
@@ -18,6 +17,7 @@ import com.sahl.maps.R
 import com.sahl.maps.SahlMapsApp
 import com.sahl.maps.data.NavMode
 import com.sahl.maps.data.NavState
+import com.sahl.maps.data.RoutePlan
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -60,68 +60,94 @@ class CarRoutePreviewScreen(
 
     override fun onGetTemplate(): Template {
         val st = currentState
-        val alts = st.alternatives.take(3)
-        val fastestSec = alts.minOfOrNull { it.travelTimeSeconds } ?: 0
+        return buildRoutePreviewTemplate(
+            state = st,
+            fallbackTitle = carContext.getString(R.string.car_navigate_title),
+            navigateActionTitle = carContext.getString(R.string.start_navigation),
+            onSelectRoute = { index -> app.navEngine.selectAlternativeRoute(index) },
+            onStartNavigation = {
+                app.navEngine.startNavigation()
+                screenManager.pop()
+            },
+            rowBuilderFactory = { idx, plan, fastestSec ->
+                val durationText = SpannableString(" ").apply {
+                    setSpan(
+                        DurationSpan.create(plan.travelTimeSeconds.toLong().coerceAtLeast(60L)),
+                        0,
+                        1,
+                        Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+                    )
+                }
+                val dist = CarNavModelMapper.toCarDistance(plan.lengthMeters)
+                val distSpan = SpannableString(" ").apply {
+                    setSpan(DistanceSpan.create(dist), 0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                }
 
-        val listBuilder = ItemList.Builder()
-            .setNoItemsMessage(carContext.getString(R.string.no_results))
-            .setSelectedIndex(st.selectedRouteIndex.coerceIn(0, (alts.size - 1).coerceAtLeast(0)))
-            .setOnSelectedListener { index ->
-                app.navEngine.selectAlternativeRoute(index)
-            }
+                val diffMin = ((plan.travelTimeSeconds - fastestSec) / 60).coerceAtLeast(0)
+                val badge = when {
+                    idx == 0 && diffMin == 0 -> carContext.getString(R.string.route_fastest)
+                    diffMin > 0 -> carContext.getString(R.string.route_slower_fmt, diffMin)
+                    else -> carContext.getString(R.string.route_alternative_fmt, idx + 1)
+                }
+                val delayMin = plan.trafficDelaySeconds / 60
+                val subtitle = if (delayMin > 0) {
+                    "$distSpan · $badge · +$delayMin ${carContext.getString(R.string.traffic_delay_short)}"
+                } else {
+                    "$distSpan · $badge"
+                }
 
-        alts.forEachIndexed { idx, plan ->
-            val durationText = SpannableString(" ").apply {
-                setSpan(
-                    DurationSpan.create(plan.travelTimeSeconds.toLong().coerceAtLeast(60L)),
-                    0,
-                    1,
-                    Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
-                )
-            }
-            val dist = if (plan.lengthMeters < 1000) {
-                Distance.create(plan.lengthMeters.toDouble(), Distance.UNIT_METERS)
-            } else {
-                Distance.create(plan.lengthMeters / 1000.0, Distance.UNIT_KILOMETERS_P1)
-            }
-            val distSpan = SpannableString(" ").apply {
-                setSpan(DistanceSpan.create(dist), 0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-            }
-
-            val diffMin = ((plan.travelTimeSeconds - fastestSec) / 60).coerceAtLeast(0)
-            val badge = when {
-                idx == 0 && diffMin == 0 -> carContext.getString(R.string.route_fastest)
-                diffMin > 0 -> carContext.getString(R.string.route_slower_fmt, diffMin)
-                else -> carContext.getString(R.string.route_alternative_fmt, idx + 1)
-            }
-            val delayMin = plan.trafficDelaySeconds / 60
-            val subtitle = if (delayMin > 0) {
-                "$distSpan · $badge · +$delayMin ${carContext.getString(R.string.traffic_delay_short)}"
-            } else {
-                "$distSpan · $badge"
-            }
-
-            listBuilder.addItem(
                 Row.Builder()
                     .setTitle(durationText)
                     .addText(subtitle)
                     .build()
-            )
-        }
+            }
+        )
+    }
 
-        return RoutePreviewNavigationTemplate.Builder()
-            .setTitle(st.route?.destination?.name ?: carContext.getString(R.string.car_navigate_title))
-            .setHeaderAction(Action.BACK)
-            .setItemList(listBuilder.build())
-            .setNavigateAction(
-                Action.Builder()
-                    .setTitle(carContext.getString(R.string.start_navigation))
-                    .setOnClickListener {
-                        app.navEngine.startNavigation()
-                        screenManager.pop()
-                    }
+    internal companion object {
+        internal const val MAX_ROUTES = 3
+
+        internal fun buildRoutePreviewTemplate(
+            state: NavState,
+            fallbackTitle: String,
+            navigateActionTitle: String,
+            onSelectRoute: (Int) -> Unit,
+            onStartNavigation: () -> Unit,
+            rowBuilderFactory: (idx: Int, plan: RoutePlan, fastestSec: Int) -> Row
+        ): RoutePreviewNavigationTemplate {
+            val title = state.route?.destination?.name?.takeIf { it.isNotBlank() } ?: fallbackTitle
+            val alts = state.alternatives.take(MAX_ROUTES)
+
+            val builder = RoutePreviewNavigationTemplate.Builder()
+                .setTitle(title)
+                .setHeaderAction(Action.BACK)
+
+            if (alts.isEmpty()) {
+                // Selectable ItemList cannot be empty and setLoading(true) cannot be combined with setItemList.
+                return builder
+                    .setLoading(true)
                     .build()
-            )
-            .build()
+            }
+
+            val fastestSec = alts.minOf { it.travelTimeSeconds }
+            val listBuilder = ItemList.Builder()
+                .setSelectedIndex(state.selectedRouteIndex.coerceIn(0, alts.size - 1))
+                .setOnSelectedListener(onSelectRoute)
+
+            alts.forEachIndexed { idx, plan ->
+                listBuilder.addItem(rowBuilderFactory(idx, plan, fastestSec))
+            }
+
+            return builder
+                .setLoading(false)
+                .setItemList(listBuilder.build())
+                .setNavigateAction(
+                    Action.Builder()
+                        .setTitle(navigateActionTitle)
+                        .setOnClickListener(onStartNavigation)
+                        .build()
+                )
+                .build()
+        }
     }
 }
