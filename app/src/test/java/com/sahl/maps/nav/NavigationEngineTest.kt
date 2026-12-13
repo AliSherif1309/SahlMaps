@@ -1,5 +1,6 @@
 package com.sahl.maps.nav
 
+import android.app.Application
 import android.content.Context
 import org.robolectric.RuntimeEnvironment
 import com.sahl.maps.data.*
@@ -9,8 +10,10 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
+@Config(application = Application::class, sdk = [34])
 class NavigationEngineTest {
 
     private lateinit var ctx: Context
@@ -36,7 +39,7 @@ class NavigationEngineTest {
     fun setUp() {
         ctx = RuntimeEnvironment.getApplication()
         prefs = MapsPrefs(ctx)
-        prefs.tomtomApiKey = "test-key"
+        prefs.tomtomApiKey = ""
         prefs.speedAlertsEnabled = true
         engine = NavigationEngine(ctx, prefs, SavedPlacesStore(ctx), enableVoice = false)
         @Suppress("UNCHECKED_CAST")

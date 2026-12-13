@@ -61,7 +61,7 @@ class SettingsActivity : AppCompatActivity() {
             elevation = dp(4f).toFloat()
         }
         val backBtn = ImageButton(this).apply {
-            setImageResource(androidx.appcompat.R.drawable.abc_ic_ab_back_material)
+            setImageResource(R.drawable.ic_back)
             imageTintList = android.content.res.ColorStateList.valueOf(goldCol)
             background = null
             contentDescription = getString(R.string.settings_back)

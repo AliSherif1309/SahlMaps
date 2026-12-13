@@ -95,7 +95,7 @@ object Updater {
                 555,
                 builder
                     .setSmallIcon(R.drawable.ic_notification_small)
-                    .setColor(ContextCompat.getColor(ctx, R.color.sahl_deep_emerald))
+                    .setColor(0xFF0B5D4B.toInt())
                     .setContentTitle(ctx.getString(R.string.update_available_fmt, r.name))
                     .setContentText(r.notes.ifBlank { ctx.getString(R.string.update_now_btn) })
                     .setContentIntent(open)
