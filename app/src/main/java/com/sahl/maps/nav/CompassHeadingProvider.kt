@@ -1,0 +1,198 @@
+package com.sahl.maps.nav
+
+import android.content.Context
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
+import android.os.Build
+import android.view.Surface
+import android.view.WindowManager
+import kotlin.math.abs
+
+/**
+ * Circular low-pass filter for compass azimuth angles in [0, 360) degrees.
+ * Uses [GeoMath.shortestAngleDelta] so 359 <-> 0 wrap-around never jumps or averages across 180,
+ * and applies a small deadband to suppress stationary micro-jitter.
+ */
+class CircularHeadingFilter(
+    private val alpha: Float = 0.18f,
+    private val deadbandDeg: Float = 0.75f
+) {
+    private var currentDeg: Float? = null
+
+    fun reset() {
+        currentDeg = null
+    }
+
+    fun current(): Float? = currentDeg
+
+    fun update(rawDeg: Float): Float {
+        val norm = normalizeDegrees(rawDeg)
+        val prev = currentDeg
+        if (prev == null) {
+            currentDeg = norm
+            return norm
+        }
+        val delta = GeoMath.shortestAngleDelta(prev, norm)
+        if (abs(delta) < deadbandDeg) {
+            return prev
+        }
+        val next = normalizeDegrees(prev + alpha * delta)
+        currentDeg = next
+        return next
+    }
+
+    companion object {
+        fun normalizeDegrees(deg: Float): Float {
+            if (!deg.isFinite()) return 0f
+            return ((deg % 360f) + 360f) % 360f
+        }
+    }
+}
+
+/**
+ * Hysteresis selector deciding when stationary compass heading vs. GPS course bearing drives the puck:
+ * - Engages compass when speed < 3 km/h (or when compass-follow mode is explicitly active)
+ * - Hands back cleanly to GPS course bearing once driving (>= 5 km/h) or during route simulation
+ */
+class BearingSourceSelector {
+    private var usingCompass = true
+
+    fun shouldUseCompass(
+        speedKmh: Int,
+        isSimulating: Boolean,
+        compassFollowMode: Boolean = false
+    ): Boolean {
+        if (isSimulating) {
+            usingCompass = false
+            return false
+        }
+        if (speedKmh >= GPS_HANDOFF_MIN_SPEED_KMH) {
+            usingCompass = false
+        } else if (speedKmh < COMPASS_ENGAGE_MAX_SPEED_KMH || compassFollowMode) {
+            usingCompass = true
+        }
+        return usingCompass
+    }
+
+    companion object {
+        const val COMPASS_ENGAGE_MAX_SPEED_KMH = 3
+        const val GPS_HANDOFF_MIN_SPEED_KMH = 5
+    }
+}
+
+/**
+ * Adjusts a raw portrait azimuth by the current [Surface] rotation so heading stays aligned
+ * with the top of the screen in landscape/reverse orientations.
+ */
+fun adjustForDisplayRotation(azimuthDeg: Float, surfaceRotation: Int): Float {
+    val offset = when (surfaceRotation) {
+        Surface.ROTATION_90 -> 90f
+        Surface.ROTATION_180 -> 180f
+        Surface.ROTATION_270 -> 270f
+        else -> 0f
+    }
+    return CircularHeadingFilter.normalizeDegrees(azimuthDeg + offset)
+}
+
+/**
+ * Lifecycle-safe heading provider backed by [Sensor.TYPE_ROTATION_VECTOR].
+ * Gracefully no-ops on devices without a rotation-vector sensor.
+ * Call [start] in `onResume()` and strictly [stop] in `onPause()` for zero background drain.
+ */
+class CompassHeadingProvider(
+    context: Context,
+    private val onHeading: (Float) -> Unit
+) : SensorEventListener {
+
+    private val appContext = context.applicationContext
+    private val sensorManager = appContext.getSystemService(Context.SENSOR_SERVICE) as? SensorManager
+    private val rotationSensor: Sensor? = sensorManager?.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
+    private val filter = CircularHeadingFilter()
+
+    private val rotMatrix = FloatArray(9)
+    private val remappedMatrix = FloatArray(9)
+    private val orientation = FloatArray(3)
+
+    private var registered = false
+    private var lastEmitMs = 0L
+    private var lastEmittedDeg = Float.NaN
+
+    val isAvailable: Boolean
+        get() = sensorManager != null && rotationSensor != null
+
+    fun start() {
+        val sm = sensorManager ?: return
+        val sensor = rotationSensor ?: return
+        if (registered) return
+        registered = sm.registerListener(this, sensor, SensorManager.SENSOR_DELAY_UI)
+    }
+
+    fun stop() {
+        if (registered) {
+            sensorManager?.unregisterListener(this)
+            registered = false
+        }
+        filter.reset()
+        lastEmitMs = 0L
+        lastEmittedDeg = Float.NaN
+    }
+
+    override fun onSensorChanged(event: SensorEvent) {
+        if (event.sensor.type != Sensor.TYPE_ROTATION_VECTOR) return
+        SensorManager.getRotationMatrixFromVector(rotMatrix, event.values)
+
+        val rotation = currentDisplayRotation()
+        val matrixToUse = when (rotation) {
+            Surface.ROTATION_90 -> {
+                SensorManager.remapCoordinateSystem(
+                    rotMatrix, SensorManager.AXIS_Y, SensorManager.AXIS_MINUS_X, remappedMatrix
+                )
+                remappedMatrix
+            }
+            Surface.ROTATION_180 -> {
+                SensorManager.remapCoordinateSystem(
+                    rotMatrix, SensorManager.AXIS_MINUS_X, SensorManager.AXIS_MINUS_Y, remappedMatrix
+                )
+                remappedMatrix
+            }
+            Surface.ROTATION_270 -> {
+                SensorManager.remapCoordinateSystem(
+                    rotMatrix, SensorManager.AXIS_MINUS_Y, SensorManager.AXIS_X, remappedMatrix
+                )
+                remappedMatrix
+            }
+            else -> rotMatrix
+        }
+
+        SensorManager.getOrientation(matrixToUse, orientation)
+        val rawDeg = Math.toDegrees(orientation[0].toDouble()).toFloat()
+        val smoothed = filter.update(rawDeg)
+
+        val now = System.currentTimeMillis()
+        if (now - lastEmitMs < MIN_EMIT_INTERVAL_MS) return
+        if (!lastEmittedDeg.isNaN() && abs(GeoMath.shortestAngleDelta(lastEmittedDeg, smoothed)) < 0.75f) {
+            return
+        }
+        lastEmitMs = now
+        lastEmittedDeg = smoothed
+        onHeading(smoothed)
+    }
+
+    override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
+
+    private fun currentDisplayRotation(): Int {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val rot = runCatching { appContext.display?.rotation }.getOrNull()
+            if (rot != null) return rot
+        }
+        @Suppress("DEPRECATION")
+        return (appContext.getSystemService(Context.WINDOW_SERVICE) as? WindowManager)
+            ?.defaultDisplay?.rotation ?: Surface.ROTATION_0
+    }
+
+    companion object {
+        private const val MIN_EMIT_INTERVAL_MS = 50L
+    }
+}

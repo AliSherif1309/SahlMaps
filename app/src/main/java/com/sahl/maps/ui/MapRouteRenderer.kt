@@ -545,6 +545,15 @@ class SmoothPuckAnimator(
         }
     }
 
+    fun updateBearingImmediate(bearing: Float) {
+        val pt = currentPoint ?: return
+        if (animator?.isRunning == true) return
+        val delta = GeoMath.shortestAngleDelta(currentBearing, bearing)
+        if (kotlin.math.abs(delta) < 0.5f) return
+        currentBearing = ((bearing % 360f) + 360f) % 360f
+        onFrame(pt, currentBearing, currentAccuracy)
+    }
+
     fun cancel() {
         animator?.cancel()
         animator = null

@@ -167,4 +167,20 @@
     <string name="stat_distance">Distance</string>
     <string name="stat_duration">Duration</string>
     <string name="settings_version_fmt">Version %1$s</string>
+    <string name="offline_download_visible_btn">Download Visible Map Area</string>
+    <string name="offline_manage_btn">Offline Maps</string>
+    <string name="offline_name_dialog_title">Save Offline Area</string>
+    <string name="offline_name_hint">Area name (e.g., Riyadh)</string>
+    <string name="offline_download_action">Download</string>
+    <string name="offline_cancel_download">Cancel Download</string>
+    <string name="offline_cancelled">Download cancelled</string>
+    <string name="offline_area_too_large_fmt">Area is too large (%1$d tiles). Zoom in slightly and try again.</string>
+    <string name="offline_downloading_mb_fmt">Downloading… %1$d%% (%2$.1f MB)</string>
+    <string name="offline_size_mb_fmt">%1$.1f MB</string>
+    <string name="offline_delete_title">Delete Offline Map</string>
+    <string name="offline_delete_confirm_fmt">Delete \"%1$s\"? You can download it again anytime.</string>
+    <string name="offline_jump_hint">Tap to view on map</string>
+    <string name="offline_banner_text">Offline mode — saved maps and GPS active</string>
+    <string name="offline_requires_internet">Internet connection is required for online search, routing, and live traffic.</string>
+    <string name="offline_default_area_fmt">Area %1$s</string>
 </resources>

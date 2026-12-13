@@ -9,6 +9,16 @@ import org.maplibre.android.offline.OfflineRegion
 import org.maplibre.android.offline.OfflineRegionError
 import org.maplibre.android.offline.OfflineRegionStatus
 import org.maplibre.android.offline.OfflineTilePyramidRegionDefinition
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.floor
+import kotlin.math.ln
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.tan
 
 /**
  * Manages offline vector map region caching via MapLibre Native's OfflineManager
@@ -16,22 +26,181 @@ import org.maplibre.android.offline.OfflineTilePyramidRegionDefinition
  */
 object OfflineRegionManager {
 
+    const val DEFAULT_STYLE_URL = "https://tiles.openfreemap.org/styles/liberty"
+    const val DEFAULT_MIN_ZOOM = 9.0
+    const val DEFAULT_MAX_ZOOM = 15.0
+    const val MAX_TILES_PER_REGION = 2_500L
+    private const val DEFAULT_FALLBACK_DELTA = 0.12
+
     data class RegionInfo(
         val id: Long,
         val name: String,
+        val sizeBytes: Long,
+        val bounds: LatLngBounds?,
         val region: OfflineRegion
     )
+
+    /**
+     * Handle for an active offline region download allowing safe cancellation at any stage
+     * (including before MapLibre finishes creating the region entry).
+     */
+    class DownloadHandle {
+        private val cancelled = AtomicBoolean(false)
+        private val lock = Any()
+        private var attachedRegion: OfflineRegion? = null
+
+        fun isCancelled(): Boolean = cancelled.get()
+
+        internal fun attach(region: OfflineRegion): Boolean {
+            synchronized(lock) {
+                if (cancelled.get()) {
+                    stopAndDelete(region, null)
+                    return false
+                }
+                attachedRegion = region
+                return true
+            }
+        }
+
+        fun cancel(onDone: (() -> Unit)? = null) {
+            val regionToDelete: OfflineRegion?
+            synchronized(lock) {
+                if (!cancelled.compareAndSet(false, true)) {
+                    onDone?.invoke()
+                    return
+                }
+                regionToDelete = attachedRegion
+                attachedRegion = null
+            }
+            if (regionToDelete != null) {
+                stopAndDelete(regionToDelete, onDone)
+            } else {
+                onDone?.invoke()
+            }
+        }
+
+        private fun stopAndDelete(region: OfflineRegion, onDone: (() -> Unit)?) {
+            runCatching {
+                region.setObserver(null)
+                region.setDownloadState(OfflineRegion.STATE_INACTIVE)
+                region.delete(object : OfflineRegion.OfflineRegionDeleteCallback {
+                    override fun onDelete() {
+                        onDone?.invoke()
+                    }
+
+                    override fun onError(error: String) {
+                        onDone?.invoke()
+                    }
+                })
+            }.onFailure {
+                onDone?.invoke()
+            }
+        }
+    }
+
+    fun lonToTileX(lon: Double, zoom: Int): Int {
+        val n = 1 shl zoom.coerceIn(0, 22)
+        val x = floor((lon + 180.0) / 360.0 * n).toInt()
+        return x.coerceIn(0, n - 1)
+    }
+
+    fun latToTileY(lat: Double, zoom: Int): Int {
+        val clampedLat = lat.coerceIn(-85.05112878, 85.05112878)
+        val latRad = Math.toRadians(clampedLat)
+        val n = 1 shl zoom.coerceIn(0, 22)
+        val y = floor((1.0 - ln(tan(latRad) + 1.0 / cos(latRad)) / PI) / 2.0 * n).toInt()
+        return y.coerceIn(0, n - 1)
+    }
+
+    /**
+     * Estimates the total Web Mercator tile count across [minZoom]..[maxZoom] for the given bounding box.
+     */
+    fun estimateTileCount(
+        north: Double,
+        south: Double,
+        east: Double,
+        west: Double,
+        minZoom: Int = DEFAULT_MIN_ZOOM.toInt(),
+        maxZoom: Int = DEFAULT_MAX_ZOOM.toInt()
+    ): Long {
+        val nLat = max(north, south).coerceIn(-85.05112878, 85.05112878)
+        val sLat = min(north, south).coerceIn(-85.05112878, 85.05112878)
+        val eLon = max(east, west).coerceIn(-180.0, 180.0)
+        val wLon = min(east, west).coerceIn(-180.0, 180.0)
+        val zMin = min(minZoom, maxZoom).coerceAtLeast(0)
+        val zMax = max(minZoom, maxZoom).coerceAtMost(20)
+
+        var total = 0L
+        for (z in zMin..zMax) {
+            val xMin = lonToTileX(wLon, z)
+            val xMax = lonToTileX(eLon, z)
+            val yMin = latToTileY(nLat, z)
+            val yMax = latToTileY(sLat, z)
+            val cols = (abs(xMax - xMin) + 1).toLong()
+            val rows = (abs(yMax - yMin) + 1).toLong()
+            total += cols * rows
+        }
+        return total
+    }
+
+    fun estimateTileCount(
+        bounds: LatLngBounds,
+        minZoom: Int = DEFAULT_MIN_ZOOM.toInt(),
+        maxZoom: Int = DEFAULT_MAX_ZOOM.toInt()
+    ): Long = estimateTileCount(
+        north = bounds.latitudeNorth,
+        south = bounds.latitudeSouth,
+        east = bounds.longitudeEast,
+        west = bounds.longitudeWest,
+        minZoom = minZoom,
+        maxZoom = maxZoom
+    )
+
+    fun isWithinTileLimit(
+        north: Double,
+        south: Double,
+        east: Double,
+        west: Double,
+        minZoom: Int = DEFAULT_MIN_ZOOM.toInt(),
+        maxZoom: Int = DEFAULT_MAX_ZOOM.toInt()
+    ): Boolean = estimateTileCount(north, south, east, west, minZoom, maxZoom) <= MAX_TILES_PER_REGION
+
+    fun bytesToMb(bytes: Long): Double = bytes.coerceAtLeast(0L) / (1024.0 * 1024.0)
 
     fun listRegions(context: Context, onResult: (List<RegionInfo>) -> Unit) {
         OfflineManager.getInstance(context).listOfflineRegions(object : OfflineManager.ListOfflineRegionsCallback {
             override fun onList(offlineRegions: Array<OfflineRegion>?) {
-                val list = offlineRegions?.map { reg ->
-                    val name = runCatching {
-                        JSONObject(String(reg.metadata, Charsets.UTF_8)).optString("name", "Region #${reg.id}")
-                    }.getOrDefault("Region #${reg.id}")
-                    RegionInfo(reg.id, name, reg)
-                }.orEmpty()
-                onResult(list)
+                val regs = offlineRegions?.toList().orEmpty()
+                if (regs.isEmpty()) {
+                    onResult(emptyList())
+                    return
+                }
+                val results = arrayOfNulls<RegionInfo>(regs.size)
+                val remaining = AtomicInteger(regs.size)
+
+                regs.forEachIndexed { idx, reg ->
+                    val meta = runCatching { JSONObject(String(reg.metadata, Charsets.UTF_8)) }.getOrNull()
+                    val name = meta?.optString("name", "")?.takeIf { it.isNotBlank() } ?: "Region #${reg.id}"
+                    val metaBounds = parseBoundsFromMeta(meta)
+                        ?: (reg.definition as? OfflineTilePyramidRegionDefinition)?.bounds
+
+                    reg.getStatus(object : OfflineRegion.OfflineRegionStatusCallback {
+                        override fun onStatus(status: OfflineRegionStatus?) {
+                            val bytes = status?.completedResourceSize ?: 0L
+                            results[idx] = RegionInfo(reg.id, name, bytes, metaBounds, reg)
+                            if (remaining.decrementAndGet() == 0) {
+                                onResult(results.filterNotNull().sortedBy { it.id })
+                            }
+                        }
+
+                        override fun onError(error: String?) {
+                            results[idx] = RegionInfo(reg.id, name, 0L, metaBounds, reg)
+                            if (remaining.decrementAndGet() == 0) {
+                                onResult(results.filterNotNull().sortedBy { it.id })
+                            }
+                        }
+                    })
+                }
             }
 
             override fun onError(error: String) {
@@ -40,58 +209,87 @@ object OfflineRegionManager {
         })
     }
 
+    private fun parseBoundsFromMeta(meta: JSONObject?): LatLngBounds? {
+        if (meta == null) return null
+        if (!meta.has("north") || !meta.has("south") || !meta.has("east") || !meta.has("west")) return null
+        return runCatching {
+            val north = meta.getDouble("north")
+            val south = meta.getDouble("south")
+            val east = meta.getDouble("east")
+            val west = meta.getDouble("west")
+            LatLngBounds.Builder()
+                .include(LatLng(north, east))
+                .include(LatLng(south, west))
+                .build()
+        }.getOrNull()
+    }
+
     /**
-     * Downloads a ~22 km x 22 km offline vector tile box centered on [center] (zoom 9..14).
+     * Downloads offline vector tiles for the given [bounds] (default zoom 9..15).
      */
-    fun downloadAround(
+    fun downloadBounds(
         context: Context,
         name: String,
-        center: GeoPoint,
-        styleUrlOrJson: String,
-        onProgress: (percent: Int) -> Unit,
+        bounds: LatLngBounds,
+        styleUrlOrJson: String = DEFAULT_STYLE_URL,
+        minZoom: Double = DEFAULT_MIN_ZOOM,
+        maxZoom: Double = DEFAULT_MAX_ZOOM,
+        onProgress: (percent: Int, downloadedBytes: Long) -> Unit,
         onComplete: (Boolean, String) -> Unit
-    ) {
-        val delta = 0.12 // ~13 km each direction (~26 km box)
-        val bounds = LatLngBounds.Builder()
-            .include(LatLng(center.lat + delta, center.lon + delta))
-            .include(LatLng(center.lat - delta, center.lon - delta))
-            .build()
-
+    ): DownloadHandle {
+        val handle = DownloadHandle()
         val density = context.resources.displayMetrics.density
         val definition = OfflineTilePyramidRegionDefinition(
             styleUrlOrJson,
             bounds,
-            9.0,
-            14.0,
+            minZoom,
+            maxZoom,
             density
         )
-        val metadata = JSONObject().put("name", name).toString().toByteArray(Charsets.UTF_8)
+        val metadata = JSONObject()
+            .put("name", name)
+            .put("north", bounds.latitudeNorth)
+            .put("south", bounds.latitudeSouth)
+            .put("east", bounds.longitudeEast)
+            .put("west", bounds.longitudeWest)
+            .toString()
+            .toByteArray(Charsets.UTF_8)
 
         OfflineManager.getInstance(context).createOfflineRegion(
             definition,
             metadata,
             object : OfflineManager.CreateOfflineRegionCallback {
                 override fun onCreate(offlineRegion: OfflineRegion) {
+                    if (!handle.attach(offlineRegion)) {
+                        onComplete(false, "")
+                        return
+                    }
                     offlineRegion.setDownloadState(OfflineRegion.STATE_ACTIVE)
                     offlineRegion.setObserver(object : OfflineRegion.OfflineRegionObserver {
                         override fun onStatusChanged(status: OfflineRegionStatus) {
+                            if (handle.isCancelled()) return
                             val pct = if (status.requiredResourceCount > 0) {
                                 ((100.0 * status.completedResourceCount) / status.requiredResourceCount)
                                     .toInt().coerceIn(0, 100)
                             } else 0
-                            onProgress(pct)
+                            onProgress(pct, status.completedResourceSize)
                             if (status.isComplete) {
+                                offlineRegion.setObserver(null)
                                 offlineRegion.setDownloadState(OfflineRegion.STATE_INACTIVE)
                                 onComplete(true, name)
                             }
                         }
 
                         override fun onError(error: OfflineRegionError) {
+                            if (handle.isCancelled()) return
+                            offlineRegion.setObserver(null)
                             offlineRegion.setDownloadState(OfflineRegion.STATE_INACTIVE)
                             onComplete(false, error.message)
                         }
 
                         override fun mapboxTileCountLimitExceeded(limit: Long) {
+                            if (handle.isCancelled()) return
+                            offlineRegion.setObserver(null)
                             offlineRegion.setDownloadState(OfflineRegion.STATE_INACTIVE)
                             onComplete(false, "Tile limit exceeded ($limit)")
                         }
@@ -99,9 +297,39 @@ object OfflineRegionManager {
                 }
 
                 override fun onError(error: String) {
-                    onComplete(false, error)
+                    if (!handle.isCancelled()) {
+                        onComplete(false, error)
+                    }
                 }
             }
+        )
+        return handle
+    }
+
+    /**
+     * Convenience fallback: downloads a ~26 km x 26 km offline vector tile box centered on [center] (zoom 9..15).
+     */
+    fun downloadAround(
+        context: Context,
+        name: String,
+        center: GeoPoint,
+        styleUrlOrJson: String = DEFAULT_STYLE_URL,
+        onProgress: (percent: Int, downloadedBytes: Long) -> Unit,
+        onComplete: (Boolean, String) -> Unit
+    ): DownloadHandle {
+        val bounds = LatLngBounds.Builder()
+            .include(LatLng(center.lat + DEFAULT_FALLBACK_DELTA, center.lon + DEFAULT_FALLBACK_DELTA))
+            .include(LatLng(center.lat - DEFAULT_FALLBACK_DELTA, center.lon - DEFAULT_FALLBACK_DELTA))
+            .build()
+        return downloadBounds(
+            context = context,
+            name = name,
+            bounds = bounds,
+            styleUrlOrJson = styleUrlOrJson,
+            minZoom = DEFAULT_MIN_ZOOM,
+            maxZoom = DEFAULT_MAX_ZOOM,
+            onProgress = onProgress,
+            onComplete = onComplete
         )
     }
 

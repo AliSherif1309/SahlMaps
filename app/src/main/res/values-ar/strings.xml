@@ -167,4 +167,20 @@
     <string name="stat_distance">المسافة</string>
     <string name="stat_duration">المدة</string>
     <string name="settings_version_fmt">الإصدار %1$s</string>
+    <string name="offline_download_visible_btn">تنزيل المنطقة الظاهرة على الخريطة</string>
+    <string name="offline_manage_btn">الخرائط دون اتصال</string>
+    <string name="offline_name_dialog_title">حفظ منطقة دون اتصال</string>
+    <string name="offline_name_hint">اسم المنطقة (مثل: الرياض)</string>
+    <string name="offline_download_action">تنزيل</string>
+    <string name="offline_cancel_download">إلغاء التنزيل</string>
+    <string name="offline_cancelled">تم إلغاء التنزيل</string>
+    <string name="offline_area_too_large_fmt">المنطقة كبيرة جدًا (%1$d مربع). قرّب الخريطة قليلًا ثم حاول مرة أخرى.</string>
+    <string name="offline_downloading_mb_fmt">جارٍ التنزيل… %1$d%% (%2$.1f م.ب)</string>
+    <string name="offline_size_mb_fmt">%1$.1f م.ب</string>
+    <string name="offline_delete_title">حذف الخريطة المحفوظة</string>
+    <string name="offline_delete_confirm_fmt">هل تريد حذف «%1$s»؟ يمكنك تنزيلها مرة أخرى في أي وقت.</string>
+    <string name="offline_jump_hint">اضغط للانتقال إلى المنطقة</string>
+    <string name="offline_banner_text">وضع عدم الاتصال — الخرائط المحفوظة وGPS يعملان</string>
+    <string name="offline_requires_internet">يتطلب البحث وحساب المسار وحركة المرور المباشرة اتصالًا بالإنترنت.</string>
+    <string name="offline_default_area_fmt">منطقة %1$s</string>
 </resources>
