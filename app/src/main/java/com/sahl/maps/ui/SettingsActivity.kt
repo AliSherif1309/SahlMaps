@@ -122,7 +122,7 @@ class SettingsActivity : AppCompatActivity() {
             insets
         }
 
-        fun card(title: String?, strokeColor: Int = pal.stroke, build: LinearLayout.() -> Unit): MaterialCardView {
+        fun card(title: String?, strokeColor: Int = pal.hairline, build: LinearLayout.() -> Unit): MaterialCardView {
             val inner = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 setPadding(dp(this@SettingsActivity, 16f), dp(this@SettingsActivity, 14f), dp(this@SettingsActivity, 16f), dp(this@SettingsActivity, 14f))
@@ -206,7 +206,7 @@ class SettingsActivity : AppCompatActivity() {
                 cards.forEach { (theme, cardView, labelView) ->
                     val sel = theme == active
                     cardView.setCardBackgroundColor(if (sel) pal.emerald else pal.innerBg)
-                    cardView.strokeColor = if (sel) pal.gold else pal.stroke
+                    cardView.strokeColor = if (sel) pal.gold else pal.hairline
                     cardView.strokeWidth = dp(this@SettingsActivity, if (sel) 2f else 1f)
                     labelView.setTextColor(if (sel) textDark else pal.textPrimary)
                     labelView.setTypeface(labelView.typeface, if (sel) Typeface.BOLD else Typeface.NORMAL)
@@ -253,6 +253,21 @@ class SettingsActivity : AppCompatActivity() {
             addView(swatchRow)
         })
 
+        // Navigation Avatar & Color Picker Card
+        addCard(card(getString(R.string.settings_nav_avatar_title)) {
+            addView(
+                NavAvatarPickerUi.buildNavAvatarPickerContent(
+                    context = this@SettingsActivity,
+                    pal = pal,
+                    initialStyle = prefs.navAvatarStyle,
+                    initialColor = prefs.navAvatarColor
+                ) { style, color ->
+                    prefs.navAvatarStyle = style
+                    prefs.navAvatarColor = color
+                }
+            )
+        })
+
         // Segmented Pill Selector for Map Road Labels Language
         addCard(card(getString(R.string.settings_label_lang)) {
             val langs = listOf(
@@ -268,7 +283,7 @@ class SettingsActivity : AppCompatActivity() {
                 pills.forEach { (lang, c) ->
                     val sel = lang == active
                     c.setCardBackgroundColor(if (sel) pal.emerald else pal.innerBg)
-                    c.strokeColor = if (sel) pal.gold else pal.stroke
+                    c.strokeColor = if (sel) pal.gold else pal.hairline
                     c.strokeWidth = dp(this@SettingsActivity, if (sel) 1.5f else 1f)
                 }
                 pillTexts.forEach { (lang, tv) ->

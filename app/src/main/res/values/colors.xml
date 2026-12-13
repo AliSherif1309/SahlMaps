@@ -28,4 +28,6 @@
     <color name="sahl_divider_light">#1A1B2A26</color>
     <color name="sahl_gold_bright">#E6B86A</color>
     <color name="sahl_emerald_bright">#14664F</color>
+    <color name="sahl_hairline_dark">#1AFFFFFF</color>
+    <color name="sahl_hairline_light">#14000000</color>
 </resources>

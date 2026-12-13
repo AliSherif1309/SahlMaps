@@ -64,6 +64,26 @@ class MapsPrefs(context: Context) {
         get() = prefs.getBoolean(KEY_SPEED_ALERTS, true)
         set(value) = prefs.edit().putBoolean(KEY_SPEED_ALERTS, value).apply()
 
+    var navAvatarStyle: NavAvatarStyle
+        get() {
+            val raw = prefs.getString(KEY_AVATAR_STYLE, NavAvatarStyle.FLOATING_ARROW_3D.name)
+            return runCatching { NavAvatarStyle.valueOf(raw ?: "") }
+                .getOrDefault(NavAvatarStyle.FLOATING_ARROW_3D)
+        }
+        set(value) {
+            prefs.edit().putString(KEY_AVATAR_STYLE, value.name).apply()
+        }
+
+    var navAvatarColor: NavAvatarColor
+        get() {
+            val raw = prefs.getString(KEY_AVATAR_COLOR, NavAvatarColor.PEARL_WHITE.name)
+            return runCatching { NavAvatarColor.valueOf(raw ?: "") }
+                .getOrDefault(NavAvatarColor.PEARL_WHITE)
+        }
+        set(value) {
+            prefs.edit().putString(KEY_AVATAR_COLOR, value.name).apply()
+        }
+
     companion object {
         private const val KEY_TOMTOM_API = "tomtom_api_key"
         private const val KEY_THEME = "map_theme"
@@ -74,5 +94,7 @@ class MapsPrefs(context: Context) {
         private const val KEY_AVOID_TOLLS = "avoid_tolls"
         private const val KEY_AVOID_HIGHWAYS = "avoid_highways"
         private const val KEY_SPEED_ALERTS = "speed_alerts"
+        private const val KEY_AVATAR_STYLE = "nav_avatar_style"
+        private const val KEY_AVATAR_COLOR = "nav_avatar_color"
     }
 }

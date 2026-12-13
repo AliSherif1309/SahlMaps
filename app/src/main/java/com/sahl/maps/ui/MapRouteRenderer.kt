@@ -6,10 +6,13 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
-import android.view.animation.DecelerateInterpolator
+import android.view.animation.OvershootInterpolator
 import com.sahl.maps.data.CongestionLevel
 import com.sahl.maps.data.GeoPoint
 import com.sahl.maps.data.HazardKind
+import com.sahl.maps.data.NavAvatarColor
+import com.sahl.maps.data.NavAvatarStyle
+import com.sahl.maps.data.NavPuckScale
 import com.sahl.maps.data.RoadReport
 import com.sahl.maps.data.RoutePlan
 import com.sahl.maps.nav.GeoMath
@@ -76,7 +79,10 @@ object MapRouteRenderer {
     private const val LYR_USER_HALO = "sahl-user-halo"
     private const val LYR_USER_CHEVRON = "sahl-user-chevron"
 
-    private val chevronBitmap: Bitmap by lazy { createChevronBitmap() }
+    private var currentAvatarStyle: NavAvatarStyle = NavAvatarStyle.FLOATING_ARROW_3D
+    private var currentAvatarColor: NavAvatarColor = NavAvatarColor.PEARL_WHITE
+    private var droppedPinAnimator: ValueAnimator? = null
+
     private val accidentBitmap: Bitmap by lazy { createIncidentBadgeBitmap("#EF4444", "!") }
     private val roadworkBitmap: Bitmap by lazy { createIncidentBadgeBitmap("#F59E0B", "▲") }
     private val closureBitmap: Bitmap by lazy { createIncidentBadgeBitmap("#DC2626", "×") }
@@ -121,63 +127,45 @@ object MapRouteRenderer {
         return bmp
     }
 
-    private fun createChevronBitmap(): Bitmap {
-        val size = 108
-        val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(bmp)
-        val cx = size / 2f
-        val cy = size / 2f
+    private fun zoomWidthExpr(base: Float, vararg stops: Pair<Int, Float>): Expression {
+        val exprStops = stops.map { (z, w) -> Expression.stop(z, w) }.toTypedArray()
+        return Expression.interpolate(
+            Expression.exponential(base),
+            Expression.zoom(),
+            *exprStops
+        )
+    }
 
-        // Subtle drop shadow
-        val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = 0x46000000
-            style = Paint.Style.FILL
-        }
-        canvas.drawCircle(cx, cy + 3f, 38f, shadowPaint)
+    private fun puckZoomScaleExpr(): Expression {
+        val exprStops = NavPuckScale.STOPS.map { (z, s) -> Expression.stop(z, s) }.toTypedArray()
+        return Expression.interpolate(
+            Expression.exponential(NavPuckScale.EXPONENTIAL_BASE),
+            Expression.zoom(),
+            *exprStops
+        )
+    }
 
-        // Deep emerald circular base
-        val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#0E4D3B")
-            style = Paint.Style.FILL
-        }
-        canvas.drawCircle(cx, cy, 37f, fillPaint)
-
-        // Crisp metallic warm gold outer ring
-        val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#E6B86A")
-            style = Paint.Style.STROKE
-            strokeWidth = 6f
-        }
-        canvas.drawCircle(cx, cy, 37f, ringPaint)
-
-        // Subtle inner emerald highlight ring
-        val innerRingPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#33FFFFFF")
-            style = Paint.Style.STROKE
-            strokeWidth = 2f
-        }
-        canvas.drawCircle(cx, cy, 31f, innerRingPaint)
-
-        // Directional chevron arrow pointing north (0 deg)
-        val arrowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#F8F6F0")
-            style = Paint.Style.FILL
-        }
-        val path = Path().apply {
-            moveTo(cx, cy - 23f)
-            lineTo(cx + 17f, cy + 17f)
-            lineTo(cx, cy + 7.5f)
-            lineTo(cx - 17f, cy + 17f)
-            close()
-        }
-        canvas.drawPath(path, arrowPaint)
-        return bmp
+    fun updateAvatarAppearance(
+        style: Style,
+        avatarStyle: NavAvatarStyle,
+        avatarColor: NavAvatarColor
+    ) {
+        currentAvatarStyle = avatarStyle
+        currentAvatarColor = avatarColor
+        ensureLayers(style)
+        style.addImage(
+            IMG_PUCK_CHEVRON,
+            NavAvatarRenderer.renderPuckBitmap(avatarStyle, avatarColor)
+        )
     }
 
     fun ensureLayers(style: Style) {
         if (style.getSource(SRC_ROUTE_BASE) != null) return
 
-        style.addImage(IMG_PUCK_CHEVRON, chevronBitmap)
+        style.addImage(
+            IMG_PUCK_CHEVRON,
+            NavAvatarRenderer.renderPuckBitmap(currentAvatarStyle, currentAvatarColor)
+        )
         style.addImage(IMG_INC_ACCIDENT, accidentBitmap)
         style.addImage(IMG_INC_ROADWORK, roadworkBitmap)
         style.addImage(IMG_INC_CLOSURE, closureBitmap)
@@ -205,7 +193,7 @@ object MapRouteRenderer {
             LineLayer(LYR_ALT_ROUTES, SRC_ALT_ROUTES).withProperties(
                 lineColor("#4D6E64"),
                 lineOpacity(0.68f),
-                lineWidth(6.5f),
+                lineWidth(zoomWidthExpr(1.4f, 8 to 4.5f, 13 to 8f, 17 to 11.5f)),
                 lineCap(Property.LINE_CAP_ROUND),
                 lineJoin(Property.LINE_JOIN_ROUND)
             )
@@ -216,7 +204,7 @@ object MapRouteRenderer {
             LineLayer(LYR_ROUTE_TRAVERSED, SRC_ROUTE_TRAVERSED).withProperties(
                 lineColor("#5B706A"),
                 lineOpacity(0.42f),
-                lineWidth(6.0f),
+                lineWidth(zoomWidthExpr(1.4f, 8 to 4f, 13 to 7.5f, 17 to 11f)),
                 lineCap(Property.LINE_CAP_ROUND),
                 lineJoin(Property.LINE_JOIN_ROUND)
             )
@@ -226,9 +214,9 @@ object MapRouteRenderer {
         style.addLayer(
             LineLayer(LYR_ROUTE_GLOW, SRC_ROUTE_BASE).withProperties(
                 lineColor("#D4A359"),
-                lineWidth(17f),
-                lineOpacity(0.28f),
-                lineBlur(6f),
+                lineWidth(zoomWidthExpr(1.4f, 8 to 12f, 13 to 21f, 17 to 30f)),
+                lineOpacity(0.26f),
+                lineBlur(8f),
                 lineCap(Property.LINE_CAP_ROUND),
                 lineJoin(Property.LINE_JOIN_ROUND)
             )
@@ -236,7 +224,7 @@ object MapRouteRenderer {
         style.addLayer(
             LineLayer(LYR_ROUTE_CASING, SRC_ROUTE_BASE).withProperties(
                 lineColor("#D4A359"),
-                lineWidth(11.5f),
+                lineWidth(zoomWidthExpr(1.4f, 8 to 7.5f, 13 to 13f, 17 to 19f)),
                 lineCap(Property.LINE_CAP_ROUND),
                 lineJoin(Property.LINE_JOIN_ROUND)
             )
@@ -244,7 +232,7 @@ object MapRouteRenderer {
         style.addLayer(
             LineLayer(LYR_ROUTE_CLEAR, SRC_ROUTE_BASE).withProperties(
                 lineColor("#10B981"),
-                lineWidth(6.5f),
+                lineWidth(zoomWidthExpr(1.4f, 8 to 4.5f, 13 to 8.5f, 17 to 12.5f)),
                 lineCap(Property.LINE_CAP_ROUND),
                 lineJoin(Property.LINE_JOIN_ROUND)
             )
@@ -252,7 +240,7 @@ object MapRouteRenderer {
         style.addLayer(
             LineLayer(LYR_ROUTE_MOD, SRC_ROUTE_TRAFFIC_MOD).withProperties(
                 lineColor("#F59E0B"),
-                lineWidth(6.5f),
+                lineWidth(zoomWidthExpr(1.4f, 8 to 4.5f, 13 to 8.5f, 17 to 12.5f)),
                 lineCap(Property.LINE_CAP_ROUND),
                 lineJoin(Property.LINE_JOIN_ROUND)
             )
@@ -260,7 +248,7 @@ object MapRouteRenderer {
         style.addLayer(
             LineLayer(LYR_ROUTE_HEAVY, SRC_ROUTE_TRAFFIC_HEAVY).withProperties(
                 lineColor("#EF4444"),
-                lineWidth(6.5f),
+                lineWidth(zoomWidthExpr(1.4f, 8 to 4.5f, 13 to 8.5f, 17 to 12.5f)),
                 lineCap(Property.LINE_CAP_ROUND),
                 lineJoin(Property.LINE_JOIN_ROUND)
             )
@@ -337,7 +325,7 @@ object MapRouteRenderer {
         style.addLayer(
             SymbolLayer(LYR_USER_CHEVRON, SRC_USER).withProperties(
                 iconImage(IMG_PUCK_CHEVRON),
-                iconSize(0.55f),
+                iconSize(puckZoomScaleExpr()),
                 iconRotate(Expression.get("bearing")),
                 iconRotationAlignment(Property.ICON_ROTATION_ALIGNMENT_MAP),
                 iconPitchAlignment(Property.ICON_PITCH_ALIGNMENT_MAP),
@@ -406,9 +394,25 @@ object MapRouteRenderer {
         ensureLayers(style)
         val src = style.getSourceAs<GeoJsonSource>(SRC_DROPPED_PIN) ?: return
         if (point == null) {
+            droppedPinAnimator?.cancel()
             src.setGeoJson(FeatureCollection.fromFeatures(emptyList()))
         } else {
             src.setGeoJson(Feature.fromGeometry(Point.fromLngLat(point.lon, point.lat)))
+        }
+    }
+
+    fun animateDroppedPin(style: Style, point: GeoPoint) {
+        updateDroppedPin(style, point)
+        val ringLayer = style.getLayerAs<CircleLayer>(LYR_DROPPED_RING) ?: return
+        droppedPinAnimator?.cancel()
+        droppedPinAnimator = ValueAnimator.ofFloat(2f, 9.5f).apply {
+            duration = 260L
+            interpolator = OvershootInterpolator(1.8f)
+            addUpdateListener { va ->
+                val r = va.animatedValue as Float
+                ringLayer.setProperties(circleRadius(r))
+            }
+            start()
         }
     }
 
