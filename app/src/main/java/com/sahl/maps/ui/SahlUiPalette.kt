@@ -32,6 +32,7 @@ data class SahlUiPalette(
     val gold: Int,
     val emerald: Int,
     val stroke: Int,
+    val hairline: Int,
     val divider: Int,
     val handleColor: Int,
     val rippleColor: Int
@@ -50,6 +51,7 @@ data class SahlUiPalette(
                     gold = ContextCompat.getColor(context, R.color.sahl_warm_gold),
                     emerald = ContextCompat.getColor(context, R.color.sahl_deep_emerald),
                     stroke = ContextCompat.getColor(context, R.color.sahl_stroke_gold_dark),
+                    hairline = ContextCompat.getColor(context, R.color.sahl_hairline_dark),
                     divider = ContextCompat.getColor(context, R.color.sahl_divider_dark),
                     handleColor = 0x669AB0A8,
                     rippleColor = 0x22D4A359
@@ -66,6 +68,7 @@ data class SahlUiPalette(
                     gold = ContextCompat.getColor(context, R.color.sahl_warm_gold),
                     emerald = ContextCompat.getColor(context, R.color.sahl_deep_emerald),
                     stroke = ContextCompat.getColor(context, R.color.sahl_stroke_light),
+                    hairline = ContextCompat.getColor(context, R.color.sahl_hairline_light),
                     divider = ContextCompat.getColor(context, R.color.sahl_divider_light),
                     handleColor = 0x55586E66,
                     rippleColor = 0x1F0E4D3B
@@ -95,9 +98,10 @@ fun roundedDrawable(
 fun topRoundedSheetDrawable(
     fillColor: Int,
     strokeColor: Int,
-    context: Context
+    context: Context,
+    radiusDp: Float = 28f
 ): GradientDrawable {
-    val r = dp(context, 24f).toFloat()
+    val r = dp(context, radiusDp).toFloat()
     return GradientDrawable().apply {
         setColor(fillColor)
         cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
@@ -106,7 +110,7 @@ fun topRoundedSheetDrawable(
 }
 
 /**
- * Builds a flagship 24dp top-rounded modal bottom sheet root with centered pill drag handle
+ * Builds a flagship 28dp top-rounded modal bottom sheet root with centered pill drag handle
  * and safe-area bottom inset padding.
  */
 fun createSheetRoot(context: Context, palette: SahlUiPalette): LinearLayout {
@@ -115,7 +119,7 @@ fun createSheetRoot(context: Context, palette: SahlUiPalette): LinearLayout {
     val bPadBase = dp(context, 20f)
     return LinearLayout(context).apply {
         orientation = LinearLayout.VERTICAL
-        background = topRoundedSheetDrawable(palette.cardSurface, palette.stroke, context)
+        background = topRoundedSheetDrawable(palette.cardSurface, palette.hairline, context)
         setPadding(hPad, tPad, hPad, bPadBase)
         ViewCompat.setOnApplyWindowInsetsListener(this) { v, insets ->
             val bars = insets.getInsets(WindowInsetsCompat.Type.navigationBars())
@@ -134,14 +138,16 @@ fun createSheetRoot(context: Context, palette: SahlUiPalette): LinearLayout {
 
 /**
  * Builds a tactile place row with circular icon badge, bold title, muted address,
- * and an optional trailing distance pill.
+ * optional trailing 1-tap quick-route distance pill, and optional 1-tap remove button.
  */
 fun buildPlaceRow(
     context: Context,
     palette: SahlUiPalette,
     place: PlaceResult,
     distanceMeters: Int?,
-    isFav: Boolean
+    isFav: Boolean,
+    onQuickRoute: (() -> Unit)? = null,
+    onRemove: (() -> Unit)? = null
 ): View {
     val rippleBg = TypedValue().also {
         context.theme.resolveAttribute(android.R.attr.selectableItemBackground, it, true)
@@ -152,13 +158,14 @@ fun buildPlaceRow(
         gravity = Gravity.CENTER_VERTICAL
         if (rippleBg != 0) setBackgroundResource(rippleBg)
         setPadding(dp(context, 10f), dp(context, 10f), dp(context, 10f), dp(context, 10f))
+        attachSahlPressSpring()
 
         val badgeBgColor = if (isFav) {
             if (palette.isDark) 0x33D4A359 else 0x26D4A359
         } else {
-            if (palette.isDark) 0x330E4D3B else 0x1A0E4D3B
+            if (palette.isDark) 0x290E4D3B else 0x140E4D3B
         }
-        val badgeStrokeColor = if (isFav) 0x66D4A359 else palette.stroke
+        val badgeStrokeColor = if (isFav) 0x66D4A359 else palette.hairline
         val iconBadge = ImageView(context).apply {
             setImageResource(if (isFav) R.drawable.ic_star else R.drawable.ic_pin)
             if (!isFav) {
@@ -207,16 +214,38 @@ fun buildPlaceRow(
                 setTypeface(typeface, Typeface.BOLD)
                 background = roundedDrawable(
                     fillColor = if (palette.isDark) 0x22D4A359 else 0x140E4D3B,
-                    radiusDp = 10f,
-                    context = context
+                    radiusDp = 12f,
+                    context = context,
+                    strokeColor = if (onQuickRoute != null) palette.hairline else null,
+                    strokeDp = 1f
                 )
-                setPadding(dp(context, 8f), dp(context, 4f), dp(context, 8f), dp(context, 4f))
+                setPadding(dp(context, 9f), dp(context, 5f), dp(context, 9f), dp(context, 5f))
+                if (onQuickRoute != null) {
+                    attachSahlPressSpring()
+                    setOnClickListener { onQuickRoute() }
+                }
             }
             addView(pill, LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply {
                 marginStart = dp(context, 8f)
+            })
+        }
+
+        if (onRemove != null) {
+            val removeBtn = ImageView(context).apply {
+                setImageResource(R.drawable.ic_close)
+                imageTintList = ColorStateList.valueOf(palette.textSecondary)
+                scaleType = ImageView.ScaleType.CENTER_INSIDE
+                contentDescription = context.getString(R.string.clear_search)
+                if (rippleBg != 0) setBackgroundResource(rippleBg)
+                val p = dp(context, 6f)
+                setPadding(p, p, p, p)
+                setOnClickListener { onRemove() }
+            }
+            addView(removeBtn, LinearLayout.LayoutParams(dp(context, 32f), dp(context, 32f)).apply {
+                marginStart = dp(context, 4f)
             })
         }
     }

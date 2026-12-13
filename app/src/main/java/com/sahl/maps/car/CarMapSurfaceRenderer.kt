@@ -140,6 +140,11 @@ class CarMapSurfaceRenderer(
             systemDarkMode = carContext.isDarkMode
         )
         mlMap.setStyle(Style.Builder().fromJson(styleJson)) { style ->
+            MapRouteRenderer.updateAvatarAppearance(
+                style,
+                app.prefs.navAvatarStyle,
+                app.prefs.navAvatarColor
+            )
             MapRouteRenderer.updateIncidents(style, st.incidents)
             MapRouteRenderer.updateRoadReports(style, st.roadReports)
             MapRouteRenderer.updateUserLocation(style, st.displayLocation, st.bearingDegrees, st.accuracyMeters)

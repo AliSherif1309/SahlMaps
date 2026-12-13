@@ -51,6 +51,15 @@ class SavedPlacesStore(context: Context) {
         writeList(KEY_RECENTS, updated)
     }
 
+    fun removeRecent(place: PlaceResult) {
+        val updated = getRecents().filterNot { samePlace(it, place) }
+        writeList(KEY_RECENTS, updated)
+    }
+
+    fun clearRecents() {
+        prefs.edit().remove(KEY_RECENTS).apply()
+    }
+
     private fun samePlace(a: PlaceResult, b: PlaceResult): Boolean =
         a.id == b.id || (a.name == b.name && a.address == b.address)
 

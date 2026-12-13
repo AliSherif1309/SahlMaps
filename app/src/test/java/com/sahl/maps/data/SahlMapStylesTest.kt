@@ -22,6 +22,8 @@ class SahlMapStylesTest {
         assertTrue(json.contains("test-key-123"))
         assertTrue(json.contains("\"fill-extrusion\""))
         assertTrue(json.contains("\"exponential\""))
+        assertTrue(json.contains("\"road-minor-casing\""))
+        assertTrue(json.contains("\"symbol-spacing\""))
     }
 
     @Test
