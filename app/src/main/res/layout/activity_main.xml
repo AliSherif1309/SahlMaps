@@ -62,8 +62,11 @@
                         android:layout_weight="1"
                         android:background="@android:color/transparent"
                         android:hint="@string/search_hint"
+                        android:gravity="center_vertical|start"
                         android:imeOptions="actionSearch"
                         android:inputType="text"
+                        android:textAlignment="viewStart"
+                        android:textDirection="locale"
                         android:maxLines="1"
                         android:paddingStart="10dp"
                         android:paddingEnd="8dp"
@@ -102,6 +105,7 @@
             </com.google.android.material.card.MaterialCardView>
 
             <HorizontalScrollView
+                android:id="@+id/quickChipsScroll"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="8dp"
@@ -120,6 +124,9 @@
                         android:text="@string/chip_home"
                         android:textColor="@color/sahl_text_dark"
                         app:chipBackgroundColor="@color/sahl_surface_dark"
+                        app:chipIcon="@drawable/ic_home"
+                        app:chipIconSize="16dp"
+                        app:chipIconTint="@color/sahl_warm_gold"
                         app:chipStrokeColor="#40D4A359"
                         app:chipStrokeWidth="1dp" />
 
@@ -131,6 +138,9 @@
                         android:text="@string/chip_work"
                         android:textColor="@color/sahl_text_dark"
                         app:chipBackgroundColor="@color/sahl_surface_dark"
+                        app:chipIcon="@drawable/ic_work"
+                        app:chipIconSize="16dp"
+                        app:chipIconTint="@color/sahl_warm_gold"
                         app:chipStrokeColor="#40D4A359"
                         app:chipStrokeWidth="1dp" />
 
@@ -156,6 +166,9 @@
                         android:text="@string/chip_fuel"
                         android:textColor="@color/sahl_text_dark"
                         app:chipBackgroundColor="@color/sahl_surface_dark"
+                        app:chipIcon="@drawable/ic_fuel"
+                        app:chipIconSize="16dp"
+                        app:chipIconTint="@color/sahl_warm_gold"
                         app:chipStrokeColor="#40D4A359"
                         app:chipStrokeWidth="1dp" />
 
@@ -665,7 +678,7 @@
                             android:orientation="vertical">
 
                             <LinearLayout
-                                android:layout_width="wrap_content"
+                                android:layout_width="match_parent"
                                 android:layout_height="wrap_content"
                                 android:gravity="center_vertical"
                                 android:orientation="horizontal">
@@ -680,8 +693,11 @@
 
                                 <TextView
                                     android:id="@+id/tvTrafficBadge"
-                                    android:layout_width="wrap_content"
+                                    android:layout_width="0dp"
                                     android:layout_height="wrap_content"
+                                    android:layout_weight="1"
+                                    android:ellipsize="end"
+                                    android:maxLines="1"
                                     android:layout_marginStart="8dp"
                                     android:textColor="@color/sahl_traffic_amber"
                                     android:textSize="12sp"

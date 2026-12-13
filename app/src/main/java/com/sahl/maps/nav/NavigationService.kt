@@ -35,17 +35,53 @@ class NavigationService : Service(), LocationListener {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var locationManager: LocationManager? = null
     private var lastGpsFixMs: Long = 0L
+    private val gpsThrottle = GpsThrottle()
+
+    private fun canTrackLocation(): Boolean {
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION)
+            != PackageManager.PERMISSION_GRANTED
+        ) return false
+        val lm = getSystemService(LocationManager::class.java) ?: return false
+        return runCatching {
+            lm.isProviderEnabled(LocationManager.GPS_PROVIDER) ||
+                lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)
+        }.getOrDefault(false)
+    }
+
+    private fun buildErrorNotification(): Notification =
+        NotificationCompat.Builder(this, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_notification_small)
+            .setColor(EMERALD)
+            .setContentTitle(getString(R.string.notif_loc_error_title))
+            .setContentText(getString(R.string.notif_loc_error_text))
+            .setAutoCancel(true)
+            .setOngoing(false)
+            .setContentIntent(
+                PendingIntent.getActivity(
+                    this, 0, Intent(this, MainActivity::class.java),
+                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+                )
+            )
+            .build()
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
         super.onCreate()
         ensureChannel()
+        if (!canTrackLocation()) {
+            // startForegroundService() requires startForeground(); show a dismissible error
+            // notification, then immediately detach it and stop so nothing stays stuck/silent.
+            startForeground(NOTIF_ID, buildErrorNotification())
+            stopForeground(STOP_FOREGROUND_DETACH)
+            stopSelf()
+            return
+        }
         startForeground(
             NOTIF_ID,
             buildNotification(getString(R.string.notif_nav_title), "", ManeuverKind.STRAIGHT, muted = false)
         )
-        startLocationUpdates()
+        startLocationUpdates(gpsThrottle.current)
 
         val engine = (application as SahlMapsApp).navEngine
         scope.launch {
@@ -76,7 +112,7 @@ class NavigationService : Service(), LocationListener {
                 engine.toggleVoiceMute()
             }
         }
-        return START_STICKY
+        return START_NOT_STICKY
     }
 
     override fun onDestroy() {
@@ -85,17 +121,34 @@ class NavigationService : Service(), LocationListener {
         super.onDestroy()
     }
 
-    private fun startLocationUpdates() {
+    private fun startLocationUpdates(profile: GpsThrottle.Profile) {
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION)
             != PackageManager.PERMISSION_GRANTED
         ) return
 
         val lm = getSystemService(LocationManager::class.java) ?: return
         locationManager = lm
+        lm.removeUpdates(this)
         // Single clean GPS_PROVIDER source during active navigation (no NETWORK_PROVIDER jumps)
-        if (lm.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
-            lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000L, 1f, this)
+        runCatching {
+            if (lm.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
+                lm.requestLocationUpdates(
+                    LocationManager.GPS_PROVIDER, profile.minTimeMs, profile.minDistanceM, this
+                )
+            } else if (lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
+                lm.requestLocationUpdates(
+                    LocationManager.NETWORK_PROVIDER, profile.minTimeMs, profile.minDistanceM, this
+                )
+            }
         }
+    }
+
+    override fun onProviderEnabled(provider: String) {
+        startLocationUpdates(gpsThrottle.current)
+    }
+
+    override fun onProviderDisabled(provider: String) {
+        startLocationUpdates(gpsThrottle.current)
     }
 
     override fun onLocationChanged(location: Location) {
@@ -109,6 +162,10 @@ class NavigationService : Service(), LocationListener {
         if (isGps) {
             lastGpsFixMs = now
         }
+
+        // Relax GPS polling when stationary (> 15 s under 5 km/h); restore when moving again.
+        val speedKmh = if (location.hasSpeed()) location.speed * 3.6f else 0f
+        gpsThrottle.onSpeedSample(speedKmh, now)?.let { startLocationUpdates(it) }
 
         val engine = (application as SahlMapsApp).navEngine
         engine.onLocationUpdate(
@@ -163,7 +220,7 @@ class NavigationService : Service(), LocationListener {
 
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_notification_small)
-            .setColor(ContextCompat.getColor(this, R.color.sahl_deep_emerald))
+            .setColor(GOLD)
             .setStyle(NotificationCompat.DecoratedCustomViewStyle())
             .setCustomContentView(cardViews)
             .setCustomBigContentView(cardViews)
@@ -178,6 +235,8 @@ class NavigationService : Service(), LocationListener {
     }
 
     companion object {
+        private const val GOLD = 0xFFF5C84C.toInt()
+        private const val EMERALD = 0xFF0B5D4B.toInt()
         private const val CHANNEL_ID = "sahl_maps_nav"
         private const val NOTIF_ID = 4201
         private const val ACTION_STOP = "com.sahl.maps.STOP_NAV"

@@ -8,6 +8,7 @@ import android.content.res.Configuration
 import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
+import com.google.android.material.snackbar.Snackbar
 import android.net.Uri
 import android.os.Bundle
 import android.text.Editable
@@ -60,6 +61,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
     private var map: MapLibreMap? = null
     private var locationManager: LocationManager? = null
     private var isPassiveLocationRunning = false
+    private var gpsOffSnackbar: Snackbar? = null
 
     private var followUser = true
     private var isOverviewMode = false
@@ -85,6 +87,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
     private lateinit var topOverlayContainer: View
     private lateinit var bottomOverlayContainer: View
     private lateinit var exploreTopGroup: View
+    private lateinit var quickChipsScroll: View
     private lateinit var navTopGroup: View
     private lateinit var maneuverBannerCard: View
     private lateinit var exploreBottomGroup: View
@@ -213,6 +216,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
         btnRecenterPill = findViewById(R.id.btnRecenterPill)
         fabCompass = findViewById(R.id.fabCompass)
         fabTraffic = findViewById(R.id.fabTraffic)
+        quickChipsScroll = findViewById(R.id.quickChipsScroll)
         fabVoice = findViewById(R.id.fabVoice)
         fabAddStop = findViewById(R.id.fabAddStop)
         fabOverview = findViewById(R.id.fabOverview)
@@ -656,7 +660,9 @@ class MainActivity : AppCompatActivity(), LocationListener {
                     setTypeface(typeface, android.graphics.Typeface.BOLD)
                     maxLines = 1
                 })
-                if (place.address.isNotBlank()) {
+                if (place.address.isNotBlank() &&
+                    !place.address.trim().equals(place.name.trim(), ignoreCase = true)
+                ) {
                     addView(TextView(this@MainActivity).apply {
                         text = place.address
                         setTextColor(mutedCol)
@@ -1111,6 +1117,10 @@ class MainActivity : AppCompatActivity(), LocationListener {
         }
 
         exploreTopGroup.visibility = if (isNav) View.GONE else View.VISIBLE
+        quickChipsScroll.visibility = if (st.mode == NavMode.EXPLORE) View.VISIBLE else View.GONE
+        // Keep the Traffic/Recenter FABs off the route and destination pin while previewing.
+        fabTraffic.visibility = if (isPreview) View.GONE else View.VISIBLE
+        fabRecenter.visibility = if (isPreview) View.GONE else View.VISIBLE
         navTopGroup.visibility = if (isNav) View.VISIBLE else View.GONE
         exploreBottomGroup.visibility = if (st.mode == NavMode.EXPLORE) View.VISIBLE else View.GONE
         navBottomGroup.visibility = if (isPreview || isNav) View.VISIBLE else View.GONE
@@ -1321,7 +1331,14 @@ class MainActivity : AppCompatActivity(), LocationListener {
         val builder = LatLngBounds.Builder()
         points.forEach { builder.include(LatLng(it.lat, it.lon)) }
         runCatching {
-            map?.animateCamera(CameraUpdateFactory.newLatLngBounds(builder.build(), 120), 650)
+            val d = resources.displayMetrics.density
+            val side = (48 * d).toInt()
+            val top = (24 * d).toInt() + topOverlayContainer.height
+            val bottom = (24 * d).toInt() + bottomOverlayContainer.height
+            map?.animateCamera(
+                CameraUpdateFactory.newLatLngBounds(builder.build(), side, top, side, bottom),
+                650
+            )
         }
     }
 
@@ -1367,8 +1384,10 @@ class MainActivity : AppCompatActivity(), LocationListener {
         ) return
         val lm = getSystemService(LocationManager::class.java) ?: return
         locationManager = lm
-        val last = lm.getLastKnownLocation(LocationManager.GPS_PROVIDER)
-            ?: lm.getLastKnownLocation(LocationManager.NETWORK_PROVIDER)
+        val last = runCatching {
+            lm.getLastKnownLocation(LocationManager.GPS_PROVIDER)
+                ?: lm.getLastKnownLocation(LocationManager.NETWORK_PROVIDER)
+        }.getOrNull()
         if (last != null) {
             app.navEngine.onLocationUpdate(
                 point = GeoPoint(last.latitude, last.longitude),
@@ -1377,16 +1396,51 @@ class MainActivity : AppCompatActivity(), LocationListener {
                 accuracyMeters = if (last.hasAccuracy()) last.accuracy else 15f
             )
         }
-        if (lm.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
+        val gpsOn = runCatching { lm.isProviderEnabled(LocationManager.GPS_PROVIDER) }.getOrDefault(false)
+        val netOn = runCatching { lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER) }.getOrDefault(false)
+        // Always listen to GPS (even when disabled) so onProviderEnabled fires and tracking recovers.
+        val gpsReg = runCatching {
             lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1500L, 3f, this)
-            isPassiveLocationRunning = true
-        }
+        }.isSuccess
+        // Fall back to the network provider only while GPS is off.
+        val netReg = !gpsOn && netOn && runCatching {
+            lm.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 3000L, 10f, this)
+        }.isSuccess
+        isPassiveLocationRunning = gpsReg || netReg
+        if (!gpsOn && !netOn) showGpsOffBanner() else dismissGpsOffBanner()
     }
 
     private fun stopPassiveLocation() {
         if (!isPassiveLocationRunning) return
         locationManager?.removeUpdates(this)
         isPassiveLocationRunning = false
+    }
+
+    private fun restartPassiveLocation() {
+        stopPassiveLocation()
+        if (app.navEngine.state.value.mode != NavMode.NAVIGATING) startPassiveLocation()
+    }
+
+    private fun showGpsOffBanner() {
+        if (gpsOffSnackbar?.isShownOrQueued == true) return
+        gpsOffSnackbar = Snackbar.make(
+            findViewById(R.id.rootContainer), R.string.gps_off_banner, Snackbar.LENGTH_INDEFINITE
+        ).setAction(R.string.gps_off_action) {
+            runCatching { startActivity(Intent(android.provider.Settings.ACTION_LOCATION_SOURCE_SETTINGS)) }
+        }.also { it.show() }
+    }
+
+    private fun dismissGpsOffBanner() {
+        gpsOffSnackbar?.dismiss()
+        gpsOffSnackbar = null
+    }
+
+    override fun onProviderEnabled(provider: String) {
+        restartPassiveLocation()
+    }
+
+    override fun onProviderDisabled(provider: String) {
+        restartPassiveLocation()
     }
 
     override fun onLocationChanged(location: Location) {
@@ -1438,7 +1492,15 @@ class MainActivity : AppCompatActivity(), LocationListener {
         mapView.onLowMemory()
     }
 
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        // 15 = TRIM_MEMORY_RUNNING_CRITICAL; release map caches only under real pressure.
+        if (level >= 15) mapView.onLowMemory()
+    }
+
     override fun onDestroy() {
+        stopPassiveLocation()
+        dismissGpsOffBanner()
         super.onDestroy()
         autoRecenterJob?.cancel()
         puckAnimator.cancel()

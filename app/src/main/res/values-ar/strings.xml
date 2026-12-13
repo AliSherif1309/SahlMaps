@@ -42,8 +42,6 @@
     <string name="settings_api_key_label">مفتاح TomTom API (مجاني ٢٥٠٠ طلب/يوم)</string>
     <string name="settings_api_key_hint">الصق المفتاح من developer.tomtom.com</string>
     <string name="settings_api_key_help">الباقة المجانية لا تتطلب بطاقة بنكية، وتوفّر طبقة المرور المباشرة والتوجيه والبحث.</string>
-    <string name="settings_save">حفظ الإعدادات</string>
-    <string name="settings_saved">تم حفظ الإعدادات</string>
     <string name="settings_theme_label">مظهر الخريطة</string>
     <string name="theme_doha_dusk">غسق الدوحة (داكن)</string>
     <string name="theme_daylight_cream">ضوء النهار (فاتح)</string>
@@ -51,7 +49,7 @@
     <string name="settings_prayer_eta_label">تنبيه الوصول قبل الصلاة</string>
     <string name="settings_traffic_label">إظهار حركة المرور المباشرة</string>
     <string name="settings_auto_title">إعداد Android Auto (APK)</string>
-    <string name="settings_auto_help">لتطبيقات سهل المثبتة خارج المتجر: افتح إعدادات Android Auto ← اضغط على رقم الإصدار ١٠ مرات لتفعيل وضع المطور ← فعّل المصادر غير المعروفة.</string>
+    <string name="settings_auto_help">لتطبيقات سهل المثبتة خارج المتجر: افتح إعدادات Android Auto على هاتفك، ثم اضغط على رقم الإصدار ١٠ مرات لتفعيل وضع المطوّر، ثم فعّل المصادر غير المعروفة.</string>
     <string name="notif_channel_nav">الملاحة الصوتية</string>
     <string name="notif_nav_title">ملاحة خرائط سهل</string>
     <string name="car_search_action">بحث</string>
@@ -80,7 +78,7 @@
     <string name="update_available_fmt">إصدار جديد متاح: %1$s</string>
     <string name="update_up_to_date_fmt">لديك آخر إصدار (v%1$s)</string>
     <string name="update_now_btn">حدّث الآن</string>
-    <string name="sahl_union_title">عائلة تطبيقات سهل</string>
+    <string name="sahl_union_title">اتحاد سهل</string>
     <string name="voice_in_meters_fmt">بعد %1$d متر، %2$s</string>
     <string name="roundabout_exit_fmt">المخرج %1$d</string>
     <string name="notif_mute">كتم</string>
@@ -118,4 +116,16 @@
     <string name="parking_update_here">تحديث هنا</string>
     <string name="share_eta_btn">مشاركة الوصول</string>
     <string name="share_eta_text_fmt">في طريقي إلى %1$s · الوصول %2$s (%3$s)</string>
+    <string name="settings_header">الإعدادات</string>
+    <string name="settings_back">رجوع</string>
+    <string name="settings_section_navigation">الملاحة</string>
+    <string name="settings_advanced_title">متقدم / مفتاح TomTom API</string>
+    <string name="settings_key_save">حفظ المفتاح</string>
+    <string name="settings_key_show">إظهار المفتاح</string>
+    <string name="settings_key_hide">إخفاء المفتاح</string>
+    <string name="settings_key_saved">تم حفظ المفتاح</string>
+    <string name="gps_off_banner">الموقع متوقف. فعّل نظام تحديد المواقع لتتبّع موقعك.</string>
+    <string name="gps_off_action">تفعيل</string>
+    <string name="notif_loc_error_title">توقفت الملاحة</string>
+    <string name="notif_loc_error_text">إذن الموقع أو نظام تحديد المواقع متوقف. فعّله ثم ابدأ من جديد.</string>
 </resources>
