@@ -19,6 +19,8 @@ import android.net.Uri
 import android.os.Bundle
 import android.speech.RecognizerIntent
 import android.text.Editable
+import android.text.InputFilter
+import android.text.InputType
 import android.text.TextWatcher
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
@@ -269,6 +271,9 @@ class MainActivity : AppCompatActivity(), LocationListener {
     private lateinit var searchOverlayProgress: ProgressBar
     private lateinit var btnSearchOverlayVoice: ImageButton
     private lateinit var btnSearchOverlayClear: ImageButton
+    private lateinit var btnSearchBluePlate: MaterialCardView
+    private lateinit var ivSearchBluePlateIcon: ImageView
+    private lateinit var tvSearchBluePlateLabel: TextView
     private lateinit var tvSearchOverlayHint: TextView
     private lateinit var searchOverlayRecentsHeader: View
     private lateinit var tvSearchOverlayRecentsTitle: TextView
@@ -492,6 +497,9 @@ class MainActivity : AppCompatActivity(), LocationListener {
         searchOverlayProgress = findViewById(R.id.searchOverlayProgress)
         btnSearchOverlayVoice = findViewById(R.id.btnSearchOverlayVoice)
         btnSearchOverlayClear = findViewById(R.id.btnSearchOverlayClear)
+        btnSearchBluePlate = findViewById(R.id.btnSearchBluePlate)
+        ivSearchBluePlateIcon = findViewById(R.id.ivSearchBluePlateIcon)
+        tvSearchBluePlateLabel = findViewById(R.id.tvSearchBluePlateLabel)
         tvSearchOverlayHint = findViewById(R.id.tvSearchOverlayHint)
         searchOverlayRecentsHeader = findViewById(R.id.searchOverlayRecentsHeader)
         tvSearchOverlayRecentsTitle = findViewById(R.id.tvSearchOverlayRecentsTitle)
@@ -672,6 +680,10 @@ class MainActivity : AppCompatActivity(), LocationListener {
         searchOverlayInput.setTextColor(pal.textPrimary)
         searchOverlayInput.setHintTextColor(pal.textSecondary)
         btnSearchOverlayClear.imageTintList = ColorStateList.valueOf(pal.textSecondary)
+        btnSearchBluePlate.setCardBackgroundColor(pal.chipBg)
+        btnSearchBluePlate.strokeColor = pal.hairline
+        ivSearchBluePlateIcon.imageTintList = ColorStateList.valueOf(if (isDark) pal.gold else pal.emerald)
+        tvSearchBluePlateLabel.setTextColor(pal.textPrimary)
         tvSearchOverlayRecentsTitle.setTextColor(if (isDark) pal.gold else pal.emerald)
         btnClearAllRecents.setTextColor(pal.textSecondary)
 
@@ -1147,6 +1159,8 @@ class MainActivity : AppCompatActivity(), LocationListener {
     private fun setupSearchOverlay() {
         btnSearchOverlayBack.setOnClickListener { closeSearchOverlay() }
         btnSearchOverlayVoice.setOnClickListener { launchVoiceSearch() }
+        btnSearchBluePlate.attachSahlPressSpring()
+        btnSearchBluePlate.setOnClickListener { showBluePlateDialog() }
         btnSearchOverlayClear.setOnClickListener {
             searchJob?.cancel()
             searchRequestSeq++
@@ -1185,7 +1199,8 @@ class MainActivity : AppCompatActivity(), LocationListener {
                 }
                 currentExactCoordPlace = null
                 val isLink = SearchLinkResolver.looksLikeMapLink(q)
-                if (!isLink && q.trim().length < 2) {
+                val isBluePlate = QatarAddressParser.parse(q) != null
+                if (!isLink && !isBluePlate && q.trim().length < 2) {
                     searchRequestSeq++
                     searchOverlayProgress.visibility = View.GONE
                     searchOverlayResultsList.visibility = View.GONE
@@ -1338,7 +1353,8 @@ class MainActivity : AppCompatActivity(), LocationListener {
             tomtomApiKey = app.prefs.tomtomApiKey,
             googlePlacesApiKey = app.prefs.googlePlacesApiKey,
             exactCoordTitle = getString(R.string.exact_coords_title),
-            isOnline = isNetworkOnline
+            isOnline = isNetworkOnline,
+            isArabicUi = Locale.getDefault().language == "ar"
         )
     }
 
@@ -1433,15 +1449,130 @@ class MainActivity : AppCompatActivity(), LocationListener {
             }
             SearchOverlayMode.NAVIGATE -> {
                 recentsDirty = true
-                if (SearchCoordinateHelper.isExactCoordPlace(place)) {
+                val isPinnedHit = SearchCoordinateHelper.isExactCoordPlace(place) ||
+                    QatarInwaniClient.isBluePlatePlace(place)
+                if (isPinnedHit) {
                     followUser = false
                     updateRecenterPillVisibility()
                     map?.getStyle { style -> MapRouteRenderer.animateDroppedPin(style, place.point) }
-                    centerOn(place.point, zoom = 16.0)
+                    centerOn(place.point, zoom = if (QatarInwaniClient.isBluePlatePlace(place)) 16.5 else 16.0)
                 }
                 app.navEngine.previewRouteTo(place)
             }
         }
+    }
+
+    private fun showBluePlateDialog() {
+        val pal = palette()
+        fun makeField(hintRes: Int, maxLen: Int, imeAction: Int): EditText = EditText(this).apply {
+            hint = getString(hintRes)
+            inputType = InputType.TYPE_CLASS_NUMBER
+            imeOptions = imeAction
+            filters = arrayOf(InputFilter.LengthFilter(maxLen))
+            setSingleLine()
+            gravity = Gravity.CENTER
+            textSize = 16f
+            setTypeface(typeface, Typeface.BOLD)
+            setTextColor(pal.textPrimary)
+            setHintTextColor(pal.textSecondary)
+            background = roundedDrawable(pal.innerBg, 12f, this@MainActivity, pal.stroke, 1f)
+            setPadding(dp(this@MainActivity, 8f), dp(this@MainActivity, 12f), dp(this@MainActivity, 8f), dp(this@MainActivity, 12f))
+        }
+
+        val zoneInput = makeField(R.string.blue_plate_zone, 2, EditorInfo.IME_ACTION_NEXT)
+        val streetInput = makeField(R.string.blue_plate_street, 3, EditorInfo.IME_ACTION_NEXT)
+        val buildingInput = makeField(R.string.blue_plate_building_opt, 3, EditorInfo.IME_ACTION_SEARCH)
+
+        fun labeledColumn(labelRes: Int, input: EditText): LinearLayout = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(TextView(this@MainActivity).apply {
+                text = getString(labelRes)
+                setTextColor(pal.textSecondary)
+                textSize = 11.5f
+                setTypeface(typeface, Typeface.BOLD)
+                gravity = Gravity.CENTER
+                setPadding(0, 0, 0, dp(this@MainActivity, 4f))
+            })
+            addView(input, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ))
+        }
+
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(dp(this@MainActivity, 18f), dp(this@MainActivity, 12f), dp(this@MainActivity, 18f), dp(this@MainActivity, 6f))
+            addView(labeledColumn(R.string.blue_plate_zone, zoneInput), LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginEnd = dp(this@MainActivity, 8f)
+            })
+            addView(labeledColumn(R.string.blue_plate_street, streetInput), LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginEnd = dp(this@MainActivity, 8f)
+            })
+            addView(labeledColumn(R.string.blue_plate_building_opt, buildingInput), LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.15f))
+        }
+
+        val dialog = ArabicDialogBuilder(this)
+            .setTitle(R.string.blue_plate_dialog_title)
+            .setView(row)
+            .setPositiveButton(R.string.blue_plate_search_action, null)
+            .setNegativeButton(R.string.cancel, null)
+            .create()
+
+        fun submitBluePlate() {
+            val z = SearchCoordinateHelper.normalizeDigitsAndSeparators(zoneInput.text.toString()).trim().toIntOrNull()
+            val s = SearchCoordinateHelper.normalizeDigitsAndSeparators(streetInput.text.toString()).trim().toIntOrNull()
+            val bRaw = SearchCoordinateHelper.normalizeDigitsAndSeparators(buildingInput.text.toString()).trim()
+            val b = if (bRaw.isEmpty()) null else bRaw.toIntOrNull()
+            if (z == null || z !in 1..99 || s == null || s !in 1..999 || (bRaw.isNotEmpty() && (b == null || b !in 1..999))) {
+                Toast.makeText(this, R.string.blue_plate_invalid_input, Toast.LENGTH_SHORT).show()
+                return
+            }
+            dialog.dismiss()
+            hideKeyboard()
+            val query = QatarBluePlateQuery(zone = z, street = s, building = b)
+            val isArabic = Locale.getDefault().language == "ar"
+            searchOverlayProgress.visibility = if (isNetworkOnline) View.VISIBLE else View.GONE
+            lifecycleScope.launch {
+                val record = if (isNetworkOnline) QatarInwaniClient.lookup(query) else null
+                searchOverlayProgress.visibility = View.GONE
+                if (record != null) {
+                    closeSearchOverlay()
+                    handleOverlayPlaceSelected(QatarInwaniClient.formatBluePlatePlace(record, isArabic))
+                } else {
+                    val fallback = query.toFallbackSearchQuery()
+                    searchOverlayInput.setText(fallback)
+                    searchOverlayInput.setSelection(fallback.length)
+                    runOverlaySearch(fallback, showErrorToast = true)
+                }
+            }
+        }
+
+        buildingInput.setOnEditorActionListener { _, actionId, event ->
+            val isSubmit = actionId == EditorInfo.IME_ACTION_SEARCH ||
+                actionId == EditorInfo.IME_ACTION_DONE ||
+                (actionId == EditorInfo.IME_NULL && event?.action == KeyEvent.ACTION_DOWN && event.keyCode == KeyEvent.KEYCODE_ENTER)
+            if (isSubmit) {
+                submitBluePlate()
+                true
+            } else {
+                false
+            }
+        }
+
+        dialog.setOnShowListener {
+            dialog.window?.setBackgroundDrawable(roundedDrawable(pal.cardSurface, 20f, this, pal.stroke, 1f))
+            val accent = if (pal.isDark) pal.gold else pal.emerald
+            dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE)?.apply {
+                setTextColor(accent)
+                setOnClickListener { submitBluePlate() }
+            }
+            dialog.getButton(android.app.AlertDialog.BUTTON_NEGATIVE)?.setTextColor(pal.textSecondary)
+            dialog.findViewById<TextView>(android.R.id.title)?.setTextColor(accent)
+            zoneInput.requestFocus()
+            val imm = getSystemService(InputMethodManager::class.java)
+            zoneInput.postDelayed({ imm?.showSoftInput(zoneInput, InputMethodManager.SHOW_IMPLICIT) }, 80L)
+        }
+        dialog.show()
     }
 
     private fun runSearch(query: String, showErrorToast: Boolean) {
@@ -1504,11 +1635,13 @@ class MainActivity : AppCompatActivity(), LocationListener {
                 hideKeyboard()
                 searchResultsCard.visibility = View.GONE
                 recentsDirty = true
-                if (SearchCoordinateHelper.isExactCoordPlace(place)) {
+                val isPinnedHit = SearchCoordinateHelper.isExactCoordPlace(place) ||
+                    QatarInwaniClient.isBluePlatePlace(place)
+                if (isPinnedHit) {
                     followUser = false
                     updateRecenterPillVisibility()
                     map?.getStyle { style -> MapRouteRenderer.animateDroppedPin(style, place.point) }
-                    centerOn(place.point, zoom = 16.0)
+                    centerOn(place.point, zoom = if (QatarInwaniClient.isBluePlatePlace(place)) 16.5 else 16.0)
                 }
                 app.navEngine.previewRouteTo(place)
             }
@@ -2037,6 +2170,9 @@ class MainActivity : AppCompatActivity(), LocationListener {
         val distMeters = GeoMath.distanceMeters(app.navEngine.state.value.displayLocation, place.point).toInt()
         val isFav = app.savedPlaces.isFavorite(place)
 
+        var bluePlateBadgeRow: LinearLayout? = null
+        var bluePlateBadgeText: TextView? = null
+
         val root = createSheetRoot(this, pal).apply {
             addView(TextView(this@MainActivity).apply {
                 text = place.name
@@ -2053,7 +2189,36 @@ class MainActivity : AppCompatActivity(), LocationListener {
                 setTextColor(pal.textSecondary)
                 textSize = 13f
                 textAlignment = View.TEXT_ALIGNMENT_VIEW_START
-                setPadding(0, dp(this@MainActivity, 4f), 0, dp(this@MainActivity, 16f))
+                setPadding(0, dp(this@MainActivity, 4f), 0, dp(this@MainActivity, 10f))
+            })
+
+            val badgeText = TextView(this@MainActivity).apply {
+                setTextColor(textDark)
+                textSize = 12.5f
+                setTypeface(typeface, Typeface.BOLD)
+                textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+            }
+            bluePlateBadgeText = badgeText
+            val badgeRow = LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                visibility = View.GONE
+                background = roundedDrawable(0xFF1D4ED8.toInt(), 12f, this@MainActivity, 0xFF60A5FA.toInt(), 1f)
+                setPadding(dp(this@MainActivity, 10f), dp(this@MainActivity, 6f), dp(this@MainActivity, 12f), dp(this@MainActivity, 6f))
+                addView(ImageView(this@MainActivity).apply {
+                    setImageResource(R.drawable.ic_blue_plate)
+                    imageTintList = ColorStateList.valueOf(textDark)
+                }, LinearLayout.LayoutParams(dp(this@MainActivity, 16f), dp(this@MainActivity, 16f)).apply {
+                    marginEnd = dp(this@MainActivity, 8f)
+                })
+                addView(badgeText)
+            }
+            bluePlateBadgeRow = badgeRow
+            addView(badgeRow, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                bottomMargin = dp(this@MainActivity, 12f)
             })
 
             addView(MaterialButton(this@MainActivity).apply {
@@ -2168,7 +2333,24 @@ class MainActivity : AppCompatActivity(), LocationListener {
             addView(hwRow)
         }
 
+        val reverseBluePlateJob = if (
+            isNetworkOnline &&
+            QatarInwaniClient.isInsideQatar(place.point.lat, place.point.lon) &&
+            !QatarInwaniClient.isBluePlatePlace(place)
+        ) {
+            lifecycleScope.launch {
+                val record = QatarInwaniClient.reverseLookup(place.point.lat, place.point.lon) ?: return@launch
+                if (!sheet.isShowing) return@launch
+                val isArabic = Locale.getDefault().language == "ar"
+                bluePlateBadgeText?.text = QatarInwaniClient.formatCompactLabel(record, isArabic)
+                bluePlateBadgeRow?.visibility = View.VISIBLE
+            }
+        } else {
+            null
+        }
+
         sheet.setOnDismissListener {
+            reverseBluePlateJob?.cancel()
             map?.getStyle { MapRouteRenderer.updateDroppedPin(it, null) }
         }
         sheet.setContentView(root)

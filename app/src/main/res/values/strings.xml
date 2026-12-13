@@ -221,4 +221,12 @@
     <string name="crash_report_dismiss">Dismiss</string>
     <string name="crash_report_copied">Crash log copied</string>
     <string name="crash_report_empty">No crash report recorded.</string>
+    <string name="blue_plate_pill">Blue Plate</string>
+    <string name="blue_plate_dialog_title">Qatar Blue Plate (Inwani)</string>
+    <string name="blue_plate_zone">Zone</string>
+    <string name="blue_plate_street">Street</string>
+    <string name="blue_plate_building_opt">Building (Opt.)</string>
+    <string name="blue_plate_search_action">Find Address</string>
+    <string name="blue_plate_invalid_input">Enter valid Zone (1–99) and Street (1–999) numbers.</string>
+    <string name="blue_plate_subtitle">Qatar Blue Plate (Inwani)</string>
 </resources>

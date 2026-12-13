@@ -9,10 +9,12 @@ import com.sahl.maps.R
 import com.sahl.maps.SahlMapsApp
 import com.sahl.maps.data.FederatedSearchEngine
 import com.sahl.maps.data.PlaceResult
+import com.sahl.maps.data.QatarAddressParser
 import com.sahl.maps.data.SearchContext
 import com.sahl.maps.data.SearchCoordinateHelper
 import com.sahl.maps.data.SearchLinkResolver
 import com.sahl.maps.data.TomTomClient
+import java.util.Locale
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -117,7 +119,8 @@ class CarSearchScreen(
                     val bias = app.navEngine.state.value.displayLocation
                     val exactPoint = SearchCoordinateHelper.parseCoordinates(searchText, bias)
                     val isLink = SearchLinkResolver.looksLikeMapLink(searchText)
-                    if (exactPoint != null || isLink || searchText.trim().length >= 2) {
+                    val isBluePlate = QatarAddressParser.parse(searchText) != null
+                    if (exactPoint != null || isLink || isBluePlate || searchText.trim().length >= 2) {
                         searchJob = scope.launch {
                             delay(280L)
                             performSearch(searchText)
@@ -168,7 +171,8 @@ class CarSearchScreen(
                 tomtomApiKey = app.prefs.tomtomApiKey,
                 googlePlacesApiKey = app.prefs.googlePlacesApiKey,
                 exactCoordTitle = exactTitle,
-                isOnline = true
+                isOnline = true,
+                isArabicUi = Locale.getDefault().language == "ar"
             )
             val update = federatedSearch.search(query, ctx) { partial ->
                 if (partial.results.isNotEmpty()) {
