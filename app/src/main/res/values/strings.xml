@@ -210,4 +210,9 @@
     <string name="saved_place_use_current">Use Current Location</string>
     <string name="saved_place_cleared">Saved location cleared</string>
     <string name="exact_coords_title">Pinned Location</string>
+    <string name="crash_report_title">Last Crash Report</string>
+    <string name="crash_report_copy">Copy Log</string>
+    <string name="crash_report_dismiss">Dismiss</string>
+    <string name="crash_report_copied">Crash log copied</string>
+    <string name="crash_report_empty">No crash report recorded.</string>
 </resources>

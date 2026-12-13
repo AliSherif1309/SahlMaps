@@ -126,12 +126,14 @@ class CompassHeadingProvider(
         val sm = sensorManager ?: return
         val sensor = rotationSensor ?: return
         if (registered) return
-        registered = sm.registerListener(this, sensor, SensorManager.SENSOR_DELAY_UI)
+        registered = runCatching {
+            sm.registerListener(this, sensor, SensorManager.SENSOR_DELAY_UI)
+        }.getOrDefault(false)
     }
 
     fun stop() {
         if (registered) {
-            sensorManager?.unregisterListener(this)
+            runCatching { sensorManager?.unregisterListener(this) }
             registered = false
         }
         filter.reset()
@@ -141,43 +143,47 @@ class CompassHeadingProvider(
 
     override fun onSensorChanged(event: SensorEvent) {
         if (event.sensor.type != Sensor.TYPE_ROTATION_VECTOR) return
-        SensorManager.getRotationMatrixFromVector(rotMatrix, event.values)
+        val values = event.values ?: return
+        if (values.size < 3) return
+        runCatching {
+            SensorManager.getRotationMatrixFromVector(rotMatrix, values)
 
-        val rotation = currentDisplayRotation()
-        val matrixToUse = when (rotation) {
-            Surface.ROTATION_90 -> {
-                SensorManager.remapCoordinateSystem(
-                    rotMatrix, SensorManager.AXIS_Y, SensorManager.AXIS_MINUS_X, remappedMatrix
-                )
-                remappedMatrix
+            val rotation = currentDisplayRotation()
+            val matrixToUse = when (rotation) {
+                Surface.ROTATION_90 -> {
+                    SensorManager.remapCoordinateSystem(
+                        rotMatrix, SensorManager.AXIS_Y, SensorManager.AXIS_MINUS_X, remappedMatrix
+                    )
+                    remappedMatrix
+                }
+                Surface.ROTATION_180 -> {
+                    SensorManager.remapCoordinateSystem(
+                        rotMatrix, SensorManager.AXIS_MINUS_X, SensorManager.AXIS_MINUS_Y, remappedMatrix
+                    )
+                    remappedMatrix
+                }
+                Surface.ROTATION_270 -> {
+                    SensorManager.remapCoordinateSystem(
+                        rotMatrix, SensorManager.AXIS_MINUS_Y, SensorManager.AXIS_X, remappedMatrix
+                    )
+                    remappedMatrix
+                }
+                else -> rotMatrix
             }
-            Surface.ROTATION_180 -> {
-                SensorManager.remapCoordinateSystem(
-                    rotMatrix, SensorManager.AXIS_MINUS_X, SensorManager.AXIS_MINUS_Y, remappedMatrix
-                )
-                remappedMatrix
+
+            SensorManager.getOrientation(matrixToUse, orientation)
+            val rawDeg = Math.toDegrees(orientation[0].toDouble()).toFloat()
+            val smoothed = filter.update(rawDeg)
+
+            val now = System.currentTimeMillis()
+            if (now - lastEmitMs < MIN_EMIT_INTERVAL_MS) return
+            if (!lastEmittedDeg.isNaN() && abs(GeoMath.shortestAngleDelta(lastEmittedDeg, smoothed)) < 0.75f) {
+                return
             }
-            Surface.ROTATION_270 -> {
-                SensorManager.remapCoordinateSystem(
-                    rotMatrix, SensorManager.AXIS_MINUS_Y, SensorManager.AXIS_X, remappedMatrix
-                )
-                remappedMatrix
-            }
-            else -> rotMatrix
+            lastEmitMs = now
+            lastEmittedDeg = smoothed
+            onHeading(smoothed)
         }
-
-        SensorManager.getOrientation(matrixToUse, orientation)
-        val rawDeg = Math.toDegrees(orientation[0].toDouble()).toFloat()
-        val smoothed = filter.update(rawDeg)
-
-        val now = System.currentTimeMillis()
-        if (now - lastEmitMs < MIN_EMIT_INTERVAL_MS) return
-        if (!lastEmittedDeg.isNaN() && abs(GeoMath.shortestAngleDelta(lastEmittedDeg, smoothed)) < 0.75f) {
-            return
-        }
-        lastEmitMs = now
-        lastEmittedDeg = smoothed
-        onHeading(smoothed)
     }
 
     override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
@@ -188,8 +194,10 @@ class CompassHeadingProvider(
             if (rot != null) return rot
         }
         @Suppress("DEPRECATION")
-        return (appContext.getSystemService(Context.WINDOW_SERVICE) as? WindowManager)
-            ?.defaultDisplay?.rotation ?: Surface.ROTATION_0
+        return runCatching {
+            (appContext.getSystemService(Context.WINDOW_SERVICE) as? WindowManager)
+                ?.defaultDisplay?.rotation
+        }.getOrNull() ?: Surface.ROTATION_0
     }
 
     companion object {

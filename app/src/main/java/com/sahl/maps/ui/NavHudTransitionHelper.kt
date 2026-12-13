@@ -39,11 +39,11 @@ object NavHudTransitionHelper {
         if (visible) {
             sheet.visibility = View.VISIBLE
             if (behavior != null && behavior.state == BottomSheetBehavior.STATE_HIDDEN) {
-                behavior.state = BottomSheetBehavior.STATE_COLLAPSED
+                runCatching { behavior.state = BottomSheetBehavior.STATE_COLLAPSED }
             }
         } else {
             if (behavior != null && behavior.state != BottomSheetBehavior.STATE_COLLAPSED) {
-                behavior.state = BottomSheetBehavior.STATE_COLLAPSED
+                runCatching { behavior.state = BottomSheetBehavior.STATE_COLLAPSED }
             }
             sheet.visibility = View.GONE
         }

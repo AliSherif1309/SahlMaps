@@ -36,8 +36,12 @@ class NavigationEngine(
     private val roadReports: RoadReportsStore? = null
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private val voice: VoiceGuidance? = if (enableVoice) VoiceGuidance(appContext) else null
+    private val voice: VoiceGuidance? = if (enableVoice) runCatching { VoiceGuidance(appContext) }.getOrNull() else null
     private val routeIdCounter = AtomicLong(1L)
+
+    private fun speakSafely(text: String) {
+        runCatching { voice?.speak(text) }
+    }
 
     private val _state = MutableStateFlow(
         NavState(
@@ -118,7 +122,7 @@ class NavigationEngine(
             )
         }
         if (!cur.voiceMuted) {
-            voice?.speak(appContext.getString(R.string.report_logged_spoken, hazardLabel(kind)))
+            speakSafely(appContext.getString(R.string.report_logged_spoken, hazardLabel(kind)))
         }
         return saved
     }
@@ -365,8 +369,8 @@ class NavigationEngine(
                 val withWp = plans.map { it.copy(waypoints = waypoints) }
                 applySelectedRoute(withWp, 0, autoStart, waypoints)
                 if (autoStart) {
-                    NavigationService.start(appContext)
-                    announceTieredPromptIfNeeded()
+                    runCatching { NavigationService.start(appContext) }
+                    runCatching { announceTieredPromptIfNeeded() }
                 }
             }.onFailure { err ->
                 _state.update {
@@ -391,7 +395,7 @@ class NavigationEngine(
         autoStart: Boolean,
         waypoints: List<PlaceResult>
     ) {
-        val plan = plans[index]
+        val plan = plans.getOrNull(index) ?: return
         resetPromptTracking()
         val firstStepIdx = if (plan.steps.size > 1 && plan.steps[0].maneuver == ManeuverKind.DEPART) 1 else 0
         val distToStep = plan.steps.getOrNull(firstStepIdx)?.routeOffsetMeters
@@ -467,10 +471,10 @@ class NavigationEngine(
                 errorMessage = null
             )
         }
-        NavigationService.start(appContext)
-        announceTieredPromptIfNeeded()
-        announceUpcomingIncidentIfNeeded()
-        announceUpcomingReportIfNeeded()
+        runCatching { NavigationService.start(appContext) }
+        runCatching { announceTieredPromptIfNeeded() }
+        runCatching { announceUpcomingIncidentIfNeeded() }
+        runCatching { announceUpcomingReportIfNeeded() }
     }
 
     fun stopNavigation() {
@@ -513,17 +517,22 @@ class NavigationEngine(
         speedMps: Float,
         accuracyMeters: Float = 15f
     ) {
-        val speedKmh = max(0, (speedMps * 3.6f).roundToInt())
+        if (!point.lat.isFinite() || !point.lon.isFinite()) return
+        val safeBearing = if (bearingDeg.isFinite()) bearingDeg else 0f
+        val safeSpeedMps = if (speedMps.isFinite() && speedMps >= 0f) speedMps else 0f
+        val safeAccuracy = if (accuracyMeters.isFinite()) accuracyMeters else 15f
+
+        val speedKmh = max(0, (safeSpeedMps * 3.6f).roundToInt())
         val cur = _state.value
-        val hasValidBearing = speedKmh >= MIN_BEARING_SPEED_KMH && bearingDeg > 0f
+        val hasValidBearing = speedKmh >= MIN_BEARING_SPEED_KMH && safeBearing > 0f
 
         if (cur.mode != NavMode.NAVIGATING || cur.route == null) {
             _state.update {
                 it.copy(
                     currentLocation = point,
                     snappedLocation = null,
-                    accuracyMeters = accuracyMeters,
-                    bearingDegrees = if (hasValidBearing) bearingDeg else it.bearingDegrees,
+                    accuracyMeters = safeAccuracy,
+                    bearingDegrees = if (hasValidBearing) safeBearing else it.bearingDegrees,
                     speedKmh = speedKmh
                 )
             }
@@ -549,7 +558,7 @@ class NavigationEngine(
                     mode = NavMode.ARRIVED,
                     currentLocation = point,
                     snappedLocation = route.destination.point,
-                    accuracyMeters = accuracyMeters,
+                    accuracyMeters = safeAccuracy,
                     traversedPointIndex = route.points.lastIndex.coerceAtLeast(0),
                     speedKmh = speedKmh,
                     isOverSpeedLimit = false,
@@ -569,7 +578,7 @@ class NavigationEngine(
                     remainingTimeSeconds = 0
                 )
             }
-            if (!cur.voiceMuted) voice?.speak(appContext.getString(R.string.arrived))
+            if (!cur.voiceMuted) speakSafely(appContext.getString(R.string.arrived))
             NavigationService.stop(appContext)
             return
         }
@@ -606,7 +615,7 @@ class NavigationEngine(
 
         // Ignore low-speed GPS bearing noise (< 3 km/h); align to active route segment if moving slowly
         val effectiveBearing = when {
-            hasValidBearing -> bearingDeg
+            hasValidBearing -> safeBearing
             speedKmh < MIN_BEARING_SPEED_KMH -> cur.bearingDegrees
             snap.segmentIndex < route.points.lastIndex ->
                 GeoMath.bearingDegrees(route.points[snap.segmentIndex], route.points[snap.segmentIndex + 1])
@@ -624,7 +633,7 @@ class NavigationEngine(
             (now - lastSpeedAlertTimeMs) > SPEED_ALERT_COOLDOWN_MS
         ) {
             lastSpeedAlertTimeMs = now
-            voice?.speak(appContext.getString(R.string.speed_alert_spoken, speedLimit))
+            speakSafely(appContext.getString(R.string.speed_alert_spoken, speedLimit))
         }
 
         val shouldReroute = !isOnRoute &&
@@ -643,7 +652,7 @@ class NavigationEngine(
             it.copy(
                 currentLocation = point,
                 snappedLocation = snappedPos,
-                accuracyMeters = accuracyMeters,
+                accuracyMeters = safeAccuracy,
                 bearingDegrees = effectiveBearing,
                 speedKmh = speedKmh,
                 currentSpeedLimitKmh = speedLimit,
@@ -663,7 +672,7 @@ class NavigationEngine(
 
         if (shouldReroute) {
             lastRerouteTimeMs = now
-            if (!cur.voiceMuted) voice?.speak(appContext.getString(R.string.rerouting))
+            if (!cur.voiceMuted) speakSafely(appContext.getString(R.string.rerouting))
             previewRouteTo(route.destination, autoStart = true, waypoints = cur.waypoints)
         } else {
             announceTieredPromptIfNeeded()
@@ -679,7 +688,7 @@ class NavigationEngine(
         val rep = st.upcomingReport ?: return
         val dist = st.distanceToUpcomingReportMeters ?: return
         if (announcedReportIds.add(rep.id)) {
-            voice?.speak(appContext.getString(R.string.report_ahead_spoken, hazardLabel(rep.kind), dist))
+            speakSafely(appContext.getString(R.string.report_ahead_spoken, hazardLabel(rep.kind), dist))
         }
     }
 
@@ -714,7 +723,7 @@ class NavigationEngine(
                         it.copy(fasterRoute = FasterRouteSuggestion(candidate, savedSec, label))
                     }
                     if (!_state.value.voiceMuted) {
-                        voice?.speak(appContext.getString(R.string.faster_route_spoken, savedMin))
+                        speakSafely(appContext.getString(R.string.faster_route_spoken, savedMin))
                     }
                 }
             }
@@ -726,7 +735,7 @@ class NavigationEngine(
         if (st.voiceMuted || st.mode != NavMode.NAVIGATING) return
         val inc = st.upcomingIncident ?: return
         if (announcedIncidentIds.add(inc.id)) {
-            voice?.speak(appContext.getString(R.string.incident_ahead_spoken, inc.description))
+            speakSafely(appContext.getString(R.string.incident_ahead_spoken, inc.description))
         }
     }
 
@@ -757,7 +766,7 @@ class NavigationEngine(
                 TIER_150_M -> appContext.getString(R.string.voice_in_meters_fmt, 150, step.instruction)
                 else -> step.instruction
             }
-            voice?.speak(prompt)
+            speakSafely(prompt)
         }
     }
 

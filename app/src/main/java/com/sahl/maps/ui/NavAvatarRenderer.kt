@@ -36,8 +36,12 @@ object NavAvatarRenderer {
         color: NavAvatarColor,
         sizePx: Int = 160
     ): Bitmap {
+        val safeSize = sizePx.coerceAtLeast(1)
         val base = renderPuckBitmap(style, color)
-        return if (sizePx == BITMAP_SIZE) base else Bitmap.createScaledBitmap(base, sizePx, sizePx, true)
+        if (base.isRecycled) {
+            return renderInternal(style, color, safeSize)
+        }
+        return if (safeSize == BITMAP_SIZE) base else Bitmap.createScaledBitmap(base, safeSize, safeSize, true)
     }
 
     private fun renderInternal(

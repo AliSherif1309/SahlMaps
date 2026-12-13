@@ -51,13 +51,15 @@ class NavigationService : Service(), LocationListener {
             stopSelf()
             return
         }
+        val initialTitle = getString(R.string.notif_nav_title)
         val initialNotif = buildNotification(
-            getString(R.string.notif_nav_title),
+            initialTitle,
             "",
             ManeuverKind.STRAIGHT,
             muted = false
         )
-        if (!promoteToForeground(initialNotif)) {
+        val initialFallback = buildPlainNotification(initialTitle, "", muted = false)
+        if (!promoteToForeground(initialNotif, initialFallback)) {
             postLocationErrorNotification(this)
             stopSelf()
             return
@@ -67,17 +69,24 @@ class NavigationService : Service(), LocationListener {
         val engine = (application as? SahlMapsApp)?.navEngine ?: return
         scope.launch {
             engine.state.collectLatest { st ->
-                val step = st.currentStep
-                val stepText = Formatters.formatStepInstruction(this@NavigationService, step)
-                    .ifBlank { getString(R.string.notif_nav_title) }
-                val distText = if (st.distanceToNextStepMeters > 0) {
-                    "${Formatters.formatDistance(this@NavigationService, st.distanceToNextStepMeters)} · $stepText"
-                } else stepText
-                val eta = Formatters.formatDuration(this@NavigationService, st.remainingTimeSeconds)
-                val sub = st.route?.destination?.name?.let { "$it · $eta" }.orEmpty()
                 runCatching {
-                    getSystemService(NotificationManager::class.java)
-                        ?.notify(NOTIF_ID, buildNotification(distText, sub, step?.maneuver, muted = st.voiceMuted))
+                    val step = st.currentStep
+                    val stepText = Formatters.formatStepInstruction(this@NavigationService, step)
+                        .ifBlank { getString(R.string.notif_nav_title) }
+                    val distText = if (st.distanceToNextStepMeters > 0) {
+                        "${Formatters.formatDistance(this@NavigationService, st.distanceToNextStepMeters)} · $stepText"
+                    } else stepText
+                    val eta = Formatters.formatDuration(this@NavigationService, st.remainingTimeSeconds)
+                    val sub = st.route?.destination?.name?.let { "$it · $eta" }.orEmpty()
+                    val nm = getSystemService(NotificationManager::class.java) ?: return@runCatching
+                    val notif = buildNotification(distText, sub, step?.maneuver, muted = st.voiceMuted)
+                    runCatching {
+                        nm.notify(NOTIF_ID, notif)
+                    }.onFailure {
+                        runCatching {
+                            nm.notify(NOTIF_ID, buildPlainNotification(distText, sub, muted = st.voiceMuted))
+                        }
+                    }
                 }
             }
         }
@@ -100,13 +109,11 @@ class NavigationService : Service(), LocationListener {
                 stopSelf()
                 return START_NOT_STICKY
             }
-            val notif = buildNotification(
-                getString(R.string.notif_nav_title),
-                "",
-                ManeuverKind.STRAIGHT,
-                muted = engine?.state?.value?.voiceMuted ?: false
-            )
-            if (!promoteToForeground(notif)) {
+            val title = getString(R.string.notif_nav_title)
+            val muted = engine?.state?.value?.voiceMuted ?: false
+            val notif = buildNotification(title, "", ManeuverKind.STRAIGHT, muted = muted)
+            val fallback = buildPlainNotification(title, "", muted = muted)
+            if (!promoteToForeground(notif, fallback)) {
                 stopSelf()
                 return START_NOT_STICKY
             }
@@ -121,7 +128,10 @@ class NavigationService : Service(), LocationListener {
         super.onDestroy()
     }
 
-    private fun promoteToForeground(notification: Notification): Boolean {
+    private fun promoteToForeground(
+        notification: Notification,
+        fallbackNotification: Notification? = null
+    ): Boolean {
         val fgType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
         } else {
@@ -137,6 +147,20 @@ class NavigationService : Service(), LocationListener {
         } catch (_: IllegalStateException) {
             isForegroundStarted = false
             false
+        } catch (_: RuntimeException) {
+            if (fallbackNotification != null) {
+                try {
+                    ServiceCompat.startForeground(this, NOTIF_ID, fallbackNotification, fgType)
+                    isForegroundStarted = true
+                    true
+                } catch (_: Exception) {
+                    isForegroundStarted = false
+                    false
+                }
+            } else {
+                isForegroundStarted = false
+                false
+            }
         }
     }
 
@@ -174,9 +198,10 @@ class NavigationService : Service(), LocationListener {
     }
 
     override fun onLocationChanged(location: Location) {
+        if (!location.latitude.isFinite() || !location.longitude.isFinite()) return
         val now = System.currentTimeMillis()
         val isGps = LocationManager.GPS_PROVIDER == location.provider
-        val accuracy = if (location.hasAccuracy()) location.accuracy else 15f
+        val accuracy = if (location.hasAccuracy() && location.accuracy.isFinite()) location.accuracy else 15f
 
         if (!GpsFilter.shouldAccept(isGps, accuracy, now, lastGpsFixMs)) {
             return
@@ -186,69 +211,93 @@ class NavigationService : Service(), LocationListener {
         }
 
         // Relax GPS polling when stationary (> 15 s under 5 km/h); restore when moving again.
-        val speedKmh = if (location.hasSpeed()) location.speed * 3.6f else 0f
+        val speedKmh = if (location.hasSpeed() && location.speed.isFinite()) location.speed * 3.6f else 0f
         gpsThrottle.onSpeedSample(speedKmh, now)?.let { startLocationUpdates(it) }
 
         val engine = (application as? SahlMapsApp)?.navEngine ?: return
         engine.onLocationUpdate(
             point = GeoPoint(location.latitude, location.longitude),
-            bearingDeg = if (location.hasBearing()) location.bearing else 0f,
-            speedMps = if (location.hasSpeed()) location.speed else 0f,
+            bearingDeg = if (location.hasBearing() && location.bearing.isFinite()) location.bearing else 0f,
+            speedMps = if (location.hasSpeed() && location.speed.isFinite()) location.speed else 0f,
             accuracyMeters = accuracy
         )
     }
 
-    internal fun buildNotification(
+    private fun createNavRemoteViews(
         title: String,
         text: String,
-        maneuver: ManeuverKind?,
+        maneuver: ManeuverKind?
+    ): RemoteViews = RemoteViews(packageName, R.layout.notif_sahl_nav).apply {
+        setImageViewResource(R.id.notifManeuverIcon, Formatters.maneuverIconRes(maneuver))
+        setTextViewText(R.id.notifTitle, title)
+        setTextViewText(R.id.notifSubtitle, text)
+    }
+
+    private fun buildBaseNotificationBuilder(
+        title: String,
+        text: String,
         muted: Boolean
-    ): Notification {
-        val openIntent = PendingIntent.getActivity(
-            this, 0,
-            Intent(this, MainActivity::class.java),
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-        )
-        val muteIntent = PendingIntent.getService(
-            this, 1,
-            Intent(this, NavigationService::class.java).setAction(ACTION_TOGGLE_MUTE),
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-        )
-        val endIntent = PendingIntent.getService(
-            this, 2,
-            Intent(this, NavigationService::class.java).setAction(ACTION_END_NAV),
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-        )
+    ): NotificationCompat.Builder {
+        val openIntent = runCatching {
+            PendingIntent.getActivity(
+                this, 0,
+                Intent(this, MainActivity::class.java),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+            )
+        }.getOrNull()
+        val muteIntent = runCatching {
+            PendingIntent.getService(
+                this, 1,
+                Intent(this, NavigationService::class.java).setAction(ACTION_TOGGLE_MUTE),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+            )
+        }.getOrNull()
+        val endIntent = runCatching {
+            PendingIntent.getService(
+                this, 2,
+                Intent(this, NavigationService::class.java).setAction(ACTION_END_NAV),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+            )
+        }.getOrNull()
 
         val muteLabel = getString(if (muted) R.string.notif_unmute else R.string.notif_mute)
         val muteIcon = if (muted) R.drawable.ic_voice_off else R.drawable.ic_voice
 
-        val cardViews = runCatching {
-            RemoteViews(packageName, R.layout.notif_sahl_nav).apply {
-                setImageViewResource(R.id.notifManeuverIcon, Formatters.maneuverIconRes(maneuver))
-                setTextViewText(R.id.notifTitle, title)
-                setTextViewText(R.id.notifSubtitle, text)
-            }
-        }.getOrNull()
-
-        val builder = NotificationCompat.Builder(this, CHANNEL_ID)
+        return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_notification_small)
             .setColor(GOLD)
             .setContentTitle(title)
             .setContentText(text)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
-            .setContentIntent(openIntent)
-            .addAction(muteIcon, muteLabel, muteIntent)
-            .addAction(R.drawable.ic_close, getString(R.string.end_navigation), endIntent)
+            .apply {
+                if (openIntent != null) setContentIntent(openIntent)
+                if (muteIntent != null) addAction(muteIcon, muteLabel, muteIntent)
+                if (endIntent != null) addAction(R.drawable.ic_close, getString(R.string.end_navigation), endIntent)
+            }
+    }
 
-        if (cardViews != null) {
-            builder
-                .setStyle(NotificationCompat.DecoratedCustomViewStyle())
-                .setCustomContentView(cardViews)
-                .setCustomBigContentView(cardViews)
-        }
-        return builder.build()
+    internal fun buildPlainNotification(
+        title: String,
+        text: String,
+        muted: Boolean
+    ): Notification = buildBaseNotificationBuilder(title, text, muted).build()
+
+    internal fun buildNotification(
+        title: String,
+        text: String,
+        maneuver: ManeuverKind?,
+        muted: Boolean
+    ): Notification = runCatching {
+        val compactViews = createNavRemoteViews(title, text, maneuver)
+        val expandedViews = createNavRemoteViews(title, text, maneuver)
+        buildBaseNotificationBuilder(title, text, muted)
+            .setStyle(NotificationCompat.DecoratedCustomViewStyle())
+            .setCustomContentView(compactViews)
+            .setCustomBigContentView(expandedViews)
+            .build()
+    }.getOrElse {
+        buildPlainNotification(title, text, muted)
     }
 
     companion object {
@@ -279,30 +328,36 @@ class NavigationService : Service(), LocationListener {
 
         private fun ensureChannel(context: Context) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                val ch = NotificationChannel(
-                    CHANNEL_ID,
-                    context.getString(R.string.notif_channel_nav),
-                    NotificationManager.IMPORTANCE_LOW
-                )
-                context.getSystemService(NotificationManager::class.java)?.createNotificationChannel(ch)
+                runCatching {
+                    val ch = NotificationChannel(
+                        CHANNEL_ID,
+                        context.getString(R.string.notif_channel_nav),
+                        NotificationManager.IMPORTANCE_LOW
+                    )
+                    context.getSystemService(NotificationManager::class.java)?.createNotificationChannel(ch)
+                }
             }
         }
 
-        private fun buildErrorNotification(context: Context): Notification =
-            NotificationCompat.Builder(context, CHANNEL_ID)
+        private fun buildErrorNotification(context: Context): Notification {
+            val openIntent = runCatching {
+                PendingIntent.getActivity(
+                    context, 0, Intent(context, MainActivity::class.java),
+                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+                )
+            }.getOrNull()
+            return NotificationCompat.Builder(context, CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_notification_small)
                 .setColor(EMERALD)
                 .setContentTitle(context.getString(R.string.notif_loc_error_title))
                 .setContentText(context.getString(R.string.notif_loc_error_text))
                 .setAutoCancel(true)
                 .setOngoing(false)
-                .setContentIntent(
-                    PendingIntent.getActivity(
-                        context, 0, Intent(context, MainActivity::class.java),
-                        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-                    )
-                )
+                .apply {
+                    if (openIntent != null) setContentIntent(openIntent)
+                }
                 .build()
+        }
 
         private fun postLocationErrorNotification(context: Context) {
             ensureChannel(context)

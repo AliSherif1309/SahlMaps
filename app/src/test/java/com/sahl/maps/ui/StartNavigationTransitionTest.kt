@@ -7,6 +7,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.location.LocationManager
+import android.speech.tts.TextToSpeech
 import android.view.ContextThemeWrapper
 import android.view.View
 import android.view.ViewGroup
@@ -25,6 +26,7 @@ import com.sahl.maps.data.MapsPrefs
 import com.sahl.maps.data.NavAvatarColor
 import com.sahl.maps.data.NavAvatarStyle
 import com.sahl.maps.data.NavMode
+import com.sahl.maps.data.NavPuckScale
 import com.sahl.maps.data.NavState
 import com.sahl.maps.data.NavStep
 import com.sahl.maps.data.PlaceResult
@@ -32,6 +34,7 @@ import com.sahl.maps.data.RoutePlan
 import com.sahl.maps.data.SavedPlacesStore
 import com.sahl.maps.nav.NavigationEngine
 import com.sahl.maps.nav.NavigationService
+import com.sahl.maps.nav.VoiceGuidance
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -307,5 +310,108 @@ class StartNavigationTransitionTest {
             if (id.isNotBlank()) notifIds.add(id.substringAfter("/"))
         }
         assertTrue(notifIds.containsAll(listOf("notifManeuverIcon", "notifTitle", "notifSubtitle")))
+    }
+
+    @Test
+    fun notifLayout_usesOnlyRemoteViewsWhitelistedWidgetsAndNoAppAttributes() {
+        val factory = DocumentBuilderFactory.newInstance().apply {
+            setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true)
+            setFeature("http://apache.org/xml/features/disallow-doctype-decl", true)
+            isXIncludeAware = false
+            isExpandEntityReferences = false
+        }
+        val whitelisted = setOf(
+            "LinearLayout",
+            "RelativeLayout",
+            "FrameLayout",
+            "TextView",
+            "ImageView",
+            "ProgressBar"
+        )
+        val notifDoc = factory.newDocumentBuilder().parse(File("src/main/res/layout/notif_sahl_nav.xml"))
+        val nodes = notifDoc.getElementsByTagName("*")
+        assertTrue(nodes.length > 0)
+        for (i in 0 until nodes.length) {
+            val el = nodes.item(i) as? Element ?: continue
+            assertTrue(
+                "Unsupported RemoteViews tag: ${el.tagName}",
+                el.tagName in whitelisted
+            )
+            val attrs = el.attributes
+            for (j in 0 until attrs.length) {
+                val attrName = attrs.item(j).nodeName
+                assertFalse(
+                    "Unexpected app: attribute in RemoteViews layout: $attrName",
+                    attrName.startsWith("app:")
+                )
+            }
+        }
+
+        val bgDoc = factory.newDocumentBuilder().parse(File("src/main/res/drawable/bg_sahl_nav_notif.xml"))
+        assertEquals("shape", bgDoc.documentElement.tagName)
+        assertEquals("rectangle", bgDoc.documentElement.getAttribute("android:shape"))
+    }
+
+    @Test
+    fun navigationService_plainFallbackNotification_buildsValidOngoingNotification() {
+        val controller = Robolectric.buildService(NavigationService::class.java)
+        val service = controller.get()
+
+        val plainUnmuted = service.buildPlainNotification(
+            title = "Head north",
+            text = "Doha · 5 min",
+            muted = false
+        )
+        assertNotNull(plainUnmuted)
+        assertTrue((plainUnmuted.flags and Notification.FLAG_ONGOING_EVENT) != 0)
+        assertEquals("Head north", plainUnmuted.extras.getCharSequence(Notification.EXTRA_TITLE)?.toString())
+
+        val plainMuted = service.buildPlainNotification(
+            title = "Turn right",
+            text = "Corniche · 2 min",
+            muted = true
+        )
+        assertNotNull(plainMuted)
+        assertTrue((plainMuted.flags and Notification.FLAG_ONGOING_EVENT) != 0)
+    }
+
+    @Test
+    fun mapLibreExpressions_sanitizeInvalidBaseAndEnforceAscendingStops() {
+        assertTrue(NavPuckScale.EXPONENTIAL_BASE > 0f && NavPuckScale.EXPONENTIAL_BASE != 1f)
+        for (i in 1 until NavPuckScale.STOPS.size) {
+            assertTrue(
+                "NavPuckScale stops must be strictly ascending",
+                NavPuckScale.STOPS[i].first > NavPuckScale.STOPS[i - 1].first
+            )
+        }
+
+        val expr1 = MapRouteRenderer.zoomWidthExpr(1f, 17 to 12f, 8 to 4f).toArray()
+        assertEquals("interpolate", expr1[0])
+        val interp1 = expr1[1] as Array<*>
+        assertEquals("exponential", interp1[0])
+        val base1 = (interp1[1] as Number).toDouble()
+        assertTrue(base1 > 0.0 && base1 != 1.0)
+
+        val expr2 = MapRouteRenderer.zoomWidthExpr(Float.NaN, 8 to Float.NaN, 12 to 6f).toArray()
+        assertEquals("interpolate", expr2[0])
+        val interp2 = expr2[1] as Array<*>
+        val base2 = (interp2[1] as Number).toDouble()
+        assertTrue(base2 > 0.0 && base2 != 1.0)
+        // Must have fallen back to 2 valid ascending stops (plus operator, interpolator, input = 7 elements)
+        assertEquals(7, expr2.size)
+        assertTrue((expr2[5] as Number).toDouble() > (expr2[3] as Number).toDouble())
+    }
+
+    @Test
+    fun voiceGuidance_initSpeakAndShutdown_neverCrash() {
+        val app = RuntimeEnvironment.getApplication()
+        val vg = VoiceGuidance(app)
+        vg.speak("before init")
+        vg.onInit(TextToSpeech.ERROR)
+        vg.onInit(TextToSpeech.SUCCESS)
+        vg.speak("Turn right onto Al Corniche")
+        vg.speak("")
+        vg.shutdown()
+        vg.speak("after shutdown")
     }
 }
