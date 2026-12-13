@@ -2,6 +2,8 @@ package com.sahl.maps.data
 
 import android.content.Context
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -62,5 +64,17 @@ class NavAvatarTest {
         assertTrue(z11 <= 0.36f)
         assertTrue(z14_5 in 0.50f..0.65f)
         assertTrue(z17 >= 0.80f)
+    }
+
+    @Test
+    fun bespoke3dAssets_wiredOnlyForFlagshipFourStyles() {
+        assertNotNull(NavAvatarStyle.FLOATING_ARROW_3D.drawableRes3d)
+        assertNotNull(NavAvatarStyle.SEDAN.drawableRes3d)
+        assertNotNull(NavAvatarStyle.SPORT_COUPE.drawableRes3d)
+        assertNotNull(NavAvatarStyle.SUV_4X4.drawableRes3d)
+
+        assertNull(NavAvatarStyle.SHARP_GOLD_ARROW.drawableRes3d)
+        assertNull(NavAvatarStyle.CLASSIC_RING.drawableRes3d)
+        assertNull(NavAvatarStyle.PICKUP_4X4.drawableRes3d)
     }
 }

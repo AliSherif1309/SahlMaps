@@ -13,6 +13,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import kotlin.math.abs
 
@@ -129,5 +130,20 @@ class CinematicNavAndAvatarTest {
             }
         }
         assertEquals(NavAvatarStyle.entries.size * NavAvatarColor.entries.size, rendered.size)
+
+        // Also verify with Application context initialized (3D WebP decode + fallback)
+        NavAvatarRenderer.init(RuntimeEnvironment.getApplication())
+        val renderedWithCtx = HashSet<Bitmap>()
+        for (style in NavAvatarStyle.entries) {
+            for (color in NavAvatarColor.entries) {
+                val bmp = NavAvatarRenderer.renderPuckBitmap(style, color)
+                assertFalse(bmp.isRecycled)
+                assertEquals(256, bmp.width)
+                assertEquals(256, bmp.height)
+                assertEquals(Bitmap.Config.ARGB_8888, bmp.config)
+                renderedWithCtx.add(bmp)
+            }
+        }
+        assertEquals(NavAvatarStyle.entries.size * NavAvatarColor.entries.size, renderedWithCtx.size)
     }
 }

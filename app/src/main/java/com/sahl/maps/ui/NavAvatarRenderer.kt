@@ -1,12 +1,17 @@
 package com.sahl.maps.ui
 
+import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffXfermode
 import android.graphics.RadialGradient
+import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Shader
 import com.sahl.maps.data.NavAvatarColor
@@ -22,6 +27,14 @@ object NavAvatarRenderer {
 
     const val BITMAP_SIZE = 256
     private val cache = ConcurrentHashMap<Pair<NavAvatarStyle, NavAvatarColor>, Bitmap>()
+
+    @Volatile
+    private var appContext: Context? = null
+
+    fun init(context: Context) {
+        appContext = context.applicationContext
+        cache.clear()
+    }
 
     fun renderPuckBitmap(style: NavAvatarStyle, color: NavAvatarColor): Bitmap {
         val key = style to color
@@ -50,6 +63,9 @@ object NavAvatarRenderer {
         color: NavAvatarColor,
         size: Int
     ): Bitmap {
+        val decoded3d = load3dAssetBitmap(style, color, size)
+        if (decoded3d != null) return decoded3d
+
         val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
         val scale = size / 256f
@@ -68,6 +84,54 @@ object NavAvatarRenderer {
 
         canvas.restore()
         return bmp
+    }
+
+    private fun load3dAssetBitmap(
+        style: NavAvatarStyle,
+        color: NavAvatarColor,
+        size: Int
+    ): Bitmap? {
+        val resId = style.drawableRes3d ?: return null
+        val ctx = appContext ?: return null
+        val opts = BitmapFactory.Options().apply { inScaled = false }
+        val src = runCatching { BitmapFactory.decodeResource(ctx.resources, resId, opts) }.getOrNull()
+            ?: return null
+        if (src.width <= 0 || src.height <= 0 || src.isRecycled) return null
+
+        val out = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(out)
+        val dstRect = Rect(0, 0, size, size)
+        val drawPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+        canvas.drawBitmap(src, null, dstRect, drawPaint)
+
+        // Keep signature PEARL_WHITE untinted so 3D metallic shading & taillights stay photorealistic;
+        // apply a subtle SRC_ATOP glaze for non-default swatches.
+        if (color != NavAvatarColor.PEARL_WHITE) {
+            val glazeAlpha = when (color) {
+                NavAvatarColor.MIDNIGHT_BLACK -> 42
+                NavAvatarColor.METALLIC_SILVER -> 34
+                NavAvatarColor.SAHL_EMERALD -> 46
+                NavAvatarColor.WARM_GOLD -> 40
+                NavAvatarColor.PEARL_WHITE -> 0
+            }
+            if (glazeAlpha > 0) {
+                val glazePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    this.color = Color.argb(
+                        glazeAlpha,
+                        Color.red(color.argb),
+                        Color.green(color.argb),
+                        Color.blue(color.argb)
+                    )
+                    xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC_ATOP)
+                }
+                canvas.drawRect(0f, 0f, size.toFloat(), size.toFloat(), glazePaint)
+            }
+        }
+
+        if (src !== out && !src.isRecycled) {
+            src.recycle()
+        }
+        return out
     }
 
     private fun darken(argb: Int, factor: Float): Int {
