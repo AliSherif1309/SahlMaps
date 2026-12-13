@@ -351,6 +351,9 @@ object SearchCoordinateHelper {
     fun isExactCoordPlace(place: PlaceResult): Boolean =
         place.category == EXACT_COORD_CATEGORY || place.id.startsWith(EXACT_COORD_ID_PREFIX)
 
+    private fun isPinnedPlace(place: PlaceResult): Boolean =
+        isExactCoordPlace(place) || QatarInwaniClient.isBluePlatePlace(place)
+
     fun normalizePlaceName(name: String): String {
         val digitsNorm = normalizeDigitsAndSeparators(name)
         val arabicNorm = normalizeArabic(digitsNorm)
@@ -370,13 +373,13 @@ object SearchCoordinateHelper {
         places: List<PlaceResult>,
         radiusMeters: Double = DEFAULT_DEDUP_RADIUS_METERS
     ): List<PlaceResult> {
-        if (places.size <= 1) return places.map { if (isExactCoordPlace(it)) it else sanitizeSubtitle(it) }
+        if (places.size <= 1) return places.map { if (isPinnedPlace(it)) it else sanitizeSubtitle(it) }
         val kept = ArrayList<PlaceResult>(places.size)
         val keptNormalizedNames = ArrayList<String>(places.size)
         val keptIds = HashSet<String>(places.size)
 
         for (rawCandidate in places) {
-            if (isExactCoordPlace(rawCandidate)) {
+            if (isPinnedPlace(rawCandidate)) {
                 if (rawCandidate.id.isBlank() || keptIds.add(rawCandidate.id)) {
                     kept.add(rawCandidate)
                     keptNormalizedNames.add(normalizePlaceName(rawCandidate.name))
@@ -390,7 +393,7 @@ object SearchCoordinateHelper {
             var dupIndex = -1
             if (normName.isNotEmpty()) {
                 for (i in kept.indices) {
-                    if (!isExactCoordPlace(kept[i]) &&
+                    if (!isPinnedPlace(kept[i]) &&
                         keptNormalizedNames[i] == normName &&
                         GeoMath.distanceMeters(kept[i].point, candidate.point) <= radiusMeters
                     ) {

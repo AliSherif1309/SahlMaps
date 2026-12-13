@@ -161,15 +161,29 @@ fun buildPlaceRow(
         attachSahlPressSpring()
 
         val isExactCoord = !isFav && com.sahl.maps.data.SearchCoordinateHelper.isExactCoordPlace(place)
+        val isBluePlate = !isFav && com.sahl.maps.data.QatarInwaniClient.isBluePlatePlace(place)
         val badgeBgColor = when {
+            isBluePlate -> 0xFF1D4ED8.toInt()
             isFav -> if (palette.isDark) 0x33D4A359 else 0x26D4A359
             isExactCoord -> if (palette.isDark) 0x33D4A359 else 0x20D4A359
             else -> if (palette.isDark) 0x290E4D3B else 0x140E4D3B
         }
-        val badgeStrokeColor = if (isFav || isExactCoord) 0x66D4A359 else palette.hairline
+        val badgeStrokeColor = when {
+            isBluePlate -> 0xFF60A5FA.toInt()
+            isFav || isExactCoord -> 0x66D4A359
+            else -> palette.hairline
+        }
         val iconBadge = ImageView(context).apply {
-            setImageResource(if (isFav) R.drawable.ic_star else R.drawable.ic_pin)
-            if (!isFav) {
+            setImageResource(
+                when {
+                    isFav -> R.drawable.ic_star
+                    isBluePlate -> R.drawable.ic_blue_plate
+                    else -> R.drawable.ic_pin
+                }
+            )
+            if (isBluePlate) {
+                imageTintList = ColorStateList.valueOf(0xFFFFFFFF.toInt())
+            } else if (!isFav) {
                 imageTintList = ColorStateList.valueOf(if (palette.isDark) palette.gold else palette.emerald)
             }
             scaleType = ImageView.ScaleType.CENTER_INSIDE

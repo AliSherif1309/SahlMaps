@@ -25,7 +25,8 @@ data class SearchContext(
     val tomtomApiKey: String = "",
     val googlePlacesApiKey: String = "",
     val exactCoordTitle: String = "Pinned Location",
-    val isOnline: Boolean = true
+    val isOnline: Boolean = true,
+    val isArabicUi: Boolean = false
 ) {
     val biasPoint: GeoPoint? get() = userLocation ?: mapCenter
 }
@@ -57,6 +58,9 @@ class FederatedSearchEngine(
     private val reverseGeocodeProvider: suspend (lat: Double, lon: Double, language: String, apiKey: String) -> PlaceResult?,
     private val linkResolver: suspend (rawText: String, refPoint: GeoPoint?) -> LinkResolution? = { text, ref ->
         SearchLinkResolver.resolve(text, ref)
+    },
+    private val bluePlateProvider: suspend (query: QatarBluePlateQuery, isArabic: Boolean) -> PlaceResult? = { q, isAr ->
+        QatarInwaniClient.lookup(q)?.let { QatarInwaniClient.formatBluePlatePlace(it, isAr) }
     }
 ) {
 
@@ -138,7 +142,21 @@ class FederatedSearchEngine(
             }
         }
 
-        // 3. Normal text search: emit Saved & Recent matches immediately while network runs
+        // 3. Qatar Blue Plate (Inwani) official CGIS lookup + parallel fallback
+        val bluePlateQuery = QatarAddressParser.parse(query)
+        if (bluePlateQuery != null) {
+            if (localMatches.isNotEmpty()) {
+                onPartialUpdate?.invoke(
+                    FederatedSearchUpdate(results = localMatches, isLoading = context.isOnline, exactPlace = null)
+                )
+            }
+            if (!context.isOnline) {
+                return FederatedSearchUpdate(results = localMatches, isLoading = false, exactPlace = null)
+            }
+            return executeBluePlateSearch(bluePlateQuery, query, context, localMatches)
+        }
+
+        // 4. Normal text search: emit Saved & Recent matches immediately while network runs
         if (localMatches.isNotEmpty()) {
             onPartialUpdate?.invoke(
                 FederatedSearchUpdate(results = localMatches, isLoading = context.isOnline, exactPlace = null)
@@ -149,6 +167,33 @@ class FederatedSearchEngine(
         }
 
         return executeNetworkSearch(query, context, localMatches, onPartialUpdate)
+    }
+
+    private suspend fun executeBluePlateSearch(
+        bluePlateQuery: QatarBluePlateQuery,
+        rawQuery: String,
+        context: SearchContext,
+        localMatches: List<PlaceResult>
+    ): FederatedSearchUpdate = coroutineScope {
+        val isArabic = SearchCoordinateHelper.containsArabic(rawQuery) || context.isArabicUi
+        val cgisDeferred = async(Dispatchers.IO) {
+            runCatching { bluePlateProvider(bluePlateQuery, isArabic) }.getOrNull()
+        }
+        val fallbackQuery = bluePlateQuery.toFallbackSearchQuery()
+        val fallbackDeferred = async {
+            executeNetworkSearch(fallbackQuery, context, emptyList(), onPartialUpdate = null)
+        }
+
+        val cgisPlace = cgisDeferred.await()
+        val fallbackUpdate = fallbackDeferred.await()
+        val finalList = buildFinalList(
+            exactPlace = cgisPlace,
+            localMatches = localMatches,
+            remoteResults = fallbackUpdate.results,
+            query = fallbackQuery,
+            biasPoint = context.biasPoint
+        )
+        FederatedSearchUpdate(results = finalList, isLoading = false, exactPlace = cgisPlace)
     }
 
     private suspend fun executeNetworkSearch(

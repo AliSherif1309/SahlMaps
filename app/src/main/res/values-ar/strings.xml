@@ -221,4 +221,12 @@
     <string name="crash_report_dismiss">إغلاق</string>
     <string name="crash_report_copied">تم نسخ سجل التعطل</string>
     <string name="crash_report_empty">لا يوجد تقرير تعطل مسجّل.</string>
+    <string name="blue_plate_pill">عنواني</string>
+    <string name="blue_plate_dialog_title">عنوان اللوحة الزرقاء</string>
+    <string name="blue_plate_zone">المنطقة</string>
+    <string name="blue_plate_street">الشارع</string>
+    <string name="blue_plate_building_opt">المبنى (اختياري)</string>
+    <string name="blue_plate_search_action">بحث</string>
+    <string name="blue_plate_invalid_input">أدخل رقم المنطقة والشارع بشكل صحيح.</string>
+    <string name="blue_plate_subtitle">عنواني · اللوحة الزرقاء</string>
 </resources>
