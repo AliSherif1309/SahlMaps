@@ -85,4 +85,28 @@ class NavigationEngineTest {
         assertFalse(GpsFilter.shouldAccept(false, 20f, 2_000L, 1_000L))
         assertTrue(GpsFilter.shouldAccept(false, 20f, 7_000L, 1_000L))
     }
+
+    @Test
+    fun roadReports_reportConfirmAndDismissWork() {
+        val rep = engine.reportHazard(HazardKind.SPEED_CAMERA)
+        assertTrue(engine.state.value.roadReports.any { it.id == rep.id })
+
+        engine.confirmUpcomingReport(rep.id)
+        val confirmed = engine.state.value.roadReports.first { it.id == rep.id }
+        assertEquals(2, confirmed.confirmations)
+
+        engine.dismissUpcomingReport(rep.id)
+        assertTrue(engine.state.value.roadReports.none { it.id == rep.id })
+    }
+
+    @Test
+    fun arrival_populatesTripSummaryAndStopsSimulation() {
+        engine.onLocationUpdate(dest.point, 90f, 5f)
+        val st = engine.state.value
+        assertEquals(NavMode.ARRIVED, st.mode)
+        assertNotNull(st.tripSummary)
+        assertEquals("Dest", st.tripSummary!!.destinationName)
+        assertEquals(9_000, st.tripSummary!!.distanceMeters)
+        assertFalse(st.isSimulating)
+    }
 }

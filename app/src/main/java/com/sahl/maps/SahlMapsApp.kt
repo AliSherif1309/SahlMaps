@@ -3,6 +3,7 @@ package com.sahl.maps
 import android.app.Application
 import com.aly.typography.ArabicFonts
 import com.sahl.maps.data.MapsPrefs
+import com.sahl.maps.data.RoadReportsStore
 import com.sahl.maps.data.SavedPlacesStore
 import com.sahl.maps.nav.NavigationEngine
 import org.maplibre.android.MapLibre
@@ -15,6 +16,9 @@ class SahlMapsApp : Application() {
     lateinit var savedPlaces: SavedPlacesStore
         private set
 
+    lateinit var roadReports: RoadReportsStore
+        private set
+
     lateinit var navEngine: NavigationEngine
         private set
 
@@ -24,6 +28,7 @@ class SahlMapsApp : Application() {
         MapLibre.getInstance(this)
         prefs = MapsPrefs(this)
         savedPlaces = SavedPlacesStore(this)
-        navEngine = NavigationEngine(this, prefs, savedPlaces)
+        roadReports = RoadReportsStore(this)
+        navEngine = NavigationEngine(this, prefs, savedPlaces, roadReports = roadReports)
     }
 }

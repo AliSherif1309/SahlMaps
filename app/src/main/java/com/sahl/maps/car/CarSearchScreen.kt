@@ -3,12 +3,17 @@ package com.sahl.maps.car
 import androidx.car.app.CarContext
 import androidx.car.app.Screen
 import androidx.car.app.model.*
+import androidx.lifecycle.DefaultLifecycleObserver
+import androidx.lifecycle.LifecycleOwner
 import com.sahl.maps.R
 import com.sahl.maps.SahlMapsApp
 import com.sahl.maps.data.PlaceResult
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
@@ -24,10 +29,18 @@ class CarSearchScreen(
     private data class ShortcutItem(val title: String, val subtitle: String, val place: PlaceResult)
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var searchJob: Job? = null
     private var results: List<ShortcutItem> = buildInitialShortcuts()
     private var isLoading = false
 
     init {
+        lifecycle.addObserver(object : DefaultLifecycleObserver {
+            override fun onDestroy(owner: LifecycleOwner) {
+                searchJob?.cancel()
+                scope.cancel()
+            }
+        })
+
         if (initialCategory != null) {
             isLoading = true
             scope.launch {
@@ -106,14 +119,20 @@ class CarSearchScreen(
 
         return SearchTemplate.Builder(object : SearchTemplate.SearchCallback {
             override fun onSearchTextChanged(searchText: String) {
-                if (searchText.length >= 3) performSearch(searchText)
-                else if (searchText.isBlank()) {
+                searchJob?.cancel()
+                if (searchText.length >= 3) {
+                    searchJob = scope.launch {
+                        delay(350L)
+                        performSearch(searchText)
+                    }
+                } else if (searchText.isBlank()) {
                     results = buildInitialShortcuts()
                     invalidate()
                 }
             }
 
             override fun onSearchSubmitted(searchText: String) {
+                searchJob?.cancel()
                 if (searchText.isNotBlank()) performSearch(searchText)
             }
         })

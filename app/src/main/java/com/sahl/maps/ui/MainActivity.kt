@@ -11,6 +11,7 @@ import android.location.LocationManager
 import com.google.android.material.snackbar.Snackbar
 import android.net.Uri
 import android.os.Bundle
+import android.speech.RecognizerIntent
 import android.text.Editable
 import android.text.TextWatcher
 import android.view.Gravity
@@ -19,6 +20,7 @@ import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
+import android.widget.GridLayout
 import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -98,6 +100,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
     private lateinit var chipPreviewAvoidHighways: Chip
     private lateinit var searchInput: EditText
     private lateinit var searchProgress: ProgressBar
+    private lateinit var btnVoiceSearch: ImageButton
     private lateinit var btnClearSearch: ImageButton
     private lateinit var searchResultsCard: View
     private lateinit var searchResultsList: LinearLayout
@@ -107,30 +110,64 @@ class MainActivity : AppCompatActivity(), LocationListener {
     private lateinit var ivManeuverIcon: ImageView
     private lateinit var tvTurnDistance: TextView
     private lateinit var tvTurnInstruction: TextView
+    private lateinit var laneGuidanceRow: LinearLayout
     private lateinit var tvThenInstruction: TextView
     private lateinit var prayerEtaPillCard: View
     private lateinit var tvPrayerEtaPill: TextView
     private lateinit var incidentBannerCard: View
     private lateinit var tvIncidentBanner: TextView
+    private lateinit var reportAlertCard: View
+    private lateinit var ivReportAlertIcon: ImageView
+    private lateinit var tvReportAlertTitle: TextView
+    private lateinit var btnReportStillThere: MaterialButton
+    private lateinit var btnReportNotThere: MaterialButton
+    private lateinit var fasterRouteCard: View
+    private lateinit var tvFasterRouteLabel: TextView
+    private lateinit var btnFasterRouteSwitch: MaterialButton
+    private lateinit var btnFasterRouteKeep: MaterialButton
     private lateinit var tripTrafficBar: TripTrafficBarView
     private lateinit var chipParking: Chip
+    private lateinit var arrivedSummaryGroup: View
+    private lateinit var tvArrivedTitle: TextView
+    private lateinit var tvArrivedStats: TextView
+    private lateinit var btnArrivedDone: MaterialButton
     private lateinit var tvDestinationTitle: TextView
     private lateinit var tvEtaMain: TextView
     private lateinit var tvTrafficBadge: TextView
     private lateinit var tvEtaSub: TextView
+    private lateinit var btnSimulateRoute: ImageButton
     private lateinit var btnShareEta: ImageButton
     private lateinit var btnStartOrEnd: MaterialButton
     private lateinit var btnCancelPreview: MaterialButton
+    private lateinit var btnSimPill: MaterialButton
     private lateinit var btnRecenterPill: MaterialButton
     private lateinit var fabCompass: FloatingActionButton
     private lateinit var fabTraffic: FloatingActionButton
     private lateinit var fabVoice: FloatingActionButton
     private lateinit var fabAddStop: FloatingActionButton
     private lateinit var fabOverview: FloatingActionButton
+    private lateinit var fabReportHazard: FloatingActionButton
     private lateinit var fabRecenter: FloatingActionButton
     private lateinit var speedCard: View
     private lateinit var tvSpeed: TextView
     private lateinit var tvSpeedLimit: TextView
+
+    private val voiceSearchLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == RESULT_OK) {
+            val spoken = result.data
+                ?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+                ?.firstOrNull()
+                ?.trim()
+                .orEmpty()
+            if (spoken.isNotBlank()) {
+                searchInput.setText(spoken)
+                searchInput.setSelection(spoken.length)
+                runSearch(spoken, showErrorToast = true)
+            }
+        }
+    }
 
     private val locationPermLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -190,6 +227,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
         chipPreviewAvoidHighways = findViewById(R.id.chipPreviewAvoidHighways)
         searchInput = findViewById(R.id.searchInput)
         searchProgress = findViewById(R.id.searchProgress)
+        btnVoiceSearch = findViewById(R.id.btnVoiceSearch)
         btnClearSearch = findViewById(R.id.btnClearSearch)
         searchResultsCard = findViewById(R.id.searchResultsCard)
         searchResultsList = findViewById(R.id.searchResultsList)
@@ -199,20 +237,36 @@ class MainActivity : AppCompatActivity(), LocationListener {
         ivManeuverIcon = findViewById(R.id.ivManeuverIcon)
         tvTurnDistance = findViewById(R.id.tvTurnDistance)
         tvTurnInstruction = findViewById(R.id.tvTurnInstruction)
+        laneGuidanceRow = findViewById(R.id.laneGuidanceRow)
         tvThenInstruction = findViewById(R.id.tvThenInstruction)
         prayerEtaPillCard = findViewById(R.id.prayerEtaPillCard)
         tvPrayerEtaPill = findViewById(R.id.tvPrayerEtaPill)
         incidentBannerCard = findViewById(R.id.incidentBannerCard)
         tvIncidentBanner = findViewById(R.id.tvIncidentBanner)
+        reportAlertCard = findViewById(R.id.reportAlertCard)
+        ivReportAlertIcon = findViewById(R.id.ivReportAlertIcon)
+        tvReportAlertTitle = findViewById(R.id.tvReportAlertTitle)
+        btnReportStillThere = findViewById(R.id.btnReportStillThere)
+        btnReportNotThere = findViewById(R.id.btnReportNotThere)
+        fasterRouteCard = findViewById(R.id.fasterRouteCard)
+        tvFasterRouteLabel = findViewById(R.id.tvFasterRouteLabel)
+        btnFasterRouteSwitch = findViewById(R.id.btnFasterRouteSwitch)
+        btnFasterRouteKeep = findViewById(R.id.btnFasterRouteKeep)
         tripTrafficBar = findViewById(R.id.tripTrafficBar)
         chipParking = findViewById(R.id.chipParking)
+        arrivedSummaryGroup = findViewById(R.id.arrivedSummaryGroup)
+        tvArrivedTitle = findViewById(R.id.tvArrivedTitle)
+        tvArrivedStats = findViewById(R.id.tvArrivedStats)
+        btnArrivedDone = findViewById(R.id.btnArrivedDone)
         tvDestinationTitle = findViewById(R.id.tvDestinationTitle)
         tvEtaMain = findViewById(R.id.tvEtaMain)
         tvTrafficBadge = findViewById(R.id.tvTrafficBadge)
         tvEtaSub = findViewById(R.id.tvEtaSub)
+        btnSimulateRoute = findViewById(R.id.btnSimulateRoute)
         btnShareEta = findViewById(R.id.btnShareEta)
         btnStartOrEnd = findViewById(R.id.btnStartOrEnd)
         btnCancelPreview = findViewById(R.id.btnCancelPreview)
+        btnSimPill = findViewById(R.id.btnSimPill)
         btnRecenterPill = findViewById(R.id.btnRecenterPill)
         fabCompass = findViewById(R.id.fabCompass)
         fabTraffic = findViewById(R.id.fabTraffic)
@@ -220,6 +274,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
         fabVoice = findViewById(R.id.fabVoice)
         fabAddStop = findViewById(R.id.fabAddStop)
         fabOverview = findViewById(R.id.fabOverview)
+        fabReportHazard = findViewById(R.id.fabReportHazard)
         fabRecenter = findViewById(R.id.fabRecenter)
         speedCard = findViewById(R.id.speedCard)
         tvSpeed = findViewById(R.id.tvSpeed)
@@ -375,6 +430,18 @@ class MainActivity : AppCompatActivity(), LocationListener {
             }
         })
 
+        btnVoiceSearch.setOnClickListener {
+            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                putExtra(RecognizerIntent.EXTRA_PROMPT, getString(R.string.search_hint))
+            }
+            if (intent.resolveActivity(packageManager) != null) {
+                voiceSearchLauncher.launch(intent)
+            } else {
+                Toast.makeText(this, R.string.voice_search_unavailable, Toast.LENGTH_SHORT).show()
+            }
+        }
+
         btnClearSearch.setOnClickListener {
             searchJob?.cancel()
             searchInput.text.clear()
@@ -499,6 +566,25 @@ class MainActivity : AppCompatActivity(), LocationListener {
         val recenterAction = View.OnClickListener { recenterActiveCamera() }
         fabRecenter.setOnClickListener(recenterAction)
         btnRecenterPill.setOnClickListener(recenterAction)
+
+        fabReportHazard.setOnClickListener { showReportHazardSheet() }
+
+        btnReportStillThere.setOnClickListener {
+            app.navEngine.state.value.upcomingReport?.let { rep ->
+                app.navEngine.confirmUpcomingReport(rep.id)
+                Toast.makeText(this, R.string.report_thanks, Toast.LENGTH_SHORT).show()
+            }
+        }
+        btnReportNotThere.setOnClickListener {
+            app.navEngine.state.value.upcomingReport?.let { rep ->
+                app.navEngine.dismissUpcomingReport(rep.id)
+            }
+        }
+        btnFasterRouteSwitch.setOnClickListener { app.navEngine.acceptFasterRoute() }
+        btnFasterRouteKeep.setOnClickListener { app.navEngine.dismissFasterRoute() }
+        btnSimulateRoute.setOnClickListener { app.navEngine.startSimulatedDrive() }
+        btnSimPill.setOnClickListener { app.navEngine.stopSimulation() }
+        btnArrivedDone.setOnClickListener { app.navEngine.stopNavigation() }
 
         btnCancelPreview.setOnClickListener {
             autoRecenterJob?.cancel()
@@ -1101,6 +1187,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
 
         val isNav = st.mode == NavMode.NAVIGATING || st.mode == NavMode.ARRIVED
         val isPreview = st.mode == NavMode.PREVIEW
+        val isArrivedSummary = st.mode == NavMode.ARRIVED && st.tripSummary != null
         val modeChanged = st.mode != lastRenderedMode
         lastRenderedMode = st.mode
 
@@ -1120,19 +1207,33 @@ class MainActivity : AppCompatActivity(), LocationListener {
         quickChipsScroll.visibility = if (st.mode == NavMode.EXPLORE) View.VISIBLE else View.GONE
         // Keep the Traffic/Recenter FABs off the route and destination pin while previewing.
         fabTraffic.visibility = if (isPreview) View.GONE else View.VISIBLE
+        fabReportHazard.visibility = if (isPreview || st.mode == NavMode.ARRIVED) View.GONE else View.VISIBLE
         fabRecenter.visibility = if (isPreview) View.GONE else View.VISIBLE
         navTopGroup.visibility = if (isNav) View.VISIBLE else View.GONE
         exploreBottomGroup.visibility = if (st.mode == NavMode.EXPLORE) View.VISIBLE else View.GONE
-        navBottomGroup.visibility = if (isPreview || isNav) View.VISIBLE else View.GONE
+        arrivedSummaryGroup.visibility = if (isArrivedSummary) View.VISIBLE else View.GONE
+        navBottomGroup.visibility = if ((isPreview || isNav) && !isArrivedSummary) View.VISIBLE else View.GONE
         previewOptionsScroll.visibility = if (isPreview) View.VISIBLE else View.GONE
         fabVoice.visibility = if (isNav) View.VISIBLE else View.GONE
         fabAddStop.visibility = if (st.mode == NavMode.NAVIGATING) View.VISIBLE else View.GONE
         fabOverview.visibility = if (isNav) View.VISIBLE else View.GONE
         tripTrafficBar.visibility = if (st.mode == NavMode.NAVIGATING) View.VISIBLE else View.GONE
+        btnSimulateRoute.visibility = if (isPreview) View.VISIBLE else View.GONE
         btnShareEta.visibility = if (st.mode == NavMode.NAVIGATING) View.VISIBLE else View.GONE
         speedCard.visibility = if (isNav) View.VISIBLE else View.GONE
         btnCancelPreview.visibility = if (isPreview) View.VISIBLE else View.GONE
+        btnSimPill.visibility = if (st.isSimulating) View.VISIBLE else View.GONE
         updateRecenterPillVisibility()
+
+        if (isArrivedSummary) {
+            val summary = st.tripSummary!!
+            tvArrivedTitle.text = getString(R.string.arrived_title_fmt, summary.destinationName)
+            tvArrivedStats.text = getString(
+                R.string.arrived_stats_fmt,
+                Formatters.formatDistance(this, summary.distanceMeters),
+                Formatters.formatDuration(this, summary.elapsedSeconds)
+            )
+        }
 
         if (st.mode == NavMode.EXPLORE && (modeChanged || recentsDirty)) {
             recentsDirty = false
@@ -1217,6 +1318,8 @@ class MainActivity : AppCompatActivity(), LocationListener {
                 tvThenInstruction.visibility = View.GONE
             }
 
+            renderLaneGuidance(if (st.mode == NavMode.NAVIGATING) step?.lanes.orEmpty() else emptyList())
+
             val dest = st.route?.destination?.point
             val prayerText = if (app.prefs.prayerEtaEnabled && dest != null && st.mode == NavMode.NAVIGATING) {
                 Formatters.formatPrayerHint(this, dest, st.remainingTimeSeconds)
@@ -1236,12 +1339,38 @@ class MainActivity : AppCompatActivity(), LocationListener {
             } else {
                 incidentBannerCard.visibility = View.GONE
             }
+
+            val rep = st.upcomingReport
+            if (rep != null && st.mode == NavMode.NAVIGATING) {
+                reportAlertCard.visibility = View.VISIBLE
+                ivReportAlertIcon.setImageResource(hazardIconRes(rep.kind))
+                tvReportAlertTitle.text = getString(
+                    R.string.report_banner_fmt,
+                    app.navEngine.hazardLabel(rep.kind),
+                    st.distanceToUpcomingReportMeters ?: 0
+                )
+            } else {
+                reportAlertCard.visibility = View.GONE
+            }
+
+            val faster = st.fasterRoute
+            if (faster != null && st.mode == NavMode.NAVIGATING) {
+                fasterRouteCard.visibility = View.VISIBLE
+                tvFasterRouteLabel.text = faster.summaryLabel
+            } else {
+                fasterRouteCard.visibility = View.GONE
+            }
+        } else {
+            laneGuidanceRow.visibility = View.GONE
+            reportAlertCard.visibility = View.GONE
+            fasterRouteCard.visibility = View.GONE
         }
 
-        // Smooth 60fps puck interpolation + route & incident layers update
+        // Smooth 60fps puck interpolation + route, road report & incident layers update
         puckAnimator.animateTo(st.displayLocation, st.bearingDegrees, st.accuracyMeters)
         map?.getStyle { style ->
             MapRouteRenderer.updateIncidents(style, st.incidents)
+            MapRouteRenderer.updateRoadReports(style, st.roadReports)
             MapRouteRenderer.updateRoute(
                 style = style,
                 route = st.route,
@@ -1261,8 +1390,110 @@ class MainActivity : AppCompatActivity(), LocationListener {
             }
         } else if (followUser && isNav && !isOverviewMode) {
             val (zoom, tilt) = GeoMath.speedAdaptiveCamera(st.speedKmh)
-            centerOn(st.displayLocation, zoom = zoom, bearing = st.bearingDegrees, tilt = tilt)
+            val lookAheadM = if (st.mode == NavMode.NAVIGATING) {
+                (30.0 + st.speedKmh * 0.55).coerceIn(30.0, 85.0)
+            } else 0.0
+            val targetPt = GeoMath.projectPoint(st.displayLocation, st.bearingDegrees.toDouble(), lookAheadM)
+            centerOn(targetPt, zoom = zoom, bearing = st.bearingDegrees, tilt = tilt)
         }
+    }
+
+    private fun renderLaneGuidance(lanes: List<LaneHint>) {
+        laneGuidanceRow.removeAllViews()
+        if (lanes.isEmpty()) {
+            laneGuidanceRow.visibility = View.GONE
+            return
+        }
+        laneGuidanceRow.visibility = View.VISIBLE
+        val goldCol = ContextCompat.getColor(this, R.color.sahl_warm_gold)
+        val dimCol = 0x66FFFFFF
+        val sizePx = (24 * resources.displayMetrics.density).toInt()
+        val padPx = (4 * resources.displayMetrics.density).toInt()
+        lanes.forEach { hint ->
+            val arrow = hint.directions.firstOrNull() ?: LaneArrow.STRAIGHT
+            val iconRes = when (arrow) {
+                LaneArrow.LEFT -> R.drawable.ic_maneuver_left
+                LaneArrow.RIGHT -> R.drawable.ic_maneuver_right
+                LaneArrow.SLIGHT_LEFT -> R.drawable.ic_maneuver_slight_left
+                LaneArrow.SLIGHT_RIGHT -> R.drawable.ic_maneuver_slight_right
+                LaneArrow.UTURN -> R.drawable.ic_maneuver_uturn
+                LaneArrow.STRAIGHT -> R.drawable.ic_maneuver_straight
+            }
+            val iv = ImageView(this).apply {
+                setImageResource(iconRes)
+                imageTintList = ColorStateList.valueOf(if (hint.recommended) goldCol else dimCol)
+                setPadding(padPx, 0, padPx, 0)
+            }
+            laneGuidanceRow.addView(iv, LinearLayout.LayoutParams(sizePx + padPx * 2, sizePx))
+        }
+    }
+
+    private fun hazardIconRes(kind: HazardKind): Int = when (kind) {
+        HazardKind.ACCIDENT -> R.drawable.ic_warning
+        HazardKind.TRAFFIC_JAM -> R.drawable.ic_traffic
+        HazardKind.POLICE -> R.drawable.ic_police
+        HazardKind.SPEED_CAMERA -> R.drawable.ic_speed_camera
+        HazardKind.HAZARD -> R.drawable.ic_report
+        HazardKind.ROADWORK -> R.drawable.ic_roadwork
+    }
+
+    private fun showReportHazardSheet() {
+        val sheet = BottomSheetDialog(this)
+        val bg = ContextCompat.getColor(this, R.color.sahl_surface_dark)
+        val textCol = ContextCompat.getColor(this, R.color.sahl_text_dark)
+        val goldCol = ContextCompat.getColor(this, R.color.sahl_warm_gold)
+
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(bg)
+            setPadding(40, 36, 40, 48)
+            addView(TextView(this@MainActivity).apply {
+                text = getString(R.string.report_hazard_title)
+                setTextColor(goldCol)
+                textSize = 18f
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
+                setPadding(0, 0, 0, 24)
+            })
+        }
+
+        val grid = GridLayout(this).apply {
+            columnCount = 2
+            rowCount = 3
+        }
+        val items = listOf(
+            HazardKind.ACCIDENT to R.string.hazard_accident,
+            HazardKind.TRAFFIC_JAM to R.string.hazard_jam,
+            HazardKind.POLICE to R.string.hazard_police,
+            HazardKind.SPEED_CAMERA to R.string.hazard_speed_camera,
+            HazardKind.HAZARD to R.string.hazard_road,
+            HazardKind.ROADWORK to R.string.hazard_roadwork
+        )
+
+        items.forEach { (kind, labelRes) ->
+            val btn = MaterialButton(this).apply {
+                text = getString(labelRes)
+                setIconResource(hazardIconRes(kind))
+                iconTint = null
+                setBackgroundColor(ContextCompat.getColor(this@MainActivity, R.color.sahl_bg_dark))
+                setTextColor(textCol)
+                cornerRadius = (14 * resources.displayMetrics.density).toInt()
+                setOnClickListener {
+                    app.navEngine.reportHazard(kind)
+                    Toast.makeText(this@MainActivity, R.string.report_thanks, Toast.LENGTH_SHORT).show()
+                    sheet.dismiss()
+                }
+            }
+            val lp = GridLayout.LayoutParams().apply {
+                width = 0
+                height = GridLayout.LayoutParams.WRAP_CONTENT
+                columnSpec = GridLayout.spec(GridLayout.UNDEFINED, 1f)
+                setMargins(8, 8, 8, 8)
+            }
+            grid.addView(btn, lp)
+        }
+        root.addView(grid)
+        sheet.setContentView(root)
+        sheet.show()
     }
 
     private fun updateMapPadding(isNav: Boolean) {
@@ -1305,6 +1536,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
         mlMap.setStyle(Style.Builder().fromJson(styleJson)) { style ->
             val st = app.navEngine.state.value
             MapRouteRenderer.updateIncidents(style, st.incidents)
+            MapRouteRenderer.updateRoadReports(style, st.roadReports)
             MapRouteRenderer.updateUserLocation(style, st.displayLocation, st.bearingDegrees, st.accuracyMeters)
             MapRouteRenderer.updateRoute(
                 style = style,
@@ -1344,24 +1576,8 @@ class MainActivity : AppCompatActivity(), LocationListener {
 
     private fun handleGeoIntent(intent: Intent?) {
         val data: Uri = intent?.data ?: return
-        if (data.scheme != "geo") return
-        val ssp = data.schemeSpecificPart.orEmpty()
-        val coordsPart = ssp.substringBefore("?")
-        val parts = coordsPart.split(",")
-        val lat = parts.getOrNull(0)?.toDoubleOrNull()
-        val lon = parts.getOrNull(1)?.toDoubleOrNull()
-        if (lat != null && lon != null && (lat != 0.0 || lon != 0.0)) {
-            val label = Uri.decode(ssp.substringAfter("q=", "")).ifBlank { "$lat, $lon" }
-            app.navEngine.previewRouteTo(
-                PlaceResult(id = "geo:$lat,$lon", name = label, address = "", point = GeoPoint(lat, lon))
-            )
-        } else {
-            val q = Uri.decode(ssp.substringAfter("q=", ""))
-            if (q.isNotBlank()) {
-                searchInput.setText(q)
-                runSearch(q, showErrorToast = true)
-            }
-        }
+        if (!data.scheme.equals("geo", ignoreCase = true)) return
+        app.navEngine.navigateToGeoUri(data, autoStart = false)
     }
 
     private fun requestLocationIfNeeded() {

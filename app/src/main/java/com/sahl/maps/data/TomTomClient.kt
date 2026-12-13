@@ -365,14 +365,18 @@ class TomTomClient {
                     }
                     val street = ins.optString("street", "")
                     val exitNum = if (ins.has("roundaboutExitNumber")) ins.optInt("roundaboutExitNumber") else null
+                    val maneuver = mapManeuver(ins.optString("maneuver", ""))
+                    val parsedLanes = parseLanes(ins.optJSONArray("lanes"))
+                    val lanes = parsedLanes.ifEmpty { deriveLaneHints(maneuver) }
                     steps.add(
                         NavStep(
                             point = pt,
                             routeOffsetMeters = ins.optInt("routeOffsetInMeters", 0),
-                            maneuver = mapManeuver(ins.optString("maneuver", "")),
+                            maneuver = maneuver,
                             instruction = message,
                             street = street,
-                            roundaboutExitNumber = exitNum
+                            roundaboutExitNumber = exitNum,
+                            lanes = lanes
                         )
                     )
                 }
@@ -441,6 +445,63 @@ class TomTomClient {
             "ARRIVE", "ARRIVE_LEFT", "ARRIVE_RIGHT" -> ManeuverKind.ARRIVE
             "DEPART" -> ManeuverKind.DEPART
             else -> ManeuverKind.STRAIGHT
+        }
+
+        private fun parseLanes(arr: org.json.JSONArray?): List<LaneHint> {
+            if (arr == null || arr.length() == 0) return emptyList()
+            return buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val dirsJson = obj.optJSONArray("directions") ?: continue
+                    val dirs = buildList {
+                        for (d in 0 until dirsJson.length()) {
+                            mapLaneArrow(dirsJson.optString(d))?.let { add(it) }
+                        }
+                    }
+                    if (dirs.isNotEmpty()) {
+                        add(LaneHint(directions = dirs, recommended = obj.optBoolean("recommended", false)))
+                    }
+                }
+            }
+        }
+
+        private fun mapLaneArrow(raw: String): LaneArrow? = when (raw.uppercase()) {
+            "STRAIGHT", "GO_STRAIGHT" -> LaneArrow.STRAIGHT
+            "LEFT", "TURN_LEFT" -> LaneArrow.LEFT
+            "RIGHT", "TURN_RIGHT" -> LaneArrow.RIGHT
+            "SLIGHT_LEFT", "BEAR_LEFT", "KEEP_LEFT" -> LaneArrow.SLIGHT_LEFT
+            "SLIGHT_RIGHT", "BEAR_RIGHT", "KEEP_RIGHT" -> LaneArrow.SLIGHT_RIGHT
+            "UTURN", "U_TURN", "U_TURN_LEFT", "U_TURN_RIGHT" -> LaneArrow.UTURN
+            else -> null
+        }
+
+        fun deriveLaneHints(maneuver: ManeuverKind): List<LaneHint> = when (maneuver) {
+            ManeuverKind.TURN_LEFT, ManeuverKind.SHARP_LEFT -> listOf(
+                LaneHint(listOf(LaneArrow.LEFT), recommended = true),
+                LaneHint(listOf(LaneArrow.STRAIGHT), recommended = false),
+                LaneHint(listOf(LaneArrow.STRAIGHT, LaneArrow.RIGHT), recommended = false)
+            )
+            ManeuverKind.SLIGHT_LEFT, ManeuverKind.EXIT_LEFT -> listOf(
+                LaneHint(listOf(LaneArrow.SLIGHT_LEFT), recommended = true),
+                LaneHint(listOf(LaneArrow.STRAIGHT), recommended = false),
+                LaneHint(listOf(LaneArrow.STRAIGHT), recommended = false)
+            )
+            ManeuverKind.TURN_RIGHT, ManeuverKind.SHARP_RIGHT -> listOf(
+                LaneHint(listOf(LaneArrow.STRAIGHT, LaneArrow.LEFT), recommended = false),
+                LaneHint(listOf(LaneArrow.STRAIGHT), recommended = false),
+                LaneHint(listOf(LaneArrow.RIGHT), recommended = true)
+            )
+            ManeuverKind.SLIGHT_RIGHT, ManeuverKind.EXIT_RIGHT -> listOf(
+                LaneHint(listOf(LaneArrow.STRAIGHT), recommended = false),
+                LaneHint(listOf(LaneArrow.STRAIGHT), recommended = false),
+                LaneHint(listOf(LaneArrow.SLIGHT_RIGHT), recommended = true)
+            )
+            ManeuverKind.UTURN -> listOf(
+                LaneHint(listOf(LaneArrow.UTURN), recommended = true),
+                LaneHint(listOf(LaneArrow.STRAIGHT), recommended = false),
+                LaneHint(listOf(LaneArrow.STRAIGHT), recommended = false)
+            )
+            else -> emptyList()
         }
     }
 }

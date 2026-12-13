@@ -138,4 +138,36 @@ class GeoMathTest {
         assertEquals(15.0, hwyZoom, 0.05)
         assertEquals(55.0, hwyTilt, 0.1)
     }
+
+    @Test
+    fun projectPoint_projectsForwardAlongBearing() {
+        val origin = GeoPoint(25.2854, 51.5310)
+        val projected = GeoMath.projectPoint(origin, 0.0, 500.0)
+        assertTrue(projected.lat > origin.lat)
+        assertEquals(origin.lon, projected.lon, 1e-4)
+        assertEquals(500.0, GeoMath.distanceMeters(origin, projected), 5.0)
+    }
+
+    @Test
+    fun findUpcomingReport_findsNearestOnRouteReportWithinLookahead() {
+        val pts = (0..10).map { GeoPoint(25.2800, 51.5300 + it * 0.001) } // ~1000 m east
+        val onRoute = com.sahl.maps.data.RoadReport(
+            id = "rep-1",
+            kind = com.sahl.maps.data.HazardKind.POLICE,
+            point = GeoPoint(25.2800, 51.5340), // ~400 m ahead
+            createdAtMillis = 1L,
+            expiresAtMillis = 9_999_999L
+        )
+        val farOffRoute = com.sahl.maps.data.RoadReport(
+            id = "rep-2",
+            kind = com.sahl.maps.data.HazardKind.ACCIDENT,
+            point = GeoPoint(25.2860, 51.5320), // ~660 m north, off corridor
+            createdAtMillis = 1L,
+            expiresAtMillis = 9_999_999L
+        )
+        val found = GeoMath.findUpcomingReport(listOf(farOffRoute, onRoute), pts, traversedPointIndex = 0)
+        assertNotNull(found)
+        assertEquals("rep-1", found!!.first.id)
+        assertTrue(found.second in 300..500)
+    }
 }

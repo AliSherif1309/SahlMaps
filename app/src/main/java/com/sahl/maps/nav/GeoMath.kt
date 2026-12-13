@@ -205,6 +205,54 @@ object GeoMath {
         }
         return best
     }
+
+    /**
+     * Projects [origin] forward by [distanceMeters] along [bearingDeg] (spherical Earth),
+     * used for 3D navigation camera look-ahead so the car sits in the lower third of the viewport.
+     */
+    fun projectPoint(origin: GeoPoint, bearingDeg: Double, distanceMeters: Double): GeoPoint {
+        if (distanceMeters <= 0.0) return origin
+        val angDist = distanceMeters / EARTH_RADIUS_M
+        val brng = Math.toRadians(bearingDeg)
+        val lat1 = Math.toRadians(origin.lat)
+        val lon1 = Math.toRadians(origin.lon)
+
+        val lat2 = asin(sin(lat1) * cos(angDist) + cos(lat1) * sin(angDist) * cos(brng))
+        val lon2 = lon1 + atan2(
+            sin(brng) * sin(angDist) * cos(lat1),
+            cos(angDist) - sin(lat1) * sin(lat2)
+        )
+        return GeoPoint(Math.toDegrees(lat2), Math.toDegrees(lon2))
+    }
+
+    /**
+     * Finds the nearest active Waze-style [RoadReport] within [corridorMeters] of the remaining route
+     * and within [lookaheadMeters] ahead of the driver, returning the report and distance in meters.
+     */
+    fun findUpcomingReport(
+        reports: List<com.sahl.maps.data.RoadReport>,
+        routePoints: List<GeoPoint>,
+        traversedPointIndex: Int,
+        lookaheadMeters: Double = 850.0,
+        corridorMeters: Double = 90.0
+    ): Pair<com.sahl.maps.data.RoadReport, Int>? {
+        if (reports.isEmpty() || routePoints.size < 2) return null
+        val startIdx = traversedPointIndex.coerceIn(0, routePoints.lastIndex - 1)
+        val remaining = routePoints.subList(startIdx, routePoints.size)
+        var best: com.sahl.maps.data.RoadReport? = null
+        var bestAhead = Double.MAX_VALUE
+        for (rep in reports) {
+            val snap = snapToPolyline(rep.point, remaining)
+            if (snap.distanceOffRouteMeters <= corridorMeters &&
+                snap.distanceAlongRouteMeters in 1.0..lookaheadMeters &&
+                snap.distanceAlongRouteMeters < bestAhead
+            ) {
+                bestAhead = snap.distanceAlongRouteMeters
+                best = rep
+            }
+        }
+        return best?.let { it to bestAhead.roundToInt() }
+    }
 }
 
 /**
