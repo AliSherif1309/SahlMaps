@@ -20,6 +20,12 @@ class MapsPrefs(context: Context) {
             prefs.edit().putString(KEY_TOMTOM_API, value.trim()).apply()
         }
 
+    var googlePlacesApiKey: String
+        get() = prefs.getString(KEY_GOOGLE_PLACES_API, null)?.trim().orEmpty()
+        set(value) {
+            prefs.edit().putString(KEY_GOOGLE_PLACES_API, value.trim()).apply()
+        }
+
     var mapTheme: SahlMapStyles.MapTheme
         get() {
             val raw = prefs.getString(KEY_THEME, SahlMapStyles.MapTheme.DOHA_DUSK.name)
@@ -86,6 +92,7 @@ class MapsPrefs(context: Context) {
 
     companion object {
         private const val KEY_TOMTOM_API = "tomtom_api_key"
+        private const val KEY_GOOGLE_PLACES_API = "google_places_api_key"
         private const val KEY_THEME = "map_theme"
         private const val KEY_LABEL_LANG = "label_language"
         private const val KEY_TRAFFIC = "show_traffic"

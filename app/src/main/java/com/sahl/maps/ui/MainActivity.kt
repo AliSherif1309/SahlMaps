@@ -98,6 +98,9 @@ class MainActivity : AppCompatActivity(), LocationListener {
     private var autoRecenterJob: Job? = null
     private var searchRequestSeq = 0L
     private var currentExactCoordPlace: PlaceResult? = null
+    private val federatedSearch by lazy {
+        FederatedSearchEngine.create(this, TomTomClient(), app.savedPlaces)
+    }
 
     private var lastAppliedTheme: SahlMapStyles.MapTheme? = null
     private var lastAppliedLabelLang: MapsPrefs.LabelLanguage? = null
@@ -358,14 +361,14 @@ class MainActivity : AppCompatActivity(), LocationListener {
         setupControls()
         observeNavState()
         requestLocationIfNeeded()
-        handleGeoIntent(intent)
+        handleIncomingIntent(intent)
         handleJumpIntent(intent)
         rootContainer.post { showPendingCrashReportIfNeeded() }
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        handleGeoIntent(intent)
+        handleIncomingIntent(intent)
         handleJumpIntent(intent)
     }
 
@@ -1165,7 +1168,8 @@ class MainActivity : AppCompatActivity(), LocationListener {
                 val q = s?.toString().orEmpty()
                 btnSearchOverlayClear.visibility = if (q.isNotEmpty()) View.VISIBLE else View.GONE
                 searchJob?.cancel()
-                val exactPoint = SearchCoordinateHelper.parseCoordinates(q)
+                val bias = currentSearchBiasPoint()
+                val exactPoint = SearchCoordinateHelper.parseCoordinates(q, bias)
                 if (exactPoint != null) {
                     val exactPlace = SearchCoordinateHelper.buildExactCoordPlace(
                         exactPoint,
@@ -1174,13 +1178,14 @@ class MainActivity : AppCompatActivity(), LocationListener {
                     currentExactCoordPlace = exactPlace
                     showOverlayResults(listOf(exactPlace), showEmptyToast = false)
                     searchJob = lifecycleScope.launch {
-                        delay(220L)
+                        delay(280L)
                         runOverlaySearch(q, showErrorToast = false)
                     }
                     return
                 }
                 currentExactCoordPlace = null
-                if (q.trim().length < 2) {
+                val isLink = SearchLinkResolver.looksLikeMapLink(q)
+                if (!isLink && q.trim().length < 2) {
                     searchRequestSeq++
                     searchOverlayProgress.visibility = View.GONE
                     searchOverlayResultsList.visibility = View.GONE
@@ -1204,7 +1209,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
 
             searchJob?.cancel()
             val query = searchOverlayInput.text.toString()
-            val exactPoint = SearchCoordinateHelper.parseCoordinates(query)
+            val exactPoint = SearchCoordinateHelper.parseCoordinates(query, currentSearchBiasPoint())
             if (exactPoint != null) {
                 val existing = currentExactCoordPlace
                 val chosen = if (existing != null && existing.point == exactPoint) {
@@ -1319,62 +1324,55 @@ class MainActivity : AppCompatActivity(), LocationListener {
         }
     }
 
+    private fun currentSearchBiasPoint(): GeoPoint {
+        val cam = map?.cameraPosition?.target
+        return if (cam != null) GeoPoint(cam.latitude, cam.longitude)
+        else app.navEngine.state.value.displayLocation
+    }
+
+    private fun buildSearchContext(): SearchContext {
+        val cam = map?.cameraPosition?.target?.let { GeoPoint(it.latitude, it.longitude) }
+        return SearchContext(
+            userLocation = app.navEngine.state.value.displayLocation,
+            mapCenter = cam,
+            tomtomApiKey = app.prefs.tomtomApiKey,
+            googlePlacesApiKey = app.prefs.googlePlacesApiKey,
+            exactCoordTitle = getString(R.string.exact_coords_title),
+            isOnline = isNetworkOnline
+        )
+    }
+
     private fun runOverlaySearch(query: String, showErrorToast: Boolean) {
         if (query.isBlank()) return
         val reqSeq = ++searchRequestSeq
-        val exactPoint = SearchCoordinateHelper.parseCoordinates(query)
-        val exactPlace = exactPoint?.let {
-            SearchCoordinateHelper.buildExactCoordPlace(it, getString(R.string.exact_coords_title))
-        }
-        if (exactPlace != null) {
+        val ctx = buildSearchContext()
+        val exactPoint = SearchCoordinateHelper.parseCoordinates(query, ctx.biasPoint)
+        if (exactPoint != null) {
+            val exactPlace = SearchCoordinateHelper.buildExactCoordPlace(exactPoint, ctx.exactCoordTitle)
             currentExactCoordPlace = exactPlace
-            showOverlayResults(listOf(exactPlace), showEmptyToast = false)
-            if (!isNetworkOnline || app.prefs.tomtomApiKey.isBlank()) {
-                searchOverlayProgress.visibility = View.GONE
-                return
-            }
-            searchOverlayProgress.visibility = View.VISIBLE
-            lifecycleScope.launch {
-                val geoDeferred = async { app.navEngine.reverseGeocode(exactPoint.lat, exactPoint.lon).getOrNull() }
-                val searchDeferred = async { app.navEngine.searchPlaces(query).getOrDefault(emptyList()) }
-                val geo = geoDeferred.await()
-                val remote = searchDeferred.await()
-                if (reqSeq != searchRequestSeq) return@launch
-                searchOverlayProgress.visibility = View.GONE
-                val areaLabel = geo?.address?.takeIf { it.isNotBlank() } ?: geo?.name
-                val enrichedExact = SearchCoordinateHelper.buildExactCoordPlace(
-                    point = exactPoint,
-                    title = getString(R.string.exact_coords_title),
-                    enrichedArea = areaLabel
-                )
-                currentExactCoordPlace = enrichedExact
-                val merged = SearchCoordinateHelper.mergeWithExactCoordinate(enrichedExact, remote)
-                showOverlayResults(merged, showEmptyToast = false)
-            }
-            return
+        } else {
+            currentExactCoordPlace = null
         }
 
-        if (!isNetworkOnline) {
-            if (showErrorToast) Toast.makeText(this, R.string.offline_requires_internet, Toast.LENGTH_LONG).show()
-            return
-        }
-        if (app.prefs.tomtomApiKey.isBlank()) {
-            if (showErrorToast) Toast.makeText(this, R.string.missing_api_key, Toast.LENGTH_LONG).show()
-            return
-        }
-        searchOverlayProgress.visibility = View.VISIBLE
+        searchOverlayProgress.visibility = if (ctx.isOnline) View.VISIBLE else View.GONE
         lifecycleScope.launch {
-            val res = app.navEngine.searchPlaces(query)
+            val finalUpdate = federatedSearch.search(query, ctx) { partial ->
+                if (reqSeq != searchRequestSeq) return@search
+                if (partial.exactPlace != null) currentExactCoordPlace = partial.exactPlace
+                if (partial.results.isNotEmpty()) {
+                    showOverlayResults(partial.results, showEmptyToast = false)
+                }
+            }
             if (reqSeq != searchRequestSeq) return@launch
             searchOverlayProgress.visibility = View.GONE
-            res.onSuccess { results ->
-                showOverlayResults(
-                    SearchCoordinateHelper.deduplicatePlaces(results),
-                    showEmptyToast = showErrorToast
-                )
-            }.onFailure {
-                if (showErrorToast) Toast.makeText(this@MainActivity, R.string.search_error, Toast.LENGTH_SHORT).show()
+            if (finalUpdate.exactPlace != null) {
+                currentExactCoordPlace = finalUpdate.exactPlace
             }
+            if (!ctx.isOnline && finalUpdate.results.isEmpty() && showErrorToast) {
+                Toast.makeText(this@MainActivity, R.string.offline_requires_internet, Toast.LENGTH_LONG).show()
+                return@launch
+            }
+            showOverlayResults(finalUpdate.results, showEmptyToast = showErrorToast)
         }
     }
 
@@ -1448,51 +1446,23 @@ class MainActivity : AppCompatActivity(), LocationListener {
 
     private fun runSearch(query: String, showErrorToast: Boolean) {
         if (query.isBlank()) return
-        val exactPoint = SearchCoordinateHelper.parseCoordinates(query)
-        val exactPlace = exactPoint?.let {
-            SearchCoordinateHelper.buildExactCoordPlace(it, getString(R.string.exact_coords_title))
-        }
-        if (exactPlace != null) {
-            showSearchResults(listOf(exactPlace), showEmptyToast = false)
-            if (!isNetworkOnline || app.prefs.tomtomApiKey.isBlank()) {
-                searchProgress.visibility = View.GONE
-                return
-            }
-            searchProgress.visibility = View.VISIBLE
-            lifecycleScope.launch {
-                val geoDeferred = async { app.navEngine.reverseGeocode(exactPoint.lat, exactPoint.lon).getOrNull() }
-                val searchDeferred = async { app.navEngine.searchPlaces(query).getOrDefault(emptyList()) }
-                val geo = geoDeferred.await()
-                val remote = searchDeferred.await()
-                searchProgress.visibility = View.GONE
-                val areaLabel = geo?.address?.takeIf { it.isNotBlank() } ?: geo?.name
-                val enrichedExact = SearchCoordinateHelper.buildExactCoordPlace(
-                    point = exactPoint,
-                    title = getString(R.string.exact_coords_title),
-                    enrichedArea = areaLabel
-                )
-                val merged = SearchCoordinateHelper.mergeWithExactCoordinate(enrichedExact, remote)
-                showSearchResults(merged, showEmptyToast = false)
-            }
-            return
-        }
-        if (!isNetworkOnline) {
-            if (showErrorToast) Toast.makeText(this, R.string.offline_requires_internet, Toast.LENGTH_LONG).show()
-            return
-        }
-        if (app.prefs.tomtomApiKey.isBlank()) {
-            if (showErrorToast) Toast.makeText(this, R.string.missing_api_key, Toast.LENGTH_LONG).show()
-            return
-        }
-        searchProgress.visibility = View.VISIBLE
+        val reqSeq = ++searchRequestSeq
+        val ctx = buildSearchContext()
+        searchProgress.visibility = if (ctx.isOnline) View.VISIBLE else View.GONE
         lifecycleScope.launch {
-            val res = app.navEngine.searchPlaces(query)
-            searchProgress.visibility = View.GONE
-            res.onSuccess { results ->
-                showSearchResults(SearchCoordinateHelper.deduplicatePlaces(results), showEmptyToast = showErrorToast)
-            }.onFailure {
-                if (showErrorToast) Toast.makeText(this@MainActivity, R.string.search_error, Toast.LENGTH_SHORT).show()
+            val finalUpdate = federatedSearch.search(query, ctx) { partial ->
+                if (reqSeq != searchRequestSeq) return@search
+                if (partial.results.isNotEmpty()) {
+                    showSearchResults(partial.results, showEmptyToast = false)
+                }
             }
+            if (reqSeq != searchRequestSeq) return@launch
+            searchProgress.visibility = View.GONE
+            if (!ctx.isOnline && finalUpdate.results.isEmpty() && showErrorToast) {
+                Toast.makeText(this@MainActivity, R.string.offline_requires_internet, Toast.LENGTH_LONG).show()
+                return@launch
+            }
+            showSearchResults(finalUpdate.results, showEmptyToast = showErrorToast)
         }
     }
 
@@ -3243,10 +3213,71 @@ class MainActivity : AppCompatActivity(), LocationListener {
         jumpToBounds(bounds)
     }
 
-    private fun handleGeoIntent(intent: Intent?) {
-        val data: Uri = intent?.data ?: return
-        if (!data.scheme.equals("geo", ignoreCase = true)) return
-        app.navEngine.navigateToGeoUri(data, autoStart = false)
+    private fun handleIncomingIntent(intent: Intent?) {
+        if (intent == null) return
+        val action = intent.action
+        val data: Uri? = intent.data
+        if (action == Intent.ACTION_VIEW && data != null) {
+            if (data.scheme.equals("geo", ignoreCase = true)) {
+                app.navEngine.navigateToGeoUri(data, autoStart = false)
+                return
+            }
+            val urlText = data.toString()
+            if (SearchLinkResolver.looksLikeMapLink(urlText)) {
+                resolveAndOpenSharedLocation(urlText)
+                return
+            }
+        }
+        if (action == Intent.ACTION_SEND && intent.type == "text/plain") {
+            val sharedText = intent.getStringExtra(Intent.EXTRA_TEXT)
+                ?: intent.getStringExtra(Intent.EXTRA_SUBJECT)
+                ?: return
+            intent.removeExtra(Intent.EXTRA_TEXT)
+            resolveAndOpenSharedLocation(sharedText)
+        }
+    }
+
+    private fun resolveAndOpenSharedLocation(rawText: String) {
+        val ctx = buildSearchContext()
+        val offlinePoint = SearchCoordinateHelper.parseCoordinates(rawText, ctx.biasPoint)
+        if (offlinePoint != null) {
+            val pinned = SearchCoordinateHelper.buildExactCoordPlace(offlinePoint, ctx.exactCoordTitle)
+            openResolvedPlaceCard(pinned)
+            return
+        }
+        if (SearchLinkResolver.looksLikeMapLink(rawText) || rawText.trim().length >= 2) {
+            Toast.makeText(this, R.string.shared_link_resolving, Toast.LENGTH_SHORT).show()
+            lifecycleScope.launch {
+                val resolved = SearchLinkResolver.resolve(rawText, ctx.biasPoint)
+                val targetPlace = when (resolved) {
+                    is LinkResolution.ExactCoordinate -> SearchCoordinateHelper.buildExactCoordPlace(
+                        point = resolved.point,
+                        title = resolved.label ?: ctx.exactCoordTitle
+                    )
+                    is LinkResolution.FallbackQuery -> {
+                        val update = federatedSearch.search(resolved.query, ctx)
+                        update.results.firstOrNull()
+                    }
+                    null -> {
+                        val update = federatedSearch.search(rawText.trim(), ctx)
+                        update.results.firstOrNull()
+                    }
+                }
+                if (targetPlace != null) {
+                    openResolvedPlaceCard(targetPlace)
+                } else {
+                    Toast.makeText(this@MainActivity, R.string.shared_link_unresolved, Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
+
+    private fun openResolvedPlaceCard(place: PlaceResult) {
+        followUser = false
+        updateRecenterPillVisibility()
+        map?.getStyle { style -> MapRouteRenderer.animateDroppedPin(style, place.point) }
+        centerOn(place.point, zoom = 16.0)
+        showPlaceActionSheet(place)
     }
 
     private fun requestLocationIfNeeded() {

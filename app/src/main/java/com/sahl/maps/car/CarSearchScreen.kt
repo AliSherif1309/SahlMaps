@@ -7,8 +7,12 @@ import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import com.sahl.maps.R
 import com.sahl.maps.SahlMapsApp
+import com.sahl.maps.data.FederatedSearchEngine
 import com.sahl.maps.data.PlaceResult
+import com.sahl.maps.data.SearchContext
 import com.sahl.maps.data.SearchCoordinateHelper
+import com.sahl.maps.data.SearchLinkResolver
+import com.sahl.maps.data.TomTomClient
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -30,6 +34,9 @@ class CarSearchScreen(
     internal data class ShortcutItem(val title: String, val subtitle: String, val place: PlaceResult)
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val federatedSearch by lazy {
+        FederatedSearchEngine.create(carContext, TomTomClient(), app.savedPlaces)
+    }
     private var searchJob: Job? = null
     private var results: List<ShortcutItem> = if (initialCategory != null) emptyList() else buildInitialShortcuts()
     private var isLoading = false
@@ -107,10 +114,12 @@ class CarSearchScreen(
             searchCallback = object : SearchTemplate.SearchCallback {
                 override fun onSearchTextChanged(searchText: String) {
                     searchJob?.cancel()
-                    val exactPoint = SearchCoordinateHelper.parseCoordinates(searchText)
-                    if (exactPoint != null || searchText.length >= 3) {
+                    val bias = app.navEngine.state.value.displayLocation
+                    val exactPoint = SearchCoordinateHelper.parseCoordinates(searchText, bias)
+                    val isLink = SearchLinkResolver.looksLikeMapLink(searchText)
+                    if (exactPoint != null || isLink || searchText.trim().length >= 2) {
                         searchJob = scope.launch {
-                            delay(if (exactPoint != null) 150L else 350L)
+                            delay(280L)
                             performSearch(searchText)
                         }
                     } else if (searchText.isBlank()) {
@@ -140,12 +149,11 @@ class CarSearchScreen(
     }
 
     private fun performSearch(query: String) {
-        val exactPoint = SearchCoordinateHelper.parseCoordinates(query)
+        val bias = app.navEngine.state.value.displayLocation
+        val exactTitle = carContext.getString(R.string.exact_coords_title)
+        val exactPoint = SearchCoordinateHelper.parseCoordinates(query, bias)
         val exactPlace = exactPoint?.let {
-            SearchCoordinateHelper.buildExactCoordPlace(
-                it,
-                carContext.getString(R.string.exact_coords_title)
-            )
+            SearchCoordinateHelper.buildExactCoordPlace(it, exactTitle)
         }
         if (exactPlace != null) {
             results = listOf(ShortcutItem(exactPlace.name, exactPlace.address, exactPlace))
@@ -154,17 +162,34 @@ class CarSearchScreen(
         invalidate()
         searchJob?.cancel()
         searchJob = scope.launch {
-            app.navEngine.searchPlaces(query).onSuccess { found ->
-                val merged = SearchCoordinateHelper.mergeWithExactCoordinate(exactPlace, found)
-                results = merged.map { ShortcutItem(it.name, it.address, it) }
-            }.onFailure {
-                if (exactPlace != null) {
-                    results = listOf(ShortcutItem(exactPlace.name, exactPlace.address, exactPlace))
+            val ctx = SearchContext(
+                userLocation = bias,
+                mapCenter = null,
+                tomtomApiKey = app.prefs.tomtomApiKey,
+                googlePlacesApiKey = app.prefs.googlePlacesApiKey,
+                exactCoordTitle = exactTitle,
+                isOnline = true
+            )
+            val update = federatedSearch.search(query, ctx) { partial ->
+                if (partial.results.isNotEmpty()) {
+                    results = partial.results.map { toShortcutItem(it) }
+                    isLoading = partial.isLoading
+                    invalidate()
                 }
             }
+            results = update.results.map { toShortcutItem(it) }
             isLoading = false
             invalidate()
         }
+    }
+
+    private fun toShortcutItem(place: PlaceResult): ShortcutItem {
+        val sanitized = if (SearchCoordinateHelper.isExactCoordPlace(place)) {
+            place
+        } else {
+            SearchCoordinateHelper.sanitizeSubtitle(place)
+        }
+        return ShortcutItem(sanitized.name, sanitized.address, sanitized)
     }
 
     internal companion object {
