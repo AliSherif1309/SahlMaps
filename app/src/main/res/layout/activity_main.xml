@@ -72,7 +72,7 @@
                         android:textAlignment="viewStart"
                         android:textColor="@color/sahl_text_dark"
                         android:textColorHint="@color/sahl_muted_dark"
-                        android:textDirection="locale"
+                        android:textDirection="firstStrong"
                         android:textSize="15.5sp" />
 
                     <ProgressBar
@@ -607,6 +607,50 @@
                 </LinearLayout>
             </com.google.android.material.card.MaterialCardView>
         </LinearLayout>
+
+        <!-- Non-intrusive Offline Mode Indicator Banner -->
+        <com.google.android.material.card.MaterialCardView
+            android:id="@+id/offlineBannerCard"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:visibility="gone"
+            app:cardBackgroundColor="@color/sahl_glass_dark"
+            app:cardCornerRadius="16dp"
+            app:cardElevation="6dp"
+            app:strokeColor="#80F59E0B"
+            app:strokeWidth="1dp">
+
+            <LinearLayout
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingStart="12dp"
+                android:paddingTop="6dp"
+                android:paddingEnd="14dp"
+                android:paddingBottom="6dp">
+
+                <ImageView
+                    android:layout_width="16dp"
+                    android:layout_height="16dp"
+                    android:contentDescription="@string/offline_title"
+                    android:src="@drawable/ic_offline"
+                    app:tint="@color/sahl_traffic_amber" />
+
+                <TextView
+                    android:id="@+id/tvOfflineBanner"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="6dp"
+                    android:ellipsize="end"
+                    android:maxLines="1"
+                    android:text="@string/offline_banner_text"
+                    android:textColor="@color/sahl_traffic_amber"
+                    android:textSize="12sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
+        </com.google.android.material.card.MaterialCardView>
     </LinearLayout>
 
     <!-- Waze-style Live Trip Traffic Bar docked along map start edge -->

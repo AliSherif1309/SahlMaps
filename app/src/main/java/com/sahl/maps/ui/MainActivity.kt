@@ -9,6 +9,10 @@ import android.graphics.Typeface
 import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import com.google.android.material.snackbar.Snackbar
 import android.net.Uri
 import android.os.Bundle
@@ -41,6 +45,7 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.lifecycleScope
+import com.aly.typography.ArabicDialogBuilder
 import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.card.MaterialCardView
@@ -50,7 +55,12 @@ import com.google.android.material.materialswitch.MaterialSwitch
 import com.sahl.maps.R
 import com.sahl.maps.SahlMapsApp
 import com.sahl.maps.data.*
+import com.sahl.maps.nav.BearingSourceSelector
+import com.sahl.maps.nav.CompassHeadingProvider
 import com.sahl.maps.nav.GeoMath
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
@@ -88,6 +98,19 @@ class MainActivity : AppCompatActivity(), LocationListener {
     private var lastAppliedTraffic: Boolean? = null
     private var lastAppliedKey: String? = null
     private var currentPalette: SahlUiPalette? = null
+
+    private var connectivityManager: ConnectivityManager? = null
+    private var isNetworkCallbackRegistered = false
+    private var isNetworkOnline = true
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
+
+    private lateinit var compassProvider: CompassHeadingProvider
+    private val bearingSelector = BearingSourceSelector()
+    private var lastCompassBearing: Float? = null
+    private var compassFollowMode = false
+
+    private var pendingJumpBounds: LatLngBounds? = null
+    private var activeOfflineDownload: OfflineRegionManager.DownloadHandle? = null
 
     private fun palette(): SahlUiPalette =
         currentPalette ?: SahlUiPalette.of(this, isSystemDarkMode()).also { currentPalette = it }
@@ -190,6 +213,8 @@ class MainActivity : AppCompatActivity(), LocationListener {
     private lateinit var tvSpeed: TextView
     private lateinit var tvSpeedLimit: TextView
     private lateinit var tvSpeedUnit: TextView
+    private lateinit var offlineBannerCard: MaterialCardView
+    private lateinit var tvOfflineBanner: TextView
 
     private val voiceSearchLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -229,6 +254,13 @@ class MainActivity : AppCompatActivity(), LocationListener {
 
         bindViews()
         applyEdgeToEdgeInsets()
+        compassProvider = CompassHeadingProvider(this) { heading ->
+            lastCompassBearing = heading
+            val st = app.navEngine.state.value
+            if (bearingSelector.shouldUseCompass(st.speedKmh, st.isSimulating, compassFollowMode)) {
+                puckAnimator.updateBearingImmediate(heading)
+            }
+        }
         mapView.onCreate(savedInstanceState)
         mapView.getMapAsync { mlMap ->
             map = mlMap
@@ -237,18 +269,26 @@ class MainActivity : AppCompatActivity(), LocationListener {
             mlMap.uiSettings.isCompassEnabled = false
             setupMapListeners(mlMap)
             applyMapStyle(force = true)
-            centerOn(app.navEngine.state.value.displayLocation, zoom = 13.8)
+            val jump = pendingJumpBounds
+            if (jump != null) {
+                pendingJumpBounds = null
+                jumpToBounds(jump)
+            } else {
+                centerOn(app.navEngine.state.value.displayLocation, zoom = 13.8)
+            }
         }
 
         setupControls()
         observeNavState()
         requestLocationIfNeeded()
         handleGeoIntent(intent)
+        handleJumpIntent(intent)
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         handleGeoIntent(intent)
+        handleJumpIntent(intent)
     }
 
     private fun bindViews() {
@@ -345,6 +385,8 @@ class MainActivity : AppCompatActivity(), LocationListener {
         tvSpeed = findViewById(R.id.tvSpeed)
         tvSpeedLimit = findViewById(R.id.tvSpeedLimit)
         tvSpeedUnit = findViewById(R.id.tvSpeedUnit)
+        offlineBannerCard = findViewById(R.id.offlineBannerCard)
+        tvOfflineBanner = findViewById(R.id.tvOfflineBanner)
     }
 
     private fun applyEdgeToEdgeInsets() {
@@ -425,6 +467,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
         prayerEtaPillCard.setCardBackgroundColor(pal.glassSurface)
         prayerEtaPillCard.strokeColor = pal.stroke
         incidentBannerCard.setCardBackgroundColor(pal.glassSurface)
+        offlineBannerCard.setCardBackgroundColor(pal.glassSurface)
         reportAlertCard.setCardBackgroundColor(pal.glassSurface)
         tvReportAlertTitle.setTextColor(pal.textPrimary)
         btnReportNotThere.setTextColor(pal.textSecondary)
@@ -532,6 +575,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
     }
 
     private fun refreshIncidentsForVisibleBounds(force: Boolean) {
+        if (!isNetworkOnline) return
         val mlMap = map ?: return
         val bounds = mlMap.projection.visibleRegion.latLngBounds
         app.navEngine.refreshIncidentsIfDue(
@@ -828,6 +872,10 @@ class MainActivity : AppCompatActivity(), LocationListener {
 
     private fun runSearch(query: String, showErrorToast: Boolean) {
         if (query.isBlank()) return
+        if (!isNetworkOnline) {
+            if (showErrorToast) Toast.makeText(this, R.string.offline_requires_internet, Toast.LENGTH_LONG).show()
+            return
+        }
         if (app.prefs.tomtomApiKey.isBlank()) {
             if (showErrorToast) Toast.makeText(this, R.string.missing_api_key, Toast.LENGTH_LONG).show()
             return
@@ -845,6 +893,10 @@ class MainActivity : AppCompatActivity(), LocationListener {
     }
 
     private fun runCategorySearch(category: String) {
+        if (!isNetworkOnline) {
+            Toast.makeText(this, R.string.offline_requires_internet, Toast.LENGTH_LONG).show()
+            return
+        }
         if (app.prefs.tomtomApiKey.isBlank()) {
             Toast.makeText(this, R.string.missing_api_key, Toast.LENGTH_LONG).show()
             return
@@ -1024,8 +1076,349 @@ class MainActivity : AppCompatActivity(), LocationListener {
             app.navEngine.recalculatePreviewIfActive()
         })
 
+        root.addView(buildHairlineDivider(this, pal))
+        root.addView(MaterialButton(this).apply {
+            text = getString(R.string.offline_manage_btn)
+            setIconResource(R.drawable.ic_download)
+            iconTint = ColorStateList.valueOf(pal.gold)
+            setBackgroundColor(pal.innerBg)
+            setTextColor(if (pal.isDark) pal.gold else pal.emerald)
+            strokeColor = ColorStateList.valueOf(pal.stroke)
+            strokeWidth = dp(this@MainActivity, 1f)
+            cornerRadius = dp(this@MainActivity, 14f)
+            minHeight = dp(this@MainActivity, 46f)
+            setOnClickListener {
+                sheet.dismiss()
+                showOfflineMapsSheet()
+            }
+        }, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { topMargin = dp(this@MainActivity, 12f) })
+
         sheet.setContentView(root)
         sheet.show()
+    }
+
+    private fun showOfflineMapsSheet() {
+        val sheet = BottomSheetDialog(this)
+        val pal = palette()
+        val accent = if (pal.isDark) pal.gold else pal.emerald
+        val textDark = ContextCompat.getColor(this, R.color.sahl_text_dark)
+
+        val visibleBounds = map?.projection?.visibleRegion?.latLngBounds
+        val fallbackCenter = app.navEngine.state.value.displayLocation
+        val targetBounds = visibleBounds ?: LatLngBounds.Builder()
+            .include(LatLng(fallbackCenter.lat + 0.12, fallbackCenter.lon + 0.12))
+            .include(LatLng(fallbackCenter.lat - 0.12, fallbackCenter.lon - 0.12))
+            .build()
+
+        val root = createSheetRoot(this, pal)
+        root.addView(TextView(this).apply {
+            text = getString(R.string.offline_title)
+            setTextColor(accent)
+            textSize = 18f
+            setTypeface(typeface, Typeface.BOLD)
+            textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+            setPadding(0, 0, 0, dp(this@MainActivity, 8f))
+        })
+
+        val statusView = TextView(this).apply {
+            setTextColor(pal.textSecondary)
+            textSize = 12.5f
+            textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+            visibility = View.GONE
+            setPadding(0, 0, 0, dp(this@MainActivity, 6f))
+        }
+        val progressBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 100
+            progress = 0
+            progressTintList = ColorStateList.valueOf(pal.gold)
+            visibility = View.GONE
+        }
+        val cancelBtn = MaterialButton(this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply {
+            text = getString(R.string.offline_cancel_download)
+            setTextColor(ContextCompat.getColor(this@MainActivity, R.color.sahl_traffic_red))
+            strokeColor = ColorStateList.valueOf(pal.stroke)
+            cornerRadius = dp(this@MainActivity, 14f)
+            visibility = View.GONE
+        }
+        val downloadBtn = MaterialButton(this).apply {
+            text = getString(R.string.offline_download_visible_btn)
+            setIconResource(R.drawable.ic_download)
+            iconTint = ColorStateList.valueOf(pal.gold)
+            setBackgroundColor(pal.emerald)
+            setTextColor(textDark)
+            cornerRadius = dp(this@MainActivity, 14f)
+            minHeight = dp(this@MainActivity, 48f)
+        }
+        val listContainer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+
+        fun refreshRegions() {
+            OfflineRegionManager.listRegions(this) { regions ->
+                runOnUiThread {
+                    if (isFinishing || isDestroyed) return@runOnUiThread
+                    listContainer.removeAllViews()
+                    if (regions.isEmpty()) {
+                        listContainer.addView(TextView(this).apply {
+                            text = getString(R.string.offline_empty)
+                            setTextColor(pal.textSecondary)
+                            textSize = 13f
+                            textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+                            setPadding(0, dp(this@MainActivity, 8f), 0, dp(this@MainActivity, 4f))
+                        })
+                        return@runOnUiThread
+                    }
+                    regions.forEachIndexed { idx, info ->
+                        val row = LinearLayout(this).apply {
+                            orientation = LinearLayout.HORIZONTAL
+                            gravity = Gravity.CENTER_VERTICAL
+                            setPadding(0, dp(this@MainActivity, 10f), 0, dp(this@MainActivity, 10f))
+                            setOnClickListener {
+                                val b = info.bounds ?: return@setOnClickListener
+                                sheet.dismiss()
+                                jumpToBounds(b)
+                            }
+                        }
+                        val metaCol = LinearLayout(this).apply {
+                            orientation = LinearLayout.VERTICAL
+                            addView(TextView(this@MainActivity).apply {
+                                text = info.name
+                                setTextColor(pal.textPrimary)
+                                textSize = 14.5f
+                                setTypeface(typeface, Typeface.BOLD)
+                                textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+                            })
+                            val mb = OfflineRegionManager.bytesToMb(info.sizeBytes)
+                            val sub = "${getString(R.string.offline_size_mb_fmt, mb)} · ${getString(R.string.offline_jump_hint)}"
+                            addView(TextView(this@MainActivity).apply {
+                                text = sub
+                                setTextColor(pal.textSecondary)
+                                textSize = 12f
+                                textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+                            })
+                        }
+                        row.addView(metaCol, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+                        row.addView(TextView(this).apply {
+                            text = getString(R.string.offline_delete)
+                            setTextColor(ContextCompat.getColor(this@MainActivity, R.color.sahl_traffic_red))
+                            textSize = 13f
+                            setTypeface(typeface, Typeface.BOLD)
+                            setPadding(dp(this@MainActivity, 12f), dp(this@MainActivity, 6f), dp(this@MainActivity, 4f), dp(this@MainActivity, 6f))
+                            setOnClickListener {
+                                showDeleteOfflineConfirm(info, pal) {
+                                    refreshRegions()
+                                }
+                            }
+                        })
+                        listContainer.addView(row)
+                        if (idx < regions.lastIndex) {
+                            listContainer.addView(buildHairlineDivider(this, pal))
+                        }
+                    }
+                }
+            }
+        }
+
+        cancelBtn.setOnClickListener {
+            val handle = activeOfflineDownload ?: return@setOnClickListener
+            activeOfflineDownload = null
+            cancelBtn.isEnabled = false
+            handle.cancel {
+                runOnUiThread {
+                    if (isFinishing || isDestroyed) return@runOnUiThread
+                    progressBar.visibility = View.GONE
+                    cancelBtn.visibility = View.GONE
+                    cancelBtn.isEnabled = true
+                    downloadBtn.isEnabled = true
+                    statusView.visibility = View.VISIBLE
+                    statusView.text = getString(R.string.offline_cancelled)
+                    refreshRegions()
+                }
+            }
+        }
+
+        downloadBtn.setOnClickListener {
+            val tileCount = OfflineRegionManager.estimateTileCount(targetBounds)
+            if (tileCount > OfflineRegionManager.MAX_TILES_PER_REGION) {
+                statusView.visibility = View.VISIBLE
+                statusView.text = getString(R.string.offline_area_too_large_fmt, tileCount)
+                Toast.makeText(
+                    this,
+                    getString(R.string.offline_area_too_large_fmt, tileCount),
+                    Toast.LENGTH_LONG
+                ).show()
+                return@setOnClickListener
+            }
+
+            val stamp = SimpleDateFormat("dd MMM HH:mm", Locale.getDefault()).format(Date())
+            val defaultName = getString(R.string.offline_default_area_fmt, stamp)
+            val centerPt = GeoPoint(targetBounds.center.latitude, targetBounds.center.longitude)
+
+            promptOfflineRegionName(defaultName, centerPt, pal) { regionName ->
+                activeOfflineDownload?.cancel()
+                downloadBtn.isEnabled = false
+                statusView.visibility = View.VISIBLE
+                statusView.text = getString(R.string.offline_downloading_mb_fmt, 0, 0.0)
+                progressBar.progress = 0
+                progressBar.visibility = View.VISIBLE
+                cancelBtn.visibility = View.VISIBLE
+
+                activeOfflineDownload = OfflineRegionManager.downloadBounds(
+                    context = this,
+                    name = regionName,
+                    bounds = targetBounds,
+                    onProgress = { pct, bytes ->
+                        runOnUiThread {
+                            if (isFinishing || isDestroyed) return@runOnUiThread
+                            progressBar.progress = pct
+                            statusView.text = getString(
+                                R.string.offline_downloading_mb_fmt,
+                                pct,
+                                OfflineRegionManager.bytesToMb(bytes)
+                            )
+                        }
+                    },
+                    onComplete = { ok, msg ->
+                        runOnUiThread {
+                            activeOfflineDownload = null
+                            if (isFinishing || isDestroyed) return@runOnUiThread
+                            progressBar.visibility = View.GONE
+                            cancelBtn.visibility = View.GONE
+                            downloadBtn.isEnabled = true
+                            if (ok) {
+                                statusView.text = getString(R.string.offline_saved_fmt, msg)
+                            } else if (msg.isNotBlank()) {
+                                statusView.text = msg
+                            }
+                            refreshRegions()
+                        }
+                    }
+                )
+            }
+        }
+
+        root.addView(statusView)
+        root.addView(progressBar, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { bottomMargin = dp(this@MainActivity, 8f) })
+        root.addView(downloadBtn, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ))
+        root.addView(cancelBtn, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { topMargin = dp(this@MainActivity, 8f) })
+        root.addView(buildHairlineDivider(this, pal).apply {
+            (layoutParams as LinearLayout.LayoutParams).apply {
+                topMargin = dp(this@MainActivity, 14f)
+                bottomMargin = dp(this@MainActivity, 4f)
+            }
+        })
+        root.addView(ScrollView(this).apply {
+            addView(listContainer)
+        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(this, 240f)))
+
+        sheet.setContentView(root)
+        sheet.show()
+        refreshRegions()
+    }
+
+    private fun promptOfflineRegionName(
+        defaultName: String,
+        centerPoint: GeoPoint,
+        pal: SahlUiPalette,
+        onConfirm: (String) -> Unit
+    ) {
+        val input = EditText(this).apply {
+            setText(defaultName)
+            setSelection(defaultName.length)
+            hint = getString(R.string.offline_name_hint)
+            setTextColor(pal.textPrimary)
+            setHintTextColor(pal.textSecondary)
+            background = roundedDrawable(pal.innerBg, 12f, this@MainActivity, pal.stroke, 1f)
+            setPadding(dp(this@MainActivity, 14f), dp(this@MainActivity, 12f), dp(this@MainActivity, 14f), dp(this@MainActivity, 12f))
+            setSingleLine()
+            textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+            textDirection = View.TEXT_DIRECTION_FIRST_STRONG
+        }
+        var userEdited = false
+        input.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                if (count > 0 || before > 0) userEdited = true
+            }
+            override fun afterTextChanged(s: Editable?) = Unit
+        })
+
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(this@MainActivity, 20f), dp(this@MainActivity, 12f), dp(this@MainActivity, 20f), dp(this@MainActivity, 4f))
+            addView(input)
+        }
+
+        val dialog = ArabicDialogBuilder(this)
+            .setTitle(R.string.offline_name_dialog_title)
+            .setView(container)
+            .setPositiveButton(R.string.offline_download_action) { _, _ ->
+                val chosen = input.text.toString().trim().ifBlank { defaultName }
+                onConfirm(chosen)
+            }
+            .setNegativeButton(R.string.cancel, null)
+            .create()
+
+        dialog.setOnShowListener {
+            dialog.window?.setBackgroundDrawable(roundedDrawable(pal.cardSurface, 20f, this, pal.stroke, 1f))
+            val accent = if (pal.isDark) pal.gold else pal.emerald
+            dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE)?.setTextColor(accent)
+            dialog.getButton(android.app.AlertDialog.BUTTON_NEGATIVE)?.setTextColor(pal.textSecondary)
+            dialog.findViewById<TextView>(android.R.id.title)?.setTextColor(accent)
+        }
+        dialog.show()
+
+        if (isNetworkOnline && app.prefs.tomtomApiKey.isNotBlank()) {
+            lifecycleScope.launch {
+                val place = app.navEngine.reverseGeocode(centerPoint.lat, centerPoint.lon).getOrNull()
+                val city = place?.name?.trim().orEmpty()
+                if (dialog.isShowing && !userEdited && city.isNotBlank()) {
+                    input.setText(city)
+                    input.setSelection(city.length)
+                    userEdited = false
+                }
+            }
+        }
+    }
+
+    private fun showDeleteOfflineConfirm(
+        info: OfflineRegionManager.RegionInfo,
+        pal: SahlUiPalette,
+        onDeleted: () -> Unit
+    ) {
+        val dialog = ArabicDialogBuilder(this)
+            .setTitle(R.string.offline_delete_title)
+            .setMessage(getString(R.string.offline_delete_confirm_fmt, info.name))
+            .setPositiveButton(R.string.offline_delete) { _, _ ->
+                OfflineRegionManager.deleteRegion(info.region) {
+                    onDeleted()
+                }
+            }
+            .setNegativeButton(R.string.cancel, null)
+            .create()
+
+        dialog.setOnShowListener {
+            dialog.window?.setBackgroundDrawable(roundedDrawable(pal.cardSurface, 20f, this, pal.stroke, 1f))
+            val accent = if (pal.isDark) pal.gold else pal.emerald
+            dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE)
+                ?.setTextColor(ContextCompat.getColor(this, R.color.sahl_traffic_red))
+            dialog.getButton(android.app.AlertDialog.BUTTON_NEGATIVE)?.setTextColor(pal.textSecondary)
+            dialog.findViewById<TextView>(android.R.id.title)?.setTextColor(accent)
+            dialog.findViewById<TextView>(android.R.id.message)?.setTextColor(pal.textPrimary)
+        }
+        dialog.show()
     }
 
     /**
@@ -1049,7 +1442,9 @@ class MainActivity : AppCompatActivity(), LocationListener {
             })
             addView(TextView(this@MainActivity).apply {
                 val distStr = Formatters.formatDistance(this@MainActivity, distMeters)
-                text = if (place.address.isNotBlank()) "$distStr · ${place.address}" else distStr
+                val showAddr = place.address.isNotBlank() &&
+                    !place.address.trim().equals(place.name.trim(), ignoreCase = true)
+                text = if (showAddr) "$distStr · ${place.address}" else distStr
                 setTextColor(pal.textSecondary)
                 textSize = 13f
                 textAlignment = View.TEXT_ALIGNMENT_VIEW_START
@@ -1284,6 +1679,11 @@ class MainActivity : AppCompatActivity(), LocationListener {
         }
 
         fun loadCategory(query: String) {
+            if (!isNetworkOnline) {
+                statusText.text = getString(R.string.offline_requires_internet)
+                resultsBox.removeAllViews()
+                return
+            }
             statusText.text = getString(R.string.update_checking)
             resultsBox.removeAllViews()
             lifecycleScope.launch {
@@ -1736,7 +2136,13 @@ class MainActivity : AppCompatActivity(), LocationListener {
         }
 
         // Smooth 60fps puck interpolation + route, road report & incident layers update
-        puckAnimator.animateTo(st.displayLocation, st.bearingDegrees, st.accuracyMeters)
+        val useCompass = bearingSelector.shouldUseCompass(st.speedKmh, st.isSimulating, compassFollowMode)
+        val effectiveBearing = if (useCompass && lastCompassBearing != null) {
+            lastCompassBearing!!
+        } else {
+            st.bearingDegrees
+        }
+        puckAnimator.animateTo(st.displayLocation, effectiveBearing, st.accuracyMeters)
         map?.getStyle { style ->
             MapRouteRenderer.updateIncidents(style, st.incidents)
             MapRouteRenderer.updateRoadReports(style, st.roadReports)
@@ -1972,6 +2378,39 @@ class MainActivity : AppCompatActivity(), LocationListener {
         }
     }
 
+    private fun jumpToBounds(bounds: LatLngBounds) {
+        val mlMap = map
+        if (mlMap == null) {
+            pendingJumpBounds = bounds
+            return
+        }
+        followUser = false
+        updateRecenterPillVisibility()
+        runCatching {
+            val d = resources.displayMetrics.density
+            val side = (32 * d).toInt()
+            val top = (24 * d).toInt() + topOverlayContainer.height
+            val bottom = (24 * d).toInt() + bottomOverlayContainer.height
+            mlMap.animateCamera(
+                CameraUpdateFactory.newLatLngBounds(bounds, side, top, side, bottom),
+                650
+            )
+        }
+    }
+
+    private fun handleJumpIntent(intent: Intent?) {
+        val arr = intent?.getDoubleArrayExtra(EXTRA_JUMP_BOUNDS) ?: return
+        if (arr.size != 4) return
+        val bounds = runCatching {
+            LatLngBounds.Builder()
+                .include(LatLng(arr[0], arr[2]))
+                .include(LatLng(arr[1], arr[3]))
+                .build()
+        }.getOrNull() ?: return
+        intent.removeExtra(EXTRA_JUMP_BOUNDS)
+        jumpToBounds(bounds)
+    }
+
     private fun handleGeoIntent(intent: Intent?) {
         val data: Uri = intent?.data ?: return
         if (!data.scheme.equals("geo", ignoreCase = true)) return
@@ -2067,14 +2506,65 @@ class MainActivity : AppCompatActivity(), LocationListener {
         )
     }
 
+    private fun registerNetworkCallback() {
+        val cm = getSystemService(ConnectivityManager::class.java) ?: return
+        connectivityManager = cm
+        updateConnectivityState(cm)
+        if (isNetworkCallbackRegistered) return
+        val cb = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                updateConnectivityState(cm)
+            }
+
+            override fun onLost(network: Network) {
+                updateConnectivityState(cm)
+            }
+
+            override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
+                updateConnectivityState(cm)
+            }
+        }
+        networkCallback = cb
+        val req = NetworkRequest.Builder()
+            .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            .build()
+        isNetworkCallbackRegistered = runCatching {
+            cm.registerNetworkCallback(req, cb)
+            true
+        }.getOrDefault(false)
+    }
+
+    private fun unregisterNetworkCallback() {
+        if (!isNetworkCallbackRegistered) return
+        val cb = networkCallback
+        if (cb != null) {
+            runCatching { connectivityManager?.unregisterNetworkCallback(cb) }
+        }
+        isNetworkCallbackRegistered = false
+        networkCallback = null
+    }
+
+    private fun updateConnectivityState(cm: ConnectivityManager) {
+        val caps = runCatching { cm.getNetworkCapabilities(cm.activeNetwork) }.getOrNull()
+        val online = caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
+        isNetworkOnline = online
+        runOnUiThread {
+            if (!isFinishing && !isDestroyed) {
+                offlineBannerCard.visibility = if (online) View.GONE else View.VISIBLE
+            }
+        }
+    }
+
     override fun onStart() {
         super.onStart()
         mapView.onStart()
+        registerNetworkCallback()
     }
 
     override fun onResume() {
         super.onResume()
         mapView.onResume()
+        compassProvider.start()
         chipPreviewAvoidTolls.isChecked = app.prefs.avoidTolls
         chipPreviewAvoidHighways.isChecked = app.prefs.avoidHighways
         applyMapStyle()
@@ -2090,6 +2580,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
 
     override fun onPause() {
         super.onPause()
+        compassProvider.stop()
         autoRecenterJob?.cancel()
         puckAnimator.cancel()
         mapView.onPause()
@@ -2097,6 +2588,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
 
     override fun onStop() {
         super.onStop()
+        unregisterNetworkCallback()
         stopPassiveLocation()
         mapView.onStop()
     }
@@ -2113,6 +2605,9 @@ class MainActivity : AppCompatActivity(), LocationListener {
     }
 
     override fun onDestroy() {
+        activeOfflineDownload?.cancel()
+        activeOfflineDownload = null
+        unregisterNetworkCallback()
         stopPassiveLocation()
         dismissGpsOffBanner()
         super.onDestroy()
@@ -2128,5 +2623,6 @@ class MainActivity : AppCompatActivity(), LocationListener {
 
     companion object {
         private const val AUTO_RECENTER_DELAY_MS = 8_000L
+        const val EXTRA_JUMP_BOUNDS = "extra_jump_bounds"
     }
 }

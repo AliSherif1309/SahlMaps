@@ -1,5 +1,6 @@
 package com.sahl.maps.ui
 
+import android.content.Intent
 import android.content.res.ColorStateList
 import android.content.res.Configuration
 import android.graphics.Typeface
@@ -13,6 +14,7 @@ import android.widget.EditText
 import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
@@ -23,6 +25,7 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.lifecycleScope
+import com.aly.typography.ArabicDialogBuilder
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.card.MaterialCardView
 import com.google.android.material.materialswitch.MaterialSwitch
@@ -36,11 +39,19 @@ import com.sahl.maps.data.Updater
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 class SettingsActivity : AppCompatActivity() {
 
     private lateinit var offlineListContainer: LinearLayout
     private lateinit var tvOfflineStatus: TextView
+    private lateinit var offlineProgressBar: ProgressBar
+    private lateinit var btnCancelOffline: MaterialButton
+    private lateinit var btnDownloadOffline: MaterialButton
+    private lateinit var uiPalette: SahlUiPalette
+    private var activeDownloadHandle: OfflineRegionManager.DownloadHandle? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -51,6 +62,7 @@ class SettingsActivity : AppCompatActivity() {
         val systemDark = uiMode == Configuration.UI_MODE_NIGHT_YES
         val isDark = SahlMapStyles.resolveTheme(prefs.mapTheme, systemDark) == SahlMapStyles.MapTheme.DOHA_DUSK
         val pal = SahlUiPalette.of(this, isDark)
+        uiPalette = pal
         val accentTitle = if (pal.isDark) pal.gold else pal.emerald
         val textDark = ContextCompat.getColor(this, R.color.sahl_text_dark)
 
@@ -316,35 +328,104 @@ class SettingsActivity : AppCompatActivity() {
                 text = ""
                 setTextColor(pal.textSecondary)
                 textSize = 12f
-                setPadding(0, 0, 0, dp(this@SettingsActivity, 8f))
+                textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+                setPadding(0, 0, 0, dp(this@SettingsActivity, 6f))
             }
             addView(tvOfflineStatus)
-            addView(MaterialButton(this@SettingsActivity).apply {
+            offlineProgressBar = ProgressBar(this@SettingsActivity, null, android.R.attr.progressBarStyleHorizontal).apply {
+                max = 100
+                progress = 0
+                progressTintList = ColorStateList.valueOf(pal.gold)
+                visibility = View.GONE
+            }
+            addView(offlineProgressBar, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(this@SettingsActivity, 8f) })
+
+            btnDownloadOffline = MaterialButton(this@SettingsActivity).apply {
                 text = getString(R.string.offline_download_btn)
+                setIconResource(R.drawable.ic_download)
+                iconTint = ColorStateList.valueOf(pal.gold)
                 setBackgroundColor(pal.emerald)
                 setTextColor(textDark)
                 cornerRadius = dp(this@SettingsActivity, 14f)
-                setOnClickListener {
-                    val center = app.navEngine.state.value.currentLocation
-                    val regionName = "Area ${"%.2f".format(center.lat)}, ${"%.2f".format(center.lon)}"
-                    tvOfflineStatus.text = getString(R.string.offline_downloading_fmt, 0)
-                    OfflineRegionManager.downloadAround(
+            }
+            btnCancelOffline = MaterialButton(this@SettingsActivity, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply {
+                text = getString(R.string.offline_cancel_download)
+                setTextColor(ContextCompat.getColor(this@SettingsActivity, R.color.sahl_traffic_red))
+                strokeColor = ColorStateList.valueOf(pal.stroke)
+                cornerRadius = dp(this@SettingsActivity, 14f)
+                visibility = View.GONE
+            }
+
+            btnDownloadOffline.setOnClickListener {
+                val center = app.navEngine.state.value.displayLocation
+                val stamp = SimpleDateFormat("dd MMM HH:mm", Locale.getDefault()).format(Date())
+                val defaultName = getString(R.string.offline_default_area_fmt, stamp)
+                promptOfflineName(defaultName, pal) { regionName ->
+                    activeDownloadHandle?.cancel()
+                    btnDownloadOffline.isEnabled = false
+                    tvOfflineStatus.text = getString(R.string.offline_downloading_mb_fmt, 0, 0.0)
+                    offlineProgressBar.progress = 0
+                    offlineProgressBar.visibility = View.VISIBLE
+                    btnCancelOffline.visibility = View.VISIBLE
+                    activeDownloadHandle = OfflineRegionManager.downloadAround(
                         context = this@SettingsActivity,
                         name = regionName,
                         center = center,
-                        styleUrlOrJson = "https://tiles.openfreemap.org/styles/liberty",
-                        onProgress = { pct ->
-                            runOnUiThread { tvOfflineStatus.text = getString(R.string.offline_downloading_fmt, pct) }
+                        onProgress = { pct, bytes ->
+                            runOnUiThread {
+                                if (isFinishing || isDestroyed) return@runOnUiThread
+                                offlineProgressBar.progress = pct
+                                tvOfflineStatus.text = getString(
+                                    R.string.offline_downloading_mb_fmt,
+                                    pct,
+                                    OfflineRegionManager.bytesToMb(bytes)
+                                )
+                            }
                         },
                         onComplete = { ok, msg ->
                             runOnUiThread {
-                                tvOfflineStatus.text = if (ok) getString(R.string.offline_saved_fmt, msg) else msg
+                                activeDownloadHandle = null
+                                if (isFinishing || isDestroyed) return@runOnUiThread
+                                offlineProgressBar.visibility = View.GONE
+                                btnCancelOffline.visibility = View.GONE
+                                btnDownloadOffline.isEnabled = true
+                                if (ok) {
+                                    tvOfflineStatus.text = getString(R.string.offline_saved_fmt, msg)
+                                } else if (msg.isNotBlank()) {
+                                    tvOfflineStatus.text = msg
+                                }
                                 refreshOfflineList(pal.textPrimary, pal.textSecondary)
                             }
                         }
                     )
                 }
-            })
+            }
+            btnCancelOffline.setOnClickListener {
+                val handle = activeDownloadHandle ?: return@setOnClickListener
+                activeDownloadHandle = null
+                btnCancelOffline.isEnabled = false
+                handle.cancel {
+                    runOnUiThread {
+                        if (isFinishing || isDestroyed) return@runOnUiThread
+                        offlineProgressBar.visibility = View.GONE
+                        btnCancelOffline.visibility = View.GONE
+                        btnCancelOffline.isEnabled = true
+                        btnDownloadOffline.isEnabled = true
+                        tvOfflineStatus.text = getString(R.string.offline_cancelled)
+                        refreshOfflineList(pal.textPrimary, pal.textSecondary)
+                    }
+                }
+            }
+
+            addView(btnDownloadOffline)
+            addView(btnCancelOffline, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(this@SettingsActivity, 8f) })
+
             offlineListContainer = LinearLayout(this@SettingsActivity).apply {
                 orientation = LinearLayout.VERTICAL
                 setPadding(0, dp(this@SettingsActivity, 10f), 0, 0)
@@ -497,41 +578,138 @@ class SettingsActivity : AppCompatActivity() {
         refreshOfflineList(pal.textPrimary, pal.textSecondary)
     }
 
+    private fun promptOfflineName(
+        defaultName: String,
+        pal: SahlUiPalette,
+        onConfirm: (String) -> Unit
+    ) {
+        val input = EditText(this).apply {
+            setText(defaultName)
+            setSelection(defaultName.length)
+            hint = getString(R.string.offline_name_hint)
+            setTextColor(pal.textPrimary)
+            setHintTextColor(pal.textSecondary)
+            background = roundedDrawable(pal.innerBg, 12f, this@SettingsActivity, pal.stroke, 1f)
+            setPadding(dp(this@SettingsActivity, 14f), dp(this@SettingsActivity, 12f), dp(this@SettingsActivity, 14f), dp(this@SettingsActivity, 12f))
+            setSingleLine()
+            textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+            textDirection = View.TEXT_DIRECTION_FIRST_STRONG
+        }
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(this@SettingsActivity, 20f), dp(this@SettingsActivity, 12f), dp(this@SettingsActivity, 20f), dp(this@SettingsActivity, 4f))
+            addView(input)
+        }
+        val dialog = ArabicDialogBuilder(this)
+            .setTitle(R.string.offline_name_dialog_title)
+            .setView(container)
+            .setPositiveButton(R.string.offline_download_action) { _, _ ->
+                onConfirm(input.text.toString().trim().ifBlank { defaultName })
+            }
+            .setNegativeButton(R.string.cancel, null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.window?.setBackgroundDrawable(roundedDrawable(pal.cardSurface, 20f, this, pal.stroke, 1f))
+            val accent = if (pal.isDark) pal.gold else pal.emerald
+            dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE)?.setTextColor(accent)
+            dialog.getButton(android.app.AlertDialog.BUTTON_NEGATIVE)?.setTextColor(pal.textSecondary)
+            dialog.findViewById<TextView>(android.R.id.title)?.setTextColor(accent)
+        }
+        dialog.show()
+    }
+
     private fun refreshOfflineList(textCol: Int, mutedCol: Int) {
         OfflineRegionManager.listRegions(this) { regions ->
             runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
                 offlineListContainer.removeAllViews()
                 if (regions.isEmpty()) {
                     offlineListContainer.addView(TextView(this).apply {
                         text = getString(R.string.offline_empty)
                         setTextColor(mutedCol)
                         textSize = 12f
+                        textAlignment = View.TEXT_ALIGNMENT_VIEW_START
                     })
                     return@runOnUiThread
                 }
-                regions.forEach { info ->
+                regions.forEachIndexed { idx, info ->
                     val row = LinearLayout(this).apply {
                         orientation = LinearLayout.HORIZONTAL
-                        setPadding(0, dp(this@SettingsActivity, 6f), 0, dp(this@SettingsActivity, 6f))
-                        addView(TextView(this@SettingsActivity).apply {
-                            text = info.name
-                            setTextColor(textCol)
-                            textSize = 13f
+                        gravity = Gravity.CENTER_VERTICAL
+                        setPadding(0, dp(this@SettingsActivity, 8f), 0, dp(this@SettingsActivity, 8f))
+                        setOnClickListener {
+                            val b = info.bounds ?: return@setOnClickListener
+                            startActivity(Intent(this@SettingsActivity, MainActivity::class.java).apply {
+                                addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                                putExtra(
+                                    MainActivity.EXTRA_JUMP_BOUNDS,
+                                    doubleArrayOf(b.latitudeNorth, b.latitudeSouth, b.longitudeEast, b.longitudeWest)
+                                )
+                            })
+                            finish()
+                        }
+                        addView(LinearLayout(this@SettingsActivity).apply {
+                            orientation = LinearLayout.VERTICAL
+                            addView(TextView(this@SettingsActivity).apply {
+                                text = info.name
+                                setTextColor(textCol)
+                                textSize = 13.5f
+                                setTypeface(typeface, Typeface.BOLD)
+                                textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+                            })
+                            val mb = OfflineRegionManager.bytesToMb(info.sizeBytes)
+                            addView(TextView(this@SettingsActivity).apply {
+                                text = getString(R.string.offline_size_mb_fmt, mb)
+                                setTextColor(mutedCol)
+                                textSize = 11.5f
+                                textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+                            })
                         }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
                         addView(TextView(this@SettingsActivity).apply {
                             text = getString(R.string.offline_delete)
                             setTextColor(ContextCompat.getColor(this@SettingsActivity, R.color.sahl_traffic_red))
                             textSize = 13f
+                            setTypeface(typeface, Typeface.BOLD)
+                            setPadding(dp(this@SettingsActivity, 10f), dp(this@SettingsActivity, 4f), 0, dp(this@SettingsActivity, 4f))
                             setOnClickListener {
-                                OfflineRegionManager.deleteRegion(info.region) {
-                                    refreshOfflineList(textCol, mutedCol)
+                                val dialog = ArabicDialogBuilder(this@SettingsActivity)
+                                    .setTitle(R.string.offline_delete_title)
+                                    .setMessage(getString(R.string.offline_delete_confirm_fmt, info.name))
+                                    .setPositiveButton(R.string.offline_delete) { _, _ ->
+                                        OfflineRegionManager.deleteRegion(info.region) {
+                                            refreshOfflineList(textCol, mutedCol)
+                                        }
+                                    }
+                                    .setNegativeButton(R.string.cancel, null)
+                                    .create()
+                                dialog.setOnShowListener {
+                                    dialog.window?.setBackgroundDrawable(
+                                        roundedDrawable(uiPalette.cardSurface, 20f, this@SettingsActivity, uiPalette.stroke, 1f)
+                                    )
+                                    val accent = if (uiPalette.isDark) uiPalette.gold else uiPalette.emerald
+                                    dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE)
+                                        ?.setTextColor(ContextCompat.getColor(this@SettingsActivity, R.color.sahl_traffic_red))
+                                    dialog.getButton(android.app.AlertDialog.BUTTON_NEGATIVE)
+                                        ?.setTextColor(uiPalette.textSecondary)
+                                    dialog.findViewById<TextView>(android.R.id.title)?.setTextColor(accent)
+                                    dialog.findViewById<TextView>(android.R.id.message)?.setTextColor(uiPalette.textPrimary)
                                 }
+                                dialog.show()
                             }
                         })
                     }
                     offlineListContainer.addView(row)
+                    if (idx < regions.lastIndex) {
+                        offlineListContainer.addView(buildHairlineDivider(this, uiPalette))
+                    }
                 }
             }
         }
+    }
+
+    override fun onDestroy() {
+        activeDownloadHandle?.cancel()
+        activeDownloadHandle = null
+        super.onDestroy()
     }
 }
