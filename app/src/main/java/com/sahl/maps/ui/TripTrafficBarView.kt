@@ -82,6 +82,7 @@ class TripTrafficBarView @JvmOverloads constructor(
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
+        if (width <= 0 || height <= 0) return
         val r = route ?: return
         val totalPts = (r.points.size - 1).coerceAtLeast(1)
         val dp = resources.displayMetrics.density

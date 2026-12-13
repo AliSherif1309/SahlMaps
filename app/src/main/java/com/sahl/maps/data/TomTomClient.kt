@@ -30,7 +30,7 @@ class TomTomClient {
         val encoded = URLEncoder.encode(query.trim(), "UTF-8")
         val nearParams = near?.let { "&lat=${it.lat}&lon=${it.lon}" }.orEmpty()
         val url = "https://api.tomtom.com/search/2/search/$encoded.json" +
-            "?key=$apiKey&limit=8&typeahead=true&language=$language$nearParams"
+            "?key=$apiKey&limit=10&typeahead=true&language=$language$nearParams"
         runCatching { parseSearchResponse(httpGet(url)) }
     }
 

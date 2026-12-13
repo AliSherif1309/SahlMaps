@@ -20,10 +20,9 @@ import android.os.Bundle
 import android.speech.RecognizerIntent
 import android.text.Editable
 import android.text.TextWatcher
-import android.transition.AutoTransition
-import android.transition.TransitionManager
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
+import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
@@ -41,7 +40,6 @@ import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
-import androidx.coordinatorlayout.widget.CoordinatorLayout
 import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
@@ -62,10 +60,12 @@ import com.sahl.maps.data.*
 import com.sahl.maps.nav.BearingSourceSelector
 import com.sahl.maps.nav.CompassHeadingProvider
 import com.sahl.maps.nav.GeoMath
+import com.sahl.maps.nav.NavigationService
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
@@ -96,6 +96,8 @@ class MainActivity : AppCompatActivity(), LocationListener {
     private var lastPaddingKey: String? = null
     private var searchJob: Job? = null
     private var autoRecenterJob: Job? = null
+    private var searchRequestSeq = 0L
+    private var currentExactCoordPlace: PlaceResult? = null
 
     private var lastAppliedTheme: SahlMapStyles.MapTheme? = null
     private var lastAppliedLabelLang: MapsPrefs.LabelLanguage? = null
@@ -105,7 +107,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
     private var lastAppliedAvatarColor: NavAvatarColor? = null
     private var currentPalette: SahlUiPalette? = null
 
-    private var exploreSheetBehavior: BottomSheetBehavior<LinearLayout>? = null
+    private var exploreSheetBehavior: BottomSheetBehavior<View>? = null
     private var navBarBottomInset: Int = 0
 
     private enum class SearchOverlayMode { NAVIGATE, PICK_HOME, PICK_WORK }
@@ -134,8 +136,8 @@ class MainActivity : AppCompatActivity(), LocationListener {
     }
 
     private lateinit var rootContainer: ViewGroup
-    private lateinit var topOverlayContainer: View
-    private lateinit var bottomOverlayContainer: View
+    private lateinit var topOverlayContainer: ViewGroup
+    private lateinit var bottomOverlayContainer: ViewGroup
     private lateinit var exploreTopGroup: View
     private lateinit var searchBarCard: MaterialCardView
     private lateinit var searchSettingsDivider: View
@@ -485,41 +487,36 @@ class MainActivity : AppCompatActivity(), LocationListener {
     }
 
     private fun updateCompassTopMargin() {
-        val lp = fabCompass.layoutParams as? CoordinatorLayout.LayoutParams ?: return
-        val desiredTop = topOverlayContainer.bottom + dp(this, 10f)
-        if (lp.topMargin != desiredTop) {
-            lp.topMargin = desiredTop
-            fabCompass.layoutParams = lp
-        }
+        NavHudTransitionHelper.applyCompassTopMargin(
+            fabCompass = fabCompass,
+            topOverlayBottom = topOverlayContainer.bottom,
+            gapPx = dp(this, 10f)
+        )
     }
 
     private fun updateRightRailTranslation() {
-        val mode = app.navEngine.state.value.mode
-        val offsetPx = if (mode == NavMode.EXPLORE) {
-            val sheetTop = exploreBottomSheet.top
-            val rootH = rootContainer.height
-            if (rootH > 0 && sheetTop in 1..rootH) {
-                (rootH - sheetTop - dp(this, 16f)).coerceAtLeast(0)
-            } else {
-                dp(this, 96f) + navBarBottomInset
-            }
-        } else {
-            (bottomOverlayContainer.height - dp(this, 6f)).coerceAtLeast(0)
-        }
+        val offsetPx = NavHudTransitionHelper.computeRightRailOffsetPx(
+            mode = app.navEngine.state.value.mode,
+            rootHeight = rootContainer.height,
+            sheetTop = exploreBottomSheet.top,
+            bottomOverlayHeight = bottomOverlayContainer.height,
+            navBarBottomInset = navBarBottomInset,
+            dp16 = dp(this, 16f),
+            dp96 = dp(this, 96f),
+            dp6 = dp(this, 6f)
+        )
         rightActionRail.translationY = -offsetPx.toFloat()
     }
 
     private fun setupExploreBottomSheet() {
-        val behavior = BottomSheetBehavior.from(exploreBottomSheet).apply {
-            isHideable = false
-            isFitToContents = false
-            halfExpandedRatio = 0.44f
-            peekHeight = dp(this@MainActivity, 96f) + navBarBottomInset
-            state = BottomSheetBehavior.STATE_COLLAPSED
-        }
+        val behavior = NavHudTransitionHelper.configureExploreBottomSheet(
+            exploreBottomSheet,
+            dp(this, 96f) + navBarBottomInset
+        )
         exploreSheetBehavior = behavior
-        behavior.addBottomSheetCallback(object : BottomSheetBehavior.BottomSheetCallback() {
+        behavior?.addBottomSheetCallback(object : BottomSheetBehavior.BottomSheetCallback() {
             override fun onStateChanged(bottomSheet: View, newState: Int) {
+                if (app.navEngine.state.value.mode != NavMode.EXPLORE) return
                 val collapsed = newState == BottomSheetBehavior.STATE_COLLAPSED
                 ivExploreChevron.animate().rotation(if (collapsed) 180f else 0f).setDuration(180L).start()
                 if (newState == BottomSheetBehavior.STATE_COLLAPSED ||
@@ -531,6 +528,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
             }
 
             override fun onSlide(bottomSheet: View, slideOffset: Float) {
+                if (app.navEngine.state.value.mode != NavMode.EXPLORE) return
                 updateRightRailTranslation()
             }
         })
@@ -689,11 +687,14 @@ class MainActivity : AppCompatActivity(), LocationListener {
             val st = app.navEngine.state.value
 
             // Check if user tapped the location puck -> open Navigation Avatar Picker
-            val tapScreen: PointF = mlMap.projection.toScreenLocation(latLng)
-            val puckScreen: PointF = mlMap.projection.toScreenLocation(
-                LatLng(st.displayLocation.lat, st.displayLocation.lon)
-            )
-            if (hypot((tapScreen.x - puckScreen.x).toDouble(), (tapScreen.y - puckScreen.y).toDouble()) <= dp(this, 42f)) {
+            val puckTapped = runCatching {
+                val tapScreen: PointF = mlMap.projection.toScreenLocation(latLng)
+                val puckScreen: PointF = mlMap.projection.toScreenLocation(
+                    LatLng(st.displayLocation.lat, st.displayLocation.lon)
+                )
+                hypot((tapScreen.x - puckScreen.x).toDouble(), (tapScreen.y - puckScreen.y).toDouble()) <= dp(this, 42f)
+            }.getOrDefault(false)
+            if (puckTapped) {
                 rootContainer.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
                 showNavAvatarPickerSheet()
                 return@addOnMapClickListener true
@@ -1020,6 +1021,9 @@ class MainActivity : AppCompatActivity(), LocationListener {
                     isOverviewMode = false
                     followUser = true
                     app.navEngine.startNavigation()
+                    if (!NavigationService.hasLocationPermission(this)) {
+                        requestLocationIfNeeded()
+                    }
                 }
                 NavMode.NAVIGATING, NavMode.ARRIVED -> {
                     lastFittedRouteId = -1L
@@ -1071,6 +1075,8 @@ class MainActivity : AppCompatActivity(), LocationListener {
         btnSearchOverlayVoice.setOnClickListener { launchVoiceSearch() }
         btnSearchOverlayClear.setOnClickListener {
             searchJob?.cancel()
+            searchRequestSeq++
+            currentExactCoordPlace = null
             searchOverlayInput.text.clear()
             searchOverlayProgress.visibility = View.GONE
             refreshOverlayRecents()
@@ -1088,7 +1094,23 @@ class MainActivity : AppCompatActivity(), LocationListener {
                 val q = s?.toString().orEmpty()
                 btnSearchOverlayClear.visibility = if (q.isNotEmpty()) View.VISIBLE else View.GONE
                 searchJob?.cancel()
+                val exactPoint = SearchCoordinateHelper.parseCoordinates(q)
+                if (exactPoint != null) {
+                    val exactPlace = SearchCoordinateHelper.buildExactCoordPlace(
+                        exactPoint,
+                        getString(R.string.exact_coords_title)
+                    )
+                    currentExactCoordPlace = exactPlace
+                    showOverlayResults(listOf(exactPlace), showEmptyToast = false)
+                    searchJob = lifecycleScope.launch {
+                        delay(220L)
+                        runOverlaySearch(q, showErrorToast = false)
+                    }
+                    return
+                }
+                currentExactCoordPlace = null
                 if (q.trim().length < 2) {
+                    searchRequestSeq++
                     searchOverlayProgress.visibility = View.GONE
                     searchOverlayResultsList.visibility = View.GONE
                     searchOverlayRecentsHeader.visibility = View.VISIBLE
@@ -1101,16 +1123,40 @@ class MainActivity : AppCompatActivity(), LocationListener {
                 }
             }
         })
-        searchOverlayInput.setOnEditorActionListener { _, actionId, _ ->
-            if (actionId == EditorInfo.IME_ACTION_SEARCH) {
-                searchJob?.cancel()
-                runOverlaySearch(searchOverlayInput.text.toString(), showErrorToast = true)
-                true
-            } else false
+        searchOverlayInput.setOnEditorActionListener { _, actionId, event ->
+            val isSubmitAction = actionId == EditorInfo.IME_ACTION_SEARCH ||
+                actionId == EditorInfo.IME_ACTION_DONE ||
+                (actionId == EditorInfo.IME_NULL &&
+                    event?.action == KeyEvent.ACTION_DOWN &&
+                    event.keyCode == KeyEvent.KEYCODE_ENTER)
+            if (!isSubmitAction) return@setOnEditorActionListener false
+
+            searchJob?.cancel()
+            val query = searchOverlayInput.text.toString()
+            val exactPoint = SearchCoordinateHelper.parseCoordinates(query)
+            if (exactPoint != null) {
+                val existing = currentExactCoordPlace
+                val chosen = if (existing != null && existing.point == exactPoint) {
+                    existing
+                } else {
+                    SearchCoordinateHelper.buildExactCoordPlace(
+                        exactPoint,
+                        getString(R.string.exact_coords_title)
+                    )
+                }
+                closeSearchOverlay()
+                handleOverlayPlaceSelected(chosen)
+                return@setOnEditorActionListener true
+            }
+            runOverlaySearch(query, showErrorToast = true)
+            true
         }
     }
 
     private fun openSearchOverlay(mode: SearchOverlayMode) {
+        searchJob?.cancel()
+        searchRequestSeq++
+        currentExactCoordPlace = null
         searchOverlayMode = mode
         tvSearchOverlayHint.visibility = when (mode) {
             SearchOverlayMode.PICK_HOME -> {
@@ -1146,6 +1192,8 @@ class MainActivity : AppCompatActivity(), LocationListener {
 
     private fun closeSearchOverlay() {
         searchJob?.cancel()
+        searchRequestSeq++
+        currentExactCoordPlace = null
         hideKeyboard()
         searchOverlay.animate()
             .alpha(0f)
@@ -1202,6 +1250,39 @@ class MainActivity : AppCompatActivity(), LocationListener {
 
     private fun runOverlaySearch(query: String, showErrorToast: Boolean) {
         if (query.isBlank()) return
+        val reqSeq = ++searchRequestSeq
+        val exactPoint = SearchCoordinateHelper.parseCoordinates(query)
+        val exactPlace = exactPoint?.let {
+            SearchCoordinateHelper.buildExactCoordPlace(it, getString(R.string.exact_coords_title))
+        }
+        if (exactPlace != null) {
+            currentExactCoordPlace = exactPlace
+            showOverlayResults(listOf(exactPlace), showEmptyToast = false)
+            if (!isNetworkOnline || app.prefs.tomtomApiKey.isBlank()) {
+                searchOverlayProgress.visibility = View.GONE
+                return
+            }
+            searchOverlayProgress.visibility = View.VISIBLE
+            lifecycleScope.launch {
+                val geoDeferred = async { app.navEngine.reverseGeocode(exactPoint.lat, exactPoint.lon).getOrNull() }
+                val searchDeferred = async { app.navEngine.searchPlaces(query).getOrDefault(emptyList()) }
+                val geo = geoDeferred.await()
+                val remote = searchDeferred.await()
+                if (reqSeq != searchRequestSeq) return@launch
+                searchOverlayProgress.visibility = View.GONE
+                val areaLabel = geo?.address?.takeIf { it.isNotBlank() } ?: geo?.name
+                val enrichedExact = SearchCoordinateHelper.buildExactCoordPlace(
+                    point = exactPoint,
+                    title = getString(R.string.exact_coords_title),
+                    enrichedArea = areaLabel
+                )
+                currentExactCoordPlace = enrichedExact
+                val merged = SearchCoordinateHelper.mergeWithExactCoordinate(enrichedExact, remote)
+                showOverlayResults(merged, showEmptyToast = false)
+            }
+            return
+        }
+
         if (!isNetworkOnline) {
             if (showErrorToast) Toast.makeText(this, R.string.offline_requires_internet, Toast.LENGTH_LONG).show()
             return
@@ -1213,9 +1294,13 @@ class MainActivity : AppCompatActivity(), LocationListener {
         searchOverlayProgress.visibility = View.VISIBLE
         lifecycleScope.launch {
             val res = app.navEngine.searchPlaces(query)
+            if (reqSeq != searchRequestSeq) return@launch
             searchOverlayProgress.visibility = View.GONE
             res.onSuccess { results ->
-                showOverlayResults(results, showEmptyToast = showErrorToast)
+                showOverlayResults(
+                    SearchCoordinateHelper.deduplicatePlaces(results),
+                    showEmptyToast = showErrorToast
+                )
             }.onFailure {
                 if (showErrorToast) Toast.makeText(this@MainActivity, R.string.search_error, Toast.LENGTH_SHORT).show()
             }
@@ -1229,7 +1314,8 @@ class MainActivity : AppCompatActivity(), LocationListener {
         searchOverlayResultsList.visibility = View.VISIBLE
 
         val pal = palette()
-        if (results.isEmpty()) {
+        val deduped = SearchCoordinateHelper.deduplicatePlaces(results)
+        if (deduped.isEmpty()) {
             if (showEmptyToast) Toast.makeText(this, R.string.no_results, Toast.LENGTH_SHORT).show()
             searchOverlayResultsList.addView(TextView(this).apply {
                 text = getString(R.string.no_results)
@@ -1240,7 +1326,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
             })
             return
         }
-        val shown = results.take(8)
+        val shown = deduped.take(8)
         shown.forEachIndexed { idx, place ->
             val row = buildPlaceRow(
                 place = place,
@@ -1278,6 +1364,12 @@ class MainActivity : AppCompatActivity(), LocationListener {
             }
             SearchOverlayMode.NAVIGATE -> {
                 recentsDirty = true
+                if (SearchCoordinateHelper.isExactCoordPlace(place)) {
+                    followUser = false
+                    updateRecenterPillVisibility()
+                    map?.getStyle { style -> MapRouteRenderer.animateDroppedPin(style, place.point) }
+                    centerOn(place.point, zoom = 16.0)
+                }
                 app.navEngine.previewRouteTo(place)
             }
         }
@@ -1285,6 +1377,34 @@ class MainActivity : AppCompatActivity(), LocationListener {
 
     private fun runSearch(query: String, showErrorToast: Boolean) {
         if (query.isBlank()) return
+        val exactPoint = SearchCoordinateHelper.parseCoordinates(query)
+        val exactPlace = exactPoint?.let {
+            SearchCoordinateHelper.buildExactCoordPlace(it, getString(R.string.exact_coords_title))
+        }
+        if (exactPlace != null) {
+            showSearchResults(listOf(exactPlace), showEmptyToast = false)
+            if (!isNetworkOnline || app.prefs.tomtomApiKey.isBlank()) {
+                searchProgress.visibility = View.GONE
+                return
+            }
+            searchProgress.visibility = View.VISIBLE
+            lifecycleScope.launch {
+                val geoDeferred = async { app.navEngine.reverseGeocode(exactPoint.lat, exactPoint.lon).getOrNull() }
+                val searchDeferred = async { app.navEngine.searchPlaces(query).getOrDefault(emptyList()) }
+                val geo = geoDeferred.await()
+                val remote = searchDeferred.await()
+                searchProgress.visibility = View.GONE
+                val areaLabel = geo?.address?.takeIf { it.isNotBlank() } ?: geo?.name
+                val enrichedExact = SearchCoordinateHelper.buildExactCoordPlace(
+                    point = exactPoint,
+                    title = getString(R.string.exact_coords_title),
+                    enrichedArea = areaLabel
+                )
+                val merged = SearchCoordinateHelper.mergeWithExactCoordinate(enrichedExact, remote)
+                showSearchResults(merged, showEmptyToast = false)
+            }
+            return
+        }
         if (!isNetworkOnline) {
             if (showErrorToast) Toast.makeText(this, R.string.offline_requires_internet, Toast.LENGTH_LONG).show()
             return
@@ -1298,7 +1418,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
             val res = app.navEngine.searchPlaces(query)
             searchProgress.visibility = View.GONE
             res.onSuccess { results ->
-                showSearchResults(results, showEmptyToast = showErrorToast)
+                showSearchResults(SearchCoordinateHelper.deduplicatePlaces(results), showEmptyToast = showErrorToast)
             }.onFailure {
                 if (showErrorToast) Toast.makeText(this@MainActivity, R.string.search_error, Toast.LENGTH_SHORT).show()
             }
@@ -1328,20 +1448,27 @@ class MainActivity : AppCompatActivity(), LocationListener {
 
     private fun showSearchResults(results: List<PlaceResult>, showEmptyToast: Boolean) {
         searchResultsList.removeAllViews()
-        if (results.isEmpty()) {
+        val deduped = SearchCoordinateHelper.deduplicatePlaces(results)
+        if (deduped.isEmpty()) {
             searchResultsCard.visibility = View.GONE
             if (showEmptyToast) Toast.makeText(this, R.string.no_results, Toast.LENGTH_SHORT).show()
             return
         }
         val pal = palette()
         searchResultsCard.visibility = View.VISIBLE
-        val shown = results.take(6)
+        val shown = deduped.take(6)
         shown.forEachIndexed { idx, place ->
             val row = buildPlaceRow(place, isFav = app.savedPlaces.isFavorite(place))
             row.setOnClickListener {
                 hideKeyboard()
                 searchResultsCard.visibility = View.GONE
                 recentsDirty = true
+                if (SearchCoordinateHelper.isExactCoordPlace(place)) {
+                    followUser = false
+                    updateRecenterPillVisibility()
+                    map?.getStyle { style -> MapRouteRenderer.animateDroppedPin(style, place.point) }
+                    centerOn(place.point, zoom = 16.0)
+                }
                 app.navEngine.previewRouteTo(place)
             }
             row.setOnLongClickListener {
@@ -1751,7 +1878,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
             LinearLayout.LayoutParams.WRAP_CONTENT
         ).apply { topMargin = dp(this@MainActivity, 8f) })
         root.addView(buildHairlineDivider(this, pal).apply {
-            (layoutParams as LinearLayout.LayoutParams).apply {
+            (layoutParams as? ViewGroup.MarginLayoutParams)?.apply {
                 topMargin = dp(this@MainActivity, 14f)
                 bottomMargin = dp(this@MainActivity, 4f)
             }
@@ -2482,7 +2609,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
         lastRenderedMode = st.mode
 
         if (modeChanged) {
-            TransitionManager.beginDelayedTransition(rootContainer, AutoTransition().apply { duration = 220L })
+            NavHudTransitionHelper.beginSafeModeTransition(topOverlayContainer, bottomOverlayContainer)
         }
 
         // Keep screen awake during active turn-by-turn navigation
@@ -2506,7 +2633,11 @@ class MainActivity : AppCompatActivity(), LocationListener {
         // Only show fabRecenter in EXPLORE mode; active navigation uses the single btnRecenterPill.
         fabRecenter.visibility = if (st.mode == NavMode.EXPLORE) View.VISIBLE else View.GONE
         navTopGroup.visibility = if (isNav) View.VISIBLE else View.GONE
-        exploreBottomSheet.visibility = if (st.mode == NavMode.EXPLORE) View.VISIBLE else View.GONE
+        NavHudTransitionHelper.setExploreSheetVisible(
+            exploreBottomSheet,
+            exploreSheetBehavior,
+            st.mode == NavMode.EXPLORE
+        )
         bottomCard.visibility = if (st.mode == NavMode.EXPLORE) View.GONE else View.VISIBLE
         arrivedSummaryGroup.visibility = if (isArrivedSummary) View.VISIBLE else View.GONE
         navBottomGroup.visibility = if ((isPreview || isNav) && !isArrivedSummary) View.VISIBLE else View.GONE
@@ -2531,15 +2662,15 @@ class MainActivity : AppCompatActivity(), LocationListener {
         updateRightRailTranslation()
         updateCompassTopMargin()
 
-        if (isArrivedSummary) {
-            val summary = st.tripSummary!!
-            tvArrivedTitle.text = getString(R.string.arrived_title_fmt, summary.destinationName)
-            tvArrivedDistance.text = Formatters.formatDistance(this, summary.distanceMeters)
-            tvArrivedDuration.text = Formatters.formatDuration(this, summary.elapsedSeconds)
+        val arrivedSummary = st.tripSummary
+        if (isArrivedSummary && arrivedSummary != null) {
+            tvArrivedTitle.text = getString(R.string.arrived_title_fmt, arrivedSummary.destinationName)
+            tvArrivedDistance.text = Formatters.formatDistance(this, arrivedSummary.distanceMeters)
+            tvArrivedDuration.text = Formatters.formatDuration(this, arrivedSummary.elapsedSeconds)
             tvArrivedStats.text = getString(
                 R.string.arrived_stats_fmt,
-                Formatters.formatDistance(this, summary.distanceMeters),
-                Formatters.formatDuration(this, summary.elapsedSeconds)
+                Formatters.formatDistance(this, arrivedSummary.distanceMeters),
+                Formatters.formatDuration(this, arrivedSummary.elapsedSeconds)
             )
         }
 
@@ -2725,8 +2856,9 @@ class MainActivity : AppCompatActivity(), LocationListener {
 
         // Smooth 60fps puck interpolation + route, road report & incident layers update
         val useCompass = bearingSelector.shouldUseCompass(st.speedKmh, st.isSimulating, compassFollowMode)
-        val effectiveBearing = if (useCompass && lastCompassBearing != null) {
-            lastCompassBearing!!
+        val compass = lastCompassBearing
+        val effectiveBearing = if (useCompass && compass != null) {
+            compass
         } else {
             st.bearingDegrees
         }
@@ -2887,23 +3019,22 @@ class MainActivity : AppCompatActivity(), LocationListener {
 
     private fun updateMapPadding(isNav: Boolean) {
         val mlMap = map ?: return
-        val topPad = topOverlayContainer.height.coerceAtLeast(180)
-        val bottomPad = if (isNav || app.navEngine.state.value.mode == NavMode.PREVIEW) {
-            bottomOverlayContainer.height.coerceAtLeast(180)
-        } else {
-            val sheetVisible = if (rootContainer.height > 0 && exploreBottomSheet.top > 0) {
-                (rootContainer.height - exploreBottomSheet.top).coerceIn(dp(this, 96f), rootContainer.height / 2)
-            } else {
-                dp(this, 96f) + navBarBottomInset
-            }
-            sheetVisible
-        }
-        val extraLookAhead = if (isNav) (mapView.height * 0.22f).toInt() else 0
+        val st = app.navEngine.state.value
+        val pad = NavHudTransitionHelper.computeMapPadding(
+            mode = st.mode,
+            topOverlayHeight = topOverlayContainer.height,
+            bottomOverlayHeight = bottomOverlayContainer.height,
+            rootHeight = rootContainer.height,
+            mapHeight = mapView.height,
+            sheetTop = exploreBottomSheet.top,
+            navBarBottomInset = navBarBottomInset,
+            dp96 = dp(this, 96f)
+        )
         val sheetState = exploreSheetBehavior?.state ?: -1
-        val key = "$isNav:$sheetState:$topPad:$bottomPad:$extraLookAhead"
+        val key = "$isNav:$sheetState:${pad[1]}:${pad[3]}"
         if (key == lastPaddingKey) return
         lastPaddingKey = key
-        mlMap.setPadding(0, topPad + extraLookAhead, 0, bottomPad)
+        runCatching { mlMap.setPadding(pad[0], pad[1], pad[2], pad[3]) }
     }
 
     private fun isSystemDarkMode(): Boolean {
@@ -2957,13 +3088,18 @@ class MainActivity : AppCompatActivity(), LocationListener {
     }
 
     private fun centerOn(point: GeoPoint, zoom: Double, bearing: Float = 0f, tilt: Double = 0.0) {
+        if (!point.lat.isFinite() || !point.lon.isFinite() ||
+            !zoom.isFinite() || !bearing.isFinite() || !tilt.isFinite()
+        ) return
         val pos = CameraPosition.Builder()
             .target(LatLng(point.lat, point.lon))
             .zoom(zoom)
             .bearing(bearing.toDouble())
             .tilt(tilt)
             .build()
-        map?.animateCamera(CameraUpdateFactory.newCameraPosition(pos), 550)
+        runCatching {
+            map?.animateCamera(CameraUpdateFactory.newCameraPosition(pos), 550)
+        }
     }
 
     private fun fitRouteBounds(points: List<GeoPoint>) {
@@ -3068,7 +3204,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
 
     private fun stopPassiveLocation() {
         if (!isPassiveLocationRunning) return
-        locationManager?.removeUpdates(this)
+        runCatching { locationManager?.removeUpdates(this) }
         isPassiveLocationRunning = false
     }
 

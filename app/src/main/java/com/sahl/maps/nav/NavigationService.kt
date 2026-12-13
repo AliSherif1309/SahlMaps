@@ -1,6 +1,7 @@
 package com.sahl.maps.nav
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -9,6 +10,7 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.pm.ServiceInfo
 import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
@@ -16,6 +18,7 @@ import android.os.Build
 import android.os.IBinder
 import android.widget.RemoteViews
 import androidx.core.app.NotificationCompat
+import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import com.sahl.maps.R
 import com.sahl.maps.SahlMapsApp
@@ -36,54 +39,32 @@ class NavigationService : Service(), LocationListener {
     private var locationManager: LocationManager? = null
     private var lastGpsFixMs: Long = 0L
     private val gpsThrottle = GpsThrottle()
-
-    private fun canTrackLocation(): Boolean {
-        if (ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION)
-            != PackageManager.PERMISSION_GRANTED
-        ) return false
-        val lm = getSystemService(LocationManager::class.java) ?: return false
-        return runCatching {
-            lm.isProviderEnabled(LocationManager.GPS_PROVIDER) ||
-                lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)
-        }.getOrDefault(false)
-    }
-
-    private fun buildErrorNotification(): Notification =
-        NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_notification_small)
-            .setColor(EMERALD)
-            .setContentTitle(getString(R.string.notif_loc_error_title))
-            .setContentText(getString(R.string.notif_loc_error_text))
-            .setAutoCancel(true)
-            .setOngoing(false)
-            .setContentIntent(
-                PendingIntent.getActivity(
-                    this, 0, Intent(this, MainActivity::class.java),
-                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-                )
-            )
-            .build()
+    private var isForegroundStarted = false
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
         super.onCreate()
-        ensureChannel()
-        if (!canTrackLocation()) {
-            // startForegroundService() requires startForeground(); show a dismissible error
-            // notification, then immediately detach it and stop so nothing stays stuck/silent.
-            startForeground(NOTIF_ID, buildErrorNotification())
-            stopForeground(STOP_FOREGROUND_DETACH)
+        ensureChannel(this)
+        if (!canStartForegroundLocation(this)) {
+            postLocationErrorNotification(this)
             stopSelf()
             return
         }
-        startForeground(
-            NOTIF_ID,
-            buildNotification(getString(R.string.notif_nav_title), "", ManeuverKind.STRAIGHT, muted = false)
+        val initialNotif = buildNotification(
+            getString(R.string.notif_nav_title),
+            "",
+            ManeuverKind.STRAIGHT,
+            muted = false
         )
+        if (!promoteToForeground(initialNotif)) {
+            postLocationErrorNotification(this)
+            stopSelf()
+            return
+        }
         startLocationUpdates(gpsThrottle.current)
 
-        val engine = (application as SahlMapsApp).navEngine
+        val engine = (application as? SahlMapsApp)?.navEngine ?: return
         scope.launch {
             engine.state.collectLatest { st ->
                 val step = st.currentStep
@@ -94,44 +75,85 @@ class NavigationService : Service(), LocationListener {
                 } else stepText
                 val eta = Formatters.formatDuration(this@NavigationService, st.remainingTimeSeconds)
                 val sub = st.route?.destination?.name?.let { "$it · $eta" }.orEmpty()
-                val nm = getSystemService(NotificationManager::class.java)
-                nm.notify(NOTIF_ID, buildNotification(distText, sub, step?.maneuver, muted = st.voiceMuted))
+                runCatching {
+                    getSystemService(NotificationManager::class.java)
+                        ?.notify(NOTIF_ID, buildNotification(distText, sub, step?.maneuver, muted = st.voiceMuted))
+                }
             }
         }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        val engine = (application as SahlMapsApp).navEngine
+        val engine = (application as? SahlMapsApp)?.navEngine
         when (intent?.action) {
             ACTION_STOP, ACTION_END_NAV -> {
-                engine.stopNavigation()
+                engine?.stopNavigation()
                 stopSelf()
                 return START_NOT_STICKY
             }
             ACTION_TOGGLE_MUTE -> {
-                engine.toggleVoiceMute()
+                engine?.toggleVoiceMute()
+            }
+        }
+        if (!isForegroundStarted) {
+            if (!canStartForegroundLocation(this)) {
+                stopSelf()
+                return START_NOT_STICKY
+            }
+            val notif = buildNotification(
+                getString(R.string.notif_nav_title),
+                "",
+                ManeuverKind.STRAIGHT,
+                muted = engine?.state?.value?.voiceMuted ?: false
+            )
+            if (!promoteToForeground(notif)) {
+                stopSelf()
+                return START_NOT_STICKY
             }
         }
         return START_NOT_STICKY
     }
 
     override fun onDestroy() {
-        locationManager?.removeUpdates(this)
+        isForegroundStarted = false
+        runCatching { locationManager?.removeUpdates(this) }
         scope.cancel()
         super.onDestroy()
     }
 
+    private fun promoteToForeground(notification: Notification): Boolean {
+        val fgType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
+        } else {
+            0
+        }
+        return try {
+            ServiceCompat.startForeground(this, NOTIF_ID, notification, fgType)
+            isForegroundStarted = true
+            true
+        } catch (_: SecurityException) {
+            isForegroundStarted = false
+            false
+        } catch (_: IllegalStateException) {
+            isForegroundStarted = false
+            false
+        }
+    }
+
+    @SuppressLint("MissingPermission")
     private fun startLocationUpdates(profile: GpsThrottle.Profile) {
-        if (ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION)
-            != PackageManager.PERMISSION_GRANTED
-        ) return
+        val hasFine = ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) ==
+            PackageManager.PERMISSION_GRANTED
+        val hasCoarse = ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_COARSE_LOCATION) ==
+            PackageManager.PERMISSION_GRANTED
+        if (!hasFine && !hasCoarse) return
 
         val lm = getSystemService(LocationManager::class.java) ?: return
         locationManager = lm
-        lm.removeUpdates(this)
+        runCatching { lm.removeUpdates(this) }
         // Single clean GPS_PROVIDER source during active navigation (no NETWORK_PROVIDER jumps)
         runCatching {
-            if (lm.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
+            if (hasFine && lm.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
                 lm.requestLocationUpdates(
                     LocationManager.GPS_PROVIDER, profile.minTimeMs, profile.minDistanceM, this
                 )
@@ -167,7 +189,7 @@ class NavigationService : Service(), LocationListener {
         val speedKmh = if (location.hasSpeed()) location.speed * 3.6f else 0f
         gpsThrottle.onSpeedSample(speedKmh, now)?.let { startLocationUpdates(it) }
 
-        val engine = (application as SahlMapsApp).navEngine
+        val engine = (application as? SahlMapsApp)?.navEngine ?: return
         engine.onLocationUpdate(
             point = GeoPoint(location.latitude, location.longitude),
             bearingDeg = if (location.hasBearing()) location.bearing else 0f,
@@ -176,18 +198,7 @@ class NavigationService : Service(), LocationListener {
         )
     }
 
-    private fun ensureChannel() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val ch = NotificationChannel(
-                CHANNEL_ID,
-                getString(R.string.notif_channel_nav),
-                NotificationManager.IMPORTANCE_LOW
-            )
-            getSystemService(NotificationManager::class.java).createNotificationChannel(ch)
-        }
-    }
-
-    private fun buildNotification(
+    internal fun buildNotification(
         title: String,
         text: String,
         maneuver: ManeuverKind?,
@@ -212,18 +223,17 @@ class NavigationService : Service(), LocationListener {
         val muteLabel = getString(if (muted) R.string.notif_unmute else R.string.notif_mute)
         val muteIcon = if (muted) R.drawable.ic_voice_off else R.drawable.ic_voice
 
-        val cardViews = RemoteViews(packageName, R.layout.notif_sahl_nav).apply {
-            setImageViewResource(R.id.notifManeuverIcon, Formatters.maneuverIconRes(maneuver))
-            setTextViewText(R.id.notifTitle, title)
-            setTextViewText(R.id.notifSubtitle, text)
-        }
+        val cardViews = runCatching {
+            RemoteViews(packageName, R.layout.notif_sahl_nav).apply {
+                setImageViewResource(R.id.notifManeuverIcon, Formatters.maneuverIconRes(maneuver))
+                setTextViewText(R.id.notifTitle, title)
+                setTextViewText(R.id.notifSubtitle, text)
+            }
+        }.getOrNull()
 
-        return NotificationCompat.Builder(this, CHANNEL_ID)
+        val builder = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_notification_small)
             .setColor(GOLD)
-            .setStyle(NotificationCompat.DecoratedCustomViewStyle())
-            .setCustomContentView(cardViews)
-            .setCustomBigContentView(cardViews)
             .setContentTitle(title)
             .setContentText(text)
             .setOngoing(true)
@@ -231,7 +241,14 @@ class NavigationService : Service(), LocationListener {
             .setContentIntent(openIntent)
             .addAction(muteIcon, muteLabel, muteIntent)
             .addAction(R.drawable.ic_close, getString(R.string.end_navigation), endIntent)
-            .build()
+
+        if (cardViews != null) {
+            builder
+                .setStyle(NotificationCompat.DecoratedCustomViewStyle())
+                .setCustomContentView(cardViews)
+                .setCustomBigContentView(cardViews)
+        }
+        return builder.build()
     }
 
     companion object {
@@ -243,13 +260,76 @@ class NavigationService : Service(), LocationListener {
         private const val ACTION_TOGGLE_MUTE = "com.sahl.maps.TOGGLE_MUTE"
         private const val ACTION_END_NAV = "com.sahl.maps.END_NAV"
 
-        fun start(context: Context) {
-            val intent = Intent(context, NavigationService::class.java)
-            ContextCompat.startForegroundService(context, intent)
+        fun hasLocationPermission(context: Context): Boolean {
+            val hasFine = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) ==
+                PackageManager.PERMISSION_GRANTED
+            val hasCoarse = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) ==
+                PackageManager.PERMISSION_GRANTED
+            return hasFine || hasCoarse
+        }
+
+        fun canStartForegroundLocation(context: Context): Boolean {
+            if (!hasLocationPermission(context)) return false
+            val lm = context.getSystemService(LocationManager::class.java) ?: return false
+            return runCatching {
+                lm.isProviderEnabled(LocationManager.GPS_PROVIDER) ||
+                    lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)
+            }.getOrDefault(false)
+        }
+
+        private fun ensureChannel(context: Context) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val ch = NotificationChannel(
+                    CHANNEL_ID,
+                    context.getString(R.string.notif_channel_nav),
+                    NotificationManager.IMPORTANCE_LOW
+                )
+                context.getSystemService(NotificationManager::class.java)?.createNotificationChannel(ch)
+            }
+        }
+
+        private fun buildErrorNotification(context: Context): Notification =
+            NotificationCompat.Builder(context, CHANNEL_ID)
+                .setSmallIcon(R.drawable.ic_notification_small)
+                .setColor(EMERALD)
+                .setContentTitle(context.getString(R.string.notif_loc_error_title))
+                .setContentText(context.getString(R.string.notif_loc_error_text))
+                .setAutoCancel(true)
+                .setOngoing(false)
+                .setContentIntent(
+                    PendingIntent.getActivity(
+                        context, 0, Intent(context, MainActivity::class.java),
+                        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+                    )
+                )
+                .build()
+
+        private fun postLocationErrorNotification(context: Context) {
+            ensureChannel(context)
+            runCatching {
+                context.getSystemService(NotificationManager::class.java)
+                    ?.notify(NOTIF_ID, buildErrorNotification(context))
+            }
+        }
+
+        fun start(context: Context): Boolean {
+            if (!canStartForegroundLocation(context)) {
+                postLocationErrorNotification(context)
+                return false
+            }
+            return runCatching {
+                ContextCompat.startForegroundService(context, Intent(context, NavigationService::class.java))
+                true
+            }.getOrElse {
+                postLocationErrorNotification(context)
+                false
+            }
         }
 
         fun stop(context: Context) {
-            context.stopService(Intent(context, NavigationService::class.java))
+            runCatching {
+                context.stopService(Intent(context, NavigationService::class.java))
+            }
         }
     }
 }
