@@ -24,14 +24,31 @@ class TomTomClient {
         query: String,
         near: GeoPoint?,
         language: String,
-        apiKey: String
+        apiKey: String,
+        autoWiden: Boolean = true
     ): Result<List<PlaceResult>> = withContext(Dispatchers.IO) {
         if (apiKey.isBlank()) return@withContext Result.failure(IllegalStateException("Missing TomTom API key"))
         val encoded = URLEncoder.encode(query.trim(), "UTF-8")
         val nearParams = near?.let { "&lat=${it.lat}&lon=${it.lon}" }.orEmpty()
-        val url = "https://api.tomtom.com/search/2/search/$encoded.json" +
+        val biasedUrl = "https://api.tomtom.com/search/2/search/$encoded.json" +
             "?key=$apiKey&limit=10&typeahead=true&language=$language$nearParams"
-        runCatching { parseSearchResponse(httpGet(url)) }
+        val primary = runCatching { parseSearchResponse(httpGet(biasedUrl, connectTimeoutMs = 4_000, readTimeoutMs = 4_000)) }
+        if (autoWiden && near != null) {
+            val primaryList = primary.getOrNull()
+            if (primaryList != null && primaryList.size < 3) {
+                val wideUrl = "https://api.tomtom.com/search/2/search/$encoded.json" +
+                    "?key=$apiKey&limit=10&typeahead=true&language=$language"
+                val wideList = runCatching {
+                    parseSearchResponse(httpGet(wideUrl, connectTimeoutMs = 4_000, readTimeoutMs = 4_000))
+                }.getOrNull()
+                if (!wideList.isNullOrEmpty()) {
+                    return@withContext Result.success(
+                        SearchCoordinateHelper.deduplicatePlaces(primaryList + wideList)
+                    )
+                }
+            }
+        }
+        primary
     }
 
     suspend fun searchCategory(
@@ -158,11 +175,15 @@ class TomTomClient {
         runCatching { parseReverseGeocodeResponse(httpGet(url), lat, lon) }
     }
 
-    private fun httpGet(urlString: String): String {
+    private fun httpGet(
+        urlString: String,
+        connectTimeoutMs: Int = 10_000,
+        readTimeoutMs: Int = 12_000
+    ): String {
         val conn = (URL(urlString).openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
-            connectTimeout = 10_000
-            readTimeout = 12_000
+            connectTimeout = connectTimeoutMs
+            readTimeout = readTimeoutMs
             setRequestProperty("Accept", "application/json")
         }
         try {

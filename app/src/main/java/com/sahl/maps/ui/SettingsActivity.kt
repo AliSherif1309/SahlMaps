@@ -568,6 +568,68 @@ class SettingsActivity : AppCompatActivity() {
                     bottomMargin = dp(this@SettingsActivity, 12f)
                 }
             })
+            val googleKeyEdit = EditText(this@SettingsActivity).apply {
+                setText(prefs.googlePlacesApiKey)
+                hint = getString(R.string.settings_google_places_key_hint)
+                setTextColor(pal.textPrimary)
+                setHintTextColor(pal.textSecondary)
+                background = roundedDrawable(pal.innerBg, 12f, this@SettingsActivity, pal.stroke, 1f)
+                setPadding(dp(this@SettingsActivity, 12f), dp(this@SettingsActivity, 12f), dp(this@SettingsActivity, 12f), dp(this@SettingsActivity, 12f))
+                inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+                transformationMethod = PasswordTransformationMethod.getInstance()
+                setSingleLine()
+                textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+            }
+            addView(TextView(this@SettingsActivity).apply {
+                text = getString(R.string.settings_google_places_key_label)
+                setTextColor(pal.textPrimary)
+                textSize = 13f
+                setPadding(0, dp(this@SettingsActivity, 2f), 0, dp(this@SettingsActivity, 6f))
+            })
+            val googleKeyRow = LinearLayout(this@SettingsActivity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            googleKeyRow.addView(googleKeyEdit, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            val googleToggleBtn = MaterialButton(this@SettingsActivity, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply {
+                text = getString(R.string.settings_key_show)
+                setTextColor(accentTitle)
+                cornerRadius = dp(this@SettingsActivity, 12f)
+                var shown = false
+                setOnClickListener {
+                    shown = !shown
+                    googleKeyEdit.transformationMethod =
+                        if (shown) null else PasswordTransformationMethod.getInstance()
+                    googleKeyEdit.setSelection(googleKeyEdit.text.length)
+                    text = getString(if (shown) R.string.settings_key_hide else R.string.settings_key_show)
+                }
+            }
+            googleKeyRow.addView(googleToggleBtn, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { marginStart = dp(this@SettingsActivity, 8f) })
+            addView(googleKeyRow)
+            addView(TextView(this@SettingsActivity).apply {
+                text = getString(R.string.settings_google_places_key_help)
+                setTextColor(pal.textSecondary)
+                textSize = 12f
+                setPadding(0, dp(this@SettingsActivity, 8f), 0, dp(this@SettingsActivity, 10f))
+            })
+            addView(MaterialButton(this@SettingsActivity).apply {
+                text = getString(R.string.settings_key_save)
+                setBackgroundColor(pal.emerald)
+                setTextColor(textDark)
+                cornerRadius = dp(this@SettingsActivity, 14f)
+                setOnClickListener {
+                    prefs.googlePlacesApiKey = googleKeyEdit.text.toString().trim()
+                    Toast.makeText(this@SettingsActivity, R.string.settings_google_key_saved, Toast.LENGTH_SHORT).show()
+                }
+            })
+            addView(buildHairlineDivider(this@SettingsActivity, pal).apply {
+                (layoutParams as? LinearLayout.LayoutParams)?.apply {
+                    topMargin = dp(this@SettingsActivity, 12f)
+                    bottomMargin = dp(this@SettingsActivity, 12f)
+                }
+            })
             addView(MaterialButton(this@SettingsActivity, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply {
                 text = getString(R.string.crash_report_title)
                 setTextColor(accentTitle)

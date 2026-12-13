@@ -2,11 +2,14 @@ package com.sahl.maps.data
 
 import com.sahl.maps.nav.GeoMath
 import java.util.Locale
+import kotlin.math.floor
+import kotlin.math.pow
 
 /**
- * Parses decimal geographic coordinates (including Arabic/Persian digits, Arabic decimal/comma
- * separators, optional signs, and BiDi marks), builds exact pinned-location PlaceResult entries
- * without snapping, and deduplicates repeated nearby search results.
+ * Parses decimal, DMS/DDM, `geo:` URI, and Open Location Code (Plus Code) geographic coordinates
+ * (including Arabic/Persian digits, Arabic decimal/comma separators, optional signs, and BiDi marks),
+ * normalizes Arabic text for search/dedup, builds exact pinned-location PlaceResult entries without
+ * snapping, and deduplicates repeated nearby search results.
  */
 object SearchCoordinateHelper {
 
@@ -14,8 +17,17 @@ object SearchCoordinateHelper {
     const val EXACT_COORD_CATEGORY = "exact_coordinates"
     const val DEFAULT_DEDUP_RADIUS_METERS = 100.0
 
+    private const val OLC_ALPHABET = "23456789CFGHJMPQRVWX"
+    private const val OLC_PADDING_CHAR = '0'
+    private const val OLC_SEPARATOR = '+'
+    private val OLC_PAIR_RESOLUTIONS = doubleArrayOf(20.0, 1.0, 0.05, 0.0025, 0.000125)
+
     private val COORD_PATTERN = Regex(
         """^([+-]?\d+(?:\.\d+)?)\s*([,;]\s*|\s+)([+-]?\d+(?:\.\d+)?)$"""
+    )
+    private val DMS_COMPONENT_PATTERN = Regex(
+        """([NSEW])?\s*(\d{1,3}(?:\.\d+)?)\s*[°º]\s*(?:(\d{1,2}(?:\.\d+)?)\s*['′’]?\s*(?:(\d{1,2}(?:\.\d+)?)\s*(?:"|″|”|'')?)?)?\s*([NSEW])?""",
+        RegexOption.IGNORE_CASE
     )
     private val BIDI_CONTROLS = Regex("""[\u200E\u200F\u061C\u202A-\u202E\u2066-\u2069]""")
     private val ARABIC_DIACRITICS = Regex("""[\u064B-\u065F\u0670\u0640]""")
@@ -36,7 +48,31 @@ object SearchCoordinateHelper {
         return BIDI_CONTROLS.replace(sb.toString(), "")
     }
 
-    fun parseCoordinates(raw: String): GeoPoint? {
+    fun containsArabic(text: String): Boolean =
+        text.any { ch -> ch in '\u0600'..'\u06FF' || ch in '\u0750'..'\u077F' || ch in '\u08A0'..'\u08FF' }
+
+    fun normalizeArabic(text: String): String {
+        val noDiacritics = ARABIC_DIACRITICS.replace(text, "")
+        val sb = StringBuilder(noDiacritics.length)
+        for (ch in noDiacritics) {
+            when (ch) {
+                'أ', 'إ', 'آ', 'ٱ' -> sb.append('ا')
+                'ة' -> sb.append('ه')
+                'ى' -> sb.append('ي')
+                else -> sb.append(ch)
+            }
+        }
+        return sb.toString()
+    }
+
+    fun parseCoordinates(raw: String, referencePoint: GeoPoint? = null): GeoPoint? {
+        return parseDecimalCoordinates(raw)
+            ?: parseGeoUri(raw)
+            ?: parseDms(raw)
+            ?: parsePlusCode(raw, referencePoint)
+    }
+
+    private fun parseDecimalCoordinates(raw: String): GeoPoint? {
         var cleaned = normalizeDigitsAndSeparators(raw).trim()
         if (cleaned.isEmpty()) return null
         if (cleaned.startsWith("(") && cleaned.endsWith(")") && cleaned.length >= 2) {
@@ -59,6 +95,235 @@ object SearchCoordinateHelper {
         if (!lat.isFinite() || !lon.isFinite()) return null
         if (lat !in -90.0..90.0 || lon !in -180.0..180.0) return null
         return GeoPoint(lat, lon)
+    }
+
+    fun parseGeoUri(raw: String): GeoPoint? {
+        val cleaned = normalizeDigitsAndSeparators(raw).trim()
+        if (!cleaned.startsWith("geo:", ignoreCase = true)) return null
+        val body = cleaned.substring(4)
+        val qIdx = body.indexOf('?')
+        val coordPart = (if (qIdx >= 0) body.substring(0, qIdx) else body).trim()
+        val queryPart = if (qIdx >= 0) body.substring(qIdx + 1) else ""
+
+        val parts = coordPart.split(',')
+        if (parts.size >= 2) {
+            val lat = parts[0].trim().toDoubleOrNull()
+            val lon = parts[1].trim().toDoubleOrNull()
+            if (lat != null && lon != null && lat.isFinite() && lon.isFinite() &&
+                lat in -90.0..90.0 && lon in -180.0..180.0 &&
+                !(lat == 0.0 && lon == 0.0)
+            ) {
+                return GeoPoint(lat, lon)
+            }
+        }
+
+        // Check geo:0,0?q=lat,lon(Label)
+        if (queryPart.isNotBlank()) {
+            for (param in queryPart.split('&')) {
+                val eq = param.indexOf('=')
+                if (eq <= 0) continue
+                val key = param.substring(0, eq).trim().lowercase(Locale.ROOT)
+                if (key == "q") {
+                    val value = param.substring(eq + 1).trim()
+                    val decoded = runCatching { java.net.URLDecoder.decode(value, "UTF-8") }.getOrDefault(value)
+                    val parenIdx = decoded.indexOf('(')
+                    val coordCandidate = if (parenIdx > 0) decoded.substring(0, parenIdx).trim() else decoded
+                    parseDecimalCoordinates(coordCandidate)?.let { return it }
+                }
+            }
+        }
+        return null
+    }
+
+    fun parseDms(raw: String): GeoPoint? {
+        val cleaned = normalizeDigitsAndSeparators(raw).trim()
+        if (!cleaned.contains('°') && !cleaned.contains('º')) return null
+
+        val matches = DMS_COMPONENT_PATTERN.findAll(cleaned).toList()
+        if (matches.size != 2) return null
+        val between = cleaned.substring(matches[0].range.last + 1, matches[1].range.first).trim()
+        val before = cleaned.substring(0, matches[0].range.first).trim()
+        val after = cleaned.substring(matches[1].range.last + 1).trim()
+        if (before.isNotEmpty() || after.isNotEmpty()) return null
+        if (between.isNotEmpty() && between != "," && between != ";") return null
+
+        val first = parseDmsMatch(matches[0]) ?: return null
+        val second = parseDmsMatch(matches[1]) ?: return null
+
+        val (lat, lon) = when {
+            first.isLat && !second.isLat -> first.value to second.value
+            !first.isLat && second.isLat -> second.value to first.value
+            else -> return null
+        }
+        if (lat !in -90.0..90.0 || lon !in -180.0..180.0) return null
+        return GeoPoint(lat, lon)
+    }
+
+    private data class DmsComponent(val value: Double, val isLat: Boolean)
+
+    private fun parseDmsMatch(match: MatchResult): DmsComponent? {
+        val prefixDir = match.groupValues[1].uppercase(Locale.ROOT)
+        val degStr = match.groupValues[2]
+        val minStr = match.groupValues[3]
+        val secStr = match.groupValues[4]
+        val suffixDir = match.groupValues[5].uppercase(Locale.ROOT)
+
+        val dir = when {
+            prefixDir.isNotEmpty() && suffixDir.isNotEmpty() && prefixDir != suffixDir -> return null
+            prefixDir.isNotEmpty() -> prefixDir
+            suffixDir.isNotEmpty() -> suffixDir
+            else -> return null
+        }
+
+        val deg = degStr.toDoubleOrNull() ?: return null
+        val min = if (minStr.isEmpty()) 0.0 else (minStr.toDoubleOrNull() ?: return null)
+        val sec = if (secStr.isEmpty()) 0.0 else (secStr.toDoubleOrNull() ?: return null)
+        if (!deg.isFinite() || !min.isFinite() || !sec.isFinite()) return null
+        if (min >= 60.0 || sec >= 60.0) return null
+        if (minStr.isNotEmpty() && deg != floor(deg)) return null
+        if (secStr.isNotEmpty() && min != floor(min)) return null
+
+        val absVal = deg + min / 60.0 + sec / 3600.0
+        val signed = if (dir == "S" || dir == "W") -absVal else absVal
+        val isLat = dir == "N" || dir == "S"
+        return DmsComponent(signed, isLat)
+    }
+
+    fun parsePlusCode(raw: String, referencePoint: GeoPoint? = null): GeoPoint? {
+        val cleaned = raw.trim().uppercase(Locale.ROOT)
+        if (cleaned.isEmpty() || cleaned.contains(' ')) return null
+        val plusIdx = cleaned.indexOf(OLC_SEPARATOR)
+        if (plusIdx < 0 || cleaned.indexOf(OLC_SEPARATOR, plusIdx + 1) >= 0) return null
+        if (plusIdx > 8 || plusIdx % 2 != 0 || plusIdx < 2) return null
+
+        val afterPlus = cleaned.substring(plusIdx + 1)
+        if (afterPlus.length == 1 || afterPlus.length > 5) return null
+
+        val beforePlus = cleaned.substring(0, plusIdx)
+        val hasPadding = beforePlus.contains(OLC_PADDING_CHAR)
+        if (hasPadding) {
+            if (plusIdx != 8 || afterPlus.isNotEmpty()) return null
+            val firstPad = beforePlus.indexOf(OLC_PADDING_CHAR)
+            if (firstPad < 2 || firstPad % 2 != 0) return null
+            for (i in firstPad until beforePlus.length) {
+                if (beforePlus[i] != OLC_PADDING_CHAR) return null
+            }
+            for (i in 0 until firstPad) {
+                if (OLC_ALPHABET.indexOf(beforePlus[i]) < 0) return null
+            }
+        } else {
+            if (!beforePlus.all { OLC_ALPHABET.indexOf(it) >= 0 }) return null
+        }
+        if (!afterPlus.all { OLC_ALPHABET.indexOf(it) >= 0 }) return null
+
+        return if (plusIdx == 8) {
+            decodeFullPlusCode(cleaned)
+        } else {
+            val ref = referencePoint ?: return null
+            recoverAndDecodeShortPlusCode(cleaned, plusIdx, ref)
+        }
+    }
+
+    private fun decodeFullPlusCode(code: String): GeoPoint? {
+        val clean = code.replace("+", "")
+        if (clean.length < 2) return null
+
+        val firstLat = OLC_ALPHABET.indexOf(clean[0])
+        val firstLon = OLC_ALPHABET.indexOf(clean[1])
+        if (firstLat < 0 || firstLon < 0) return null
+        if (firstLat * 20.0 >= 180.0 || firstLon * 20.0 >= 360.0) return null
+
+        var lat = 0.0
+        var lon = 0.0
+        var latRes = 400.0
+        var lonRes = 400.0
+
+        val pairDigits = minOf(clean.length, 10)
+        var i = 0
+        while (i + 1 < pairDigits) {
+            if (clean[i] == OLC_PADDING_CHAR) break
+            val latDigit = OLC_ALPHABET.indexOf(clean[i])
+            val lonDigit = OLC_ALPHABET.indexOf(clean[i + 1])
+            if (latDigit < 0 || lonDigit < 0) return null
+            val stepRes = OLC_PAIR_RESOLUTIONS[i / 2]
+            lat += latDigit * stepRes
+            lon += lonDigit * stepRes
+            latRes = stepRes
+            lonRes = stepRes
+            i += 2
+        }
+
+        for (j in 10 until clean.length) {
+            val digit = OLC_ALPHABET.indexOf(clean[j])
+            if (digit < 0) return null
+            val row = digit / 4
+            val col = digit % 4
+            latRes /= 5.0
+            lonRes /= 4.0
+            lat += row * latRes
+            lon += col * lonRes
+        }
+
+        val centerLat = ((lat - 90.0) + latRes / 2.0).coerceIn(-90.0, 90.0)
+        var centerLon = (lon - 180.0) + lonRes / 2.0
+        while (centerLon > 180.0) centerLon -= 360.0
+        while (centerLon < -180.0) centerLon += 360.0
+        return GeoPoint(centerLat, centerLon)
+    }
+
+    private fun recoverAndDecodeShortPlusCode(
+        shortCode: String,
+        plusIdx: Int,
+        referencePoint: GeoPoint
+    ): GeoPoint? {
+        val paddingLength = 8 - plusIdx
+        val refPrefix = encodeOlcPrefix(referencePoint.lat, referencePoint.lon, paddingLength)
+        val fullCode = refPrefix + shortCode
+        val decoded = decodeFullPlusCode(fullCode) ?: return null
+
+        val resolution = 20.0.pow(2.0 - paddingLength / 2.0)
+        var lat = decoded.lat
+        var lon = decoded.lon
+
+        val latDiff = lat - referencePoint.lat
+        if (latDiff > resolution / 2.0 && lat - resolution >= -90.0) {
+            lat -= resolution
+        } else if (latDiff < -resolution / 2.0 && lat + resolution <= 90.0) {
+            lat += resolution
+        }
+
+        val lonDiff = lon - referencePoint.lon
+        if (lonDiff > resolution / 2.0) {
+            lon -= resolution
+        } else if (lonDiff < -resolution / 2.0) {
+            lon += resolution
+        }
+        while (lon > 180.0) lon -= 360.0
+        while (lon < -180.0) lon += 360.0
+
+        return GeoPoint(lat.coerceIn(-90.0, 90.0), lon)
+    }
+
+    private fun encodeOlcPrefix(latitude: Double, longitude: Double, length: Int): String {
+        var lat = (latitude.coerceIn(-90.0, 90.0) + 90.0)
+        if (lat >= 180.0) lat = 180.0 - 1e-9
+        var lon = longitude + 180.0
+        while (lon < 0.0) lon += 360.0
+        while (lon >= 360.0) lon -= 360.0
+
+        val sb = StringBuilder(length)
+        var pair = 0
+        while (sb.length < length) {
+            val res = OLC_PAIR_RESOLUTIONS[pair]
+            val latIdx = floor(lat / res).toInt().coerceIn(0, 19)
+            val lonIdx = floor(lon / res).toInt().coerceIn(0, 19)
+            sb.append(OLC_ALPHABET[latIdx])
+            sb.append(OLC_ALPHABET[lonIdx])
+            lat -= latIdx * res
+            lon -= lonIdx * res
+            pair++
+        }
+        return sb.toString()
     }
 
     fun formatCoordinates(point: GeoPoint): String =
@@ -88,43 +353,64 @@ object SearchCoordinateHelper {
 
     fun normalizePlaceName(name: String): String {
         val digitsNorm = normalizeDigitsAndSeparators(name)
-        val noDiacritics = ARABIC_DIACRITICS.replace(digitsNorm, "")
-        return MULTI_SPACE.replace(noDiacritics.trim(), " ").lowercase(Locale.ROOT)
+        val arabicNorm = normalizeArabic(digitsNorm)
+        return MULTI_SPACE.replace(arabicNorm.trim(), " ").lowercase(Locale.ROOT)
+    }
+
+    fun sanitizeSubtitle(place: PlaceResult): PlaceResult {
+        if (place.address.isBlank()) return place
+        return if (normalizePlaceName(place.address) == normalizePlaceName(place.name)) {
+            place.copy(address = "")
+        } else {
+            place
+        }
     }
 
     fun deduplicatePlaces(
         places: List<PlaceResult>,
         radiusMeters: Double = DEFAULT_DEDUP_RADIUS_METERS
     ): List<PlaceResult> {
-        if (places.size <= 1) return places
+        if (places.size <= 1) return places.map { if (isExactCoordPlace(it)) it else sanitizeSubtitle(it) }
         val kept = ArrayList<PlaceResult>(places.size)
         val keptNormalizedNames = ArrayList<String>(places.size)
         val keptIds = HashSet<String>(places.size)
 
-        for (candidate in places) {
-            if (isExactCoordPlace(candidate)) {
-                if (candidate.id.isBlank() || keptIds.add(candidate.id)) {
-                    kept.add(candidate)
-                    keptNormalizedNames.add(normalizePlaceName(candidate.name))
+        for (rawCandidate in places) {
+            if (isExactCoordPlace(rawCandidate)) {
+                if (rawCandidate.id.isBlank() || keptIds.add(rawCandidate.id)) {
+                    kept.add(rawCandidate)
+                    keptNormalizedNames.add(normalizePlaceName(rawCandidate.name))
                 }
                 continue
             }
+            val candidate = sanitizeSubtitle(rawCandidate)
             if (candidate.id.isNotBlank() && candidate.id in keptIds) continue
 
             val normName = normalizePlaceName(candidate.name)
-            var isDup = false
+            var dupIndex = -1
             if (normName.isNotEmpty()) {
                 for (i in kept.indices) {
                     if (!isExactCoordPlace(kept[i]) &&
                         keptNormalizedNames[i] == normName &&
                         GeoMath.distanceMeters(kept[i].point, candidate.point) <= radiusMeters
                     ) {
-                        isDup = true
+                        dupIndex = i
                         break
                     }
                 }
             }
-            if (!isDup) {
+            if (dupIndex >= 0) {
+                val existing = kept[dupIndex]
+                val betterAddress = if (candidate.address.length > existing.address.length) {
+                    candidate.address
+                } else {
+                    existing.address
+                }
+                val betterCategory = existing.category ?: candidate.category
+                if (betterAddress != existing.address || betterCategory != existing.category) {
+                    kept[dupIndex] = existing.copy(address = betterAddress, category = betterCategory)
+                }
+            } else {
                 kept.add(candidate)
                 keptNormalizedNames.add(normName)
                 if (candidate.id.isNotBlank()) keptIds.add(candidate.id)
