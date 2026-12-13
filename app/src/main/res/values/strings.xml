@@ -161,4 +161,10 @@
     <string name="arrived_stats_fmt">%1$s · %2$s</string>
     <string name="arrived_parked_saved">Parked car location saved</string>
     <string name="arrived_done">Done</string>
+    <string name="map_layers_action">Map Layers</string>
+    <string name="map_layers_title">Map Style &amp; Options</string>
+    <string name="nav_turns_hint">Turns</string>
+    <string name="stat_distance">Distance</string>
+    <string name="stat_duration">Duration</string>
+    <string name="settings_version_fmt">Version %1$s</string>
 </resources>

@@ -11,7 +11,7 @@ import com.sahl.maps.data.CongestionLevel
 import com.sahl.maps.data.RoutePlan
 
 /**
- * Slim Waze-style vertical live trip traffic bar (6dp track + gold current-position marker)
+ * Slim Waze-style vertical live trip traffic bar inside a frosted pill container
  * docked along the map edge during active navigation.
  * Bottom = start/current progress, Top = destination.
  */
@@ -22,9 +22,19 @@ class TripTrafficBarView @JvmOverloads constructor(
 
     private var route: RoutePlan? = null
     private var traversedIndex: Int = 0
+    private var isDarkTheme: Boolean = true
 
+    private val pillBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#CC141F1C")
+        style = Paint.Style.FILL
+    }
+    private val pillStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#4DD4A359")
+        style = Paint.Style.STROKE
+        strokeWidth = 1f * resources.displayMetrics.density
+    }
     private val trackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#6618221F")
+        color = Color.parseColor("#559AB0A8")
         style = Paint.Style.FILL
     }
     private val clearPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -39,6 +49,10 @@ class TripTrafficBarView @JvmOverloads constructor(
         color = Color.parseColor("#EF4444")
         style = Paint.Style.FILL
     }
+    private val goldHaloPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#4BD4A359")
+        style = Paint.Style.FILL
+    }
     private val goldFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.parseColor("#D4A359")
         style = Paint.Style.FILL
@@ -50,6 +64,14 @@ class TripTrafficBarView @JvmOverloads constructor(
     }
 
     private val rect = RectF()
+
+    fun setDarkTheme(isDark: Boolean) {
+        if (this.isDarkTheme == isDark) return
+        this.isDarkTheme = isDark
+        pillBgPaint.color = Color.parseColor(if (isDark) "#CC141F1C" else "#E6FAF7F0")
+        pillStrokePaint.color = Color.parseColor(if (isDark) "#4DD4A359" else "#330E4D3B")
+        invalidate()
+    }
 
     fun update(route: RoutePlan?, traversedPointIndex: Int) {
         if (this.route === route && this.traversedIndex == traversedPointIndex) return
@@ -63,12 +85,20 @@ class TripTrafficBarView @JvmOverloads constructor(
         val r = route ?: return
         val totalPts = (r.points.size - 1).coerceAtLeast(1)
         val dp = resources.displayMetrics.density
+
+        // Frosted pill backdrop
+        val pillInset = 1f * dp
+        rect.set(pillInset, pillInset, width - pillInset, height - pillInset)
+        val pillRadius = (width - 2f * pillInset) / 2f
+        canvas.drawRoundRect(rect, pillRadius, pillRadius, pillBgPaint)
+        canvas.drawRoundRect(rect, pillRadius, pillRadius, pillStrokePaint)
+
         val barWidth = 6f * dp
         val cx = width / 2f
         val left = cx - barWidth / 2f
         val right = cx + barWidth / 2f
-        val topPad = 8f * dp
-        val bottomPad = 8f * dp
+        val topPad = 12f * dp
+        val bottomPad = 12f * dp
         val trackHeight = (height - topPad - bottomPad).coerceAtLeast(1f)
         val radius = barWidth / 2f
 
@@ -104,8 +134,12 @@ class TripTrafficBarView @JvmOverloads constructor(
             canvas.drawRoundRect(rect, radius, radius, paint)
         }
 
-        // Gold current-position marker dot
+        // Destination target dot at top
+        canvas.drawCircle(cx, topPad, 3.2f * dp, goldFillPaint)
+
+        // Soft glowing gold halo + current-position marker dot
         val dotRadius = 5.5f * dp
+        canvas.drawCircle(cx, curY, 8.5f * dp, goldHaloPaint)
         canvas.drawCircle(cx, curY, dotRadius, goldFillPaint)
         canvas.drawCircle(cx, curY, dotRadius, emeraldStrokePaint)
     }

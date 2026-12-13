@@ -161,4 +161,10 @@
     <string name="arrived_stats_fmt">%1$s · %2$s</string>
     <string name="arrived_parked_saved">تم حفظ موقع السيارة تلقائيًا</string>
     <string name="arrived_done">تم</string>
+    <string name="map_layers_action">طبقات الخريطة</string>
+    <string name="map_layers_title">مظهر الخريطة والخيارات</string>
+    <string name="nav_turns_hint">المنعطفات</string>
+    <string name="stat_distance">المسافة</string>
+    <string name="stat_duration">المدة</string>
+    <string name="settings_version_fmt">الإصدار %1$s</string>
 </resources>

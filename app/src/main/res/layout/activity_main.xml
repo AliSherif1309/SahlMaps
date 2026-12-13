@@ -18,11 +18,11 @@
         android:layout_height="wrap_content"
         android:layout_gravity="top"
         android:orientation="vertical"
-        android:paddingStart="12dp"
+        android:paddingStart="14dp"
         android:paddingTop="12dp"
-        android:paddingEnd="12dp">
+        android:paddingEnd="14dp">
 
-        <!-- Explore Top Chrome: Search Bar + Quick Chips -->
+        <!-- Explore Top Chrome: Floating Glass Search Pill + Quick Chips -->
         <LinearLayout
             android:id="@+id/exploreTopGroup"
             android:layout_width="match_parent"
@@ -30,12 +30,13 @@
             android:orientation="vertical">
 
             <com.google.android.material.card.MaterialCardView
+                android:id="@+id/searchBarCard"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                app:cardBackgroundColor="@color/sahl_surface_dark"
-                app:cardCornerRadius="18dp"
-                app:cardElevation="6dp"
-                app:strokeColor="#40D4A359"
+                app:cardBackgroundColor="@color/sahl_glass_dark"
+                app:cardCornerRadius="26dp"
+                app:cardElevation="8dp"
+                app:strokeColor="@color/sahl_stroke_gold_dark"
                 app:strokeWidth="1dp">
 
                 <LinearLayout
@@ -43,9 +44,9 @@
                     android:layout_height="wrap_content"
                     android:gravity="center_vertical"
                     android:orientation="horizontal"
-                    android:paddingStart="14dp"
+                    android:paddingStart="16dp"
                     android:paddingTop="4dp"
-                    android:paddingEnd="6dp"
+                    android:paddingEnd="8dp"
                     android:paddingBottom="4dp">
 
                     <ImageView
@@ -58,21 +59,21 @@
                     <EditText
                         android:id="@+id/searchInput"
                         android:layout_width="0dp"
-                        android:layout_height="44dp"
+                        android:layout_height="46dp"
                         android:layout_weight="1"
                         android:background="@android:color/transparent"
-                        android:hint="@string/search_hint"
                         android:gravity="center_vertical|start"
+                        android:hint="@string/search_hint"
                         android:imeOptions="actionSearch"
                         android:inputType="text"
-                        android:textAlignment="viewStart"
-                        android:textDirection="locale"
                         android:maxLines="1"
-                        android:paddingStart="10dp"
+                        android:paddingStart="12dp"
                         android:paddingEnd="8dp"
+                        android:textAlignment="viewStart"
                         android:textColor="@color/sahl_text_dark"
                         android:textColorHint="@color/sahl_muted_dark"
-                        android:textSize="15sp" />
+                        android:textDirection="locale"
+                        android:textSize="15.5sp" />
 
                     <ProgressBar
                         android:id="@+id/searchProgress"
@@ -85,8 +86,8 @@
 
                     <ImageButton
                         android:id="@+id/btnVoiceSearch"
-                        android:layout_width="36dp"
-                        android:layout_height="36dp"
+                        android:layout_width="38dp"
+                        android:layout_height="38dp"
                         android:background="?attr/selectableItemBackgroundBorderless"
                         android:contentDescription="@string/voice_search_desc"
                         android:src="@drawable/ic_mic"
@@ -94,13 +95,21 @@
 
                     <ImageButton
                         android:id="@+id/btnClearSearch"
-                        android:layout_width="36dp"
-                        android:layout_height="36dp"
+                        android:layout_width="38dp"
+                        android:layout_height="38dp"
                         android:background="?attr/selectableItemBackgroundBorderless"
                         android:contentDescription="@string/clear_search"
                         android:src="@drawable/ic_close"
                         android:visibility="gone"
                         app:tint="@color/sahl_muted_dark" />
+
+                    <View
+                        android:id="@+id/searchSettingsDivider"
+                        android:layout_width="1dp"
+                        android:layout_height="22dp"
+                        android:layout_marginStart="2dp"
+                        android:layout_marginEnd="2dp"
+                        android:background="@color/sahl_divider_dark" />
 
                     <ImageButton
                         android:id="@+id/btnSettings"
@@ -117,7 +126,8 @@
                 android:id="@+id/quickChipsScroll"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="8dp"
+                android:layout_marginTop="10dp"
+                android:clipToPadding="false"
                 android:scrollbars="none">
 
                 <LinearLayout
@@ -129,57 +139,97 @@
                         android:id="@+id/chipHome"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:layout_marginEnd="6dp"
+                        android:layout_marginEnd="8dp"
                         android:text="@string/chip_home"
                         android:textColor="@color/sahl_text_dark"
-                        app:chipBackgroundColor="@color/sahl_surface_dark"
+                        app:chipBackgroundColor="@color/sahl_glass_elevated_dark"
+                        app:chipCornerRadius="18dp"
                         app:chipIcon="@drawable/ic_home"
                         app:chipIconSize="16dp"
                         app:chipIconTint="@color/sahl_warm_gold"
-                        app:chipStrokeColor="#40D4A359"
-                        app:chipStrokeWidth="1dp" />
+                        app:chipStrokeColor="@color/sahl_stroke_gold_dark"
+                        app:chipStrokeWidth="1dp"
+                        app:elevation="3dp" />
 
                     <com.google.android.material.chip.Chip
                         android:id="@+id/chipWork"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:layout_marginEnd="6dp"
+                        android:layout_marginEnd="8dp"
                         android:text="@string/chip_work"
                         android:textColor="@color/sahl_text_dark"
-                        app:chipBackgroundColor="@color/sahl_surface_dark"
+                        app:chipBackgroundColor="@color/sahl_glass_elevated_dark"
+                        app:chipCornerRadius="18dp"
                         app:chipIcon="@drawable/ic_work"
                         app:chipIconSize="16dp"
                         app:chipIconTint="@color/sahl_warm_gold"
-                        app:chipStrokeColor="#40D4A359"
-                        app:chipStrokeWidth="1dp" />
+                        app:chipStrokeColor="@color/sahl_stroke_gold_dark"
+                        app:chipStrokeWidth="1dp"
+                        app:elevation="3dp" />
 
                     <com.google.android.material.chip.Chip
                         android:id="@+id/chipMosque"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:layout_marginEnd="6dp"
+                        android:layout_marginEnd="8dp"
                         android:text="@string/chip_mosque"
                         android:textColor="@color/sahl_text_dark"
                         app:chipBackgroundColor="@color/sahl_deep_emerald"
+                        app:chipCornerRadius="18dp"
                         app:chipIcon="@drawable/ic_mosque"
                         app:chipIconSize="16dp"
                         app:chipIconTint="@color/sahl_warm_gold"
                         app:chipStrokeColor="@color/sahl_warm_gold"
-                        app:chipStrokeWidth="1dp" />
+                        app:chipStrokeWidth="1dp"
+                        app:elevation="3dp" />
 
                     <com.google.android.material.chip.Chip
                         android:id="@+id/chipFuel"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:layout_marginEnd="6dp"
+                        android:layout_marginEnd="8dp"
                         android:text="@string/chip_fuel"
                         android:textColor="@color/sahl_text_dark"
-                        app:chipBackgroundColor="@color/sahl_surface_dark"
+                        app:chipBackgroundColor="@color/sahl_glass_elevated_dark"
+                        app:chipCornerRadius="18dp"
                         app:chipIcon="@drawable/ic_fuel"
                         app:chipIconSize="16dp"
                         app:chipIconTint="@color/sahl_warm_gold"
-                        app:chipStrokeColor="#40D4A359"
-                        app:chipStrokeWidth="1dp" />
+                        app:chipStrokeColor="@color/sahl_stroke_gold_dark"
+                        app:chipStrokeWidth="1dp"
+                        app:elevation="3dp" />
+
+                    <com.google.android.material.chip.Chip
+                        android:id="@+id/chipCoffee"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginEnd="8dp"
+                        android:text="@string/stop_coffee"
+                        android:textColor="@color/sahl_text_dark"
+                        app:chipBackgroundColor="@color/sahl_glass_elevated_dark"
+                        app:chipCornerRadius="18dp"
+                        app:chipIcon="@drawable/ic_coffee"
+                        app:chipIconSize="16dp"
+                        app:chipIconTint="@color/sahl_warm_gold"
+                        app:chipStrokeColor="@color/sahl_stroke_gold_dark"
+                        app:chipStrokeWidth="1dp"
+                        app:elevation="3dp" />
+
+                    <com.google.android.material.chip.Chip
+                        android:id="@+id/chipPharmacy"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginEnd="8dp"
+                        android:text="@string/stop_pharmacy"
+                        android:textColor="@color/sahl_text_dark"
+                        app:chipBackgroundColor="@color/sahl_glass_elevated_dark"
+                        app:chipCornerRadius="18dp"
+                        app:chipIcon="@drawable/ic_pharmacy"
+                        app:chipIconSize="16dp"
+                        app:chipIconTint="@color/sahl_warm_gold"
+                        app:chipStrokeColor="@color/sahl_stroke_gold_dark"
+                        app:chipStrokeWidth="1dp"
+                        app:elevation="3dp" />
 
                     <com.google.android.material.chip.Chip
                         android:id="@+id/chipParking"
@@ -187,12 +237,14 @@
                         android:layout_height="wrap_content"
                         android:text="@string/chip_save_parking"
                         android:textColor="@color/sahl_text_dark"
-                        app:chipBackgroundColor="@color/sahl_surface_dark"
+                        app:chipBackgroundColor="@color/sahl_glass_elevated_dark"
+                        app:chipCornerRadius="18dp"
                         app:chipIcon="@drawable/ic_parking"
                         app:chipIconSize="16dp"
                         app:chipIconTint="@color/sahl_warm_gold"
-                        app:chipStrokeColor="#40D4A359"
-                        app:chipStrokeWidth="1dp" />
+                        app:chipStrokeColor="@color/sahl_stroke_gold_dark"
+                        app:chipStrokeWidth="1dp"
+                        app:elevation="3dp" />
                 </LinearLayout>
             </HorizontalScrollView>
 
@@ -201,12 +253,12 @@
                 android:id="@+id/searchResultsCard"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="6dp"
+                android:layout_marginTop="8dp"
                 android:visibility="gone"
-                app:cardBackgroundColor="@color/sahl_surface_dark"
-                app:cardCornerRadius="16dp"
-                app:cardElevation="8dp"
-                app:strokeColor="#40D4A359"
+                app:cardBackgroundColor="@color/sahl_glass_dark"
+                app:cardCornerRadius="20dp"
+                app:cardElevation="10dp"
+                app:strokeColor="@color/sahl_stroke_gold_dark"
                 app:strokeWidth="1dp">
 
                 <LinearLayout
@@ -214,7 +266,7 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:orientation="vertical"
-                    android:padding="8dp" />
+                    android:padding="6dp" />
             </com.google.android.material.card.MaterialCardView>
         </LinearLayout>
 
@@ -231,14 +283,15 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 app:cardBackgroundColor="@color/sahl_deep_emerald"
-                app:cardCornerRadius="18dp"
-                app:cardElevation="8dp"
-                app:strokeColor="#66D4A359"
+                app:cardCornerRadius="20dp"
+                app:cardElevation="10dp"
+                app:strokeColor="#70D4A359"
                 app:strokeWidth="1.2dp">
 
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
+                    android:background="@drawable/bg_maneuver_gradient"
                     android:orientation="vertical">
 
                     <LinearLayout
@@ -250,18 +303,18 @@
 
                         <ImageView
                             android:id="@+id/ivManeuverIcon"
-                            android:layout_width="44dp"
-                            android:layout_height="44dp"
-                            android:background="#20FFFFFF"
+                            android:layout_width="48dp"
+                            android:layout_height="48dp"
+                            android:background="@drawable/bg_maneuver_icon_box"
                             android:contentDescription="@string/car_navigate_title"
-                            android:padding="8dp"
+                            android:padding="10dp"
                             android:src="@drawable/ic_maneuver_straight"
                             app:tint="@color/sahl_warm_gold" />
 
                         <LinearLayout
                             android:layout_width="0dp"
                             android:layout_height="wrap_content"
-                            android:layout_marginStart="12dp"
+                            android:layout_marginStart="14dp"
                             android:layout_weight="1"
                             android:orientation="vertical">
 
@@ -270,7 +323,7 @@
                                 android:layout_width="wrap_content"
                                 android:layout_height="wrap_content"
                                 android:textColor="@color/sahl_text_dark"
-                                android:textSize="22sp"
+                                android:textSize="26sp"
                                 android:textStyle="bold" />
 
                             <TextView
@@ -279,51 +332,78 @@
                                 android:layout_height="wrap_content"
                                 android:ellipsize="end"
                                 android:maxLines="2"
-                                android:textColor="#E2F0EB"
-                                android:textSize="14sp" />
+                                android:textColor="#EEF6F3"
+                                android:textSize="15sp" />
                         </LinearLayout>
+
+                        <ImageView
+                            android:layout_width="18dp"
+                            android:layout_height="18dp"
+                            android:layout_marginStart="6dp"
+                            android:contentDescription="@string/nav_turns_hint"
+                            android:src="@drawable/ic_chevron_down"
+                            app:tint="#80EDEBE4" />
                     </LinearLayout>
 
                     <LinearLayout
                         android:id="@+id/laneGuidanceRow"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:background="#1A000000"
+                        android:background="#22000000"
                         android:gravity="center"
                         android:orientation="horizontal"
                         android:paddingStart="12dp"
-                        android:paddingTop="5dp"
+                        android:paddingTop="8dp"
                         android:paddingEnd="12dp"
-                        android:paddingBottom="5dp"
+                        android:paddingBottom="8dp"
                         android:visibility="gone" />
 
-                    <TextView
-                        android:id="@+id/tvThenInstruction"
+                    <LinearLayout
+                        android:id="@+id/thenRow"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:background="@color/sahl_deep_emerald_dark"
-                        android:ellipsize="end"
-                        android:maxLines="1"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal"
                         android:paddingStart="14dp"
-                        android:paddingTop="6dp"
+                        android:paddingTop="7dp"
                         android:paddingEnd="14dp"
-                        android:paddingBottom="6dp"
-                        android:textColor="#CFE3DC"
-                        android:textSize="12sp"
-                        android:visibility="gone" />
+                        android:paddingBottom="7dp"
+                        android:visibility="gone">
+
+                        <ImageView
+                            android:id="@+id/ivThenManeuverIcon"
+                            android:layout_width="16dp"
+                            android:layout_height="16dp"
+                            android:layout_marginEnd="8dp"
+                            android:contentDescription="@string/then_prefix"
+                            android:src="@drawable/ic_maneuver_straight"
+                            app:tint="@color/sahl_warm_gold" />
+
+                        <TextView
+                            android:id="@+id/tvThenInstruction"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:ellipsize="end"
+                            android:maxLines="1"
+                            android:textColor="#CFE3DC"
+                            android:textSize="13sp" />
+                    </LinearLayout>
                 </LinearLayout>
             </com.google.android.material.card.MaterialCardView>
 
-            <!-- Prayer-Aware ETA Pill (with crisp vector mosque icon, no emoji) -->
+            <!-- Prayer-Aware ETA Pill (with crisp vector mosque icon) -->
             <com.google.android.material.card.MaterialCardView
                 android:id="@+id/prayerEtaPillCard"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="8dp"
                 android:visibility="gone"
-                app:cardBackgroundColor="@color/sahl_surface_dark"
-                app:cardCornerRadius="14dp"
-                app:strokeColor="#50D4A359"
+                app:cardBackgroundColor="@color/sahl_glass_dark"
+                app:cardCornerRadius="18dp"
+                app:cardElevation="6dp"
+                app:strokeColor="@color/sahl_stroke_gold_dark"
                 app:strokeWidth="1dp">
 
                 <LinearLayout
@@ -331,10 +411,10 @@
                     android:layout_height="wrap_content"
                     android:gravity="center_vertical"
                     android:orientation="horizontal"
-                    android:paddingStart="10dp"
-                    android:paddingTop="5dp"
-                    android:paddingEnd="12dp"
-                    android:paddingBottom="5dp">
+                    android:paddingStart="12dp"
+                    android:paddingTop="6dp"
+                    android:paddingEnd="14dp"
+                    android:paddingBottom="6dp">
 
                     <ImageView
                         android:layout_width="15dp"
@@ -361,8 +441,9 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="6dp"
                 android:visibility="gone"
-                app:cardBackgroundColor="@color/sahl_surface_dark"
-                app:cardCornerRadius="14dp"
+                app:cardBackgroundColor="@color/sahl_glass_dark"
+                app:cardCornerRadius="18dp"
+                app:cardElevation="6dp"
                 app:strokeColor="#80F59E0B"
                 app:strokeWidth="1dp">
 
@@ -371,10 +452,10 @@
                     android:layout_height="wrap_content"
                     android:gravity="center_vertical"
                     android:orientation="horizontal"
-                    android:paddingStart="10dp"
-                    android:paddingTop="5dp"
-                    android:paddingEnd="12dp"
-                    android:paddingBottom="5dp">
+                    android:paddingStart="12dp"
+                    android:paddingTop="6dp"
+                    android:paddingEnd="14dp"
+                    android:paddingBottom="6dp">
 
                     <ImageView
                         android:layout_width="15dp"
@@ -402,8 +483,8 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="8dp"
                 android:visibility="gone"
-                app:cardBackgroundColor="@color/sahl_surface_dark"
-                app:cardCornerRadius="16dp"
+                app:cardBackgroundColor="@color/sahl_glass_dark"
+                app:cardCornerRadius="18dp"
                 app:cardElevation="6dp"
                 app:strokeColor="@color/sahl_warm_gold"
                 app:strokeWidth="1.2dp">
@@ -413,7 +494,7 @@
                     android:layout_height="wrap_content"
                     android:gravity="center_vertical"
                     android:orientation="horizontal"
-                    android:padding="10dp">
+                    android:padding="12dp">
 
                     <ImageView
                         android:id="@+id/ivReportAlertIcon"
@@ -457,7 +538,7 @@
                         android:textColor="@color/sahl_text_dark"
                         android:textSize="12sp"
                         app:backgroundTint="@color/sahl_deep_emerald"
-                        app:cornerRadius="10dp" />
+                        app:cornerRadius="12dp" />
                 </LinearLayout>
             </com.google.android.material.card.MaterialCardView>
 
@@ -469,7 +550,7 @@
                 android:layout_marginTop="8dp"
                 android:visibility="gone"
                 app:cardBackgroundColor="@color/sahl_deep_emerald"
-                app:cardCornerRadius="16dp"
+                app:cardCornerRadius="18dp"
                 app:cardElevation="6dp"
                 app:strokeColor="@color/sahl_warm_gold"
                 app:strokeWidth="1.2dp">
@@ -479,7 +560,7 @@
                     android:layout_height="wrap_content"
                     android:gravity="center_vertical"
                     android:orientation="horizontal"
-                    android:padding="10dp">
+                    android:padding="12dp">
 
                     <ImageView
                         android:layout_width="24dp"
@@ -522,7 +603,7 @@
                         android:textSize="12sp"
                         android:textStyle="bold"
                         app:backgroundTint="@color/sahl_warm_gold"
-                        app:cornerRadius="10dp" />
+                        app:cornerRadius="12dp" />
                 </LinearLayout>
             </com.google.android.material.card.MaterialCardView>
         </LinearLayout>
@@ -531,14 +612,15 @@
     <!-- Waze-style Live Trip Traffic Bar docked along map start edge -->
     <com.sahl.maps.ui.TripTrafficBarView
         android:id="@+id/tripTrafficBar"
-        android:layout_width="18dp"
-        android:layout_height="210dp"
+        android:layout_width="24dp"
+        android:layout_height="220dp"
         android:layout_gravity="start|center_vertical"
-        android:layout_marginStart="8dp"
+        android:layout_marginStart="10dp"
         android:visibility="gone" />
 
-    <!-- Right Action Rail (Compass, Traffic, Voice, Add Stop, Overview, Recenter, Speed) -->
+    <!-- Right Action Rail (Compass, Unified Glass Control Dock, Recenter, Speedometer) -->
     <LinearLayout
+        android:id="@+id/rightActionRail"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_gravity="end|center_vertical"
@@ -554,73 +636,131 @@
             android:contentDescription="@string/compass_north"
             android:src="@drawable/ic_compass"
             android:visibility="gone"
-            app:backgroundTint="@color/sahl_surface_dark"
+            app:backgroundTint="@color/sahl_glass_dark"
             app:fabSize="mini"
             app:tint="@null" />
 
-        <com.google.android.material.floatingactionbutton.FloatingActionButton
-            android:id="@+id/fabTraffic"
+        <com.google.android.material.card.MaterialCardView
+            android:id="@+id/mapControlDockCard"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginBottom="10dp"
-            android:contentDescription="@string/car_traffic_action"
-            android:src="@drawable/ic_traffic"
-            app:backgroundTint="@color/sahl_surface_dark"
-            app:fabSize="mini"
-            app:tint="@color/sahl_traffic_green" />
+            app:cardBackgroundColor="@color/sahl_glass_dark"
+            app:cardCornerRadius="22dp"
+            app:cardElevation="8dp"
+            app:strokeColor="@color/sahl_stroke_gold_dark"
+            app:strokeWidth="1dp">
 
-        <com.google.android.material.floatingactionbutton.FloatingActionButton
-            android:id="@+id/fabVoice"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginBottom="10dp"
-            android:contentDescription="@string/car_mute_action"
-            android:src="@drawable/ic_voice"
-            android:visibility="gone"
-            app:backgroundTint="@color/sahl_surface_dark"
-            app:fabSize="mini"
-            app:tint="@color/sahl_text_dark" />
+            <LinearLayout
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:gravity="center_horizontal"
+                android:orientation="vertical"
+                android:paddingTop="4dp"
+                android:paddingBottom="4dp">
 
-        <com.google.android.material.floatingactionbutton.FloatingActionButton
-            android:id="@+id/fabAddStop"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginBottom="10dp"
-            android:contentDescription="@string/add_stop_action"
-            android:src="@drawable/ic_add_stop"
-            android:visibility="gone"
-            app:backgroundTint="@color/sahl_deep_emerald"
-            app:fabSize="mini"
-            app:tint="@color/sahl_warm_gold" />
+                <ImageButton
+                    android:id="@+id/btnMapLayers"
+                    android:layout_width="44dp"
+                    android:layout_height="44dp"
+                    android:background="?attr/selectableItemBackgroundBorderless"
+                    android:contentDescription="@string/map_layers_action"
+                    android:padding="10dp"
+                    android:src="@drawable/ic_layers"
+                    app:tint="@color/sahl_warm_gold" />
 
-        <com.google.android.material.floatingactionbutton.FloatingActionButton
-            android:id="@+id/fabOverview"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginBottom="10dp"
-            android:contentDescription="@string/route_overview"
-            android:src="@drawable/ic_overview"
-            android:visibility="gone"
-            app:backgroundTint="@color/sahl_surface_dark"
-            app:fabSize="mini"
-            app:tint="@color/sahl_warm_gold" />
+                <View
+                    android:id="@+id/divDock1"
+                    android:layout_width="24dp"
+                    android:layout_height="1dp"
+                    android:background="@color/sahl_divider_dark" />
 
-        <com.google.android.material.floatingactionbutton.FloatingActionButton
-            android:id="@+id/fabReportHazard"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginBottom="10dp"
-            android:contentDescription="@string/report_hazard_title"
-            android:src="@drawable/ic_report"
-            app:backgroundTint="@color/sahl_surface_dark"
-            app:fabSize="mini"
-            app:tint="@null" />
+                <ImageButton
+                    android:id="@+id/btnTraffic"
+                    android:layout_width="44dp"
+                    android:layout_height="44dp"
+                    android:background="?attr/selectableItemBackgroundBorderless"
+                    android:contentDescription="@string/car_traffic_action"
+                    android:padding="10dp"
+                    android:src="@drawable/ic_traffic"
+                    app:tint="@color/sahl_traffic_green" />
+
+                <View
+                    android:id="@+id/divDock2"
+                    android:layout_width="24dp"
+                    android:layout_height="1dp"
+                    android:background="@color/sahl_divider_dark"
+                    android:visibility="gone" />
+
+                <ImageButton
+                    android:id="@+id/btnVoice"
+                    android:layout_width="44dp"
+                    android:layout_height="44dp"
+                    android:background="?attr/selectableItemBackgroundBorderless"
+                    android:contentDescription="@string/car_mute_action"
+                    android:padding="10dp"
+                    android:src="@drawable/ic_voice"
+                    android:visibility="gone"
+                    app:tint="@color/sahl_text_dark" />
+
+                <View
+                    android:id="@+id/divDock3"
+                    android:layout_width="24dp"
+                    android:layout_height="1dp"
+                    android:background="@color/sahl_divider_dark"
+                    android:visibility="gone" />
+
+                <ImageButton
+                    android:id="@+id/btnAddStop"
+                    android:layout_width="44dp"
+                    android:layout_height="44dp"
+                    android:background="?attr/selectableItemBackgroundBorderless"
+                    android:contentDescription="@string/add_stop_action"
+                    android:padding="10dp"
+                    android:src="@drawable/ic_add_stop"
+                    android:visibility="gone"
+                    app:tint="@color/sahl_warm_gold" />
+
+                <View
+                    android:id="@+id/divDock4"
+                    android:layout_width="24dp"
+                    android:layout_height="1dp"
+                    android:background="@color/sahl_divider_dark"
+                    android:visibility="gone" />
+
+                <ImageButton
+                    android:id="@+id/btnOverview"
+                    android:layout_width="44dp"
+                    android:layout_height="44dp"
+                    android:background="?attr/selectableItemBackgroundBorderless"
+                    android:contentDescription="@string/route_overview"
+                    android:padding="10dp"
+                    android:src="@drawable/ic_overview"
+                    android:visibility="gone"
+                    app:tint="@color/sahl_warm_gold" />
+
+                <View
+                    android:id="@+id/divDock5"
+                    android:layout_width="24dp"
+                    android:layout_height="1dp"
+                    android:background="@color/sahl_divider_dark" />
+
+                <ImageButton
+                    android:id="@+id/btnReportHazard"
+                    android:layout_width="44dp"
+                    android:layout_height="44dp"
+                    android:background="?attr/selectableItemBackgroundBorderless"
+                    android:contentDescription="@string/report_hazard_title"
+                    android:padding="10dp"
+                    android:src="@drawable/ic_report"
+                    app:tint="@null" />
+            </LinearLayout>
+        </com.google.android.material.card.MaterialCardView>
 
         <com.google.android.material.floatingactionbutton.FloatingActionButton
             android:id="@+id/fabRecenter"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginBottom="10dp"
+            android:layout_marginTop="10dp"
             android:contentDescription="@string/car_recenter_action"
             android:src="@drawable/ic_recenter"
             app:backgroundTint="@color/sahl_deep_emerald"
@@ -629,27 +769,33 @@
 
         <com.google.android.material.card.MaterialCardView
             android:id="@+id/speedCard"
-            android:layout_width="54dp"
+            android:layout_width="58dp"
             android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
             android:visibility="gone"
-            app:cardBackgroundColor="@color/sahl_surface_dark"
-            app:cardCornerRadius="12dp"
-            app:strokeColor="#40D4A359"
-            app:strokeWidth="1dp">
+            app:cardBackgroundColor="@color/sahl_glass_dark"
+            app:cardCornerRadius="18dp"
+            app:cardElevation="8dp"
+            app:strokeColor="@color/sahl_stroke_gold_dark"
+            app:strokeWidth="1.2dp">
 
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:gravity="center"
                 android:orientation="vertical"
-                android:padding="6dp">
+                android:paddingTop="8dp"
+                android:paddingBottom="8dp">
 
                 <TextView
                     android:id="@+id/tvSpeedLimit"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:textColor="@color/sahl_warm_gold"
-                    android:textSize="10sp"
+                    android:layout_width="38dp"
+                    android:layout_height="38dp"
+                    android:layout_marginBottom="4dp"
+                    android:background="@drawable/bg_speed_limit_ring"
+                    android:gravity="center"
+                    android:textColor="#111827"
+                    android:textSize="13sp"
                     android:textStyle="bold"
                     android:visibility="gone" />
 
@@ -659,10 +805,11 @@
                     android:layout_height="wrap_content"
                     android:text="0"
                     android:textColor="@color/sahl_text_dark"
-                    android:textSize="16sp"
+                    android:textSize="19sp"
                     android:textStyle="bold" />
 
                 <TextView
+                    android:id="@+id/tvSpeedUnit"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:text="@string/speed_unit"
@@ -679,8 +826,8 @@
         android:layout_height="wrap_content"
         android:layout_gravity="bottom"
         android:orientation="vertical"
-        android:paddingStart="12dp"
-        android:paddingEnd="12dp"
+        android:paddingStart="14dp"
+        android:paddingEnd="14dp"
         android:paddingBottom="16dp">
 
         <!-- Simulation Active Pill -->
@@ -720,17 +867,17 @@
             android:id="@+id/bottomCard"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            app:cardBackgroundColor="@color/sahl_surface_dark"
-            app:cardCornerRadius="20dp"
-            app:cardElevation="10dp"
-            app:strokeColor="#40D4A359"
+            app:cardBackgroundColor="@color/sahl_glass_dark"
+            app:cardCornerRadius="24dp"
+            app:cardElevation="12dp"
+            app:strokeColor="@color/sahl_stroke_gold_dark"
             app:strokeWidth="1dp">
 
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:orientation="vertical"
-                android:padding="14dp">
+                android:padding="16dp">
 
                 <!-- Collapsible / Peekable Explore Panel -->
                 <LinearLayout
@@ -748,18 +895,36 @@
                         android:paddingBottom="4dp">
 
                         <View
-                            android:layout_width="36dp"
+                            android:layout_width="38dp"
                             android:layout_height="4dp"
-                            android:layout_marginBottom="8dp"
-                            android:background="#559AB0A8" />
+                            android:layout_marginBottom="10dp"
+                            android:background="@drawable/bg_drag_handle" />
 
-                        <TextView
+                        <LinearLayout
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
-                            android:text="@string/recent_title"
-                            android:textColor="@color/sahl_muted_dark"
-                            android:textSize="12sp"
-                            android:textStyle="bold" />
+                            android:gravity="center_vertical"
+                            android:orientation="horizontal">
+
+                            <TextView
+                                android:id="@+id/tvRecentTitle"
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_weight="1"
+                                android:text="@string/recent_title"
+                                android:textAlignment="viewStart"
+                                android:textColor="@color/sahl_warm_gold"
+                                android:textSize="13sp"
+                                android:textStyle="bold" />
+
+                            <ImageView
+                                android:id="@+id/ivExploreChevron"
+                                android:layout_width="18dp"
+                                android:layout_height="18dp"
+                                android:contentDescription="@string/recent_title"
+                                android:src="@drawable/ic_chevron_down"
+                                app:tint="@color/sahl_muted_dark" />
+                        </LinearLayout>
                     </LinearLayout>
 
                     <LinearLayout
@@ -778,27 +943,121 @@
                     android:orientation="vertical"
                     android:visibility="gone">
 
-                    <TextView
-                        android:id="@+id/tvArrivedTitle"
+                    <LinearLayout
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:textColor="@color/sahl_warm_gold"
-                        android:textSize="18sp"
-                        android:textStyle="bold" />
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal">
+
+                        <ImageView
+                            android:layout_width="42dp"
+                            android:layout_height="42dp"
+                            android:background="@drawable/bg_tonal_circle"
+                            android:contentDescription="@string/arrived"
+                            android:padding="10dp"
+                            android:src="@drawable/ic_maneuver_arrive"
+                            app:tint="@color/sahl_warm_gold" />
+
+                        <TextView
+                            android:id="@+id/tvArrivedTitle"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_marginStart="12dp"
+                            android:layout_weight="1"
+                            android:textAlignment="viewStart"
+                            android:textColor="@color/sahl_warm_gold"
+                            android:textSize="18sp"
+                            android:textStyle="bold" />
+                    </LinearLayout>
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="12dp"
+                        android:orientation="horizontal">
+
+                        <com.google.android.material.card.MaterialCardView
+                            android:id="@+id/arrivedDistCard"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_marginEnd="6dp"
+                            android:layout_weight="1"
+                            app:cardBackgroundColor="@color/sahl_bg_dark"
+                            app:cardCornerRadius="14dp"
+                            app:strokeColor="@color/sahl_stroke_gold_dark"
+                            app:strokeWidth="1dp">
+
+                            <LinearLayout
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:orientation="vertical"
+                                android:padding="10dp">
+
+                                <TextView
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:text="@string/stat_distance"
+                                    android:textColor="@color/sahl_muted_dark"
+                                    android:textSize="11sp" />
+
+                                <TextView
+                                    android:id="@+id/tvArrivedDistance"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginTop="2dp"
+                                    android:textColor="@color/sahl_text_dark"
+                                    android:textSize="15sp"
+                                    android:textStyle="bold" />
+                            </LinearLayout>
+                        </com.google.android.material.card.MaterialCardView>
+
+                        <com.google.android.material.card.MaterialCardView
+                            android:id="@+id/arrivedTimeCard"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_marginStart="6dp"
+                            android:layout_weight="1"
+                            app:cardBackgroundColor="@color/sahl_bg_dark"
+                            app:cardCornerRadius="14dp"
+                            app:strokeColor="@color/sahl_stroke_gold_dark"
+                            app:strokeWidth="1dp">
+
+                            <LinearLayout
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:orientation="vertical"
+                                android:padding="10dp">
+
+                                <TextView
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:text="@string/stat_duration"
+                                    android:textColor="@color/sahl_muted_dark"
+                                    android:textSize="11sp" />
+
+                                <TextView
+                                    android:id="@+id/tvArrivedDuration"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginTop="2dp"
+                                    android:textColor="@color/sahl_text_dark"
+                                    android:textSize="15sp"
+                                    android:textStyle="bold" />
+                            </LinearLayout>
+                        </com.google.android.material.card.MaterialCardView>
+                    </LinearLayout>
 
                     <TextView
                         android:id="@+id/tvArrivedStats"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="4dp"
-                        android:textColor="@color/sahl_text_dark"
-                        android:textSize="14sp" />
+                        android:visibility="gone" />
 
                     <TextView
                         android:id="@+id/tvArrivedParked"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="4dp"
+                        android:layout_marginTop="8dp"
                         android:text="@string/arrived_parked_saved"
                         android:textColor="@color/sahl_emerald"
                         android:textSize="12sp"
@@ -807,12 +1066,13 @@
                     <com.google.android.material.button.MaterialButton
                         android:id="@+id/btnArrivedDone"
                         android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="10dp"
+                        android:layout_height="48dp"
+                        android:layout_marginTop="12dp"
                         android:text="@string/arrived_done"
                         android:textColor="@color/sahl_text_dark"
+                        android:textStyle="bold"
                         app:backgroundTint="@color/sahl_deep_emerald"
-                        app:cornerRadius="14dp"
+                        app:cornerRadius="16dp"
                         app:strokeColor="@color/sahl_warm_gold"
                         app:strokeWidth="1dp" />
                 </LinearLayout>
@@ -830,7 +1090,7 @@
                         android:id="@+id/previewOptionsScroll"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginBottom="6dp"
+                        android:layout_marginBottom="8dp"
                         android:scrollbars="none"
                         android:visibility="gone">
 
@@ -849,7 +1109,8 @@
                                 android:text="@string/chip_avoid_tolls"
                                 android:textColor="@color/sahl_text_dark"
                                 app:chipBackgroundColor="@color/sahl_bg_dark"
-                                app:chipStrokeColor="#40D4A359"
+                                app:chipCornerRadius="16dp"
+                                app:chipStrokeColor="@color/sahl_stroke_gold_dark"
                                 app:chipStrokeWidth="1dp" />
 
                             <com.google.android.material.chip.Chip
@@ -861,7 +1122,8 @@
                                 android:text="@string/chip_avoid_highways"
                                 android:textColor="@color/sahl_text_dark"
                                 app:chipBackgroundColor="@color/sahl_bg_dark"
-                                app:chipStrokeColor="#40D4A359"
+                                app:chipCornerRadius="16dp"
+                                app:chipStrokeColor="@color/sahl_stroke_gold_dark"
                                 app:chipStrokeWidth="1dp" />
                         </LinearLayout>
                     </HorizontalScrollView>
@@ -870,7 +1132,7 @@
                         android:id="@+id/altRoutesScroll"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginBottom="8dp"
+                        android:layout_marginBottom="10dp"
                         android:scrollbars="none"
                         android:visibility="gone">
 
@@ -887,8 +1149,9 @@
                         android:layout_height="wrap_content"
                         android:ellipsize="end"
                         android:maxLines="1"
+                        android:textAlignment="viewStart"
                         android:textColor="@color/sahl_text_dark"
-                        android:textSize="15sp"
+                        android:textSize="16sp"
                         android:textStyle="bold" />
 
                     <LinearLayout
@@ -915,19 +1178,22 @@
                                     android:layout_width="wrap_content"
                                     android:layout_height="wrap_content"
                                     android:textColor="@color/sahl_emerald"
-                                    android:textSize="22sp"
+                                    android:textSize="24sp"
                                     android:textStyle="bold" />
 
                                 <TextView
                                     android:id="@+id/tvTrafficBadge"
-                                    android:layout_width="0dp"
+                                    android:layout_width="wrap_content"
                                     android:layout_height="wrap_content"
-                                    android:layout_weight="1"
+                                    android:layout_marginStart="8dp"
                                     android:ellipsize="end"
                                     android:maxLines="1"
-                                    android:layout_marginStart="8dp"
+                                    android:paddingStart="8dp"
+                                    android:paddingTop="3dp"
+                                    android:paddingEnd="8dp"
+                                    android:paddingBottom="3dp"
                                     android:textColor="@color/sahl_traffic_amber"
-                                    android:textSize="12sp"
+                                    android:textSize="11.5sp"
                                     android:textStyle="bold" />
                             </LinearLayout>
 
@@ -935,6 +1201,7 @@
                                 android:id="@+id/tvEtaSub"
                                 android:layout_width="wrap_content"
                                 android:layout_height="wrap_content"
+                                android:layout_marginTop="2dp"
                                 android:textColor="@color/sahl_muted_dark"
                                 android:textSize="13sp" />
                         </LinearLayout>
@@ -943,9 +1210,10 @@
                             android:id="@+id/btnSimulateRoute"
                             android:layout_width="42dp"
                             android:layout_height="42dp"
-                            android:layout_marginEnd="4dp"
-                            android:background="?attr/selectableItemBackgroundBorderless"
+                            android:layout_marginEnd="6dp"
+                            android:background="@drawable/bg_tonal_circle"
                             android:contentDescription="@string/simulate_drive"
+                            android:padding="10dp"
                             android:src="@drawable/ic_play"
                             android:visibility="gone"
                             app:tint="@color/sahl_warm_gold" />
@@ -954,9 +1222,10 @@
                             android:id="@+id/btnShareEta"
                             android:layout_width="42dp"
                             android:layout_height="42dp"
-                            android:layout_marginEnd="6dp"
-                            android:background="?attr/selectableItemBackgroundBorderless"
+                            android:layout_marginEnd="8dp"
+                            android:background="@drawable/bg_tonal_circle"
                             android:contentDescription="@string/share_eta_btn"
+                            android:padding="10dp"
                             android:src="@drawable/ic_share"
                             android:visibility="gone"
                             app:tint="@color/sahl_warm_gold" />
@@ -973,11 +1242,15 @@
                         <com.google.android.material.button.MaterialButton
                             android:id="@+id/btnStartOrEnd"
                             android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
+                            android:layout_height="46dp"
                             android:text="@string/start_navigation"
                             android:textColor="@color/sahl_text_dark"
+                            android:textStyle="bold"
                             app:backgroundTint="@color/sahl_deep_emerald"
-                            app:cornerRadius="14dp"
+                            app:cornerRadius="22dp"
+                            app:icon="@drawable/ic_nav_arrow"
+                            app:iconSize="18dp"
+                            app:iconTint="@color/sahl_warm_gold"
                             app:strokeColor="@color/sahl_warm_gold"
                             app:strokeWidth="1dp" />
                     </LinearLayout>
