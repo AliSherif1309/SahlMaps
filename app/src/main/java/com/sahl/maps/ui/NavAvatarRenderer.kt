@@ -14,12 +14,13 @@ import com.sahl.maps.data.NavAvatarStyle
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * Pure Android Canvas/Path vector renderer for all 7 navigation avatar styles and 5 body color swatches.
- * Renders crisp >=160px bitmaps with soft ground shadows, outer contrast halos, and realistic vehicle details.
+ * Pure Android Canvas/Shader vector renderer for all 7 navigation avatar styles and 5 body color swatches.
+ * Renders crisp 256x256 3D-shaded bitmaps with multi-layer grounded shadows, sculpted metallic gradients,
+ * panoramic tinted glass with reflection sheen, LED taillights, and soft headlight cones.
  */
 object NavAvatarRenderer {
 
-    const val BITMAP_SIZE = 192
+    const val BITMAP_SIZE = 256
     private val cache = ConcurrentHashMap<Pair<NavAvatarStyle, NavAvatarColor>, Bitmap>()
 
     fun renderPuckBitmap(style: NavAvatarStyle, color: NavAvatarColor): Bitmap {
@@ -51,7 +52,7 @@ object NavAvatarRenderer {
     ): Bitmap {
         val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
-        val scale = size / 192f
+        val scale = size / 256f
         canvas.save()
         canvas.scale(scale, scale)
 
@@ -86,182 +87,283 @@ object NavAvatarRenderer {
     private fun rimColorFor(color: NavAvatarColor): Int =
         if (color.isDarkBody) Color.parseColor("#E6D4A359") else Color.parseColor("#CC0D1512")
 
-    private fun contrastHaloPaint(cx: Float, cy: Float, radius: Float): Paint =
-        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    private fun drawMultiLayerGroundShadow(
+        canvas: Canvas,
+        cx: Float,
+        cy: Float,
+        rx: Float,
+        ry: Float
+    ) {
+        // Layer 1: Wide soft directional offset shadow
+        val dirCx = cx + 4f
+        val dirCy = cy + 11f
+        val dirPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             shader = RadialGradient(
-                cx, cy, radius,
-                intArrayOf(0x55000000, 0x26000000, 0x00000000),
-                floatArrayOf(0.45f, 0.78f, 1f),
-                Shader.TileMode.CLAMP
-            )
-        }
-
-    private fun drawGroundShadowOval(canvas: Canvas, cx: Float, cy: Float, rx: Float, ry: Float) {
-        val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            shader = RadialGradient(
-                cx, cy, maxOf(rx, ry),
-                intArrayOf(0x70000000, 0x35000000, 0x00000000),
-                floatArrayOf(0.35f, 0.72f, 1f),
+                dirCx, dirCy, maxOf(rx, ry) * 1.18f,
+                intArrayOf(0x52000000, 0x24000000, 0x00000000),
+                floatArrayOf(0.25f, 0.65f, 1f),
                 Shader.TileMode.CLAMP
             )
         }
         canvas.save()
-        canvas.scale(1f, ry / rx, cx, cy)
-        canvas.drawCircle(cx, cy, rx, p)
+        canvas.scale(1f, ry / rx, dirCx, dirCy)
+        canvas.drawCircle(dirCx, dirCy, rx * 1.16f, dirPaint)
+        canvas.restore()
+
+        // Layer 2: Tighter darker ambient-occlusion contact shadow
+        val aoCy = cy + 3f
+        val aoPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = RadialGradient(
+                cx, aoCy, maxOf(rx, ry) * 0.96f,
+                intArrayOf(0x88000000.toInt(), 0x44000000, 0x00000000),
+                floatArrayOf(0.35f, 0.78f, 1f),
+                Shader.TileMode.CLAMP
+            )
+        }
+        canvas.save()
+        canvas.scale(1f, ry / rx, cx, aoCy)
+        canvas.drawCircle(cx, aoCy, rx * 0.94f, aoPaint)
+        canvas.restore()
+    }
+
+    private fun drawElevationShadowPath(canvas: Canvas, path: Path, offsetX: Float, offsetY: Float) {
+        canvas.save()
+        canvas.translate(offsetX, offsetY)
+        canvas.drawPath(path, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+            color = 0x55000000
+        })
+        canvas.restore()
+
+        canvas.save()
+        canvas.translate(0f, 3f)
+        canvas.drawPath(path, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 10f
+            strokeJoin = Paint.Join.ROUND
+            color = 0x38000000
+        })
         canvas.restore()
     }
 
     private fun drawFloatingArrow3D(canvas: Canvas, color: NavAvatarColor) {
-        val cx = 96f
-        val cy = 96f
-        // Soft radial ground shadow
-        canvas.drawCircle(cx, cy + 8f, 64f, contrastHaloPaint(cx, cy + 8f, 64f))
-
+        val cx = 128f
         val chevron = Path().apply {
-            moveTo(cx, 26f)
-            lineTo(154f, 148f)
-            lineTo(cx, 120f)
-            lineTo(38f, 148f)
+            moveTo(cx, 32f)
+            lineTo(208f, 198f)
+            lineTo(cx, 160f)
+            lineTo(48f, 198f)
             close()
         }
+        drawMultiLayerGroundShadow(canvas, cx, 134f, 68f, 74f)
+        drawElevationShadowPath(canvas, chevron, 4f, 10f)
 
-        // Subtle outer contrast halo
-        val haloPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        // Subtle outer metallic bevel halo
+        canvas.drawPath(chevron, Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
-            strokeWidth = 10f
+            strokeWidth = 12f
             strokeJoin = Paint.Join.ROUND
-            this.color = if (color.isDarkBody) 0x55D4A359 else 0x33FFFFFF
-        }
-        canvas.drawPath(chevron, haloPaint)
+            this.color = if (color.isDarkBody) 0x55D4A359 else 0x38FFFFFF
+        })
 
-        // Left & right 3D facets
+        // Left & right 3D metallic gradient facets
         val leftFacet = Path().apply {
-            moveTo(cx, 26f)
-            lineTo(cx, 120f)
-            lineTo(38f, 148f)
+            moveTo(cx, 32f)
+            lineTo(cx, 160f)
+            lineTo(48f, 198f)
             close()
         }
         val rightFacet = Path().apply {
-            moveTo(cx, 26f)
-            lineTo(154f, 148f)
-            lineTo(cx, 120f)
+            moveTo(cx, 32f)
+            lineTo(208f, 198f)
+            lineTo(cx, 160f)
             close()
         }
-        val leftPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        canvas.drawPath(leftFacet, Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.FILL
-            this.color = lighten(color.argb, 0.14f)
-        }
-        val rightPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = LinearGradient(
+                48f, 32f, cx, 198f,
+                intArrayOf(lighten(color.argb, 0.30f), lighten(color.argb, 0.10f), color.argb),
+                floatArrayOf(0f, 0.55f, 1f),
+                Shader.TileMode.CLAMP
+            )
+        })
+        canvas.drawPath(rightFacet, Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.FILL
-            this.color = darken(color.argb, 0.18f)
-        }
-        canvas.drawPath(leftFacet, leftPaint)
-        canvas.drawPath(rightFacet, rightPaint)
+            shader = LinearGradient(
+                cx, 32f, 208f, 198f,
+                intArrayOf(darken(color.argb, 0.12f), darken(color.argb, 0.26f), darken(color.argb, 0.36f)),
+                floatArrayOf(0f, 0.55f, 1f),
+                Shader.TileMode.CLAMP
+            )
+        })
 
-        // Crisp trim stroke
-        val trimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        // Luminous inner specular spine
+        canvas.drawLine(cx, 38f, cx, 158f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
             strokeWidth = 3.5f
+            strokeCap = Paint.Cap.ROUND
+            shader = LinearGradient(
+                cx, 38f, cx, 158f,
+                0xEEFFFFFF.toInt(), 0x33FFFFFF,
+                Shader.TileMode.CLAMP
+            )
+        })
+
+        // Crisp metallic bevel trim stroke
+        canvas.drawPath(chevron, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 4.5f
             strokeJoin = Paint.Join.ROUND
-            this.color = if (color.isDarkBody) Color.parseColor("#E6D4A359") else Color.parseColor("#D4A359")
-        }
-        canvas.drawPath(chevron, trimPaint)
+            shader = LinearGradient(
+                cx, 32f, cx, 198f,
+                Color.parseColor("#F7DDA0"),
+                Color.parseColor("#B88438"),
+                Shader.TileMode.CLAMP
+            )
+        })
     }
 
     private fun drawSharpGoldArrow(canvas: Canvas, color: NavAvatarColor) {
-        val cx = 96f
-        val cy = 96f
-        canvas.drawCircle(cx, cy + 7f, 62f, contrastHaloPaint(cx, cy + 7f, 62f))
-
+        val cx = 128f
         val outerPath = Path().apply {
-            moveTo(cx, 20f)
-            lineTo(152f, 154f)
-            lineTo(cx, 126f)
-            lineTo(40f, 154f)
+            moveTo(cx, 26f)
+            lineTo(204f, 206f)
+            lineTo(cx, 168f)
+            lineTo(52f, 206f)
             close()
         }
+        drawMultiLayerGroundShadow(canvas, cx, 136f, 66f, 76f)
+        drawElevationShadowPath(canvas, outerPath, 4f, 10f)
 
-        // Aerodynamic metallic outer edge
-        val edgePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        // Aerodynamic gold metallic bevel edge
+        canvas.drawPath(outerPath, Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
-            strokeWidth = 8f
+            strokeWidth = 10f
             strokeJoin = Paint.Join.MITER
-            this.color = Color.parseColor("#D4A359")
-        }
-        canvas.drawPath(outerPath, edgePaint)
+            shader = LinearGradient(
+                52f, 26f, 204f, 206f,
+                Color.parseColor("#F6D68E"),
+                Color.parseColor("#A8762E"),
+                Shader.TileMode.CLAMP
+            )
+        })
 
-        // Dual-tone left/right body fill
+        // Dual-tone metallic left/right body fill
         val leftHalf = Path().apply {
-            moveTo(cx, 20f)
-            lineTo(cx, 126f)
-            lineTo(40f, 154f)
+            moveTo(cx, 26f)
+            lineTo(cx, 168f)
+            lineTo(52f, 206f)
             close()
         }
         val rightHalf = Path().apply {
-            moveTo(cx, 20f)
-            lineTo(152f, 154f)
-            lineTo(cx, 126f)
+            moveTo(cx, 26f)
+            lineTo(204f, 206f)
+            lineTo(cx, 168f)
             close()
         }
         canvas.drawPath(leftHalf, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            this.color = color.argb
+            shader = LinearGradient(
+                52f, 26f, cx, 206f,
+                lighten(color.argb, 0.24f),
+                color.argb,
+                Shader.TileMode.CLAMP
+            )
         })
         canvas.drawPath(rightHalf, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            this.color = darken(color.argb, 0.22f)
+            shader = LinearGradient(
+                cx, 26f, 204f, 206f,
+                darken(color.argb, 0.14f),
+                darken(color.argb, 0.34f),
+                Shader.TileMode.CLAMP
+            )
         })
 
-        // Sharp inner gold spine
-        val spinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        // Sharp inner gold-white specular spine
+        canvas.drawLine(cx, 32f, cx, 166f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
-            strokeWidth = 3f
-            this.color = Color.parseColor("#F5D08A")
-        }
-        canvas.drawLine(cx, 26f, cx, 124f, spinePaint)
+            strokeWidth = 4f
+            strokeCap = Paint.Cap.ROUND
+            shader = LinearGradient(
+                cx, 32f, cx, 166f,
+                Color.parseColor("#FFF4D2"),
+                Color.parseColor("#D4A359"),
+                Shader.TileMode.CLAMP
+            )
+        })
     }
 
     private fun drawClassicRing(canvas: Canvas, color: NavAvatarColor) {
-        val cx = 96f
-        val cy = 96f
-        canvas.drawCircle(cx, cy + 6f, 70f, contrastHaloPaint(cx, cy + 6f, 70f))
+        val cx = 128f
+        val cy = 128f
+        drawMultiLayerGroundShadow(canvas, cx, cy + 4f, 78f, 78f)
 
-        // Emerald circular base
-        canvas.drawCircle(cx, cy, 56f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            this.color = Color.parseColor("#0E4D3B")
+        // Sculpted emerald circular base with radial depth
+        canvas.drawCircle(cx, cy, 74f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = RadialGradient(
+                cx - 12f, cy - 16f, 84f,
+                intArrayOf(Color.parseColor("#166E56"), Color.parseColor("#0E4D3B"), Color.parseColor("#072D22")),
+                floatArrayOf(0f, 0.65f, 1f),
+                Shader.TileMode.CLAMP
+            )
         })
 
-        // Warm gold outer ring
-        canvas.drawCircle(cx, cy, 56f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        // Metallic beveled warm-gold outer ring
+        canvas.drawCircle(cx, cy, 74f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
-            strokeWidth = 8f
-            this.color = Color.parseColor("#E6B86A")
+            strokeWidth = 10.5f
+            shader = LinearGradient(
+                cx - 74f, cy - 74f, cx + 74f, cy + 74f,
+                intArrayOf(Color.parseColor("#FFE4A8"), Color.parseColor("#D4A359"), Color.parseColor("#9C6C28")),
+                floatArrayOf(0f, 0.5f, 1f),
+                Shader.TileMode.CLAMP
+            )
         })
 
-        // Inner contrast ring
-        canvas.drawCircle(cx, cy, 46f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        // Inner specular ring
+        canvas.drawCircle(cx, cy, 61f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
-            strokeWidth = 2f
-            this.color = 0x44FFFFFF
+            strokeWidth = 2.5f
+            this.color = 0x55FFFFFF
         })
 
-        // Centered directional chevron tinted by selected color
-        val arrow = Path().apply {
-            moveTo(cx, cy - 32f)
-            lineTo(cx + 26f, cy + 24f)
-            lineTo(cx, cy + 11f)
-            lineTo(cx - 26f, cy + 24f)
+        // Centered 3D beveled directional chevron tinted by selected color
+        val leftArrow = Path().apply {
+            moveTo(cx, cy - 42f)
+            lineTo(cx, cy + 15f)
+            lineTo(cx - 35f, cy + 32f)
             close()
         }
-        canvas.drawPath(arrow, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            this.color = color.argb
-        })
-        if (color.isDarkBody) {
-            canvas.drawPath(arrow, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                style = Paint.Style.STROKE
-                strokeWidth = 2.5f
-                strokeJoin = Paint.Join.ROUND
-                this.color = Color.parseColor("#E6B86A")
-            })
+        val rightArrow = Path().apply {
+            moveTo(cx, cy - 42f)
+            lineTo(cx + 35f, cy + 32f)
+            lineTo(cx, cy + 15f)
+            close()
         }
+        val fullArrow = Path().apply {
+            moveTo(cx, cy - 42f)
+            lineTo(cx + 35f, cy + 32f)
+            lineTo(cx, cy + 15f)
+            lineTo(cx - 35f, cy + 32f)
+            close()
+        }
+        canvas.drawPath(leftArrow, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            this.color = lighten(color.argb, 0.16f)
+        })
+        canvas.drawPath(rightArrow, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            this.color = darken(color.argb, 0.18f)
+        })
+        canvas.drawLine(cx, cy - 38f, cx, cy + 14f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 2.5f
+            this.color = 0x99FFFFFF.toInt()
+        })
+        canvas.drawPath(fullArrow, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 3f
+            strokeJoin = Paint.Join.ROUND
+            this.color = if (color.isDarkBody) Color.parseColor("#E6B86A") else 0x55000000
+        })
     }
 
     private fun drawHeadlightsAndTaillights(
@@ -271,279 +373,401 @@ object NavAvatarRenderer {
         frontY: Float,
         rearY: Float
     ) {
-        // Soft warm headlight glow cones
+        // Soft warm-white headlight cones fading onto asphalt ahead
         val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             shader = LinearGradient(
-                96f, frontY, 96f, frontY - 22f,
-                0x88FFF6D1.toInt(), 0x00FFF6D1,
+                128f, frontY, 128f, frontY - 34f,
+                0x94FFF6D6.toInt(), 0x00FFF6D6,
                 Shader.TileMode.CLAMP
             )
         }
         val leftCone = Path().apply {
-            moveTo(leftX - 4f, frontY)
-            lineTo(leftX - 11f, frontY - 20f)
-            lineTo(leftX + 11f, frontY - 20f)
-            lineTo(leftX + 4f, frontY)
+            moveTo(leftX - 5f, frontY)
+            lineTo(leftX - 18f, frontY - 34f)
+            lineTo(leftX + 18f, frontY - 34f)
+            lineTo(leftX + 5f, frontY)
             close()
         }
         val rightCone = Path().apply {
-            moveTo(rightX - 4f, frontY)
-            lineTo(rightX - 11f, frontY - 20f)
-            lineTo(rightX + 11f, frontY - 20f)
-            lineTo(rightX + 4f, frontY)
+            moveTo(rightX - 5f, frontY)
+            lineTo(rightX - 18f, frontY - 34f)
+            lineTo(rightX + 18f, frontY - 34f)
+            lineTo(rightX + 5f, frontY)
             close()
         }
         canvas.drawPath(leftCone, glowPaint)
         canvas.drawPath(rightCone, glowPaint)
 
-        // Crisp headlight lenses
+        // Crisp LED headlight lenses
         val lampPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#FFF8DC")
+            color = Color.parseColor("#FFFBEF")
         }
-        canvas.drawRoundRect(RectF(leftX - 6f, frontY - 2f, leftX + 6f, frontY + 4f), 3f, 3f, lampPaint)
-        canvas.drawRoundRect(RectF(rightX - 6f, frontY - 2f, rightX + 6f, frontY + 4f), 3f, 3f, lampPaint)
+        canvas.drawRoundRect(RectF(leftX - 8f, frontY - 3f, leftX + 8f, frontY + 5f), 4f, 4f, lampPaint)
+        canvas.drawRoundRect(RectF(rightX - 8f, frontY - 3f, rightX + 8f, frontY + 5f), 4f, 4f, lampPaint)
 
-        // Ruby tail lights
-        val tailPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#EF4444")
+        // Glowing red LED taillight bloom + bright ruby core
+        for (tx in listOf(leftX, rightX)) {
+            canvas.drawCircle(tx, rearY + 1f, 14f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                shader = RadialGradient(
+                    tx, rearY + 1f, 14f,
+                    intArrayOf(0xAAFF2A2A.toInt(), 0x44EF4444, 0x00EF4444),
+                    floatArrayOf(0.2f, 0.6f, 1f),
+                    Shader.TileMode.CLAMP
+                )
+            })
+            canvas.drawRoundRect(RectF(tx - 8f, rearY - 3f, tx + 8f, rearY + 3f), 3f, 3f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.parseColor("#FF3B3B")
+            })
+            canvas.drawRoundRect(RectF(tx - 5f, rearY - 1.5f, tx + 5f, rearY + 1.5f), 2f, 2f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.parseColor("#FFD2D2")
+            })
         }
-        canvas.drawRoundRect(RectF(leftX - 6f, rearY - 3f, leftX + 6f, rearY + 2f), 2f, 2f, tailPaint)
-        canvas.drawRoundRect(RectF(rightX - 6f, rearY - 3f, rightX + 6f, rearY + 2f), 2f, 2f, tailPaint)
+    }
+
+    private fun drawMetallicBody(canvas: Canvas, path: Path, bounds: RectF, color: NavAvatarColor) {
+        val basePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = LinearGradient(
+                bounds.left, bounds.top, bounds.right, bounds.bottom,
+                intArrayOf(
+                    lighten(color.argb, 0.22f),
+                    color.argb,
+                    darken(color.argb, 0.14f),
+                    darken(color.argb, 0.24f)
+                ),
+                floatArrayOf(0f, 0.35f, 0.72f, 1f),
+                Shader.TileMode.CLAMP
+            )
+        }
+        canvas.drawPath(path, basePaint)
+
+        // Radial crown highlight on hood/roof
+        canvas.save()
+        canvas.clipPath(path)
+        canvas.drawCircle(
+            bounds.centerX() - bounds.width() * 0.12f,
+            bounds.top + bounds.height() * 0.28f,
+            bounds.width() * 0.68f,
+            Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                shader = RadialGradient(
+                    bounds.centerX() - bounds.width() * 0.12f,
+                    bounds.top + bounds.height() * 0.28f,
+                    bounds.width() * 0.68f,
+                    intArrayOf(if (color.isDarkBody) 0x33FFFFFF else 0x52FFFFFF, 0x00FFFFFF),
+                    floatArrayOf(0f, 1f),
+                    Shader.TileMode.CLAMP
+                )
+            }
+        )
+        canvas.restore()
+
+        // Crisp rim stroke
+        canvas.drawPath(path, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 3f
+            strokeJoin = Paint.Join.ROUND
+            this.color = rimColorFor(color)
+        })
+    }
+
+    private fun drawGlassWithReflection(canvas: Canvas, glassPath: Path, bounds: RectF) {
+        canvas.drawPath(glassPath, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = LinearGradient(
+                bounds.left, bounds.top, bounds.right, bounds.bottom,
+                Color.parseColor("#0F171A"),
+                Color.parseColor("#213036"),
+                Shader.TileMode.CLAMP
+            )
+        })
+
+        // Diagonal panoramic reflection sheen
+        canvas.save()
+        canvas.clipPath(glassPath)
+        val sheen = Path().apply {
+            moveTo(bounds.left - 8f, bounds.top + bounds.height() * 0.45f)
+            lineTo(bounds.left + bounds.width() * 0.58f, bounds.top - 4f)
+            lineTo(bounds.left + bounds.width() * 0.80f, bounds.top - 4f)
+            lineTo(bounds.left + bounds.width() * 0.12f, bounds.bottom + 4f)
+            close()
+        }
+        canvas.drawPath(sheen, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = LinearGradient(
+                bounds.left, bounds.top, bounds.right, bounds.bottom,
+                0x48FFFFFF, 0x08FFFFFF,
+                Shader.TileMode.CLAMP
+            )
+        })
+        canvas.restore()
+    }
+
+    private fun drawSculptedRoof(canvas: Canvas, rect: RectF, radius: Float, color: NavAvatarColor) {
+        canvas.drawRoundRect(rect, radius, radius, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = LinearGradient(
+                rect.left, rect.top, rect.right, rect.bottom,
+                lighten(color.argb, 0.18f),
+                darken(color.argb, 0.06f),
+                Shader.TileMode.CLAMP
+            )
+        })
+        canvas.drawRoundRect(rect, radius, radius, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 1.6f
+            this.color = if (color.isDarkBody) 0x44FFFFFF else 0x33000000
+        })
+    }
+
+    private fun drawSculptedMirrors(
+        canvas: Canvas,
+        leftInnerX: Float,
+        rightInnerX: Float,
+        y: Float,
+        color: NavAvatarColor
+    ) {
+        val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = LinearGradient(
+                leftInnerX - 14f, y, leftInnerX, y + 14f,
+                lighten(color.argb, 0.12f),
+                darken(color.argb, 0.25f),
+                Shader.TileMode.CLAMP
+            )
+        }
+        canvas.drawRoundRect(RectF(leftInnerX - 13f, y, leftInnerX + 1f, y + 12f), 4f, 4f, p)
+        canvas.drawRoundRect(RectF(rightInnerX - 1f, y, rightInnerX + 13f, y + 12f), 4f, 4f, p)
     }
 
     private fun drawSuv4x4(canvas: Canvas, color: NavAvatarColor) {
-        drawGroundShadowOval(canvas, 96f, 102f, 46f, 70f)
-        drawHeadlightsAndTaillights(canvas, 73f, 119f, 34f, 158f)
+        drawMultiLayerGroundShadow(canvas, 128f, 134f, 60f, 92f)
+        drawHeadlightsAndTaillights(canvas, 96f, 160f, 44f, 212f)
 
-        val bodyRect = RectF(58f, 32f, 134f, 160f)
-        val bodyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            shader = LinearGradient(
-                58f, 32f, 134f, 160f,
-                lighten(color.argb, 0.10f),
-                darken(color.argb, 0.14f),
-                Shader.TileMode.CLAMP
-            )
-        }
-        canvas.drawRoundRect(bodyRect, 20f, 22f, bodyPaint)
-        canvas.drawRoundRect(bodyRect, 20f, 22f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE
-            strokeWidth = 2.5f
-            this.color = rimColorFor(color)
-        })
-
-        // Side mirrors
-        val mirrorPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = darken(color.argb, 0.15f) }
-        canvas.drawRoundRect(RectF(50f, 66f, 60f, 76f), 3f, 3f, mirrorPaint)
-        canvas.drawRoundRect(RectF(132f, 66f, 142f, 76f), 3f, 3f, mirrorPaint)
-
-        // Tinted cabin glass (windshield + rear glass)
-        val glassPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            this.color = Color.parseColor("#182226")
-        }
-        val windshield = Path().apply {
-            moveTo(67f, 60f)
-            lineTo(125f, 60f)
-            lineTo(120f, 80f)
-            lineTo(72f, 80f)
+        // Sculpted SUV silhouette with flared fenders
+        val bodyPath = Path().apply {
+            moveTo(128f, 40f)
+            cubicTo(162f, 40f, 176f, 49f, 178f, 68f)
+            cubicTo(182f, 76f, 182f, 92f, 178f, 102f)
+            lineTo(178f, 166f)
+            cubicTo(182f, 176f, 182f, 194f, 177f, 204f)
+            cubicTo(174f, 214f, 158f, 216f, 128f, 216f)
+            cubicTo(98f, 216f, 82f, 214f, 79f, 204f)
+            cubicTo(74f, 194f, 74f, 176f, 78f, 166f)
+            lineTo(78f, 102f)
+            cubicTo(74f, 92f, 74f, 76f, 78f, 68f)
+            cubicTo(80f, 49f, 94f, 40f, 128f, 40f)
             close()
         }
-        canvas.drawPath(windshield, glassPaint)
-        canvas.drawRoundRect(RectF(69f, 133f, 123f, 149f), 5f, 5f, glassPaint)
+        drawSculptedMirrors(canvas, 77f, 179f, 88f, color)
+        drawMetallicBody(canvas, bodyPath, RectF(74f, 40f, 182f, 216f), color)
 
-        // Roof panel + subtle roof rails
-        val roofRect = RectF(69f, 82f, 123f, 131f)
-        canvas.drawRoundRect(roofRect, 8f, 8f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            this.color = lighten(color.argb, 0.06f)
-        })
+        // Hood power-dome catch-lines
+        val specPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 2f
+            strokeCap = Paint.Cap.ROUND
+            this.color = if (color.isDarkBody) 0x44FFFFFF else 0x2E000000
+        }
+        canvas.drawLine(96f, 52f, 102f, 78f, specPaint)
+        canvas.drawLine(160f, 52f, 154f, 78f, specPaint)
+
+        // Panoramic windshield & rear glass with reflection sheen
+        val windshield = Path().apply {
+            moveTo(90f, 80f)
+            lineTo(166f, 80f)
+            lineTo(160f, 108f)
+            lineTo(96f, 108f)
+            close()
+        }
+        drawGlassWithReflection(canvas, windshield, RectF(90f, 80f, 166f, 108f))
+
+        val rearGlass = Path().apply {
+            moveTo(94f, 177f)
+            lineTo(162f, 177f)
+            lineTo(166f, 198f)
+            lineTo(90f, 198f)
+            close()
+        }
+        drawGlassWithReflection(canvas, rearGlass, RectF(90f, 177f, 166f, 198f))
+
+        // Raised sculpted roof + metallic roof rails
+        drawSculptedRoof(canvas, RectF(92f, 110f, 164f, 174f), 10f, color)
         val railPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
-            strokeWidth = 3f
+            strokeWidth = 3.5f
             strokeCap = Paint.Cap.ROUND
-            this.color = Color.parseColor("#9AA5A9")
+            this.color = Color.parseColor("#B4BFC4")
         }
-        canvas.drawLine(72f, 78f, 72f, 142f, railPaint)
-        canvas.drawLine(120f, 78f, 120f, 142f, railPaint)
+        canvas.drawLine(97f, 104f, 97f, 188f, railPaint)
+        canvas.drawLine(159f, 104f, 159f, 188f, railPaint)
     }
 
     private fun drawSedan(canvas: Canvas, color: NavAvatarColor) {
-        drawGroundShadowOval(canvas, 96f, 102f, 42f, 72f)
-        drawHeadlightsAndTaillights(canvas, 74f, 118f, 30f, 161f)
+        drawMultiLayerGroundShadow(canvas, 128f, 134f, 56f, 94f)
+        drawHeadlightsAndTaillights(canvas, 98f, 158f, 38f, 215f)
 
-        val bodyRect = RectF(61f, 28f, 131f, 163f)
-        val bodyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            shader = LinearGradient(
-                61f, 28f, 131f, 163f,
-                lighten(color.argb, 0.12f),
-                darken(color.argb, 0.15f),
-                Shader.TileMode.CLAMP
-            )
+        // Sculpted luxury sedan silhouette
+        val bodyPath = Path().apply {
+            moveTo(128f, 35f)
+            cubicTo(158f, 35f, 172f, 48f, 174f, 74f)
+            cubicTo(177f, 84f, 176f, 98f, 174f, 110f)
+            lineTo(174f, 168f)
+            cubicTo(177f, 178f, 176f, 194f, 172f, 204f)
+            cubicTo(168f, 216f, 152f, 219f, 128f, 219f)
+            cubicTo(104f, 219f, 88f, 216f, 84f, 204f)
+            cubicTo(80f, 194f, 79f, 178f, 82f, 168f)
+            lineTo(82f, 110f)
+            cubicTo(80f, 98f, 79f, 84f, 82f, 74f)
+            cubicTo(84f, 48f, 98f, 35f, 128f, 35f)
+            close()
         }
-        canvas.drawRoundRect(bodyRect, 24f, 28f, bodyPaint)
-        canvas.drawRoundRect(bodyRect, 24f, 28f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE
-            strokeWidth = 2.5f
-            this.color = rimColorFor(color)
-        })
+        drawSculptedMirrors(canvas, 81f, 175f, 91f, color)
+        drawMetallicBody(canvas, bodyPath, RectF(80f, 35f, 176f, 219f), color)
 
-        // Side mirrors
-        val mirrorPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = darken(color.argb, 0.12f) }
-        canvas.drawRoundRect(RectF(53f, 68f, 62f, 77f), 3f, 3f, mirrorPaint)
-        canvas.drawRoundRect(RectF(130f, 68f, 139f, 77f), 3f, 3f, mirrorPaint)
-
-        // Subtle hood contour lines
+        // Hood contour catch-lines
         val contourPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
-            strokeWidth = 1.6f
-            this.color = if (color.isDarkBody) 0x33FFFFFF else 0x22000000
+            strokeWidth = 2f
+            strokeCap = Paint.Cap.ROUND
+            this.color = if (color.isDarkBody) 0x44FFFFFF else 0x2C000000
         }
-        canvas.drawLine(74f, 36f, 78f, 58f, contourPaint)
-        canvas.drawLine(118f, 36f, 114f, 58f, contourPaint)
+        canvas.drawLine(98f, 47f, 104f, 78f, contourPaint)
+        canvas.drawLine(158f, 47f, 152f, 78f, contourPaint)
 
-        // Tinted windshield + rear window
-        val glassPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            this.color = Color.parseColor("#182226")
-        }
+        // Swept windshield & rear glass
         val windshield = Path().apply {
-            moveTo(69f, 62f)
-            lineTo(123f, 62f)
-            lineTo(118f, 84f)
-            lineTo(74f, 84f)
+            moveTo(92f, 82f)
+            lineTo(164f, 82f)
+            lineTo(157f, 112f)
+            lineTo(99f, 112f)
             close()
         }
-        val rearGlass = Path().apply {
-            moveTo(74f, 124f)
-            lineTo(118f, 124f)
-            lineTo(122f, 143f)
-            lineTo(70f, 143f)
-            close()
-        }
-        canvas.drawPath(windshield, glassPaint)
-        canvas.drawPath(rearGlass, glassPaint)
+        drawGlassWithReflection(canvas, windshield, RectF(92f, 82f, 164f, 112f))
 
-        // Sleek cabin roof
-        canvas.drawRoundRect(RectF(73f, 86f, 119f, 122f), 10f, 10f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            this.color = lighten(color.argb, 0.08f)
-        })
+        val rearGlass = Path().apply {
+            moveTo(99f, 164f)
+            lineTo(157f, 164f)
+            lineTo(163f, 192f)
+            lineTo(93f, 192f)
+            close()
+        }
+        drawGlassWithReflection(canvas, rearGlass, RectF(93f, 164f, 163f, 192f))
+
+        // Sleek sculpted roof
+        drawSculptedRoof(canvas, RectF(97f, 114f, 159f, 162f), 12f, color)
     }
 
     private fun drawSportCoupe(canvas: Canvas, color: NavAvatarColor) {
-        drawGroundShadowOval(canvas, 96f, 102f, 44f, 72f)
-        drawHeadlightsAndTaillights(canvas, 73f, 119f, 29f, 161f)
+        drawMultiLayerGroundShadow(canvas, 128f, 134f, 58f, 94f)
+        drawHeadlightsAndTaillights(canvas, 97f, 159f, 36f, 216f)
 
-        // Aerodynamic tapered coupe silhouette
+        // Aerodynamic wide-hip coupe silhouette
         val bodyPath = Path().apply {
-            moveTo(96f, 26f)
-            cubicTo(124f, 26f, 134f, 46f, 133f, 78f)
-            lineTo(135f, 138f)
-            cubicTo(135f, 156f, 123f, 164f, 96f, 164f)
-            cubicTo(69f, 164f, 57f, 156f, 57f, 138f)
-            lineTo(59f, 78f)
-            cubicTo(58f, 46f, 68f, 26f, 96f, 26f)
+            moveTo(128f, 32f)
+            cubicTo(164f, 32f, 178f, 56f, 177f, 96f)
+            lineTo(180f, 180f)
+            cubicTo(180f, 206f, 164f, 220f, 128f, 220f)
+            cubicTo(92f, 220f, 76f, 206f, 76f, 180f)
+            lineTo(79f, 96f)
+            cubicTo(78f, 56f, 92f, 32f, 128f, 32f)
             close()
         }
-        val bodyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            shader = LinearGradient(
-                58f, 26f, 134f, 164f,
-                lighten(color.argb, 0.14f),
-                darken(color.argb, 0.18f),
-                Shader.TileMode.CLAMP
-            )
-        }
-        canvas.drawPath(bodyPath, bodyPaint)
-        canvas.drawPath(bodyPath, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        drawSculptedMirrors(canvas, 78f, 178f, 92f, color)
+        drawMetallicBody(canvas, bodyPath, RectF(76f, 32f, 180f, 220f), color)
+
+        // Center hood aero crease
+        canvas.drawLine(128f, 42f, 128f, 78f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
-            strokeWidth = 2.5f
-            this.color = rimColorFor(color)
+            strokeWidth = 2.2f
+            strokeCap = Paint.Cap.ROUND
+            this.color = if (color.isDarkBody) 0x48FFFFFF else 0x26FFFFFF
         })
 
-        // Wrap-around dark tinted canopy
+        // Wrap-around dark tinted panoramic canopy
         val canopy = Path().apply {
-            moveTo(96f, 62f)
-            cubicTo(116f, 62f, 123f, 76f, 121f, 96f)
-            lineTo(118f, 136f)
-            cubicTo(112f, 144f, 80f, 144f, 74f, 136f)
-            lineTo(71f, 96f)
-            cubicTo(69f, 76f, 76f, 62f, 96f, 62f)
+            moveTo(128f, 81f)
+            cubicTo(154f, 81f, 164f, 98f, 161f, 128f)
+            lineTo(157f, 180f)
+            cubicTo(150f, 192f, 106f, 192f, 99f, 180f)
+            lineTo(95f, 128f)
+            cubicTo(92f, 98f, 102f, 81f, 128f, 81f)
             close()
         }
-        canvas.drawPath(canopy, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            this.color = Color.parseColor("#162024")
-        })
+        drawGlassWithReflection(canvas, canopy, RectF(94f, 81f, 162f, 190f))
 
-        // Painted roof teardrop
+        // Painted teardrop roof
         val roof = Path().apply {
-            moveTo(96f, 82f)
-            cubicTo(110f, 82f, 114f, 94f, 111f, 122f)
-            lineTo(81f, 122f)
-            cubicTo(78f, 94f, 82f, 82f, 96f, 82f)
+            moveTo(128f, 108f)
+            cubicTo(147f, 108f, 152f, 124f, 148f, 162f)
+            lineTo(108f, 162f)
+            cubicTo(104f, 124f, 109f, 108f, 128f, 108f)
             close()
         }
         canvas.drawPath(roof, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            this.color = lighten(color.argb, 0.08f)
+            shader = LinearGradient(
+                108f, 108f, 148f, 162f,
+                lighten(color.argb, 0.18f),
+                darken(color.argb, 0.08f),
+                Shader.TileMode.CLAMP
+            )
         })
 
-        // Subtle rear spoiler wing
-        canvas.drawRoundRect(RectF(62f, 150f, 130f, 157f), 3f, 3f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            this.color = darken(color.argb, 0.30f)
+        // Sculpted rear carbon/body spoiler wing
+        canvas.drawRoundRect(RectF(83f, 200f, 173f, 210f), 4f, 4f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            this.color = darken(color.argb, 0.34f)
         })
     }
 
     private fun drawPickup4x4(canvas: Canvas, color: NavAvatarColor) {
-        drawGroundShadowOval(canvas, 96f, 102f, 46f, 74f)
-        drawHeadlightsAndTaillights(canvas, 72f, 120f, 29f, 164f)
+        drawMultiLayerGroundShadow(canvas, 128f, 134f, 62f, 96f)
+        drawHeadlightsAndTaillights(canvas, 96f, 160f, 36f, 218f)
 
-        val bodyRect = RectF(56f, 27f, 136f, 166f)
-        val bodyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            shader = LinearGradient(
-                56f, 27f, 136f, 166f,
-                lighten(color.argb, 0.10f),
-                darken(color.argb, 0.14f),
-                Shader.TileMode.CLAMP
-            )
-        }
-        canvas.drawRoundRect(bodyRect, 15f, 16f, bodyPaint)
-        canvas.drawRoundRect(bodyRect, 15f, 16f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE
-            strokeWidth = 2.5f
-            this.color = rimColorFor(color)
-        })
-
-        // Rugged side mirrors
-        val mirrorPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = darken(color.argb, 0.2f) }
-        canvas.drawRoundRect(RectF(47f, 62f, 58f, 73f), 3f, 3f, mirrorPaint)
-        canvas.drawRoundRect(RectF(134f, 62f, 145f, 73f), 3f, 3f, mirrorPaint)
-
-        // Cab windshield + rear cab glass
-        val glassPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            this.color = Color.parseColor("#182226")
-        }
-        val windshield = Path().apply {
-            moveTo(64f, 58f)
-            lineTo(128f, 58f)
-            lineTo(123f, 77f)
-            lineTo(69f, 77f)
+        // Rugged pickup silhouette with flared fenders
+        val bodyPath = Path().apply {
+            moveTo(128f, 34f)
+            cubicTo(164f, 34f, 178f, 42f, 180f, 64f)
+            cubicTo(185f, 74f, 185f, 92f, 181f, 102f)
+            lineTo(181f, 174f)
+            cubicTo(185f, 184f, 185f, 202f, 180f, 212f)
+            cubicTo(176f, 220f, 162f, 222f, 128f, 222f)
+            cubicTo(94f, 222f, 80f, 220f, 76f, 212f)
+            cubicTo(71f, 202f, 71f, 184f, 75f, 174f)
+            lineTo(75f, 102f)
+            cubicTo(71f, 92f, 71f, 74f, 76f, 64f)
+            cubicTo(78f, 42f, 92f, 34f, 128f, 34f)
             close()
         }
-        canvas.drawPath(windshield, glassPaint)
-        canvas.drawRoundRect(RectF(68f, 102f, 124f, 108f), 2f, 2f, glassPaint)
+        drawSculptedMirrors(canvas, 74f, 182f, 83f, color)
+        drawMetallicBody(canvas, bodyPath, RectF(72f, 34f, 184f, 222f), color)
 
-        // Distinct cab roof
-        canvas.drawRoundRect(RectF(66f, 78f, 126f, 101f), 6f, 6f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            this.color = lighten(color.argb, 0.08f)
-        })
-
-        // Open dark lined cargo bed
-        val bedRect = RectF(65f, 114f, 127f, 159f)
-        canvas.drawRoundRect(bedRect, 6f, 6f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            this.color = Color.parseColor("#1C2321")
-        })
-        // Ribbed bed floor texture
-        val ribPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            strokeWidth = 2f
-            this.color = Color.parseColor("#2B3532")
+        // Cab windshield + rear cab glass
+        val windshield = Path().apply {
+            moveTo(86f, 76f)
+            lineTo(170f, 76f)
+            lineTo(164f, 102f)
+            lineTo(92f, 102f)
+            close()
         }
-        for (x in listOf(76f, 86f, 96f, 106f, 116f)) {
-            canvas.drawLine(x, 118f, x, 155f, ribPaint)
+        drawGlassWithReflection(canvas, windshield, RectF(86f, 76f, 170f, 102f))
+
+        val rearCabGlass = Path().apply {
+            moveTo(91f, 136f)
+            lineTo(165f, 136f)
+            lineTo(165f, 144f)
+            lineTo(91f, 144f)
+            close()
+        }
+        drawGlassWithReflection(canvas, rearCabGlass, RectF(91f, 136f, 165f, 144f))
+
+        // Distinct sculpted cab roof
+        drawSculptedRoof(canvas, RectF(89f, 104f, 167f, 134f), 8f, color)
+
+        // Open dark lined cargo bed with ribbed floor
+        val bedRect = RectF(86f, 152f, 170f, 212f)
+        canvas.drawRoundRect(bedRect, 8f, 8f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            this.color = Color.parseColor("#181F1D")
+        })
+        val ribPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            strokeWidth = 2.6f
+            this.color = Color.parseColor("#2B3633")
+        }
+        for (x in listOf(100f, 114f, 128f, 142f, 156f)) {
+            canvas.drawLine(x, 157f, x, 207f, ribPaint)
         }
     }
 }

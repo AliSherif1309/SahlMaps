@@ -4,10 +4,13 @@ import android.animation.ValueAnimator
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.Shader
 import android.os.Handler
 import android.os.Looper
+import android.view.Choreographer
 import android.view.animation.OvershootInterpolator
 import com.sahl.maps.data.CongestionLevel
 import com.sahl.maps.data.GeoPoint
@@ -55,12 +58,14 @@ object MapRouteRenderer {
     private const val IMG_REP_CAMERA = "sahl-rep-camera"
     private const val IMG_REP_HAZARD = "sahl-rep-hazard"
     private const val IMG_REP_ROADWORK = "sahl-rep-roadwork"
+    private const val IMG_TURN_ARROW = "sahl-turn-arrow-img"
 
     private const val SRC_ALT_ROUTES = "sahl-alt-routes-src"
     private const val SRC_ROUTE_TRAVERSED = "sahl-route-traversed-src"
     private const val SRC_ROUTE_BASE = "sahl-route-base-src"
     private const val SRC_ROUTE_TRAFFIC_MOD = "sahl-route-mod-src"
     private const val SRC_ROUTE_TRAFFIC_HEAVY = "sahl-route-heavy-src"
+    private const val SRC_TURN_ARROW = "sahl-turn-arrow-src"
     private const val SRC_INCIDENTS = "sahl-incidents-src"
     private const val SRC_REPORTS = "sahl-reports-src"
     private const val SRC_USER = "sahl-user-src"
@@ -72,8 +77,10 @@ object MapRouteRenderer {
     private const val LYR_ROUTE_GLOW = "sahl-route-glow"
     private const val LYR_ROUTE_CASING = "sahl-route-casing"
     private const val LYR_ROUTE_CLEAR = "sahl-route-clear"
+    private const val LYR_ROUTE_SPINE = "sahl-route-spine"
     private const val LYR_ROUTE_MOD = "sahl-route-mod"
     private const val LYR_ROUTE_HEAVY = "sahl-route-heavy"
+    private const val LYR_TURN_ARROW = "sahl-turn-arrow"
     private const val LYR_INCIDENTS = "sahl-incidents"
     private const val LYR_REPORTS = "sahl-reports"
     private const val LYR_DEST_GLOW = "sahl-dest-glow"
@@ -89,6 +96,351 @@ object MapRouteRenderer {
     private var currentAvatarStyle: NavAvatarStyle = NavAvatarStyle.FLOATING_ARROW_3D
     private var currentAvatarColor: NavAvatarColor = NavAvatarColor.PEARL_WHITE
     private var droppedPinAnimator: ValueAnimator? = null
+
+    private data class CachedTrafficSection(
+        val startIdx: Int,
+        val endIdx: Int,
+        val level: CongestionLevel
+    )
+
+    private var cachedRouteKey: String? = null
+    private var cachedSmoothedPoints: List<GeoPoint> = emptyList()
+    private var cachedSmoothedMapLibrePts: List<Point> = emptyList()
+    private var cachedOrigToSmoothed: IntArray = IntArray(0)
+    private var cachedTrafficSections: List<CachedTrafficSection> = emptyList()
+    private var lastTrimmedLat: Double = Double.NaN
+    private var lastTrimmedLon: Double = Double.NaN
+
+    // Reusable buffers on main thread to avoid per-frame allocations during 60fps route trimming
+    private val aheadBuf = ArrayList<Point>(256)
+    private val traversedBuf = ArrayList<Point>(256)
+    private val segBuf = ArrayList<Point>(64)
+
+    internal data class SmoothedRoute(
+        val points: List<GeoPoint>,
+        val originalToSmoothedIndex: IntArray
+    )
+
+    internal data class FractionalRouteSlice(
+        val segmentIndex: Int,
+        val splitPoint: GeoPoint,
+        val traversed: List<GeoPoint>,
+        val ahead: List<GeoPoint>
+    )
+
+    private data class SegmentProjection(
+        val segmentIndex: Int,
+        val t: Double,
+        val projected: GeoPoint,
+        val distSqMeters: Double
+    )
+
+    private fun projectOntoPolyline(
+        points: List<GeoPoint>,
+        point: GeoPoint,
+        hintSegmentIndex: Int
+    ): SegmentProjection? {
+        if (points.size < 2 || !point.lat.isFinite() || !point.lon.isFinite()) return null
+        val lastSeg = points.lastIndex - 1
+        val safeHint = hintSegmentIndex.coerceIn(0, lastSeg)
+        val winStart = maxOf(0, safeHint - 3)
+        val winEnd = minOf(lastSeg, safeHint + 10)
+        val bestLocal = scanSegmentWindow(points, point, winStart, winEnd)
+        if (bestLocal != null && bestLocal.distSqMeters <= 40.0 * 40.0) {
+            return bestLocal
+        }
+        return scanSegmentWindow(points, point, 0, lastSeg) ?: bestLocal
+    }
+
+    private fun scanSegmentWindow(
+        points: List<GeoPoint>,
+        point: GeoPoint,
+        fromSeg: Int,
+        toSeg: Int
+    ): SegmentProjection? {
+        val cosLat = kotlin.math.cos(Math.toRadians(point.lat)).coerceAtLeast(0.1)
+        val mPerDegLat = 111_320.0
+        val mPerDegLon = 111_320.0 * cosLat
+        var best: SegmentProjection? = null
+        var bestDistSq = Double.POSITIVE_INFINITY
+        for (i in fromSeg..toSeg) {
+            val a = points[i]
+            val b = points[i + 1]
+            val ax = (a.lon - point.lon) * mPerDegLon
+            val ay = (a.lat - point.lat) * mPerDegLat
+            val bx = (b.lon - point.lon) * mPerDegLon
+            val by = (b.lat - point.lat) * mPerDegLat
+            val dx = bx - ax
+            val dy = by - ay
+            val lenSq = dx * dx + dy * dy
+            val t = if (lenSq > 1e-9) {
+                ((-ax * dx - ay * dy) / lenSq).coerceIn(0.0, 1.0)
+            } else {
+                0.0
+            }
+            val px = ax + dx * t
+            val py = ay + dy * t
+            val dSq = px * px + py * py
+            if (dSq < bestDistSq) {
+                bestDistSq = dSq
+                val proj = GeoPoint(
+                    lat = a.lat + (b.lat - a.lat) * t,
+                    lon = a.lon + (b.lon - a.lon) * t
+                )
+                best = SegmentProjection(i, t, proj, dSq)
+            }
+        }
+        return best
+    }
+
+    internal fun smoothRouteCorners(points: List<GeoPoint>): SmoothedRoute {
+        if (points.size < 3) {
+            return SmoothedRoute(points, IntArray(points.size) { it })
+        }
+        val out = ArrayList<GeoPoint>(points.size * 2)
+        val mapping = IntArray(points.size)
+        out.add(points[0])
+        mapping[0] = 0
+        val bevelT = 0.22
+        for (i in 1 until points.lastIndex) {
+            val prev = points[i - 1]
+            val cur = points[i]
+            val next = points[i + 1]
+            val d1 = GeoMath.distanceMeters(prev, cur)
+            val d2 = GeoMath.distanceMeters(cur, next)
+            val b1 = GeoMath.bearingDegrees(prev, cur)
+            val b2 = GeoMath.bearingDegrees(cur, next)
+            val turnAbs = kotlin.math.abs(GeoMath.shortestAngleDelta(b1, b2))
+            if (d1 >= 6.0 && d2 >= 6.0 && turnAbs in 15f..150f) {
+                val pIn = GeoPoint(
+                    lat = prev.lat + (cur.lat - prev.lat) * (1.0 - bevelT),
+                    lon = prev.lon + (cur.lon - prev.lon) * (1.0 - bevelT)
+                )
+                val pOut = GeoPoint(
+                    lat = cur.lat + (next.lat - cur.lat) * bevelT,
+                    lon = cur.lon + (next.lon - cur.lon) * bevelT
+                )
+                mapping[i] = out.size
+                out.add(pIn)
+                out.add(pOut)
+            } else {
+                mapping[i] = out.size
+                out.add(cur)
+            }
+        }
+        mapping[points.lastIndex] = out.size
+        out.add(points.last())
+        return SmoothedRoute(out, mapping)
+    }
+
+    internal fun sliceRouteAtPoint(
+        points: List<GeoPoint>,
+        point: GeoPoint,
+        hintSegmentIndex: Int = 0
+    ): FractionalRouteSlice? {
+        val proj = projectOntoPolyline(points, point, hintSegmentIndex) ?: return null
+        val segIdx = proj.segmentIndex
+        val splitPt = proj.projected
+
+        val traversed = ArrayList<GeoPoint>(segIdx + 2)
+        for (i in 0..segIdx) {
+            traversed.add(points[i])
+        }
+        if (proj.t >= 1e-4) {
+            traversed.add(splitPt)
+        }
+
+        val ahead = ArrayList<GeoPoint>(points.size - segIdx + 1)
+        val skipNext = proj.t > 1.0 - 1e-4 && segIdx + 1 < points.lastIndex
+        ahead.add(splitPt)
+        val startNext = if (skipNext) segIdx + 2 else segIdx + 1
+        for (i in startNext..points.lastIndex) {
+            ahead.add(points[i])
+        }
+
+        return FractionalRouteSlice(
+            segmentIndex = segIdx,
+            splitPoint = splitPt,
+            traversed = traversed,
+            ahead = ahead
+        )
+    }
+
+    internal fun sliceTrafficSegment(
+        points: List<GeoPoint>,
+        secStart: Int,
+        secEnd: Int,
+        splitSegmentIndex: Int,
+        splitPoint: GeoPoint
+    ): List<GeoPoint>? {
+        if (points.size < 2) return null
+        val s = secStart.coerceIn(0, points.lastIndex)
+        val e = secEnd.coerceIn(s, points.lastIndex)
+        if (e <= splitSegmentIndex || e - s < 1) return null
+        return if (s <= splitSegmentIndex) {
+            val res = ArrayList<GeoPoint>(e - splitSegmentIndex + 1)
+            res.add(splitPoint)
+            for (i in (splitSegmentIndex + 1)..e) {
+                res.add(points[i])
+            }
+            if (res.size >= 2) res else null
+        } else {
+            points.subList(s, e + 1)
+        }
+    }
+
+    internal fun computePredictiveBearing(
+        currentPos: GeoPoint,
+        fallbackBearing: Float,
+        routePoints: List<GeoPoint>,
+        hintSegmentIndex: Int,
+        lookAheadMeters: Double = 32.0
+    ): Float {
+        if (routePoints.size < 2) return fallbackBearing
+        val proj = projectOntoPolyline(routePoints, currentPos, hintSegmentIndex) ?: return fallbackBearing
+        val targetDist = lookAheadMeters.coerceIn(25.0, 40.0)
+        var walked = 0.0
+        var prev = proj.projected
+        var idx = proj.segmentIndex + 1
+        var aheadPos = routePoints.last()
+        while (idx <= routePoints.lastIndex) {
+            val next = routePoints[idx]
+            val segLen = GeoMath.distanceMeters(prev, next)
+            if (walked + segLen >= targetDist && segLen > 1e-4) {
+                val rem = (targetDist - walked) / segLen
+                aheadPos = GeoPoint(
+                    lat = prev.lat + (next.lat - prev.lat) * rem,
+                    lon = prev.lon + (next.lon - prev.lon) * rem
+                )
+                walked = targetDist
+                break
+            }
+            walked += segLen
+            prev = next
+            aheadPos = next
+            idx++
+        }
+        return if (walked >= 6.0) {
+            GeoMath.bearingDegrees(proj.projected, aheadPos)
+        } else {
+            fallbackBearing
+        }
+    }
+
+    internal fun smoothBearingCircular(
+        currentDeg: Float,
+        targetDeg: Float,
+        dtSec: Float,
+        tauSec: Float = 0.28f
+    ): Float {
+        if (!currentDeg.isFinite()) return if (targetDeg.isFinite()) ((targetDeg % 360f) + 360f) % 360f else 0f
+        if (!targetDeg.isFinite()) return ((currentDeg % 360f) + 360f) % 360f
+        val safeDt = dtSec.coerceIn(0.001f, 0.1f).toDouble()
+        val safeTau = tauSec.coerceAtLeast(0.01f).toDouble()
+        val alpha = (1.0 - kotlin.math.exp(-safeDt / safeTau)).toFloat()
+        val delta = GeoMath.shortestAngleDelta(currentDeg, targetDeg)
+        return ((currentDeg + delta * alpha) % 360f + 360f) % 360f
+    }
+
+    internal fun navAdaptiveCamera(speedKmh: Float): Pair<Double, Double> {
+        val safeSpeed = if (speedKmh.isFinite()) speedKmh else 0f
+        val ratio = safeSpeed.coerceIn(0f, 120f) / 120.0
+        val zoom = 17.6 - ratio * 1.8
+        val pitch = 52.0 + ratio * 8.0
+        return zoom to pitch
+    }
+
+    internal fun computeTurnArrowPlacement(
+        routePoints: List<GeoPoint>,
+        maneuverPoint: GeoPoint,
+        hintSegmentIndex: Int
+    ): Pair<GeoPoint, Float>? {
+        if (routePoints.size < 2 || !maneuverPoint.lat.isFinite() || !maneuverPoint.lon.isFinite()) return null
+        val proj = projectOntoPolyline(routePoints, maneuverPoint, hintSegmentIndex) ?: return null
+        var walked = 0.0
+        var prev = proj.projected
+        var idx = proj.segmentIndex + 1
+        var ahead = routePoints.last()
+        while (idx <= routePoints.lastIndex) {
+            val next = routePoints[idx]
+            val segLen = GeoMath.distanceMeters(prev, next)
+            if (walked + segLen >= 14.0 && segLen > 1e-4) {
+                val frac = (14.0 - walked) / segLen
+                ahead = GeoPoint(
+                    lat = prev.lat + (next.lat - prev.lat) * frac,
+                    lon = prev.lon + (next.lon - prev.lon) * frac
+                )
+                walked = 14.0
+                break
+            }
+            walked += segLen
+            prev = next
+            ahead = next
+            idx++
+        }
+        val bearing = if (walked >= 2.0) {
+            GeoMath.bearingDegrees(proj.projected, ahead)
+        } else {
+            val i0 = proj.segmentIndex
+            GeoMath.bearingDegrees(routePoints[i0], routePoints[i0 + 1])
+        }
+        return proj.projected to bearing
+    }
+
+    private fun turnArrowBitmap(): Bitmap {
+        val cached = badgeCache[IMG_TURN_ARROW]
+        if (cached != null && !cached.isRecycled) return cached
+        val fresh = createTurnArrowBitmap()
+        badgeCache[IMG_TURN_ARROW] = fresh
+        return fresh
+    }
+
+    private fun createTurnArrowBitmap(): Bitmap {
+        val size = 128
+        val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+        val cx = size / 2f
+
+        val arrowPath = Path().apply {
+            moveTo(cx, 16f)
+            lineTo(106f, 64f)
+            lineTo(80f, 64f)
+            lineTo(80f, 112f)
+            lineTo(48f, 112f)
+            lineTo(48f, 64f)
+            lineTo(22f, 64f)
+            close()
+        }
+
+        // Soft drop shadow on asphalt/ribbon
+        canvas.save()
+        canvas.translate(0f, 4f)
+        canvas.drawPath(arrowPath, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0x66000000
+            style = Paint.Style.FILL
+        })
+        canvas.restore()
+
+        // Crisp dark-emerald outline so arrow stands out cleanly
+        canvas.drawPath(arrowPath, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#0B3B2E")
+            style = Paint.Style.STROKE
+            strokeWidth = 8f
+            strokeJoin = Paint.Join.ROUND
+        })
+
+        // White-to-warm-gold luxury directional fill
+        canvas.drawPath(arrowPath, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+            shader = LinearGradient(
+                cx, 16f, cx, 112f,
+                Color.parseColor("#FFFFFF"),
+                Color.parseColor("#F3D392"),
+                Shader.TileMode.CLAMP
+            )
+        })
+        return bmp
+    }
 
     private fun incidentBadgeBitmap(id: String, bgHex: String, glyph: String): Bitmap {
         val cached = badgeCache[id]
@@ -252,12 +604,14 @@ object MapRouteRenderer {
             addImageIfValid(style, IMG_REP_CAMERA, incidentBadgeBitmap(IMG_REP_CAMERA, "#DB2777", "◉"))
             addImageIfValid(style, IMG_REP_HAZARD, incidentBadgeBitmap(IMG_REP_HAZARD, "#EA580C", "▲"))
             addImageIfValid(style, IMG_REP_ROADWORK, incidentBadgeBitmap(IMG_REP_ROADWORK, "#D97706", "⚒"))
+            addImageIfValid(style, IMG_TURN_ARROW, turnArrowBitmap())
 
             addSourceIfMissing(style, GeoJsonSource(SRC_ALT_ROUTES))
             addSourceIfMissing(style, GeoJsonSource(SRC_ROUTE_TRAVERSED))
             addSourceIfMissing(style, GeoJsonSource(SRC_ROUTE_BASE))
             addSourceIfMissing(style, GeoJsonSource(SRC_ROUTE_TRAFFIC_MOD))
             addSourceIfMissing(style, GeoJsonSource(SRC_ROUTE_TRAFFIC_HEAVY))
+            addSourceIfMissing(style, GeoJsonSource(SRC_TURN_ARROW))
             addSourceIfMissing(style, GeoJsonSource(SRC_INCIDENTS))
             addSourceIfMissing(style, GeoJsonSource(SRC_REPORTS))
             addSourceIfMissing(style, GeoJsonSource(SRC_DEST))
@@ -288,14 +642,14 @@ object MapRouteRenderer {
                 )
             )
 
-            // Active route ahead: soft gold outer glow + warm gold casing + traffic colors
+            // Active route ahead: translucent emerald-teal bloom + dark-emerald hairline casing + rich core + luminous center spine
             addLayerIfMissing(
                 style,
                 LineLayer(LYR_ROUTE_GLOW, SRC_ROUTE_BASE).withProperties(
-                    lineColor("#D4A359"),
-                    lineWidth(zoomWidthExpr(1.4f, 8 to 12f, 13 to 21f, 17 to 30f)),
-                    lineOpacity(0.26f),
-                    lineBlur(8f),
+                    lineColor("#0D9488"),
+                    lineWidth(zoomWidthExpr(1.4f, 8 to 14f, 13 to 24f, 17 to 36f)),
+                    lineOpacity(0.24f),
+                    lineBlur(10f),
                     lineCap(Property.LINE_CAP_ROUND),
                     lineJoin(Property.LINE_JOIN_ROUND)
                 )
@@ -303,8 +657,8 @@ object MapRouteRenderer {
             addLayerIfMissing(
                 style,
                 LineLayer(LYR_ROUTE_CASING, SRC_ROUTE_BASE).withProperties(
-                    lineColor("#D4A359"),
-                    lineWidth(zoomWidthExpr(1.4f, 8 to 7.5f, 13 to 13f, 17 to 19f)),
+                    lineColor("#0B3B2E"),
+                    lineWidth(zoomWidthExpr(1.4f, 8 to 6.8f, 13 to 11.8f, 17 to 16.5f)),
                     lineCap(Property.LINE_CAP_ROUND),
                     lineJoin(Property.LINE_JOIN_ROUND)
                 )
@@ -312,8 +666,19 @@ object MapRouteRenderer {
             addLayerIfMissing(
                 style,
                 LineLayer(LYR_ROUTE_CLEAR, SRC_ROUTE_BASE).withProperties(
-                    lineColor("#10B981"),
+                    lineColor("#0F9D8A"),
                     lineWidth(zoomWidthExpr(1.4f, 8 to 4.5f, 13 to 8.5f, 17 to 12.5f)),
+                    lineCap(Property.LINE_CAP_ROUND),
+                    lineJoin(Property.LINE_JOIN_ROUND)
+                )
+            )
+            addLayerIfMissing(
+                style,
+                LineLayer(LYR_ROUTE_SPINE, SRC_ROUTE_BASE).withProperties(
+                    lineColor("#7CE8D8"),
+                    lineOpacity(0.45f),
+                    lineWidth(zoomWidthExpr(1.4f, 8 to 1.2f, 13 to 2.2f, 17 to 3.4f)),
+                    lineBlur(0.8f),
                     lineCap(Property.LINE_CAP_ROUND),
                     lineJoin(Property.LINE_JOIN_ROUND)
                 )
@@ -334,6 +699,18 @@ object MapRouteRenderer {
                     lineWidth(zoomWidthExpr(1.4f, 8 to 4.5f, 13 to 8.5f, 17 to 12.5f)),
                     lineCap(Property.LINE_CAP_ROUND),
                     lineJoin(Property.LINE_JOIN_ROUND)
+                )
+            )
+            addLayerIfMissing(
+                style,
+                SymbolLayer(LYR_TURN_ARROW, SRC_TURN_ARROW).withProperties(
+                    iconImage(IMG_TURN_ARROW),
+                    iconSize(zoomWidthExpr(1.4f, 10 to 0.34f, 14 to 0.56f, 18 to 0.82f)),
+                    iconRotate(Expression.coalesce(Expression.get("bearing"), Expression.literal(0.0))),
+                    iconRotationAlignment(Property.ICON_ROTATION_ALIGNMENT_MAP),
+                    iconPitchAlignment(Property.ICON_PITCH_ALIGNMENT_MAP),
+                    iconAllowOverlap(true),
+                    iconIgnorePlacement(true)
                 )
             )
 
@@ -544,6 +921,7 @@ object MapRouteRenderer {
             val baseSrc = style.getSourceAs<GeoJsonSource>(SRC_ROUTE_BASE) ?: return@runOnMainIfLoaded
             val modSrc = style.getSourceAs<GeoJsonSource>(SRC_ROUTE_TRAFFIC_MOD) ?: return@runOnMainIfLoaded
             val heavySrc = style.getSourceAs<GeoJsonSource>(SRC_ROUTE_TRAFFIC_HEAVY) ?: return@runOnMainIfLoaded
+            val turnArrowSrc = style.getSourceAs<GeoJsonSource>(SRC_TURN_ARROW)
             val destSrc = style.getSourceAs<GeoJsonSource>(SRC_DEST) ?: return@runOnMainIfLoaded
 
             val validRoutePts = route?.points
@@ -553,12 +931,20 @@ object MapRouteRenderer {
             val hasValidDest = destPt != null && destPt.lat.isFinite() && destPt.lon.isFinite()
 
             if (route == null || validRoutePts.size < 2 || !hasValidDest) {
+                cachedRouteKey = null
+                cachedSmoothedPoints = emptyList()
+                cachedSmoothedMapLibrePts = emptyList()
+                cachedOrigToSmoothed = IntArray(0)
+                cachedTrafficSections = emptyList()
+                lastTrimmedLat = Double.NaN
+                lastTrimmedLon = Double.NaN
                 val empty = FeatureCollection.fromFeatures(emptyList())
                 altSrc.setGeoJson(empty)
                 travSrc.setGeoJson(empty)
                 baseSrc.setGeoJson(empty)
                 modSrc.setGeoJson(empty)
                 heavySrc.setGeoJson(empty)
+                turnArrowSrc?.setGeoJson(empty)
                 destSrc.setGeoJson(empty)
                 return@runOnMainIfLoaded
             }
@@ -572,25 +958,52 @@ object MapRouteRenderer {
             }
             altSrc.setGeoJson(FeatureCollection.fromFeatures(altFeatures))
 
-            val allPts = validRoutePts.map { Point.fromLngLat(it.lon, it.lat) }
-            val splitIdx = traversedPointIndex.coerceIn(0, allPts.lastIndex - 1)
+            val firstPt = validRoutePts.first()
+            val lastPt = validRoutePts.last()
+            val routeKey = "${validRoutePts.size}:${firstPt.lat}:${firstPt.lon}:${lastPt.lat}:${lastPt.lon}:${route.trafficSections.size}"
+            if (routeKey != cachedRouteKey) {
+                cachedRouteKey = routeKey
+                val smoothed = smoothRouteCorners(validRoutePts)
+                cachedSmoothedPoints = smoothed.points
+                cachedSmoothedMapLibrePts = smoothed.points.map { Point.fromLngLat(it.lon, it.lat) }
+                cachedOrigToSmoothed = smoothed.originalToSmoothedIndex
+                val maxSmoothIdx = cachedSmoothedPoints.lastIndex
+                cachedTrafficSections = route.trafficSections.mapNotNull { sec ->
+                    if (sec.level == CongestionLevel.CLEAR) return@mapNotNull null
+                    val sRaw = sec.startPointIndex.coerceIn(0, cachedOrigToSmoothed.lastIndex)
+                    val eRaw = sec.endPointIndex.coerceIn(sRaw, cachedOrigToSmoothed.lastIndex)
+                    val sSmooth = cachedOrigToSmoothed[sRaw].coerceIn(0, maxSmoothIdx)
+                    val eSmooth = cachedOrigToSmoothed[eRaw].coerceIn(sSmooth, maxSmoothIdx)
+                    if (eSmooth - sSmooth < 1) null else CachedTrafficSection(sSmooth, eSmooth, sec.level)
+                }
+                lastTrimmedLat = Double.NaN
+                lastTrimmedLon = Double.NaN
+            }
+
+            val allPts = cachedSmoothedMapLibrePts
+            val mappedIdx = if (cachedOrigToSmoothed.isNotEmpty()) {
+                val rawIdx = traversedPointIndex.coerceIn(0, cachedOrigToSmoothed.lastIndex)
+                cachedOrigToSmoothed[rawIdx].coerceIn(0, allPts.lastIndex - 1)
+            } else {
+                traversedPointIndex.coerceIn(0, allPts.lastIndex - 1)
+            }
 
             // Dimmed traversed portion behind user
-            if (splitIdx >= 1) {
-                travSrc.setGeoJson(Feature.fromGeometry(LineString.fromLngLats(allPts.subList(0, splitIdx + 1))))
+            if (mappedIdx >= 1) {
+                travSrc.setGeoJson(Feature.fromGeometry(LineString.fromLngLats(allPts.subList(0, mappedIdx + 1))))
             } else {
                 travSrc.setGeoJson(FeatureCollection.fromFeatures(emptyList()))
             }
 
             // Remaining active route ahead
-            val aheadPts = allPts.subList(splitIdx, allPts.size)
+            val aheadPts = allPts.subList(mappedIdx, allPts.size)
             baseSrc.setGeoJson(Feature.fromGeometry(LineString.fromLngLats(aheadPts)))
 
             val modFeatures = mutableListOf<Feature>()
             val heavyFeatures = mutableListOf<Feature>()
-            for (sec in route.trafficSections) {
-                val start = sec.startPointIndex.coerceIn(splitIdx, allPts.lastIndex)
-                val end = sec.endPointIndex.coerceIn(start, allPts.lastIndex)
+            for (sec in cachedTrafficSections) {
+                val start = sec.startIdx.coerceIn(mappedIdx, allPts.lastIndex)
+                val end = sec.endIdx.coerceIn(start, allPts.lastIndex)
                 if (end - start < 1) continue
                 val seg = Feature.fromGeometry(LineString.fromLngLats(allPts.subList(start, end + 1)))
                 when (sec.level) {
@@ -606,6 +1019,130 @@ object MapRouteRenderer {
                     Point.fromLngLat(destPt!!.lon, destPt.lat)
                 )
             )
+        }
+    }
+
+    fun trimActiveRouteToPoint(
+        style: Style,
+        point: GeoPoint,
+        hintSegmentIndex: Int = 0
+    ) {
+        if (!point.lat.isFinite() || !point.lon.isFinite()) return
+        runOnMainIfLoaded(style) {
+            val smoothedPts = cachedSmoothedPoints
+            val mlPts = cachedSmoothedMapLibrePts
+            if (smoothedPts.size < 2 || mlPts.size != smoothedPts.size) return@runOnMainIfLoaded
+
+            if (lastTrimmedLat.isFinite() && lastTrimmedLon.isFinite()) {
+                val movedM = GeoMath.distanceMeters(GeoPoint(lastTrimmedLat, lastTrimmedLon), point)
+                if (movedM < 0.25) return@runOnMainIfLoaded
+            }
+
+            val mappedHint = if (cachedOrigToSmoothed.isNotEmpty()) {
+                val clamped = hintSegmentIndex.coerceIn(0, cachedOrigToSmoothed.lastIndex)
+                cachedOrigToSmoothed[clamped]
+            } else {
+                hintSegmentIndex
+            }
+
+            val proj = projectOntoPolyline(smoothedPts, point, mappedHint) ?: return@runOnMainIfLoaded
+            lastTrimmedLat = point.lat
+            lastTrimmedLon = point.lon
+
+            val travSrc = style.getSourceAs<GeoJsonSource>(SRC_ROUTE_TRAVERSED) ?: return@runOnMainIfLoaded
+            val baseSrc = style.getSourceAs<GeoJsonSource>(SRC_ROUTE_BASE) ?: return@runOnMainIfLoaded
+            val modSrc = style.getSourceAs<GeoJsonSource>(SRC_ROUTE_TRAFFIC_MOD)
+            val heavySrc = style.getSourceAs<GeoJsonSource>(SRC_ROUTE_TRAFFIC_HEAVY)
+
+            val segIdx = proj.segmentIndex
+            val splitGeo = proj.projected
+            val splitMl = Point.fromLngLat(splitGeo.lon, splitGeo.lat)
+
+            traversedBuf.clear()
+            for (i in 0..segIdx) {
+                traversedBuf.add(mlPts[i])
+            }
+            if (proj.t >= 1e-4) {
+                traversedBuf.add(splitMl)
+            }
+            if (traversedBuf.size >= 2) {
+                travSrc.setGeoJson(Feature.fromGeometry(LineString.fromLngLats(traversedBuf)))
+            } else {
+                travSrc.setGeoJson(FeatureCollection.fromFeatures(emptyList()))
+            }
+
+            aheadBuf.clear()
+            aheadBuf.add(splitMl)
+            val skipNext = proj.t > 1.0 - 1e-4 && segIdx + 1 < mlPts.lastIndex
+            val startNext = if (skipNext) segIdx + 2 else segIdx + 1
+            for (i in startNext..mlPts.lastIndex) {
+                aheadBuf.add(mlPts[i])
+            }
+            if (aheadBuf.size >= 2) {
+                baseSrc.setGeoJson(Feature.fromGeometry(LineString.fromLngLats(aheadBuf)))
+            }
+
+            if (cachedTrafficSections.isNotEmpty() && modSrc != null && heavySrc != null) {
+                val modFeatures = ArrayList<Feature>(cachedTrafficSections.size)
+                val heavyFeatures = ArrayList<Feature>(cachedTrafficSections.size)
+                for (sec in cachedTrafficSections) {
+                    if (sec.endIdx <= segIdx || sec.endIdx - sec.startIdx < 1) continue
+                    segBuf.clear()
+                    if (sec.startIdx <= segIdx) {
+                        segBuf.add(splitMl)
+                        for (i in (segIdx + 1)..sec.endIdx) {
+                            segBuf.add(mlPts[i])
+                        }
+                    } else {
+                        for (i in sec.startIdx..sec.endIdx) {
+                            segBuf.add(mlPts[i])
+                        }
+                    }
+                    if (segBuf.size >= 2) {
+                        val feat = Feature.fromGeometry(LineString.fromLngLats(ArrayList(segBuf)))
+                        when (sec.level) {
+                            CongestionLevel.MODERATE -> modFeatures.add(feat)
+                            CongestionLevel.HEAVY -> heavyFeatures.add(feat)
+                            CongestionLevel.CLEAR -> Unit
+                        }
+                    }
+                }
+                modSrc.setGeoJson(FeatureCollection.fromFeatures(modFeatures))
+                heavySrc.setGeoJson(FeatureCollection.fromFeatures(heavyFeatures))
+            }
+        }
+    }
+
+    fun updateTurnArrow(
+        style: Style,
+        maneuverPoint: GeoPoint?,
+        distanceToStepMeters: Int,
+        hintSegmentIndex: Int = 0
+    ) {
+        runOnMainIfLoaded(style) {
+            ensureLayers(style)
+            val src = style.getSourceAs<GeoJsonSource>(SRC_TURN_ARROW) ?: return@runOnMainIfLoaded
+            val smoothedPts = cachedSmoothedPoints
+            if (maneuverPoint == null || distanceToStepMeters !in 12..800 || smoothedPts.size < 2) {
+                src.setGeoJson(FeatureCollection.fromFeatures(emptyList()))
+                return@runOnMainIfLoaded
+            }
+            val mappedHint = if (cachedOrigToSmoothed.isNotEmpty()) {
+                val clamped = hintSegmentIndex.coerceIn(0, cachedOrigToSmoothed.lastIndex)
+                cachedOrigToSmoothed[clamped]
+            } else {
+                hintSegmentIndex
+            }
+            val placement = computeTurnArrowPlacement(smoothedPts, maneuverPoint, mappedHint)
+            if (placement == null) {
+                src.setGeoJson(FeatureCollection.fromFeatures(emptyList()))
+                return@runOnMainIfLoaded
+            }
+            val (pos, bearing) = placement
+            val feat = Feature.fromGeometry(Point.fromLngLat(pos.lon, pos.lat)).apply {
+                addNumberProperty("bearing", bearing)
+            }
+            src.setGeoJson(feat)
         }
     }
 }
@@ -703,5 +1240,309 @@ class SmoothPuckAnimator(
         }
         animator?.cancel()
         animator = null
+    }
+}
+
+/**
+ * Unified 60fps Choreographer loop driving puck interpolation, fractional route trimming,
+ * and predictive look-ahead camera movement from a single frame callback.
+ */
+class ChoreographerNavLoop(
+    private val onFrame: (FrameState) -> Unit
+) : Choreographer.FrameCallback {
+
+    data class FrameState(
+        val puckPoint: GeoPoint,
+        val puckBearing: Float,
+        val puckAccuracy: Float,
+        val cameraTarget: GeoPoint,
+        val cameraBearing: Float,
+        val cameraZoom: Double,
+        val cameraPitch: Double,
+        val isActiveNav: Boolean,
+        val hintSegmentIndex: Int
+    )
+
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var running = false
+    private var lastFrameNanos = 0L
+
+    private var startPoint: GeoPoint? = null
+    private var targetPoint: GeoPoint? = null
+    private var startBearing = 0f
+    private var targetBearing = 0f
+    private var bearingDelta = 0f
+    private var startAccuracy = 15f
+    private var targetAccuracy = 15f
+
+    private var currentPuckPoint: GeoPoint? = null
+    private var currentPuckBearing = 0f
+    private var currentPuckAccuracy = 15f
+
+    private var fixStartMs = 0L
+    private var lastFixArrivalMs = 0L
+    private var interpDurationMs = 900L
+
+    private var speedKmh = 0f
+    private var routePoints: List<GeoPoint> = emptyList()
+    private var hintSegmentIndex = 0
+    private var isActiveNav = false
+
+    private var cameraInitialized = false
+    private var cameraBearing = 0f
+    private var cameraZoom = 17.6
+    private var cameraPitch = 52.0
+
+    fun onLocationFix(
+        target: GeoPoint,
+        targetBearing: Float,
+        targetAccuracy: Float = 15f,
+        speedKmh: Float = 0f,
+        routePoints: List<GeoPoint>? = null,
+        hintSegmentIndex: Int = 0,
+        isActiveNav: Boolean = false
+    ) {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            mainHandler.post {
+                onLocationFix(target, targetBearing, targetAccuracy, speedKmh, routePoints, hintSegmentIndex, isActiveNav)
+            }
+            return
+        }
+        if (!target.lat.isFinite() || !target.lon.isFinite()) return
+
+        val safeBearing = if (targetBearing.isFinite()) ((targetBearing % 360f) + 360f) % 360f else currentPuckBearing
+        val safeAcc = if (targetAccuracy.isFinite()) targetAccuracy else currentPuckAccuracy
+        val safeSpeed = if (speedKmh.isFinite()) speedKmh.coerceAtLeast(0f) else 0f
+
+        this.speedKmh = safeSpeed
+        this.routePoints = routePoints.orEmpty()
+        this.hintSegmentIndex = hintSegmentIndex
+        this.isActiveNav = isActiveNav
+
+        val now = System.currentTimeMillis()
+        val prev = currentPuckPoint
+        if (prev == null) {
+            currentPuckPoint = target
+            currentPuckBearing = safeBearing
+            currentPuckAccuracy = safeAcc
+            startPoint = target
+            targetPoint = target
+            startBearing = safeBearing
+            this.targetBearing = safeBearing
+            bearingDelta = 0f
+            startAccuracy = safeAcc
+            this.targetAccuracy = safeAcc
+            lastFixArrivalMs = now
+            fixStartMs = now
+
+            val (z, p) = MapRouteRenderer.navAdaptiveCamera(safeSpeed)
+            cameraBearing = safeBearing
+            cameraZoom = z
+            cameraPitch = p
+            cameraInitialized = true
+
+            val lookAheadM = if (isActiveNav) (25.0 + safeSpeed * 0.45).coerceIn(25.0, 75.0) else 0.0
+            val camTarget = if (lookAheadM > 0.0) {
+                GeoMath.projectPoint(target, safeBearing.toDouble(), lookAheadM)
+            } else target
+            onFrame(
+                FrameState(
+                    puckPoint = target,
+                    puckBearing = safeBearing,
+                    puckAccuracy = safeAcc,
+                    cameraTarget = camTarget,
+                    cameraBearing = cameraBearing,
+                    cameraZoom = cameraZoom,
+                    cameraPitch = cameraPitch,
+                    isActiveNav = isActiveNav,
+                    hintSegmentIndex = hintSegmentIndex
+                )
+            )
+            if (isActiveNav) startLoopIfNeeded()
+            return
+        }
+
+        val adaptiveDuration = if (lastFixArrivalMs > 0L) {
+            (now - lastFixArrivalMs).coerceIn(320L, 1100L)
+        } else 900L
+        lastFixArrivalMs = now
+
+        startPoint = prev
+        targetPoint = target
+        startBearing = currentPuckBearing
+        this.targetBearing = safeBearing
+        bearingDelta = GeoMath.shortestAngleDelta(currentPuckBearing, safeBearing)
+        startAccuracy = currentPuckAccuracy
+        this.targetAccuracy = safeAcc
+        fixStartMs = now
+        interpDurationMs = adaptiveDuration
+
+        if (!cameraInitialized) {
+            val (z, p) = MapRouteRenderer.navAdaptiveCamera(safeSpeed)
+            cameraBearing = safeBearing
+            cameraZoom = z
+            cameraPitch = p
+            cameraInitialized = true
+        }
+        startLoopIfNeeded()
+    }
+
+    fun updateBearingImmediate(bearing: Float) {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            mainHandler.post { updateBearingImmediate(bearing) }
+            return
+        }
+        if (!bearing.isFinite()) return
+        val pt = currentPuckPoint ?: return
+        if (running) return
+        val norm = ((bearing % 360f) + 360f) % 360f
+        if (kotlin.math.abs(GeoMath.shortestAngleDelta(currentPuckBearing, norm)) < 0.5f) return
+        currentPuckBearing = norm
+        targetBearing = norm
+        startBearing = norm
+        bearingDelta = 0f
+        onFrame(
+            FrameState(
+                puckPoint = pt,
+                puckBearing = norm,
+                puckAccuracy = currentPuckAccuracy,
+                cameraTarget = pt,
+                cameraBearing = cameraBearing,
+                cameraZoom = cameraZoom,
+                cameraPitch = cameraPitch,
+                isActiveNav = isActiveNav,
+                hintSegmentIndex = hintSegmentIndex
+            )
+        )
+    }
+
+    fun snapCameraTo(point: GeoPoint, bearing: Float, zoom: Double, pitch: Double) {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            mainHandler.post { snapCameraTo(point, bearing, zoom, pitch) }
+            return
+        }
+        if (bearing.isFinite()) cameraBearing = ((bearing % 360f) + 360f) % 360f
+        if (zoom.isFinite()) cameraZoom = zoom
+        if (pitch.isFinite()) cameraPitch = pitch
+        cameraInitialized = true
+        val puckPt = currentPuckPoint ?: point
+        val lookAheadM = if (isActiveNav) (25.0 + speedKmh * 0.45).coerceIn(25.0, 75.0) else 0.0
+        val camTarget = if (lookAheadM > 0.0) {
+            GeoMath.projectPoint(puckPt, cameraBearing.toDouble(), lookAheadM)
+        } else puckPt
+        onFrame(
+            FrameState(
+                puckPoint = puckPt,
+                puckBearing = currentPuckBearing,
+                puckAccuracy = currentPuckAccuracy,
+                cameraTarget = camTarget,
+                cameraBearing = cameraBearing,
+                cameraZoom = cameraZoom,
+                cameraPitch = cameraPitch,
+                isActiveNav = isActiveNav,
+                hintSegmentIndex = hintSegmentIndex
+            )
+        )
+    }
+
+    private fun startLoopIfNeeded() {
+        if (running) return
+        running = true
+        lastFrameNanos = 0L
+        Choreographer.getInstance().postFrameCallback(this)
+    }
+
+    override fun doFrame(frameTimeNanos: Long) {
+        if (!running) return
+
+        val dtSec = if (lastFrameNanos > 0L) {
+            ((frameTimeNanos - lastFrameNanos) / 1_000_000_000f).coerceIn(0.001f, 0.1f)
+        } else {
+            1f / 60f
+        }
+        lastFrameNanos = frameTimeNanos
+
+        val sp = startPoint
+        val tp = targetPoint
+        if (sp == null || tp == null) {
+            running = false
+            return
+        }
+
+        val elapsedMs = (System.currentTimeMillis() - fixStartMs).coerceAtLeast(0L)
+        val frac = (elapsedMs.toFloat() / interpDurationMs.toFloat()).coerceIn(0f, 1f)
+
+        var puckPt = GeoPoint(
+            lat = sp.lat + (tp.lat - sp.lat) * frac,
+            lon = sp.lon + (tp.lon - sp.lon) * frac
+        )
+        if (isActiveNav && routePoints.size >= 2) {
+            val snap = GeoMath.snapToPolyline(puckPt, routePoints, hintSegmentIndex)
+            if (snap.distanceOffRouteMeters <= 35.0) {
+                puckPt = snap.snappedPoint
+            }
+        }
+        val puckB = ((startBearing + bearingDelta * frac) % 360f + 360f) % 360f
+        val puckAcc = startAccuracy + (targetAccuracy - startAccuracy) * frac
+
+        currentPuckPoint = puckPt
+        currentPuckBearing = puckB
+        currentPuckAccuracy = puckAcc
+
+        val camTarget = if (isActiveNav) {
+            val predLookAhead = (25.0 + speedKmh * 0.2).coerceIn(25.0, 40.0)
+            val predBearing = MapRouteRenderer.computePredictiveBearing(
+                currentPos = puckPt,
+                fallbackBearing = puckB,
+                routePoints = routePoints,
+                hintSegmentIndex = hintSegmentIndex,
+                lookAheadMeters = predLookAhead
+            )
+            cameraBearing = MapRouteRenderer.smoothBearingCircular(
+                currentDeg = cameraBearing,
+                targetDeg = predBearing,
+                dtSec = dtSec,
+                tauSec = 0.28f
+            )
+            val (targetZ, targetP) = MapRouteRenderer.navAdaptiveCamera(speedKmh)
+            val camAlpha = 1.0 - kotlin.math.exp(-dtSec.toDouble() / 0.55)
+            cameraZoom += (targetZ - cameraZoom) * camAlpha
+            cameraPitch += (targetP - cameraPitch) * camAlpha
+
+            val lookAheadDistM = (25.0 + speedKmh * 0.45).coerceIn(25.0, 75.0)
+            GeoMath.projectPoint(puckPt, cameraBearing.toDouble(), lookAheadDistM)
+        } else {
+            puckPt
+        }
+
+        onFrame(
+            FrameState(
+                puckPoint = puckPt,
+                puckBearing = puckB,
+                puckAccuracy = puckAcc,
+                cameraTarget = camTarget,
+                cameraBearing = cameraBearing,
+                cameraZoom = cameraZoom,
+                cameraPitch = cameraPitch,
+                isActiveNav = isActiveNav,
+                hintSegmentIndex = hintSegmentIndex
+            )
+        )
+
+        if (isActiveNav || frac < 1f) {
+            Choreographer.getInstance().postFrameCallback(this)
+        } else {
+            running = false
+        }
+    }
+
+    fun cancel() {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            mainHandler.post { cancel() }
+            return
+        }
+        running = false
+        lastFrameNanos = 0L
+        Choreographer.getInstance().removeFrameCallback(this)
     }
 }
