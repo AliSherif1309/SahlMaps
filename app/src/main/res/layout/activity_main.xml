@@ -84,6 +84,15 @@
                         android:visibility="gone" />
 
                     <ImageButton
+                        android:id="@+id/btnVoiceSearch"
+                        android:layout_width="36dp"
+                        android:layout_height="36dp"
+                        android:background="?attr/selectableItemBackgroundBorderless"
+                        android:contentDescription="@string/voice_search_desc"
+                        android:src="@drawable/ic_mic"
+                        app:tint="@color/sahl_warm_gold" />
+
+                    <ImageButton
                         android:id="@+id/btnClearSearch"
                         android:layout_width="36dp"
                         android:layout_height="36dp"
@@ -275,6 +284,19 @@
                         </LinearLayout>
                     </LinearLayout>
 
+                    <LinearLayout
+                        android:id="@+id/laneGuidanceRow"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:background="#1A000000"
+                        android:gravity="center"
+                        android:orientation="horizontal"
+                        android:paddingStart="12dp"
+                        android:paddingTop="5dp"
+                        android:paddingEnd="12dp"
+                        android:paddingBottom="5dp"
+                        android:visibility="gone" />
+
                     <TextView
                         android:id="@+id/tvThenInstruction"
                         android:layout_width="match_parent"
@@ -372,6 +394,137 @@
                         android:textStyle="bold" />
                 </LinearLayout>
             </com.google.android.material.card.MaterialCardView>
+
+            <!-- Waze-style Upcoming Road Report Alert Card -->
+            <com.google.android.material.card.MaterialCardView
+                android:id="@+id/reportAlertCard"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:visibility="gone"
+                app:cardBackgroundColor="@color/sahl_surface_dark"
+                app:cardCornerRadius="16dp"
+                app:cardElevation="6dp"
+                app:strokeColor="@color/sahl_warm_gold"
+                app:strokeWidth="1.2dp">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal"
+                    android:padding="10dp">
+
+                    <ImageView
+                        android:id="@+id/ivReportAlertIcon"
+                        android:layout_width="28dp"
+                        android:layout_height="28dp"
+                        android:contentDescription="@string/report_hazard_title"
+                        android:src="@drawable/ic_report" />
+
+                    <TextView
+                        android:id="@+id/tvReportAlertTitle"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="10dp"
+                        android:layout_weight="1"
+                        android:ellipsize="end"
+                        android:maxLines="2"
+                        android:textColor="@color/sahl_text_dark"
+                        android:textSize="13sp"
+                        android:textStyle="bold" />
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btnReportNotThere"
+                        style="@style/Widget.Material3.Button.TextButton"
+                        android:layout_width="wrap_content"
+                        android:layout_height="36dp"
+                        android:minWidth="0dp"
+                        android:paddingStart="8dp"
+                        android:paddingEnd="8dp"
+                        android:text="@string/report_not_there"
+                        android:textColor="@color/sahl_muted_dark"
+                        android:textSize="12sp" />
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btnReportStillThere"
+                        android:layout_width="wrap_content"
+                        android:layout_height="36dp"
+                        android:minWidth="0dp"
+                        android:paddingStart="10dp"
+                        android:paddingEnd="10dp"
+                        android:text="@string/report_still_there"
+                        android:textColor="@color/sahl_text_dark"
+                        android:textSize="12sp"
+                        app:backgroundTint="@color/sahl_deep_emerald"
+                        app:cornerRadius="10dp" />
+                </LinearLayout>
+            </com.google.android.material.card.MaterialCardView>
+
+            <!-- Waze-style Faster Route Suggestion Banner -->
+            <com.google.android.material.card.MaterialCardView
+                android:id="@+id/fasterRouteCard"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:visibility="gone"
+                app:cardBackgroundColor="@color/sahl_deep_emerald"
+                app:cardCornerRadius="16dp"
+                app:cardElevation="6dp"
+                app:strokeColor="@color/sahl_warm_gold"
+                app:strokeWidth="1.2dp">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal"
+                    android:padding="10dp">
+
+                    <ImageView
+                        android:layout_width="24dp"
+                        android:layout_height="24dp"
+                        android:contentDescription="@string/faster_route_title"
+                        android:src="@drawable/ic_traffic"
+                        app:tint="@color/sahl_warm_gold" />
+
+                    <TextView
+                        android:id="@+id/tvFasterRouteLabel"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="10dp"
+                        android:layout_weight="1"
+                        android:textColor="@color/sahl_text_dark"
+                        android:textSize="13sp"
+                        android:textStyle="bold" />
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btnFasterRouteKeep"
+                        style="@style/Widget.Material3.Button.TextButton"
+                        android:layout_width="wrap_content"
+                        android:layout_height="36dp"
+                        android:minWidth="0dp"
+                        android:paddingStart="8dp"
+                        android:paddingEnd="8dp"
+                        android:text="@string/faster_route_keep"
+                        android:textColor="#CFE3DC"
+                        android:textSize="12sp" />
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btnFasterRouteSwitch"
+                        android:layout_width="wrap_content"
+                        android:layout_height="36dp"
+                        android:minWidth="0dp"
+                        android:paddingStart="10dp"
+                        android:paddingEnd="10dp"
+                        android:text="@string/faster_route_switch"
+                        android:textColor="@color/sahl_deep_emerald_dark"
+                        android:textSize="12sp"
+                        android:textStyle="bold"
+                        app:backgroundTint="@color/sahl_warm_gold"
+                        app:cornerRadius="10dp" />
+                </LinearLayout>
+            </com.google.android.material.card.MaterialCardView>
         </LinearLayout>
     </LinearLayout>
 
@@ -453,6 +606,17 @@
             app:tint="@color/sahl_warm_gold" />
 
         <com.google.android.material.floatingactionbutton.FloatingActionButton
+            android:id="@+id/fabReportHazard"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="10dp"
+            android:contentDescription="@string/report_hazard_title"
+            android:src="@drawable/ic_report"
+            app:backgroundTint="@color/sahl_surface_dark"
+            app:fabSize="mini"
+            app:tint="@null" />
+
+        <com.google.android.material.floatingactionbutton.FloatingActionButton
             android:id="@+id/fabRecenter"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
@@ -518,6 +682,22 @@
         android:paddingStart="12dp"
         android:paddingEnd="12dp"
         android:paddingBottom="16dp">
+
+        <!-- Simulation Active Pill -->
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnSimPill"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="start"
+            android:layout_marginBottom="6dp"
+            android:text="@string/sim_stop_pill"
+            android:textColor="@color/sahl_deep_emerald_dark"
+            android:textStyle="bold"
+            android:visibility="gone"
+            app:backgroundTint="@color/sahl_warm_gold"
+            app:cornerRadius="20dp"
+            app:icon="@drawable/ic_close"
+            app:iconTint="@color/sahl_deep_emerald_dark" />
 
         <!-- Recenter Pill shown when user pans away from active location -->
         <com.google.android.material.button.MaterialButton
@@ -588,6 +768,53 @@
                         android:layout_height="wrap_content"
                         android:layout_marginTop="6dp"
                         android:orientation="vertical" />
+                </LinearLayout>
+
+                <!-- Arrived Trip Summary Panel -->
+                <LinearLayout
+                    android:id="@+id/arrivedSummaryGroup"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical"
+                    android:visibility="gone">
+
+                    <TextView
+                        android:id="@+id/tvArrivedTitle"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:textColor="@color/sahl_warm_gold"
+                        android:textSize="18sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/tvArrivedStats"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="4dp"
+                        android:textColor="@color/sahl_text_dark"
+                        android:textSize="14sp" />
+
+                    <TextView
+                        android:id="@+id/tvArrivedParked"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="4dp"
+                        android:text="@string/arrived_parked_saved"
+                        android:textColor="@color/sahl_emerald"
+                        android:textSize="12sp"
+                        android:textStyle="bold" />
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btnArrivedDone"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="10dp"
+                        android:text="@string/arrived_done"
+                        android:textColor="@color/sahl_text_dark"
+                        app:backgroundTint="@color/sahl_deep_emerald"
+                        app:cornerRadius="14dp"
+                        app:strokeColor="@color/sahl_warm_gold"
+                        app:strokeWidth="1dp" />
                 </LinearLayout>
 
                 <!-- Route Preview & Active Nav Bottom Panel -->
@@ -711,6 +938,17 @@
                                 android:textColor="@color/sahl_muted_dark"
                                 android:textSize="13sp" />
                         </LinearLayout>
+
+                        <ImageButton
+                            android:id="@+id/btnSimulateRoute"
+                            android:layout_width="42dp"
+                            android:layout_height="42dp"
+                            android:layout_marginEnd="4dp"
+                            android:background="?attr/selectableItemBackgroundBorderless"
+                            android:contentDescription="@string/simulate_drive"
+                            android:src="@drawable/ic_play"
+                            android:visibility="gone"
+                            app:tint="@color/sahl_warm_gold" />
 
                         <ImageButton
                             android:id="@+id/btnShareEta"

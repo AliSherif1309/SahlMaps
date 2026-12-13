@@ -1,17 +1,22 @@
 package com.sahl.maps.nav
 
 import android.content.Context
+import android.net.Uri
 import com.sahl.maps.R
 import com.sahl.maps.data.*
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.util.Locale
+import java.util.UUID
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.max
 import kotlin.math.roundToInt
@@ -19,14 +24,16 @@ import kotlin.math.roundToInt
 /**
  * Shared navigation state machine powering both Phone UI and Android Auto simultaneously.
  * Features polyline snapping, true along-route remaining distance/ETA, distance-tiered
- * voice prompts (500m, 150m, maneuver), and automatic off-route rerouting.
+ * voice prompts (500m, 150m, maneuver), Waze-style road reports, dynamic faster-route
+ * checking, interactive drive simulation, and automatic off-route rerouting.
  */
 class NavigationEngine(
     private val appContext: Context,
     private val prefs: MapsPrefs,
     private val savedPlaces: SavedPlacesStore,
     private val client: TomTomClient = TomTomClient(),
-    private val enableVoice: Boolean = true
+    private val enableVoice: Boolean = true,
+    private val roadReports: RoadReportsStore? = null
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val voice: VoiceGuidance? = if (enableVoice) VoiceGuidance(appContext) else null
@@ -35,7 +42,8 @@ class NavigationEngine(
     private val _state = MutableStateFlow(
         NavState(
             voiceMuted = !prefs.voiceEnabled,
-            showTraffic = prefs.showTraffic
+            showTraffic = prefs.showTraffic,
+            roadReports = roadReports?.getActiveReports().orEmpty()
         )
     )
     val state: StateFlow<NavState> = _state.asStateFlow()
@@ -44,9 +52,14 @@ class NavigationEngine(
     private var lastPromptStepIndex: Int = -1
     private val spokenTiersForStep = HashSet<Int>()
     private val announcedIncidentIds = HashSet<String>()
+    private val announcedReportIds = HashSet<String>()
+    private val dismissedReportIds = HashSet<String>()
     private var lastIncidentsFetchMs: Long = 0L
     private var lastRerouteTimeMs: Long = 0L
     private var lastSpeedAlertTimeMs: Long = 0L
+    private var lastFasterRouteCheckMs: Long = 0L
+    private var navigationStartTimeMs: Long = 0L
+    private var simulationJob: Job? = null
 
     fun apiLanguageTag(): String {
         return if (Locale.getDefault().language.equals("ar", ignoreCase = true)) "ar-SA" else "en-US"
@@ -73,6 +86,196 @@ class NavigationEngine(
     fun saveParkedCarHere(address: String = "") {
         val pos = _state.value.displayLocation
         savedPlaces.parkedCar = ParkedCar(pos, System.currentTimeMillis(), address)
+    }
+
+    fun reportHazard(kind: HazardKind): RoadReport {
+        val cur = _state.value
+        val pos = cur.displayLocation
+        val roadName = cur.currentStep?.street.orEmpty()
+        val now = System.currentTimeMillis()
+        val saved = roadReports?.addReport(kind, pos, roadName, now) ?: RoadReport(
+            id = "rep_${UUID.randomUUID().toString().take(8)}",
+            kind = kind,
+            point = pos,
+            createdAtMillis = now,
+            expiresAtMillis = now + RoadReportsStore.defaultTtlMs(kind),
+            roadName = roadName
+        )
+        announcedReportIds.add(saved.id)
+        val updatedList = roadReports?.getActiveReports(now) ?: (cur.roadReports.filterNot { it.id == saved.id } + saved)
+        _state.update { st ->
+            val upcomingPair = if (st.mode == NavMode.NAVIGATING && st.route != null) {
+                GeoMath.findUpcomingReport(
+                    updatedList.filterNot { it.id in dismissedReportIds },
+                    st.route.points,
+                    st.traversedPointIndex
+                )
+            } else null
+            st.copy(
+                roadReports = updatedList,
+                upcomingReport = upcomingPair?.first,
+                distanceToUpcomingReportMeters = upcomingPair?.second
+            )
+        }
+        if (!cur.voiceMuted) {
+            voice?.speak(appContext.getString(R.string.report_logged_spoken, hazardLabel(kind)))
+        }
+        return saved
+    }
+
+    fun confirmUpcomingReport(reportId: String) {
+        val updated = roadReports?.confirmReport(reportId)
+            ?: _state.value.roadReports.map { if (it.id == reportId) it.copy(confirmations = it.confirmations + 1) else it }
+        announcedReportIds.add(reportId)
+        dismissedReportIds.add(reportId)
+        _state.update { st ->
+            st.copy(
+                roadReports = updated,
+                upcomingReport = if (st.upcomingReport?.id == reportId) null else st.upcomingReport,
+                distanceToUpcomingReportMeters = if (st.upcomingReport?.id == reportId) null else st.distanceToUpcomingReportMeters
+            )
+        }
+    }
+
+    fun dismissUpcomingReport(reportId: String) {
+        val updated = roadReports?.dismissReport(reportId)
+            ?: _state.value.roadReports.filterNot { it.id == reportId }
+        dismissedReportIds.add(reportId)
+        _state.update { st ->
+            st.copy(
+                roadReports = updated,
+                upcomingReport = if (st.upcomingReport?.id == reportId) null else st.upcomingReport,
+                distanceToUpcomingReportMeters = if (st.upcomingReport?.id == reportId) null else st.distanceToUpcomingReportMeters
+            )
+        }
+    }
+
+    fun acceptFasterRoute() {
+        val cur = _state.value
+        val suggestion = cur.fasterRoute ?: return
+        val wasSimulating = cur.isSimulating
+        if (wasSimulating) stopSimulation()
+        val withWp = suggestion.route.copy(waypoints = cur.waypoints)
+        applySelectedRoute(listOf(withWp), 0, autoStart = true, waypoints = cur.waypoints)
+        _state.update { it.copy(fasterRoute = null) }
+        lastFasterRouteCheckMs = System.currentTimeMillis()
+        announceTieredPromptIfNeeded()
+        if (wasSimulating) startSimulatedDrive()
+    }
+
+    fun dismissFasterRoute() {
+        lastFasterRouteCheckMs = System.currentTimeMillis()
+        _state.update { it.copy(fasterRoute = null) }
+    }
+
+    fun hazardLabel(kind: HazardKind): String = when (kind) {
+        HazardKind.ACCIDENT -> appContext.getString(R.string.hazard_accident)
+        HazardKind.TRAFFIC_JAM -> appContext.getString(R.string.hazard_jam)
+        HazardKind.POLICE -> appContext.getString(R.string.hazard_police)
+        HazardKind.SPEED_CAMERA -> appContext.getString(R.string.hazard_speed_camera)
+        HazardKind.HAZARD -> appContext.getString(R.string.hazard_road)
+        HazardKind.ROADWORK -> appContext.getString(R.string.hazard_roadwork)
+    }
+
+    fun navigateToGeoUri(uri: Uri, autoStart: Boolean = true) {
+        val ssp = uri.schemeSpecificPart ?: return
+        val coordsPart = ssp.substringBefore("?")
+        val queryPart = uri.getQueryParameter("q")
+        val latLon = coordsPart.split(",").mapNotNull { it.trim().toDoubleOrNull() }
+
+        if (latLon.size >= 2 && (latLon[0] != 0.0 || latLon[1] != 0.0)) {
+            val label = queryPart?.substringAfter("(", "")?.substringBefore(")")
+                ?.takeIf { it.isNotBlank() } ?: appContext.getString(R.string.dropped_pin_title)
+            val dest = PlaceResult(
+                id = "geo:${latLon[0]},${latLon[1]}",
+                name = label,
+                address = "",
+                point = GeoPoint(latLon[0], latLon[1])
+            )
+            previewRouteTo(dest, autoStart = autoStart)
+            return
+        }
+
+        if (!queryPart.isNullOrBlank()) {
+            val qCoords = queryPart.substringBefore("(").split(",").mapNotNull { it.trim().toDoubleOrNull() }
+            if (qCoords.size >= 2) {
+                val label = queryPart.substringAfter("(", "").substringBefore(")")
+                    .takeIf { it.isNotBlank() } ?: appContext.getString(R.string.dropped_pin_title)
+                val dest = PlaceResult(
+                    id = "geo:${qCoords[0]},${qCoords[1]}",
+                    name = label,
+                    address = "",
+                    point = GeoPoint(qCoords[0], qCoords[1])
+                )
+                previewRouteTo(dest, autoStart = autoStart)
+            } else {
+                scope.launch {
+                    searchPlaces(queryPart).onSuccess { list ->
+                        list.firstOrNull()?.let { previewRouteTo(it, autoStart = autoStart) }
+                    }
+                }
+            }
+        }
+    }
+
+    fun startSimulatedDrive() {
+        val route = _state.value.route ?: return
+        if (route.points.size < 2) return
+        stopSimulation()
+        if (_state.value.mode != NavMode.NAVIGATING) {
+            startNavigation()
+        }
+        _state.update { it.copy(isSimulating = true) }
+
+        simulationJob = scope.launch {
+            val pts = route.points
+            var segIdx = _state.value.traversedPointIndex.coerceIn(0, pts.lastIndex - 1)
+            var segOffsetM = 0.0
+            val tickMs = 400L
+
+            while (isActive && _state.value.mode == NavMode.NAVIGATING && segIdx < pts.lastIndex) {
+                val a = pts[segIdx]
+                val b = pts[segIdx + 1]
+                val segLen = GeoMath.distanceMeters(a, b).coerceAtLeast(1.0)
+                val limitKmh = route.speedLimitSections
+                    .firstOrNull { segIdx in it.startPointIndex..it.endPointIndex }
+                    ?.maxSpeedKmh ?: 70
+                val simSpeedKmh = limitKmh.coerceIn(45, 95)
+                val speedMps = simSpeedKmh / 3.6f
+                val stepM = speedMps * (tickMs / 1000.0)
+
+                segOffsetM += stepM
+                while (segOffsetM >= segLen && segIdx < pts.lastIndex - 1) {
+                    segOffsetM -= segLen
+                    segIdx++
+                }
+                val curA = pts[segIdx]
+                val curB = pts[segIdx + 1]
+                val curLen = GeoMath.distanceMeters(curA, curB).coerceAtLeast(1.0)
+                val t = (segOffsetM / curLen).coerceIn(0.0, 1.0)
+                val pos = GeoPoint(
+                    lat = curA.lat + (curB.lat - curA.lat) * t,
+                    lon = curA.lon + (curB.lon - curA.lon) * t
+                )
+                val bearing = GeoMath.bearingDegrees(curA, curB)
+                onLocationUpdate(pos, bearing, speedMps, accuracyMeters = 4f)
+
+                if (segIdx >= pts.lastIndex - 1 && t >= 0.98) {
+                    onLocationUpdate(route.destination.point, bearing, speedMps, accuracyMeters = 4f)
+                    break
+                }
+                delay(tickMs)
+            }
+            _state.update { it.copy(isSimulating = false) }
+        }
+    }
+
+    fun stopSimulation() {
+        simulationJob?.cancel()
+        simulationJob = null
+        if (_state.value.isSimulating) {
+            _state.update { it.copy(isSimulating = false) }
+        }
     }
 
     fun refreshIncidentsIfDue(minLon: Double, minLat: Double, maxLon: Double, maxLat: Double, force: Boolean = false) {
@@ -194,8 +397,16 @@ class NavigationEngine(
                 GeoMath.distanceMeters(_state.value.currentLocation, it.point).roundToInt()
             } ?: plan.lengthMeters
 
+        if (autoStart) {
+            navigationStartTimeMs = System.currentTimeMillis()
+            lastFasterRouteCheckMs = navigationStartTimeMs
+        }
         _state.update {
             val upcoming = if (autoStart) GeoMath.findUpcomingIncident(it.incidents, plan.points, 0) else null
+            val activeReports = roadReports?.getActiveReports() ?: it.roadReports
+            val upcomingRep = if (autoStart) {
+                GeoMath.findUpcomingReport(activeReports.filterNot { r -> r.id in dismissedReportIds }, plan.points, 0)
+            } else null
             it.copy(
                 mode = if (autoStart) NavMode.NAVIGATING else NavMode.PREVIEW,
                 routeId = routeIdCounter.incrementAndGet(),
@@ -212,6 +423,11 @@ class NavigationEngine(
                 trafficDelaySeconds = plan.trafficDelaySeconds,
                 currentSpeedLimitKmh = plan.speedLimitSections.firstOrNull()?.maxSpeedKmh,
                 upcomingIncident = upcoming,
+                roadReports = activeReports,
+                upcomingReport = upcomingRep?.first,
+                distanceToUpcomingReportMeters = upcomingRep?.second,
+                fasterRoute = null,
+                tripSummary = null,
                 isOverSpeedLimit = false,
                 isRerouting = false,
                 errorMessage = null
@@ -223,7 +439,16 @@ class NavigationEngine(
         val route = _state.value.route ?: return
         resetPromptTracking()
         announcedIncidentIds.clear()
+        announcedReportIds.clear()
+        navigationStartTimeMs = System.currentTimeMillis()
+        lastFasterRouteCheckMs = navigationStartTimeMs
         _state.update {
+            val activeReports = roadReports?.getActiveReports() ?: it.roadReports
+            val upcomingRep = GeoMath.findUpcomingReport(
+                activeReports.filterNot { r -> r.id in dismissedReportIds },
+                route.points,
+                0
+            )
             it.copy(
                 mode = NavMode.NAVIGATING,
                 traversedPointIndex = 0,
@@ -231,18 +456,26 @@ class NavigationEngine(
                 remainingTimeSeconds = route.travelTimeSeconds,
                 trafficDelaySeconds = route.trafficDelaySeconds,
                 upcomingIncident = GeoMath.findUpcomingIncident(it.incidents, route.points, 0),
+                roadReports = activeReports,
+                upcomingReport = upcomingRep?.first,
+                distanceToUpcomingReportMeters = upcomingRep?.second,
+                fasterRoute = null,
+                tripSummary = null,
                 errorMessage = null
             )
         }
         NavigationService.start(appContext)
         announceTieredPromptIfNeeded()
         announceUpcomingIncidentIfNeeded()
+        announceUpcomingReportIfNeeded()
     }
 
     fun stopNavigation() {
+        stopSimulation()
         NavigationService.stop(appContext)
         resetPromptTracking()
         announcedIncidentIds.clear()
+        announcedReportIds.clear()
         _state.update {
             it.copy(
                 mode = NavMode.EXPLORE,
@@ -259,6 +492,11 @@ class NavigationEngine(
                 trafficDelaySeconds = 0,
                 currentSpeedLimitKmh = null,
                 upcomingIncident = null,
+                upcomingReport = null,
+                distanceToUpcomingReportMeters = null,
+                fasterRoute = null,
+                isSimulating = false,
+                tripSummary = null,
                 isOverSpeedLimit = false,
                 isRerouting = false,
                 errorMessage = null
@@ -292,10 +530,15 @@ class NavigationEngine(
         val route = cur.route
         val distToDest = GeoMath.distanceMeters(point, route.destination.point)
         if (distToDest <= ARRIVAL_THRESHOLD_M) {
+            stopSimulation()
+            val now = System.currentTimeMillis()
+            val elapsedSec = if (navigationStartTimeMs > 0L) {
+                ((now - navigationStartTimeMs) / 1000L).toInt().coerceAtLeast(1)
+            } else route.travelTimeSeconds
             // Auto-save parked car pin on arrival
             savedPlaces.parkedCar = ParkedCar(
                 point = point,
-                savedAtMillis = System.currentTimeMillis(),
+                savedAtMillis = now,
                 address = route.destination.name
             )
             _state.update {
@@ -308,6 +551,16 @@ class NavigationEngine(
                     speedKmh = speedKmh,
                     isOverSpeedLimit = false,
                     upcomingIncident = null,
+                    upcomingReport = null,
+                    distanceToUpcomingReportMeters = null,
+                    fasterRoute = null,
+                    isSimulating = false,
+                    tripSummary = TripSummary(
+                        destinationName = route.destination.name,
+                        distanceMeters = route.lengthMeters,
+                        elapsedSeconds = elapsedSec,
+                        arrivedAtMillis = now
+                    ),
                     distanceToNextStepMeters = 0,
                     remainingDistanceMeters = 0,
                     remainingTimeSeconds = 0
@@ -376,6 +629,12 @@ class NavigationEngine(
             (now - lastRerouteTimeMs) > REROUTE_COOLDOWN_MS
 
         val upcomingIncident = GeoMath.findUpcomingIncident(cur.incidents, route.points, snap.segmentIndex)
+        val activeReports = roadReports?.getActiveReports(now) ?: cur.roadReports
+        val upcomingReportPair = GeoMath.findUpcomingReport(
+            activeReports.filterNot { it.id in dismissedReportIds },
+            route.points,
+            snap.segmentIndex
+        )
 
         _state.update {
             it.copy(
@@ -392,6 +651,9 @@ class NavigationEngine(
                 remainingDistanceMeters = remainingDist,
                 remainingTimeSeconds = remainingSec,
                 upcomingIncident = upcomingIncident,
+                roadReports = activeReports,
+                upcomingReport = upcomingReportPair?.first,
+                distanceToUpcomingReportMeters = upcomingReportPair?.second,
                 isRerouting = it.isRerouting || shouldReroute
             )
         }
@@ -403,6 +665,56 @@ class NavigationEngine(
         } else {
             announceTieredPromptIfNeeded()
             announceUpcomingIncidentIfNeeded()
+            announceUpcomingReportIfNeeded()
+            checkFasterRouteIfDue(now)
+        }
+    }
+
+    private fun announceUpcomingReportIfNeeded() {
+        val st = _state.value
+        if (st.voiceMuted || st.mode != NavMode.NAVIGATING) return
+        val rep = st.upcomingReport ?: return
+        val dist = st.distanceToUpcomingReportMeters ?: return
+        if (announcedReportIds.add(rep.id)) {
+            voice?.speak(appContext.getString(R.string.report_ahead_spoken, hazardLabel(rep.kind), dist))
+        }
+    }
+
+    private fun checkFasterRouteIfDue(nowMs: Long) {
+        val cur = _state.value
+        val route = cur.route ?: return
+        if (cur.mode != NavMode.NAVIGATING || cur.isSimulating || cur.isRerouting || cur.fasterRoute != null) return
+        if (cur.remainingTimeSeconds < FASTER_ROUTE_MIN_REMAINING_SEC) return
+        if (prefs.tomtomApiKey.isBlank()) return
+        if ((nowMs - lastFasterRouteCheckMs) < FASTER_ROUTE_CHECK_INTERVAL_MS) return
+
+        lastFasterRouteCheckMs = nowMs
+        val origin = cur.displayLocation
+        val currentRemainingSec = cur.remainingTimeSeconds
+        scope.launch {
+            client.calculateRoutes(
+                origin = origin,
+                destination = route.destination,
+                language = apiLanguageTag(),
+                apiKey = prefs.tomtomApiKey,
+                avoidTolls = prefs.avoidTolls,
+                avoidHighways = prefs.avoidHighways,
+                maxAlternatives = 0,
+                waypoints = cur.waypoints.map { it.point }
+            ).onSuccess { plans ->
+                val candidate = plans.firstOrNull() ?: return@onSuccess
+                val savedSec = currentRemainingSec - candidate.travelTimeSeconds
+                if (savedSec >= FASTER_ROUTE_MIN_SAVINGS_SEC && _state.value.mode == NavMode.NAVIGATING) {
+                    val savedMin = (savedSec / 60).coerceAtLeast(1)
+                    val label = appContext.getString(R.string.faster_route_saved_fmt, savedMin)
+                    _state.update {
+                        it.copy(fasterRoute = FasterRouteSuggestion(candidate, savedSec, label))
+                    }
+                    if (!_state.value.voiceMuted) {
+                        voice?.speak(appContext.getString(R.string.faster_route_spoken, savedMin))
+                    }
+                }
+            }
         }
     }
 
@@ -455,6 +767,9 @@ class NavigationEngine(
         const val SPEED_ALERT_COOLDOWN_MS = 25_000L
         const val MIN_BEARING_SPEED_KMH = 3
         const val INCIDENTS_REFRESH_MS = 90_000L
+        const val FASTER_ROUTE_CHECK_INTERVAL_MS = 240_000L
+        const val FASTER_ROUTE_MIN_SAVINGS_SEC = 180
+        const val FASTER_ROUTE_MIN_REMAINING_SEC = 480
 
         private const val TIER_INITIAL = 1000
         private const val TIER_500_M = 500

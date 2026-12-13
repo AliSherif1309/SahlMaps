@@ -25,6 +25,7 @@ import kotlinx.coroutines.launch
 import org.maplibre.android.camera.CameraPosition
 import org.maplibre.android.camera.CameraUpdateFactory
 import org.maplibre.android.geometry.LatLng
+import org.maplibre.android.geometry.LatLngBounds
 import org.maplibre.android.maps.MapLibreMap
 import org.maplibre.android.maps.MapView
 import org.maplibre.android.maps.Style
@@ -45,6 +46,7 @@ class CarMapSurfaceRenderer(
     private var mapView: MapView? = null
     private var map: MapLibreMap? = null
     private var followUser = true
+    private var lastFramedPreviewRouteId: Long = -1L
 
     private val puckAnimator = SmoothPuckAnimator { point, bearing, accuracy ->
         map?.getStyle { style ->
@@ -139,6 +141,7 @@ class CarMapSurfaceRenderer(
         )
         mlMap.setStyle(Style.Builder().fromJson(styleJson)) { style ->
             MapRouteRenderer.updateIncidents(style, st.incidents)
+            MapRouteRenderer.updateRoadReports(style, st.roadReports)
             MapRouteRenderer.updateUserLocation(style, st.displayLocation, st.bearingDegrees, st.accuracyMeters)
             MapRouteRenderer.updateRoute(
                 style = style,
@@ -156,11 +159,19 @@ class CarMapSurfaceRenderer(
         animateCarCamera(st)
     }
 
+    fun zoomBy(delta: Double) {
+        val mlMap = map ?: return
+        followUser = false
+        val targetZoom = (mlMap.cameraPosition.zoom + delta).coerceIn(3.0, 19.0)
+        mlMap.animateCamera(CameraUpdateFactory.zoomTo(targetZoom), 250)
+    }
+
     private fun renderNavState(st: NavState) {
         val mlMap = map ?: return
         puckAnimator.animateTo(st.displayLocation, st.bearingDegrees, st.accuracyMeters)
         mlMap.getStyle { style ->
             MapRouteRenderer.updateIncidents(style, st.incidents)
+            MapRouteRenderer.updateRoadReports(style, st.roadReports)
             MapRouteRenderer.updateRoute(
                 style = style,
                 route = st.route,
@@ -169,8 +180,22 @@ class CarMapSurfaceRenderer(
                 traversedPointIndex = st.traversedPointIndex
             )
         }
-        if (followUser) {
+        if (st.mode == NavMode.PREVIEW && st.route != null && st.routeId != lastFramedPreviewRouteId) {
+            lastFramedPreviewRouteId = st.routeId
+            fitPreviewBounds(mlMap, st.route.points)
+        } else if (followUser && st.mode != NavMode.PREVIEW) {
             animateCarCamera(st)
+        }
+    }
+
+    private fun fitPreviewBounds(mlMap: MapLibreMap, points: List<com.sahl.maps.data.GeoPoint>) {
+        if (points.size < 2) return
+        val mv = mapView ?: return
+        if (mv.width <= 0 || mv.height <= 0) return
+        val builder = LatLngBounds.Builder()
+        points.forEach { builder.include(LatLng(it.lat, it.lon)) }
+        runCatching {
+            mlMap.animateCamera(CameraUpdateFactory.newLatLngBounds(builder.build(), 72), 450)
         }
     }
 
@@ -180,8 +205,14 @@ class CarMapSurfaceRenderer(
         } else {
             14.2 to 0.0
         }
+        val targetPoint = if (st.mode == NavMode.NAVIGATING) {
+            val lookAheadM = (35.0 + st.speedKmh * 0.65).coerceIn(35.0, 95.0)
+            GeoMath.projectPoint(st.displayLocation, st.bearingDegrees.toDouble(), lookAheadM)
+        } else {
+            st.displayLocation
+        }
         val pos = CameraPosition.Builder()
-            .target(LatLng(st.displayLocation.lat, st.displayLocation.lon))
+            .target(LatLng(targetPoint.lat, targetPoint.lon))
             .zoom(zoom)
             .bearing(if (st.mode == NavMode.NAVIGATING) st.bearingDegrees.toDouble() else 0.0)
             .tilt(tilt)

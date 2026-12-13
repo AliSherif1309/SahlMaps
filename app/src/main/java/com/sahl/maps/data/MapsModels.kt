@@ -53,13 +53,47 @@ enum class ManeuverKind {
     DEPART
 }
 
+enum class HazardKind {
+    ACCIDENT,
+    TRAFFIC_JAM,
+    POLICE,
+    SPEED_CAMERA,
+    HAZARD,
+    ROADWORK
+}
+
+data class RoadReport(
+    val id: String,
+    val kind: HazardKind,
+    val point: GeoPoint,
+    val createdAtMillis: Long,
+    val expiresAtMillis: Long,
+    val confirmations: Int = 1,
+    val roadName: String = ""
+)
+
+enum class LaneArrow {
+    STRAIGHT,
+    LEFT,
+    RIGHT,
+    SLIGHT_LEFT,
+    SLIGHT_RIGHT,
+    UTURN
+}
+
+data class LaneHint(
+    val directions: List<LaneArrow>,
+    val recommended: Boolean
+)
+
 data class NavStep(
     val point: GeoPoint,
     val routeOffsetMeters: Int,
     val maneuver: ManeuverKind,
     val instruction: String,
     val street: String = "",
-    val roundaboutExitNumber: Int? = null
+    val roundaboutExitNumber: Int? = null,
+    val lanes: List<LaneHint> = emptyList()
 )
 
 enum class CongestionLevel {
@@ -100,6 +134,19 @@ enum class NavMode {
     ARRIVED
 }
 
+data class FasterRouteSuggestion(
+    val route: RoutePlan,
+    val savedSeconds: Int,
+    val summaryLabel: String
+)
+
+data class TripSummary(
+    val destinationName: String,
+    val distanceMeters: Int,
+    val elapsedSeconds: Int,
+    val arrivedAtMillis: Long
+)
+
 data class NavState(
     val mode: NavMode = NavMode.EXPLORE,
     val currentLocation: GeoPoint = GeoPoint(25.2854, 51.5310), // Doha default until GPS lock
@@ -122,6 +169,12 @@ data class NavState(
     val trafficDelaySeconds: Int = 0,
     val incidents: List<TrafficIncident> = emptyList(),
     val upcomingIncident: TrafficIncident? = null,
+    val roadReports: List<RoadReport> = emptyList(),
+    val upcomingReport: RoadReport? = null,
+    val distanceToUpcomingReportMeters: Int? = null,
+    val fasterRoute: FasterRouteSuggestion? = null,
+    val isSimulating: Boolean = false,
+    val tripSummary: TripSummary? = null,
     val isRerouting: Boolean = false,
     val voiceMuted: Boolean = false,
     val showTraffic: Boolean = true,

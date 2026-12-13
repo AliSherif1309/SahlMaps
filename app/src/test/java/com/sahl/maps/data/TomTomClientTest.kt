@@ -222,4 +222,19 @@ class TomTomClientTest {
         assertFalse(url.contains("maxAlternatives="))
         assertTrue(url.contains("language=ar-SA"))
     }
+
+    @Test
+    fun deriveLaneHints_producesRecommendedLaneForDirectionalManeuvers() {
+        val rightLanes = TomTomClient.deriveLaneHints(ManeuverKind.TURN_RIGHT)
+        assertEquals(3, rightLanes.size)
+        assertTrue(rightLanes.last().recommended)
+        assertTrue(rightLanes.last().directions.contains(LaneArrow.RIGHT))
+
+        val leftLanes = TomTomClient.deriveLaneHints(ManeuverKind.TURN_LEFT)
+        assertEquals(3, leftLanes.size)
+        assertTrue(leftLanes.first().recommended)
+        assertTrue(leftLanes.first().directions.contains(LaneArrow.LEFT))
+
+        assertTrue(TomTomClient.deriveLaneHints(ManeuverKind.STRAIGHT).isEmpty())
+    }
 }

@@ -9,6 +9,8 @@ import android.graphics.Path
 import android.view.animation.DecelerateInterpolator
 import com.sahl.maps.data.CongestionLevel
 import com.sahl.maps.data.GeoPoint
+import com.sahl.maps.data.HazardKind
+import com.sahl.maps.data.RoadReport
 import com.sahl.maps.data.RoutePlan
 import com.sahl.maps.nav.GeoMath
 import org.maplibre.android.maps.Style
@@ -39,6 +41,12 @@ object MapRouteRenderer {
     private const val IMG_INC_ROADWORK = "sahl-inc-roadwork"
     private const val IMG_INC_CLOSURE = "sahl-inc-closure"
     private const val IMG_INC_JAM = "sahl-inc-jam"
+    private const val IMG_REP_ACCIDENT = "sahl-rep-accident"
+    private const val IMG_REP_JAM = "sahl-rep-jam"
+    private const val IMG_REP_POLICE = "sahl-rep-police"
+    private const val IMG_REP_CAMERA = "sahl-rep-camera"
+    private const val IMG_REP_HAZARD = "sahl-rep-hazard"
+    private const val IMG_REP_ROADWORK = "sahl-rep-roadwork"
 
     private const val SRC_ALT_ROUTES = "sahl-alt-routes-src"
     private const val SRC_ROUTE_TRAVERSED = "sahl-route-traversed-src"
@@ -46,6 +54,7 @@ object MapRouteRenderer {
     private const val SRC_ROUTE_TRAFFIC_MOD = "sahl-route-mod-src"
     private const val SRC_ROUTE_TRAFFIC_HEAVY = "sahl-route-heavy-src"
     private const val SRC_INCIDENTS = "sahl-incidents-src"
+    private const val SRC_REPORTS = "sahl-reports-src"
     private const val SRC_USER = "sahl-user-src"
     private const val SRC_DEST = "sahl-dest-src"
     private const val SRC_DROPPED_PIN = "sahl-dropped-pin-src"
@@ -57,6 +66,7 @@ object MapRouteRenderer {
     private const val LYR_ROUTE_MOD = "sahl-route-mod"
     private const val LYR_ROUTE_HEAVY = "sahl-route-heavy"
     private const val LYR_INCIDENTS = "sahl-incidents"
+    private const val LYR_REPORTS = "sahl-reports"
     private const val LYR_DEST_RING = "sahl-dest-ring"
     private const val LYR_DEST_DOT = "sahl-dest-dot"
     private const val LYR_DROPPED_RING = "sahl-dropped-ring"
@@ -69,6 +79,12 @@ object MapRouteRenderer {
     private val roadworkBitmap: Bitmap by lazy { createIncidentBadgeBitmap("#F59E0B", "▲") }
     private val closureBitmap: Bitmap by lazy { createIncidentBadgeBitmap("#DC2626", "×") }
     private val jamBitmap: Bitmap by lazy { createIncidentBadgeBitmap("#D97706", "=") }
+    private val repAccidentBitmap: Bitmap by lazy { createIncidentBadgeBitmap("#DC2626", "!") }
+    private val repJamBitmap: Bitmap by lazy { createIncidentBadgeBitmap("#F59E0B", "≡") }
+    private val repPoliceBitmap: Bitmap by lazy { createIncidentBadgeBitmap("#2563EB", "P") }
+    private val repCameraBitmap: Bitmap by lazy { createIncidentBadgeBitmap("#DB2777", "◉") }
+    private val repHazardBitmap: Bitmap by lazy { createIncidentBadgeBitmap("#EA580C", "▲") }
+    private val repRoadworkBitmap: Bitmap by lazy { createIncidentBadgeBitmap("#D97706", "⚒") }
 
     private fun createIncidentBadgeBitmap(bgHex: String, glyph: String): Bitmap {
         val size = 64
@@ -144,6 +160,12 @@ object MapRouteRenderer {
         style.addImage(IMG_INC_ROADWORK, roadworkBitmap)
         style.addImage(IMG_INC_CLOSURE, closureBitmap)
         style.addImage(IMG_INC_JAM, jamBitmap)
+        style.addImage(IMG_REP_ACCIDENT, repAccidentBitmap)
+        style.addImage(IMG_REP_JAM, repJamBitmap)
+        style.addImage(IMG_REP_POLICE, repPoliceBitmap)
+        style.addImage(IMG_REP_CAMERA, repCameraBitmap)
+        style.addImage(IMG_REP_HAZARD, repHazardBitmap)
+        style.addImage(IMG_REP_ROADWORK, repRoadworkBitmap)
 
         style.addSource(GeoJsonSource(SRC_ALT_ROUTES))
         style.addSource(GeoJsonSource(SRC_ROUTE_TRAVERSED))
@@ -151,6 +173,7 @@ object MapRouteRenderer {
         style.addSource(GeoJsonSource(SRC_ROUTE_TRAFFIC_MOD))
         style.addSource(GeoJsonSource(SRC_ROUTE_TRAFFIC_HEAVY))
         style.addSource(GeoJsonSource(SRC_INCIDENTS))
+        style.addSource(GeoJsonSource(SRC_REPORTS))
         style.addSource(GeoJsonSource(SRC_DEST))
         style.addSource(GeoJsonSource(SRC_DROPPED_PIN))
         style.addSource(GeoJsonSource(SRC_USER))
@@ -216,6 +239,16 @@ object MapRouteRenderer {
             SymbolLayer(LYR_INCIDENTS, SRC_INCIDENTS).withProperties(
                 iconImage(Expression.get("icon")),
                 iconSize(0.62f),
+                iconAllowOverlap(true),
+                iconIgnorePlacement(true)
+            )
+        )
+
+        // Waze-style crowd-sourced Road Reports
+        style.addLayer(
+            SymbolLayer(LYR_REPORTS, SRC_REPORTS).withProperties(
+                iconImage(Expression.get("icon")),
+                iconSize(0.70f),
                 iconAllowOverlap(true),
                 iconIgnorePlacement(true)
             )
@@ -287,6 +320,26 @@ object MapRouteRenderer {
             Feature.fromGeometry(Point.fromLngLat(inc.point.lon, inc.point.lat)).apply {
                 addStringProperty("icon", icon)
                 addStringProperty("id", inc.id)
+            }
+        }
+        src.setGeoJson(FeatureCollection.fromFeatures(features))
+    }
+
+    fun updateRoadReports(style: Style, reports: List<RoadReport>) {
+        ensureLayers(style)
+        val src = style.getSourceAs<GeoJsonSource>(SRC_REPORTS) ?: return
+        val features = reports.map { rep ->
+            val icon = when (rep.kind) {
+                HazardKind.ACCIDENT -> IMG_REP_ACCIDENT
+                HazardKind.TRAFFIC_JAM -> IMG_REP_JAM
+                HazardKind.POLICE -> IMG_REP_POLICE
+                HazardKind.SPEED_CAMERA -> IMG_REP_CAMERA
+                HazardKind.HAZARD -> IMG_REP_HAZARD
+                HazardKind.ROADWORK -> IMG_REP_ROADWORK
+            }
+            Feature.fromGeometry(Point.fromLngLat(rep.point.lon, rep.point.lat)).apply {
+                addStringProperty("icon", icon)
+                addStringProperty("id", rep.id)
             }
         }
         src.setGeoJson(FeatureCollection.fromFeatures(features))

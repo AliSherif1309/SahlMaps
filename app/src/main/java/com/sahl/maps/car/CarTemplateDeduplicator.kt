@@ -1,0 +1,68 @@
+package com.sahl.maps.car
+
+import com.sahl.maps.data.HazardKind
+import com.sahl.maps.data.NavMode
+import com.sahl.maps.data.NavState
+
+/**
+ * Deduplicates Android Auto template invalidations and NavigationManager.updateTrip calls
+ * so 1 Hz GPS jitter does not spam CarAppService host IPC or cause UI stutter.
+ */
+object CarTemplateDeduplicator {
+
+    data class Key(
+        val mode: NavMode,
+        val routeId: Long,
+        val stepIndex: Int,
+        val stepDistBucket: Int,
+        val remDistBucket: Int,
+        val remMinBucket: Int,
+        val trafficDelayMin: Int,
+        val isRerouting: Boolean,
+        val voiceMuted: Boolean,
+        val showTraffic: Boolean,
+        val isSimulating: Boolean,
+        val fasterRouteSavedSec: Int?,
+        val upcomingReportId: String?,
+        val upcomingReportKind: HazardKind?,
+        val upcomingReportDistBucket: Int?,
+        val upcomingIncidentId: String?
+    )
+
+    fun keyFor(st: NavState): Key {
+        val stepBucket = bucketDistance(st.distanceToNextStepMeters)
+        val remDistBucket = (st.remainingDistanceMeters.coerceAtLeast(0) / 100) * 100
+        val remMinBucket = (st.remainingTimeSeconds.coerceAtLeast(0) + 30) / 60
+        val delayMin = st.trafficDelaySeconds.coerceAtLeast(0) / 60
+        val repDistBucket = st.distanceToUpcomingReportMeters?.let { bucketDistance(it) }
+
+        return Key(
+            mode = st.mode,
+            routeId = st.routeId,
+            stepIndex = st.currentStepIndex,
+            stepDistBucket = stepBucket,
+            remDistBucket = remDistBucket,
+            remMinBucket = remMinBucket,
+            trafficDelayMin = delayMin,
+            isRerouting = st.isRerouting,
+            voiceMuted = st.voiceMuted,
+            showTraffic = st.showTraffic,
+            isSimulating = st.isSimulating,
+            fasterRouteSavedSec = st.fasterRoute?.savedSeconds,
+            upcomingReportId = st.upcomingReport?.id,
+            upcomingReportKind = st.upcomingReport?.kind,
+            upcomingReportDistBucket = repDistBucket,
+            upcomingIncidentId = st.upcomingIncident?.id
+        )
+    }
+
+    private fun bucketDistance(meters: Int): Int {
+        val m = meters.coerceAtLeast(0)
+        return when {
+            m >= 1000 -> (m / 100) * 100
+            m >= 500 -> (m / 50) * 50
+            m >= 100 -> (m / 20) * 20
+            else -> (m / 10) * 10
+        }
+    }
+}
