@@ -47,6 +47,7 @@
     <string name="theme_daylight_cream">Daylight Cream (Light)</string>
     <string name="settings_voice_label">Voice Guidance (Arabic &amp; English)</string>
     <string name="settings_prayer_eta_label">Prayer-Aware ETA Pill</string>
+    <string name="settings_prayer_eta_sub">Shows arrival relative to next Adhan</string>
     <string name="settings_traffic_label">Show Live Traffic Layer</string>
     <string name="settings_auto_title">Android Auto Setup (APK)</string>
     <string name="settings_auto_help">For sideloaded Sahl APKs: open Android Auto settings on your phone, tap Version 10 times to enable Developer Mode, then enable Unknown Sources.</string>
@@ -239,7 +240,7 @@
     <string name="mode_car">Car</string>
     <string name="mode_walk">Walk</string>
     <string name="mode_bike">Bike</string>
-    <string name="settings_avoid_ferries">Avoid ferries</string>
+    <string name="settings_avoid_ferries">Avoid Ferries</string>
     <string name="offline_total_storage_fmt">Total storage: %1$.1f MB (%2$d areas)</string>
     <string name="offline_download_home_btn">Download Home Area (15 km)</string>
     <string name="offline_update">Update</string>

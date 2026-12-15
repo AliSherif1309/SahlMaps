@@ -85,7 +85,7 @@ object SahlMapStyles {
         val roadMotorway = if (isDark) "#7088B0" else "#F5DFB0"
         val roadOutline = if (isDark) "#0C1219" else "#CFC6B2"
         val textColor = if (isDark) "#EDF2F7" else "#182622"
-        val textHalo = if (isDark) "#101720" else "#F8F5EE"
+        val textHalo = if (isDark) "#0B1117" else "#F8F5EE"
         val placeColor = if (isDark) "#E5C67D" else "#0E4D3B"
 
         val preferArabic = when (labelLanguage) {
@@ -228,7 +228,7 @@ object SahlMapStyles {
                 put("maxzoom", 14)
                 put("paint", JSONObject().apply {
                     put("fill-color", building)
-                    put("fill-opacity", if (isDark) 0.65 else 0.78)
+                    put("fill-opacity", if (isDark) 0.78 else 0.84)
                 })
             })
             // Subtle 3D extruded buildings at zoom >= 15
@@ -586,8 +586,8 @@ object SahlMapStyles {
                 put("paint", JSONObject().apply {
                     put("text-color", textColor)
                     put("text-halo-color", textHalo)
-                    put("text-halo-width", 1.8)
-                    put("text-halo-blur", 0.6)
+                    put("text-halo-width", 2.2)
+                    put("text-halo-blur", 0.5)
                 })
             })
             // City & neighborhood labels
@@ -605,8 +605,8 @@ object SahlMapStyles {
                 put("paint", JSONObject().apply {
                     put("text-color", placeColor)
                     put("text-halo-color", textHalo)
-                    put("text-halo-width", 2.0)
-                    put("text-halo-blur", 0.6)
+                    put("text-halo-width", 2.3)
+                    put("text-halo-blur", 0.5)
                 })
             })
         }

@@ -47,6 +47,7 @@
     <string name="theme_daylight_cream">ضوء النهار (فاتح)</string>
     <string name="settings_voice_label">التوجيه الصوتي (عربي وإنجليزي)</string>
     <string name="settings_prayer_eta_label">تنبيه الوصول قبل الصلاة</string>
+    <string name="settings_prayer_eta_sub">يعرض وقت الوصول مقارنة بالأذان القادم</string>
     <string name="settings_traffic_label">إظهار حركة المرور المباشرة</string>
     <string name="settings_auto_title">إعداد Android Auto (APK)</string>
     <string name="settings_auto_help">لتطبيقات سهل المثبتة خارج المتجر: افتح إعدادات Android Auto على هاتفك، ثم اضغط على رقم الإصدار ١٠ مرات لتفعيل وضع المطوّر، ثم فعّل المصادر غير المعروفة.</string>
