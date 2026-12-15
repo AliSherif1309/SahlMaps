@@ -67,19 +67,19 @@ object SahlMapStyles {
         val resolved = resolveTheme(theme, systemDarkMode)
         val isDark = resolved == MapTheme.DOHA_DUSK
 
-        val bg = if (isDark) "#0E1216" else "#F3F0E6"
-        val water = if (isDark) "#08161C" else "#C9E2E1"
-        val park = if (isDark) "#11221C" else "#DDECE2"
-        val building = if (isDark) "#151B21" else "#E9E4D6"
-        val building3d = if (isDark) "#171E24" else "#DFD9C8"
-        val roadResidential = if (isDark) "#232B33" else "#FFFFFF"
-        val roadSecondary = if (isDark) "#2E3842" else "#FFFDF8"
-        val roadPrimary = if (isDark) "#3A4652" else "#FFF9EB"
-        val roadMotorway = if (isDark) "#465463" else "#F7E2B8"
-        val roadOutline = if (isDark) "#090C0F" else "#CFC6B2"
-        val textColor = if (isDark) "#F1F5F9" else "#182622"
-        val textHalo = if (isDark) "#090C0F" else "#F8F5EE"
-        val placeColor = if (isDark) "#E2C27D" else "#0E4D3B"
+        val bg = if (isDark) "#161E29" else "#F4F1E8"
+        val water = if (isDark) "#0D2438" else "#C5DFDF"
+        val park = if (isDark) "#142B24" else "#DAEBD9"
+        val building = if (isDark) "#1C2634" else "#EAE5D8"
+        val building3d = if (isDark) "#212D3D" else "#E0DACA"
+        val roadResidential = if (isDark) "#2A3749" else "#FFFFFF"
+        val roadSecondary = if (isDark) "#35465C" else "#FFFDF8"
+        val roadPrimary = if (isDark) "#425773" else "#FFF8E8"
+        val roadMotorway = if (isDark) "#526C8F" else "#F5DFB0"
+        val roadOutline = if (isDark) "#0C1219" else "#CFC6B2"
+        val textColor = if (isDark) "#EDF2F7" else "#182622"
+        val textHalo = if (isDark) "#101720" else "#F8F5EE"
+        val placeColor = if (isDark) "#E5C67D" else "#0E4D3B"
 
         val preferArabic = when (labelLanguage) {
             MapsPrefs.LabelLanguage.ARABIC -> true
@@ -166,7 +166,7 @@ object SahlMapStyles {
                         .put("coalesce")
                         .put(JSONArray().put("get").put("render_min_height"))
                         .put(0))
-                    put("fill-extrusion-opacity", if (isDark) 0.42 else 0.56)
+                    put("fill-extrusion-opacity", if (isDark) 0.50 else 0.58)
                 })
             })
             // Road casing (zoom-interpolated exponential)
@@ -266,11 +266,11 @@ object SahlMapStyles {
                 put("minzoom", 12)
                 put("layout", JSONObject().apply {
                     put("symbol-placement", "line")
-                    put("symbol-spacing", 320)
+                    put("symbol-spacing", 420)
                     put("text-field", labelExpression())
                     put("text-font", JSONArray().put("Noto Sans Bold"))
                     put("text-size", expZoomWidth(1.2, 12 to 11.0, 16 to 13.5))
-                    put("text-padding", 6)
+                    put("text-padding", 10)
                     put("text-max-angle", 30)
                 })
                 put("paint", JSONObject().apply {

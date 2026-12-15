@@ -199,7 +199,6 @@ object MapRouteRenderer {
         val mapping = IntArray(points.size)
         out.add(points[0])
         mapping[0] = 0
-        val bevelT = 0.22
         for (i in 1 until points.lastIndex) {
             val prev = points[i - 1]
             val cur = points[i]
@@ -210,13 +209,16 @@ object MapRouteRenderer {
             val b2 = GeoMath.bearingDegrees(cur, next)
             val turnAbs = kotlin.math.abs(GeoMath.shortestAngleDelta(b1, b2))
             if (d1 >= 6.0 && d2 >= 6.0 && turnAbs in 15f..150f) {
+                val cutM = minOf(4.5, d1 * 0.20, d2 * 0.20)
+                val t1 = cutM / d1
+                val t2 = cutM / d2
                 val pIn = GeoPoint(
-                    lat = prev.lat + (cur.lat - prev.lat) * (1.0 - bevelT),
-                    lon = prev.lon + (cur.lon - prev.lon) * (1.0 - bevelT)
+                    lat = prev.lat + (cur.lat - prev.lat) * (1.0 - t1),
+                    lon = prev.lon + (cur.lon - prev.lon) * (1.0 - t1)
                 )
                 val pOut = GeoPoint(
-                    lat = cur.lat + (next.lat - cur.lat) * bevelT,
-                    lon = cur.lon + (next.lon - cur.lon) * bevelT
+                    lat = cur.lat + (next.lat - cur.lat) * t2,
+                    lon = cur.lon + (next.lon - cur.lon) * t2
                 )
                 mapping[i] = out.size
                 out.add(pIn)
@@ -296,7 +298,7 @@ object MapRouteRenderer {
     ): Float {
         if (routePoints.size < 2) return fallbackBearing
         val proj = projectOntoPolyline(routePoints, currentPos, hintSegmentIndex) ?: return fallbackBearing
-        val targetDist = lookAheadMeters.coerceIn(25.0, 40.0)
+        val targetDist = lookAheadMeters.coerceIn(8.0, 40.0)
         var walked = 0.0
         var prev = proj.projected
         var idx = proj.segmentIndex + 1
@@ -404,16 +406,9 @@ object MapRouteRenderer {
             lineTo(15f, 37f)
         }
         canvas.drawPath(chevron, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = 0x55061410
+            color = 0xB8D8FFF2.toInt()
             style = Paint.Style.STROKE
-            strokeWidth = 7.5f
-            strokeCap = Paint.Cap.ROUND
-            strokeJoin = Paint.Join.ROUND
-        })
-        canvas.drawPath(chevron, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = 0xE8FFF8EC.toInt()
-            style = Paint.Style.STROKE
-            strokeWidth = 5.0f
+            strokeWidth = 4.2f
             strokeCap = Paint.Cap.ROUND
             strokeJoin = Paint.Join.ROUND
         })
@@ -493,7 +488,7 @@ object MapRouteRenderer {
         var prevZoom = Double.NEGATIVE_INFINITY
         for ((z, s) in NavPuckScale.STOPS) {
             val zd = z.toDouble()
-            val sd = s.toDouble()
+            val sd = s.toDouble() * 1.32
             if (zd.isFinite() && sd.isFinite() && sd > 0.0 && zd > prevZoom) {
                 validStops.add(zd to sd)
                 prevZoom = zd
@@ -607,27 +602,27 @@ object MapRouteRenderer {
                 )
             )
 
-            // Already-traversed portion dimmed behind the user
+            // Already-traversed portion whisper-faint behind the user
             addLayerIfMissing(
                 style,
                 LineLayer(LYR_ROUTE_TRAVERSED, SRC_ROUTE_TRAVERSED).withProperties(
-                    lineColor("#5B706A"),
-                    lineOpacity(0.42f),
+                    lineColor("#3B4D63"),
+                    lineOpacity(0.10f),
                     lineWidth(zoomWidthExpr(1.4f, 8 to 4f, 13 to 7.5f, 17 to 11f)),
                     lineCap(Property.LINE_CAP_ROUND),
                     lineJoin(Property.LINE_JOIN_ROUND)
                 )
             )
 
-            // Flagship Sahl route ribbon: subtle dark ground shadow + hairline champagne-gold casing + rich emerald core + directional chevrons
+            // Flagship Sahl Emerald route ribbon: clean dark drop-shadow + deep emerald casing + saturated emerald core
             addLayerIfMissing(
                 style,
                 LineLayer(LYR_ROUTE_SHADOW, SRC_ROUTE_BASE).withProperties(
-                    lineColor("#060A0D"),
-                    lineOpacity(0.42f),
-                    lineWidth(zoomWidthExpr(1.4f, 8 to 8.5f, 13 to 15.0f, 17 to 22.0f)),
-                    lineBlur(2.2f),
-                    lineTranslate(arrayOf(0f, 2.5f)),
+                    lineColor("#070C12"),
+                    lineOpacity(0.50f),
+                    lineWidth(zoomWidthExpr(1.4f, 8 to 9.5f, 13 to 16.5f, 17 to 25.0f)),
+                    lineBlur(3.5f),
+                    lineTranslate(arrayOf(0f, 3.0f)),
                     lineCap(Property.LINE_CAP_ROUND),
                     lineJoin(Property.LINE_JOIN_ROUND)
                 )
@@ -635,8 +630,8 @@ object MapRouteRenderer {
             addLayerIfMissing(
                 style,
                 LineLayer(LYR_ROUTE_CASING, SRC_ROUTE_BASE).withProperties(
-                    lineColor("#D8B46A"),
-                    lineWidth(zoomWidthExpr(1.4f, 8 to 6.2f, 13 to 11.4f, 17 to 16.4f)),
+                    lineColor("#054A38"),
+                    lineWidth(zoomWidthExpr(1.4f, 8 to 7.2f, 13 to 13.0f, 17 to 19.6f)),
                     lineCap(Property.LINE_CAP_ROUND),
                     lineJoin(Property.LINE_JOIN_ROUND)
                 )
@@ -644,8 +639,8 @@ object MapRouteRenderer {
             addLayerIfMissing(
                 style,
                 LineLayer(LYR_ROUTE_CLEAR, SRC_ROUTE_BASE).withProperties(
-                    lineColor("#12B588"),
-                    lineWidth(zoomWidthExpr(1.4f, 8 to 4.4f, 13 to 8.8f, 17 to 13.0f)),
+                    lineColor("#00C896"),
+                    lineWidth(zoomWidthExpr(1.4f, 8 to 5.0f, 13 to 9.8f, 17 to 15.0f)),
                     lineCap(Property.LINE_CAP_ROUND),
                     lineJoin(Property.LINE_JOIN_ROUND)
                 )
@@ -654,7 +649,7 @@ object MapRouteRenderer {
                 style,
                 LineLayer(LYR_ROUTE_MOD, SRC_ROUTE_TRAFFIC_MOD).withProperties(
                     lineColor("#F59E0B"),
-                    lineWidth(zoomWidthExpr(1.4f, 8 to 4.4f, 13 to 8.8f, 17 to 13.0f)),
+                    lineWidth(zoomWidthExpr(1.4f, 8 to 5.0f, 13 to 9.8f, 17 to 15.0f)),
                     lineCap(Property.LINE_CAP_ROUND),
                     lineJoin(Property.LINE_JOIN_ROUND)
                 )
@@ -663,7 +658,7 @@ object MapRouteRenderer {
                 style,
                 LineLayer(LYR_ROUTE_HEAVY, SRC_ROUTE_TRAFFIC_HEAVY).withProperties(
                     lineColor("#EF4444"),
-                    lineWidth(zoomWidthExpr(1.4f, 8 to 4.4f, 13 to 8.8f, 17 to 13.0f)),
+                    lineWidth(zoomWidthExpr(1.4f, 8 to 5.0f, 13 to 9.8f, 17 to 15.0f)),
                     lineCap(Property.LINE_CAP_ROUND),
                     lineJoin(Property.LINE_JOIN_ROUND)
                 )
@@ -672,15 +667,15 @@ object MapRouteRenderer {
                 style,
                 SymbolLayer(LYR_ROUTE_CHEVRONS, SRC_ROUTE_BASE).withProperties(
                     symbolPlacement(Property.SYMBOL_PLACEMENT_LINE),
-                    symbolSpacing(110f),
+                    symbolSpacing(170f),
                     iconImage(IMG_ROUTE_CHEVRON),
-                    iconSize(zoomWidthExpr(1.4f, 11 to 0.24f, 15 to 0.36f, 18 to 0.48f)),
-                    iconOpacity(0.84f),
+                    iconSize(zoomWidthExpr(1.4f, 14 to 0.30f, 16 to 0.38f, 18 to 0.46f)),
+                    iconOpacity(0.42f),
                     iconRotationAlignment(Property.ICON_ROTATION_ALIGNMENT_MAP),
                     iconPitchAlignment(Property.ICON_PITCH_ALIGNMENT_MAP),
                     iconAllowOverlap(false),
                     iconIgnorePlacement(false)
-                ).apply { minZoom = 11f }
+                ).apply { minZoom = 14.5f }
             )
 
             // Live TomTom Traffic Incidents markers
@@ -756,7 +751,7 @@ object MapRouteRenderer {
                 CircleLayer(LYR_USER_HALO, SRC_USER).withProperties(
                     circleRadius(Expression.coalesce(Expression.get("haloRadius"), Expression.literal(18.0))),
                     circleColor("#0D9488"),
-                    circleOpacity(0.20f)
+                    circleOpacity(0.08f)
                 )
             )
             addLayerIfMissing(
@@ -1420,13 +1415,27 @@ class ChoreographerNavLoop(
             lat = sp.lat + (tp.lat - sp.lat) * frac,
             lon = sp.lon + (tp.lon - sp.lon) * frac
         )
+        var snappedToRoute = false
         if (isActiveNav && routePoints.size >= 2) {
             val snap = GeoMath.snapToPolyline(puckPt, routePoints, hintSegmentIndex)
             if (snap.distanceOffRouteMeters <= 35.0) {
                 puckPt = snap.snappedPoint
+                snappedToRoute = true
             }
         }
-        val puckB = ((startBearing + bearingDelta * frac) % 360f + 360f) % 360f
+        val rawPuckB = ((startBearing + bearingDelta * frac) % 360f + 360f) % 360f
+        val puckB = if (snappedToRoute) {
+            val tangent = MapRouteRenderer.computePredictiveBearing(
+                currentPos = puckPt,
+                fallbackBearing = rawPuckB,
+                routePoints = routePoints,
+                hintSegmentIndex = hintSegmentIndex,
+                lookAheadMeters = 8.0
+            )
+            MapRouteRenderer.smoothBearingCircular(currentPuckBearing, tangent, dtSec, tauSec = 0.12f)
+        } else {
+            rawPuckB
+        }
         val puckAcc = startAccuracy + (targetAccuracy - startAccuracy) * frac
 
         currentPuckPoint = puckPt
@@ -1434,7 +1443,7 @@ class ChoreographerNavLoop(
         currentPuckAccuracy = puckAcc
 
         val camTarget = if (isActiveNav) {
-            val predLookAhead = (25.0 + speedKmh * 0.2).coerceIn(25.0, 40.0)
+            val predLookAhead = (11.0 + speedKmh * 0.10).coerceIn(11.0, 22.0)
             val predBearing = MapRouteRenderer.computePredictiveBearing(
                 currentPos = puckPt,
                 fallbackBearing = puckB,
@@ -1446,14 +1455,14 @@ class ChoreographerNavLoop(
                 currentDeg = cameraBearing,
                 targetDeg = predBearing,
                 dtSec = dtSec,
-                tauSec = 0.28f
+                tauSec = 0.22f
             )
             val (targetZ, targetP) = MapRouteRenderer.navAdaptiveCamera(speedKmh)
             val camAlpha = 1.0 - kotlin.math.exp(-dtSec.toDouble() / 0.55)
             cameraZoom += (targetZ - cameraZoom) * camAlpha
             cameraPitch += (targetP - cameraPitch) * camAlpha
 
-            val lookAheadDistM = (25.0 + speedKmh * 0.45).coerceIn(25.0, 75.0)
+            val lookAheadDistM = (18.0 + speedKmh * 0.35).coerceIn(18.0, 56.0)
             GeoMath.projectPoint(puckPt, cameraBearing.toDouble(), lookAheadDistM)
         } else {
             puckPt

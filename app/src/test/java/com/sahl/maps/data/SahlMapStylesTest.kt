@@ -1,4 +1,4 @@
-package com.sahl.maps.data
+﻿package com.sahl.maps.data
 
 import org.json.JSONObject
 import org.junit.Assert.*
@@ -26,7 +26,7 @@ class SahlMapStylesTest {
         assertTrue(json.contains("\"road-secondary\""))
         assertTrue(json.contains("\"road-primary\""))
         assertTrue(json.contains("\"symbol-spacing\""))
-        for (hex in listOf("#0E1216", "#08161C", "#11221C", "#171E24", "#232B33", "#2E3842", "#3A4652", "#465463", "#090C0F")) {
+        for (hex in listOf("#161E29", "#0D2438", "#142B24", "#212D3D", "#2A3749", "#35465C", "#425773", "#526C8F", "#0C1219")) {
             assertTrue("Missing Doha Obsidian color $hex", json.contains(hex))
         }
     }
@@ -40,7 +40,7 @@ class SahlMapStylesTest {
         )
         val obj = JSONObject(json)
         assertEquals("Sahl Daylight Cream", obj.getString("name"))
-        assertTrue(json.contains("#F3F0E6"))
+        assertTrue(json.contains("#F4F1E8"))
     }
 
     @Test
