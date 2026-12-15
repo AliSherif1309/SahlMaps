@@ -1,0 +1,6 @@
+-keep class com.sahl.** { *; }
+-keep class com.aly.** { *; }
+-keep class org.maplibre.** { *; }
+-dontwarn org.maplibre.**
+-keep class androidx.car.app.** { *; }
+-keepattributes *Annotation*,Signature,InnerClasses,EnclosingMethod

@@ -1,6 +1,7 @@
 package com.sahl.maps
 
 import android.app.Application
+import android.os.StrictMode
 import com.aly.typography.ArabicFonts
 import com.sahl.maps.data.CrashLogStore
 import com.sahl.maps.data.MapsPrefs
@@ -26,6 +27,20 @@ class SahlMapsApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        if (BuildConfig.DEBUG) {
+            StrictMode.setThreadPolicy(
+                StrictMode.ThreadPolicy.Builder()
+                    .detectAll()
+                    .penaltyLog()
+                    .build()
+            )
+            StrictMode.setVmPolicy(
+                StrictMode.VmPolicy.Builder()
+                    .detectAll()
+                    .penaltyLog()
+                    .build()
+            )
+        }
         CrashLogStore.install(this)
         ArabicFonts.install(this)
         MapLibre.getInstance(this)

@@ -14,6 +14,7 @@ import android.widget.TextView
 import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import com.google.android.material.button.MaterialButton
 import com.sahl.maps.R
 import com.sahl.maps.data.PlaceResult
 
@@ -278,4 +279,19 @@ fun buildHairlineDivider(
     ).apply {
         if (startMarginDp > 0f) marginStart = dp(context, startMarginDp)
     }
+}
+
+fun Context.sahlOutlinedButton(
+    text: String,
+    pal: SahlUiPalette,
+    onClick: () -> Unit
+): MaterialButton = MaterialButton(this).apply {
+    this.text = text
+    setBackgroundColor(pal.innerBg)
+    setTextColor(pal.textPrimary)
+    strokeColor = ColorStateList.valueOf(pal.hairline)
+    strokeWidth = dp(this@sahlOutlinedButton, 1f)
+    cornerRadius = dp(this@sahlOutlinedButton, 14f)
+    attachSahlPressSpring()
+    setOnClickListener { onClick() }
 }
