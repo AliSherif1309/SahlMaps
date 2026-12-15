@@ -1540,7 +1540,9 @@ class MainActivity : AppCompatActivity(), LocationListener {
                 searchOverlayProgress.visibility = View.GONE
                 if (record != null) {
                     closeSearchOverlay()
-                    handleOverlayPlaceSelected(QatarInwaniClient.formatBluePlatePlace(record, isArabic))
+                    val formattedPlace = QatarInwaniClient.formatBluePlatePlace(record, isArabic)
+                    searchOverlayInput.setText(formattedPlace.toString())
+                    handleOverlayPlaceSelected(formattedPlace)
                 } else {
                     val fallback = query.toFallbackSearchQuery()
                     searchOverlayInput.setText(fallback)
