@@ -44,10 +44,10 @@ data class SahlUiPalette(
             return if (isDark) {
                 SahlUiPalette(
                     isDark = true,
-                    glassSurface = 0xF5111922.toInt(),
+                    glassSurface = 0xE0111922.toInt(),
                     cardSurface = 0xFF131C26.toInt(),
                     innerBg = 0xFF0E151D.toInt(),
-                    chipBg = 0xF2192430.toInt(),
+                    chipBg = 0xD9192430.toInt(),
                     textPrimary = ContextCompat.getColor(context, R.color.sahl_text_dark),
                     textSecondary = ContextCompat.getColor(context, R.color.sahl_muted_dark),
                     gold = ContextCompat.getColor(context, R.color.sahl_warm_gold),

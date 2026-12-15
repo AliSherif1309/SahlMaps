@@ -1142,6 +1142,18 @@ class MainActivity : AppCompatActivity(), LocationListener {
                 NavMode.EXPLORE -> Unit
             }
         }
+
+        listOf(
+            fabCompass,
+            btnMapLayers,
+            btnTraffic,
+            btnVoice,
+            btnAddStop,
+            btnOverview,
+            btnReportHazard,
+            fabRecenter,
+            btnStartOrEnd
+        ).forEach { it.attachSahlPressSpring() }
     }
 
     private fun recenterActiveCamera() {
