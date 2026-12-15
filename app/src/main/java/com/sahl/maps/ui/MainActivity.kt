@@ -1534,9 +1534,9 @@ class MainActivity : AppCompatActivity(), LocationListener {
             hideKeyboard()
             val query = QatarBluePlateQuery(zone = z, street = s, building = b)
             val isArabic = Locale.getDefault().language == "ar"
-            searchOverlayProgress.visibility = if (isNetworkOnline) View.VISIBLE else View.GONE
+            searchOverlayProgress.visibility = View.VISIBLE
             lifecycleScope.launch {
-                val record = if (isNetworkOnline) QatarInwaniClient.lookup(query) else null
+                val record = QatarInwaniClient.lookup(query)
                 searchOverlayProgress.visibility = View.GONE
                 if (record != null) {
                     closeSearchOverlay()
