@@ -283,4 +283,28 @@ class CarTemplatesSafetyTest {
         assertNotNull(info.currentStep)
         assertNotNull(info.nextStep)
     }
+
+    @Test
+    fun searchTemplate_respectsTighterMaxItemsLimit() {
+        val many = (1..10).map { sampleShortcut(it.toString()) }
+        val template = CarSearchScreen.buildSearchTemplate(
+            results = many,
+            isLoading = false,
+            searchHint = "Search destination",
+            noItemsMessage = "No results",
+            fallbackTitle = "Search",
+            searchCallback = noopSearchCallback,
+            onItemClick = {},
+            maxItems = 3
+        )
+        assertEquals(3, template.itemList!!.items.size)
+    }
+
+    @Test
+    fun formatShortcutSubtitle_combinesDistanceAndAddressCleanly() {
+        assertEquals("2.4 km \u00b7 Al Corniche", CarSearchScreen.formatShortcutSubtitle("2.4 km", "Al Corniche"))
+        assertEquals("2.4 km", CarSearchScreen.formatShortcutSubtitle("2.4 km", "  "))
+        assertEquals("Al Corniche", CarSearchScreen.formatShortcutSubtitle(null, "Al Corniche"))
+        assertEquals("", CarSearchScreen.formatShortcutSubtitle(" ", ""))
+    }
 }
