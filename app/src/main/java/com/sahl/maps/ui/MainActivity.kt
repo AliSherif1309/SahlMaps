@@ -625,7 +625,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
         searchInput.setTextColor(pal.textPrimary)
         searchInput.setHintTextColor(pal.textSecondary)
         btnClearSearch.imageTintList = ColorStateList.valueOf(pal.textSecondary)
-        btnSettings.imageTintList = ColorStateList.valueOf(pal.textSecondary)
+        btnSettings.imageTintList = ColorStateList.valueOf(if (pal.isDark) pal.gold else pal.emerald)
 
         val quickChips = listOf(chipHome, chipWork, chipFuel, chipCoffee, chipPharmacy, chipParking)
         quickChips.forEach { chip ->
@@ -1665,14 +1665,33 @@ class MainActivity : AppCompatActivity(), LocationListener {
             .filterNot { r -> favorites.any { it.id == r.id } }
 
         if (favorites.isEmpty() && recents.isEmpty()) {
-            val empty = TextView(this).apply {
-                text = getString(R.string.no_recent_places)
-                setTextColor(pal.textSecondary)
-                textSize = 13f
-                setPadding(dp(this@MainActivity, 4f), dp(this@MainActivity, 8f), dp(this@MainActivity, 4f), dp(this@MainActivity, 4f))
-                textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+            val ctx = this
+            val empty = LinearLayout(ctx).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                background = roundedDrawable(pal.innerBg, 18f, ctx, pal.hairline, 1f)
+                setPadding(dp(ctx, 14f), dp(ctx, 14f), dp(ctx, 14f), dp(ctx, 14f))
+                addView(ImageView(ctx).apply {
+                    setImageResource(R.drawable.ic_pin)
+                    imageTintList = ColorStateList.valueOf(if (pal.isDark) pal.gold else pal.emerald)
+                    scaleType = ImageView.ScaleType.CENTER_INSIDE
+                    background = roundedDrawable(
+                        if (pal.isDark) 0x26D4A359 else 0x140E4D3B, 22f, ctx, pal.hairline, 1f
+                    )
+                    val p = dp(ctx, 11f)
+                    setPadding(p, p, p, p)
+                }, LinearLayout.LayoutParams(dp(ctx, 44f), dp(ctx, 44f)).apply { marginEnd = dp(ctx, 14f) })
+                addView(TextView(ctx).apply {
+                    text = getString(R.string.no_recent_places)
+                    setTextColor(pal.textSecondary)
+                    textSize = 13.5f
+                    textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+                }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
             }
-            recentsContainer.addView(empty)
+            recentsContainer.addView(empty, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(ctx, 6f) })
             return
         }
 

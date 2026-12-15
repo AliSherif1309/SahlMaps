@@ -35,7 +35,7 @@
                 android:layout_height="wrap_content"
                 app:cardBackgroundColor="@color/sahl_glass_dark"
                 app:cardCornerRadius="26dp"
-                app:cardElevation="8dp"
+                app:cardElevation="14dp"
                 app:strokeColor="@color/sahl_hairline_dark"
                 app:strokeWidth="1dp">
 
@@ -130,6 +130,10 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="10dp"
                 android:clipToPadding="false"
+                android:fadingEdge="horizontal"
+                android:fadingEdgeLength="36dp"
+                android:paddingEnd="28dp"
+                android:requiresFadingEdge="horizontal"
                 android:scrollbars="none">
 
                 <LinearLayout
@@ -405,7 +409,7 @@
                             android:layout_height="wrap_content"
                             android:layout_weight="1"
                             android:ellipsize="end"
-                            android:maxLines="1"
+                            android:maxLines="2"
                             android:textColor="#CFE3DC"
                             android:textSize="13sp" />
                     </LinearLayout>
