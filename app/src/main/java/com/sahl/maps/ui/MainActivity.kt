@@ -1037,7 +1037,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
         fabCompass.setOnClickListener {
             val cur = map?.cameraPosition ?: return@setOnClickListener
             val northPos = CameraPosition.Builder(cur).bearing(0.0).build()
-            map?.animateCamera(CameraUpdateFactory.newCameraPosition(northPos), 450)
+            map?.easeCamera(CameraUpdateFactory.newCameraPosition(northPos), 450)
         }
 
         btnMapLayers.setOnClickListener {
@@ -2797,7 +2797,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
             .tilt(tilt)
             .build()
         runCatching {
-            map?.animateCamera(CameraUpdateFactory.newCameraPosition(pos), 550)
+            map?.easeCamera(CameraUpdateFactory.newCameraPosition(pos), 550)
         }
     }
 
@@ -2809,7 +2809,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
             val side = (48 * d).toInt()
             val top = (24 * d).toInt() + topOverlayContainer.height
             val bottom = (24 * d).toInt() + bottomOverlayContainer.height
-            map?.animateCamera(
+            map?.easeCamera(
                 CameraUpdateFactory.newLatLngBounds(builder.build(), side, top, side, bottom),
                 650
             )
@@ -2829,7 +2829,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
             val side = (32 * d).toInt()
             val top = (24 * d).toInt() + topOverlayContainer.height
             val bottom = (24 * d).toInt() + bottomOverlayContainer.height
-            mlMap.animateCamera(
+            mlMap.easeCamera(
                 CameraUpdateFactory.newLatLngBounds(bounds, side, top, side, bottom),
                 650
             )

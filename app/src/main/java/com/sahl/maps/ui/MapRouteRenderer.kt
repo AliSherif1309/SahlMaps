@@ -109,6 +109,7 @@ object MapRouteRenderer {
     private var cachedTrafficSections: List<CachedTrafficSection> = emptyList()
     private var lastTrimmedLat: Double = Double.NaN
     private var lastTrimmedLon: Double = Double.NaN
+    private var lastTrimTimeMs: Long = 0L
 
     // Reusable buffers on main thread to avoid per-frame allocations during 60fps route trimming
     private val aheadBuf = ArrayList<Point>(256)
@@ -326,6 +327,17 @@ object MapRouteRenderer {
         } else {
             fallbackBearing
         }
+    }
+
+    internal fun smoothScalar(
+        current: Double,
+        target: Double,
+        dtSec: Float,
+        tauSec: Float
+    ): Double {
+        if (!current.isFinite() || !target.isFinite()) return target
+        val alpha = 1.0 - kotlin.math.exp((-dtSec.coerceAtLeast(0.001f) / tauSec.coerceAtLeast(0.01f)).toDouble())
+        return current + (target - current) * alpha
     }
 
     internal fun smoothBearingCircular(
@@ -915,6 +927,7 @@ object MapRouteRenderer {
                 cachedTrafficSections = emptyList()
                 lastTrimmedLat = Double.NaN
                 lastTrimmedLon = Double.NaN
+                lastTrimTimeMs = 0L
                 val empty = FeatureCollection.fromFeatures(emptyList())
                 altSrc.setGeoJson(empty)
                 travSrc.setGeoJson(empty)
@@ -954,6 +967,7 @@ object MapRouteRenderer {
                 }
                 lastTrimmedLat = Double.NaN
                 lastTrimmedLon = Double.NaN
+                lastTrimTimeMs = 0L
             }
 
             val allPts = cachedSmoothedMapLibrePts
@@ -1009,9 +1023,10 @@ object MapRouteRenderer {
             val mlPts = cachedSmoothedMapLibrePts
             if (smoothedPts.size < 2 || mlPts.size != smoothedPts.size) return@runOnMainIfLoaded
 
+            val nowMs = android.os.SystemClock.uptimeMillis()
             if (lastTrimmedLat.isFinite() && lastTrimmedLon.isFinite()) {
                 val movedM = GeoMath.distanceMeters(GeoPoint(lastTrimmedLat, lastTrimmedLon), point)
-                if (movedM < 0.25) return@runOnMainIfLoaded
+                if (movedM < 0.75 || (movedM < 1.5 && (nowMs - lastTrimTimeMs) < 55L)) return@runOnMainIfLoaded
             }
 
             val mappedHint = if (cachedOrigToSmoothed.isNotEmpty()) {
@@ -1024,6 +1039,7 @@ object MapRouteRenderer {
             val proj = projectOntoPolyline(smoothedPts, point, mappedHint) ?: return@runOnMainIfLoaded
             lastTrimmedLat = point.lat
             lastTrimmedLon = point.lon
+            lastTrimTimeMs = nowMs
 
             val travSrc = style.getSourceAs<GeoJsonSource>(SRC_ROUTE_TRAVERSED) ?: return@runOnMainIfLoaded
             val baseSrc = style.getSourceAs<GeoJsonSource>(SRC_ROUTE_BASE) ?: return@runOnMainIfLoaded
@@ -1245,6 +1261,9 @@ class ChoreographerNavLoop(
     private var cameraBearing = 0f
     private var cameraZoom = 17.6
     private var cameraPitch = 52.0
+    private var cameraTargetLat = Double.NaN
+    private var cameraTargetLon = Double.NaN
+    private var smoothedLookAheadM = 0.0
 
     fun onLocationFix(
         target: GeoPoint,
@@ -1294,10 +1313,13 @@ class ChoreographerNavLoop(
             cameraPitch = p
             cameraInitialized = true
 
-            val lookAheadM = if (isActiveNav) (25.0 + safeSpeed * 0.45).coerceIn(25.0, 75.0) else 0.0
+            val lookAheadM = if (isActiveNav) (18.0 + safeSpeed * 0.35).coerceIn(18.0, 56.0) else 0.0
+            smoothedLookAheadM = lookAheadM
             val camTarget = if (lookAheadM > 0.0) {
                 GeoMath.projectPoint(target, safeBearing.toDouble(), lookAheadM)
             } else target
+            cameraTargetLat = camTarget.lat
+            cameraTargetLon = camTarget.lon
             onFrame(
                 FrameState(
                     puckPoint = target,
@@ -1379,10 +1401,13 @@ class ChoreographerNavLoop(
         if (pitch.isFinite()) cameraPitch = pitch
         cameraInitialized = true
         val puckPt = currentPuckPoint ?: point
-        val lookAheadM = if (isActiveNav) (25.0 + speedKmh * 0.45).coerceIn(25.0, 75.0) else 0.0
+        val lookAheadM = if (isActiveNav) (18.0 + speedKmh * 0.35).coerceIn(18.0, 56.0) else 0.0
+        smoothedLookAheadM = lookAheadM
         val camTarget = if (lookAheadM > 0.0) {
             GeoMath.projectPoint(puckPt, cameraBearing.toDouble(), lookAheadM)
         } else puckPt
+        cameraTargetLat = camTarget.lat
+        cameraTargetLon = camTarget.lon
         onFrame(
             FrameState(
                 puckPoint = puckPt,
@@ -1429,6 +1454,14 @@ class ChoreographerNavLoop(
             lat = sp.lat + (tp.lat - sp.lat) * frac,
             lon = sp.lon + (tp.lon - sp.lon) * frac
         )
+        if (isActiveNav && elapsedMs > interpDurationMs && speedKmh >= 5f) {
+            val extraSec = ((elapsedMs - interpDurationMs).coerceAtMost(350L)) / 1000.0
+            val dampedExtraSec = extraSec * (1.0 - 0.35 * (extraSec / 0.35))
+            val extDist = (speedKmh / 3.6) * dampedExtraSec
+            if (extDist > 0.0) {
+                puckPt = GeoMath.projectPoint(puckPt, targetBearing.toDouble(), extDist)
+            }
+        }
         var snappedToRoute = false
         if (isActiveNav && routePoints.size >= 2) {
             val snap = GeoMath.snapToPolyline(puckPt, routePoints, hintSegmentIndex)
@@ -1476,8 +1509,21 @@ class ChoreographerNavLoop(
             cameraZoom += (targetZ - cameraZoom) * camAlpha
             cameraPitch += (targetP - cameraPitch) * camAlpha
 
-            val lookAheadDistM = (18.0 + speedKmh * 0.35).coerceIn(18.0, 56.0)
-            GeoMath.projectPoint(puckPt, cameraBearing.toDouble(), lookAheadDistM)
+            val targetLookAheadM = (18.0 + speedKmh * 0.35).coerceIn(18.0, 56.0)
+            smoothedLookAheadM = if (smoothedLookAheadM > 0.0) {
+                MapRouteRenderer.smoothScalar(smoothedLookAheadM, targetLookAheadM, dtSec, tauSec = 0.45f)
+            } else targetLookAheadM
+            val desiredCamTarget = GeoMath.projectPoint(puckPt, cameraBearing.toDouble(), smoothedLookAheadM)
+            val shouldSnapCam = !cameraTargetLat.isFinite() || !cameraTargetLon.isFinite() ||
+                GeoMath.distanceMeters(GeoPoint(cameraTargetLat, cameraTargetLon), desiredCamTarget) > 120.0
+            if (shouldSnapCam) {
+                cameraTargetLat = desiredCamTarget.lat
+                cameraTargetLon = desiredCamTarget.lon
+            } else {
+                cameraTargetLat = MapRouteRenderer.smoothScalar(cameraTargetLat, desiredCamTarget.lat, dtSec, tauSec = 0.14f)
+                cameraTargetLon = MapRouteRenderer.smoothScalar(cameraTargetLon, desiredCamTarget.lon, dtSec, tauSec = 0.14f)
+            }
+            GeoPoint(cameraTargetLat, cameraTargetLon)
         } else {
             puckPt
         }
@@ -1510,6 +1556,9 @@ class ChoreographerNavLoop(
         }
         running = false
         lastFrameNanos = 0L
+        cameraTargetLat = Double.NaN
+        cameraTargetLon = Double.NaN
+        smoothedLookAheadM = 0.0
         Choreographer.getInstance().removeFrameCallback(this)
     }
 }
