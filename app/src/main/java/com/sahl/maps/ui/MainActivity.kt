@@ -1082,7 +1082,10 @@ class MainActivity : AppCompatActivity(), LocationListener {
         btnFasterRouteSwitch.setOnClickListener { app.navEngine.acceptFasterRoute() }
         btnFasterRouteKeep.setOnClickListener { app.navEngine.dismissFasterRoute() }
         btnSimulateRoute.setOnClickListener { app.navEngine.startSimulatedDrive() }
-        btnSimPill.setOnClickListener { app.navEngine.stopSimulation() }
+        btnSimPill.setOnClickListener {
+            app.navEngine.endSimulationAndReturnToMyLocation()
+            recenterActiveCamera()
+        }
         btnArrivedDone.setOnClickListener { app.navEngine.stopNavigation() }
 
         btnCancelPreview.setOnClickListener {

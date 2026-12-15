@@ -100,6 +100,47 @@ class NavigationEngineTest {
     }
 
     @Test
+    fun realGpsFixes_areIgnoredWhileSimulating() {
+        @Suppress("UNCHECKED_CAST")
+        val flow = NavigationEngine::class.java.getDeclaredField("_state")
+            .apply { isAccessible = true }.get(engine) as MutableStateFlow<NavState>
+        flow.value = flow.value.copy(isSimulating = true)
+
+        val simPoint = GeoPoint(25.2800, 51.5400)
+        engine.onLocationUpdate(simPoint, 90f, 19f, accuracyMeters = 4f, fromSimulation = true)
+        assertEquals(simPoint, engine.state.value.currentLocation)
+
+        // A stationary real fix far away must neither move the car nor start a reroute.
+        engine.onLocationUpdate(GeoPoint(25.3500, 51.4500), 0f, 0f)
+        assertEquals(simPoint, engine.state.value.currentLocation)
+        assertFalse(engine.state.value.isRerouting)
+        assertTrue(engine.state.value.speedKmh > 0)
+    }
+
+    @Test
+    fun stoppingSimulation_returnsToLastRealPosition() {
+        @Suppress("UNCHECKED_CAST")
+        val flow = NavigationEngine::class.java.getDeclaredField("_state")
+            .apply { isAccessible = true }.get(engine) as MutableStateFlow<NavState>
+
+        val realPoint = GeoPoint(25.2800, 51.5300)
+        engine.onLocationUpdate(realPoint, 0f, 0f)
+        flow.value = flow.value.copy(isSimulating = true)
+        engine.onLocationUpdate(GeoPoint(25.2800, 51.5700), 90f, 19f, accuracyMeters = 4f, fromSimulation = true)
+        // A real fix arriving mid-simulation is ignored but remembered.
+        engine.onLocationUpdate(realPoint, 0f, 0f)
+
+        engine.endSimulationAndReturnToMyLocation()
+
+        val st = engine.state.value
+        assertEquals(NavMode.EXPLORE, st.mode)
+        assertFalse(st.isSimulating)
+        assertNull(st.route)
+        assertEquals(realPoint, st.currentLocation)
+        assertEquals(0, st.speedKmh)
+    }
+
+    @Test
     fun arrival_populatesTripSummaryAndStopsSimulation() {
         engine.onLocationUpdate(dest.point, 90f, 5f)
         val st = engine.state.value

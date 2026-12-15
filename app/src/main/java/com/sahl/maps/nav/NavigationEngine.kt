@@ -65,6 +65,9 @@ class NavigationEngine(
     private var navigationStartTimeMs: Long = 0L
     private var simulationJob: Job? = null
 
+    private data class RealFix(val point: GeoPoint, val bearingDeg: Float, val accuracyMeters: Float)
+    private var lastRealFix: RealFix? = null
+
     fun apiLanguageTag(): String {
         return if (Locale.getDefault().language.equals("ar", ignoreCase = true)) "ar-SA" else "en-US"
     }
@@ -262,15 +265,35 @@ class NavigationEngine(
                     lon = curA.lon + (curB.lon - curA.lon) * t
                 )
                 val bearing = GeoMath.bearingDegrees(curA, curB)
-                onLocationUpdate(pos, bearing, speedMps, accuracyMeters = 4f)
+                onLocationUpdate(pos, bearing, speedMps, accuracyMeters = 4f, fromSimulation = true)
 
                 if (segIdx >= pts.lastIndex - 1 && t >= 0.98) {
-                    onLocationUpdate(route.destination.point, bearing, speedMps, accuracyMeters = 4f)
+                    onLocationUpdate(route.destination.point, bearing, speedMps, accuracyMeters = 4f, fromSimulation = true)
                     break
                 }
                 delay(tickMs)
             }
             _state.update { it.copy(isSimulating = false) }
+        }
+    }
+
+    /**
+     * Ends a simulated drive completely: navigation stops and the map returns to the
+     * phone's real position (the last real GPS fix) instead of staying on the fake route.
+     */
+    fun endSimulationAndReturnToMyLocation() {
+        val real = lastRealFix
+        stopNavigation()
+        if (real != null) {
+            _state.update {
+                it.copy(
+                    currentLocation = real.point,
+                    snappedLocation = null,
+                    accuracyMeters = real.accuracyMeters,
+                    bearingDegrees = real.bearingDeg,
+                    speedKmh = 0
+                )
+            }
         }
     }
 
@@ -517,9 +540,22 @@ class NavigationEngine(
         point: GeoPoint,
         bearingDeg: Float,
         speedMps: Float,
-        accuracyMeters: Float = 15f
+        accuracyMeters: Float = 15f,
+        fromSimulation: Boolean = false
     ) {
         if (!point.lat.isFinite() || !point.lon.isFinite()) return
+        // Remember where the phone really is, even while a simulation hides real fixes,
+        // so stopping the simulation can return the user to their true position.
+        if (!fromSimulation) {
+            lastRealFix = RealFix(
+                point = point,
+                bearingDeg = if (bearingDeg.isFinite()) bearingDeg else 0f,
+                accuracyMeters = if (accuracyMeters.isFinite()) accuracyMeters else 15f
+            )
+        }
+        // While a simulated drive runs, real GPS fixes (phone, car, foreground service) must not
+        // mix with simulated ones: they made the car jump, read 0 km/h and trigger false reroutes.
+        if (_state.value.isSimulating && !fromSimulation) return
         val safeBearing = if (bearingDeg.isFinite()) bearingDeg else 0f
         val safeSpeedMps = if (speedMps.isFinite() && speedMps >= 0f) speedMps else 0f
         val safeAccuracy = if (accuracyMeters.isFinite()) accuracyMeters else 15f
