@@ -24,9 +24,9 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.9"
-          cache-read-only: true
+          cache-read-only: ${{ github.event_name == 'pull_request' }}
       - name: Unit tests
-        run: gradle testDebugUnitTest --no-daemon
+        run: gradle testDebugUnitTest --no-daemon -Drobolectric.dependency.repo.url=https://maven-central.storage-download.googleapis.com/maven2
       - name: Lint
         run: |
           gradle lintDebug --no-daemon || {
