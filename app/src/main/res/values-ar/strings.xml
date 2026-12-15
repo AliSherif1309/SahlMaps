@@ -240,4 +240,7 @@
     <string name="mode_walk">مشي</string>
     <string name="mode_bike">دراجة</string>
     <string name="settings_avoid_ferries">تجنّب العبّارات</string>
+    <string name="offline_total_storage_fmt">إجمالي التخزين: %1$.1f م.ب (%2$d مناطق)</string>
+    <string name="offline_download_home_btn">تنزيل منطقة المنزل (15 كم)</string>
+    <string name="offline_update">تحديث</string>
 </resources>

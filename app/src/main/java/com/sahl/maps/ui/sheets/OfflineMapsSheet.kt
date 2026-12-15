@@ -27,6 +27,7 @@ import com.sahl.maps.ui.buildHairlineDivider
 import com.sahl.maps.ui.createSheetRoot
 import com.sahl.maps.ui.dp
 import com.sahl.maps.ui.roundedDrawable
+import com.sahl.maps.ui.sahlOutlinedButton
 import kotlinx.coroutines.launch
 import org.maplibre.android.geometry.LatLng
 import org.maplibre.android.geometry.LatLngBounds
@@ -54,8 +55,17 @@ internal fun MainActivity.showOfflineMapsSheet() {
         textSize = 18f
         setTypeface(typeface, Typeface.BOLD)
         textAlignment = View.TEXT_ALIGNMENT_VIEW_START
-        setPadding(0, 0, 0, dp(this@showOfflineMapsSheet, 8f))
+        setPadding(0, 0, 0, dp(this@showOfflineMapsSheet, 4f))
     })
+
+    val storageSummaryView = TextView(this).apply {
+        setTextColor(pal.textSecondary)
+        textSize = 12.5f
+        textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+        visibility = View.GONE
+        setPadding(0, 0, 0, dp(this@showOfflineMapsSheet, 8f))
+    }
+    root.addView(storageSummaryView)
 
     val statusView = TextView(this).apply {
         setTextColor(pal.textSecondary)
@@ -86,16 +96,72 @@ internal fun MainActivity.showOfflineMapsSheet() {
         cornerRadius = dp(this@showOfflineMapsSheet, 14f)
         minHeight = dp(this@showOfflineMapsSheet, 48f)
     }
+    val homePlace = app.savedPlaces.home
+    val downloadHomeBtn = if (homePlace != null) {
+        sahlOutlinedButton(getString(R.string.offline_download_home_btn), pal) {}.apply {
+            setIconResource(R.drawable.ic_home)
+            iconTint = ColorStateList.valueOf(accent)
+            setTextColor(accent)
+            minHeight = dp(this@showOfflineMapsSheet, 46f)
+        }
+    } else null
     val listContainer = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
     }
 
-    fun refreshRegions() {
+    fun setDownloadButtonsEnabled(enabled: Boolean) {
+        downloadBtn.isEnabled = enabled
+        downloadHomeBtn?.isEnabled = enabled
+    }
+
+    lateinit var refreshRegions: () -> Unit
+
+    fun beginTrackedDownload(startHandle: (onProgress: (Int, Long) -> Unit, onComplete: (Boolean, String) -> Unit) -> OfflineRegionManager.DownloadHandle) {
+        activeOfflineDownload?.cancel()
+        setDownloadButtonsEnabled(false)
+        statusView.visibility = View.VISIBLE
+        statusView.text = getString(R.string.offline_downloading_mb_fmt, 0, 0.0)
+        progressBar.progress = 0
+        progressBar.visibility = View.VISIBLE
+        cancelBtn.visibility = View.VISIBLE
+
+        activeOfflineDownload = startHandle(
+            { pct, bytes ->
+                runOnUiThread {
+                    if (isFinishing || isDestroyed) return@runOnUiThread
+                    progressBar.progress = pct
+                    statusView.text = getString(
+                        R.string.offline_downloading_mb_fmt,
+                        pct,
+                        OfflineRegionManager.bytesToMb(bytes)
+                    )
+                }
+            },
+            { ok, msg ->
+                runOnUiThread {
+                    activeOfflineDownload = null
+                    if (isFinishing || isDestroyed) return@runOnUiThread
+                    progressBar.visibility = View.GONE
+                    cancelBtn.visibility = View.GONE
+                    setDownloadButtonsEnabled(true)
+                    if (ok) {
+                        statusView.text = getString(R.string.offline_saved_fmt, msg)
+                    } else if (msg.isNotBlank()) {
+                        statusView.text = msg
+                    }
+                    refreshRegions()
+                }
+            }
+        )
+    }
+
+    refreshRegions = {
         OfflineRegionManager.listRegions(this) { regions ->
             runOnUiThread {
                 if (isFinishing || isDestroyed) return@runOnUiThread
                 listContainer.removeAllViews()
                 if (regions.isEmpty()) {
+                    storageSummaryView.visibility = View.GONE
                     listContainer.addView(TextView(this).apply {
                         text = getString(R.string.offline_empty)
                         setTextColor(pal.textSecondary)
@@ -105,6 +171,11 @@ internal fun MainActivity.showOfflineMapsSheet() {
                     })
                     return@runOnUiThread
                 }
+                val totalMb = OfflineRegionManager.bytesToMb(
+                    OfflineRegionManager.totalSizeBytes(regions.map { it.sizeBytes })
+                )
+                storageSummaryView.text = getString(R.string.offline_total_storage_fmt, totalMb, regions.size)
+                storageSummaryView.visibility = View.VISIBLE
                 regions.forEachIndexed { idx, info ->
                     val row = LinearLayout(this).apply {
                         orientation = LinearLayout.HORIZONTAL
@@ -136,11 +207,28 @@ internal fun MainActivity.showOfflineMapsSheet() {
                     }
                     row.addView(metaCol, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
                     row.addView(TextView(this).apply {
+                        text = getString(R.string.offline_update)
+                        setTextColor(accent)
+                        textSize = 13f
+                        setTypeface(typeface, Typeface.BOLD)
+                        setPadding(dp(this@showOfflineMapsSheet, 10f), dp(this@showOfflineMapsSheet, 6f), dp(this@showOfflineMapsSheet, 10f), dp(this@showOfflineMapsSheet, 6f))
+                        setOnClickListener {
+                            beginTrackedDownload { onProgress, onComplete ->
+                                OfflineRegionManager.updateRegion(
+                                    region = info.region,
+                                    name = info.name,
+                                    onProgress = onProgress,
+                                    onComplete = onComplete
+                                )
+                            }
+                        }
+                    })
+                    row.addView(TextView(this).apply {
                         text = getString(R.string.offline_delete)
                         setTextColor(ContextCompat.getColor(this@showOfflineMapsSheet, R.color.sahl_traffic_red))
                         textSize = 13f
                         setTypeface(typeface, Typeface.BOLD)
-                        setPadding(dp(this@showOfflineMapsSheet, 12f), dp(this@showOfflineMapsSheet, 6f), dp(this@showOfflineMapsSheet, 4f), dp(this@showOfflineMapsSheet, 6f))
+                        setPadding(dp(this@showOfflineMapsSheet, 10f), dp(this@showOfflineMapsSheet, 6f), dp(this@showOfflineMapsSheet, 4f), dp(this@showOfflineMapsSheet, 6f))
                         setOnClickListener {
                             showDeleteOfflineConfirm(info, pal) {
                                 refreshRegions()
@@ -166,7 +254,7 @@ internal fun MainActivity.showOfflineMapsSheet() {
                 progressBar.visibility = View.GONE
                 cancelBtn.visibility = View.GONE
                 cancelBtn.isEnabled = true
-                downloadBtn.isEnabled = true
+                setDownloadButtonsEnabled(true)
                 statusView.visibility = View.VISIBLE
                 statusView.text = getString(R.string.offline_cancelled)
                 refreshRegions()
@@ -192,44 +280,40 @@ internal fun MainActivity.showOfflineMapsSheet() {
         val centerPt = GeoPoint(targetBounds.center.latitude, targetBounds.center.longitude)
 
         promptOfflineRegionName(defaultName, centerPt, pal) { regionName ->
-            activeOfflineDownload?.cancel()
-            downloadBtn.isEnabled = false
-            statusView.visibility = View.VISIBLE
-            statusView.text = getString(R.string.offline_downloading_mb_fmt, 0, 0.0)
-            progressBar.progress = 0
-            progressBar.visibility = View.VISIBLE
-            cancelBtn.visibility = View.VISIBLE
+            beginTrackedDownload { onProgress, onComplete ->
+                OfflineRegionManager.downloadBounds(
+                    context = this,
+                    name = regionName,
+                    bounds = targetBounds,
+                    onProgress = onProgress,
+                    onComplete = onComplete
+                )
+            }
+        }
+    }
 
-            activeOfflineDownload = OfflineRegionManager.downloadBounds(
+    downloadHomeBtn?.setOnClickListener {
+        val home = homePlace ?: return@setOnClickListener
+        val homeBounds = OfflineRegionManager.boundsAround(home.point, 15.0)
+        val tileCount = OfflineRegionManager.estimateTileCount(homeBounds)
+        if (tileCount > OfflineRegionManager.MAX_TILES_PER_REGION) {
+            statusView.visibility = View.VISIBLE
+            statusView.text = getString(R.string.offline_area_too_large_fmt, tileCount)
+            Toast.makeText(
+                this,
+                getString(R.string.offline_area_too_large_fmt, tileCount),
+                Toast.LENGTH_LONG
+            ).show()
+            return@setOnClickListener
+        }
+        val homeName = home.name.ifBlank { getString(R.string.chip_home) }
+        beginTrackedDownload { onProgress, onComplete ->
+            OfflineRegionManager.downloadBounds(
                 context = this,
-                name = regionName,
-                bounds = targetBounds,
-                onProgress = { pct, bytes ->
-                    runOnUiThread {
-                        if (isFinishing || isDestroyed) return@runOnUiThread
-                        progressBar.progress = pct
-                        statusView.text = getString(
-                            R.string.offline_downloading_mb_fmt,
-                            pct,
-                            OfflineRegionManager.bytesToMb(bytes)
-                        )
-                    }
-                },
-                onComplete = { ok, msg ->
-                    runOnUiThread {
-                        activeOfflineDownload = null
-                        if (isFinishing || isDestroyed) return@runOnUiThread
-                        progressBar.visibility = View.GONE
-                        cancelBtn.visibility = View.GONE
-                        downloadBtn.isEnabled = true
-                        if (ok) {
-                            statusView.text = getString(R.string.offline_saved_fmt, msg)
-                        } else if (msg.isNotBlank()) {
-                            statusView.text = msg
-                        }
-                        refreshRegions()
-                    }
-                }
+                name = homeName,
+                bounds = homeBounds,
+                onProgress = onProgress,
+                onComplete = onComplete
             )
         }
     }
@@ -243,6 +327,12 @@ internal fun MainActivity.showOfflineMapsSheet() {
         LinearLayout.LayoutParams.MATCH_PARENT,
         LinearLayout.LayoutParams.WRAP_CONTENT
     ))
+    if (downloadHomeBtn != null) {
+        root.addView(downloadHomeBtn, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { topMargin = dp(this@showOfflineMapsSheet, 8f) })
+    }
     root.addView(cancelBtn, LinearLayout.LayoutParams(
         LinearLayout.LayoutParams.MATCH_PARENT,
         LinearLayout.LayoutParams.WRAP_CONTENT

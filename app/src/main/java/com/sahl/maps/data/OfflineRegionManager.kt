@@ -44,7 +44,7 @@ object OfflineRegionManager {
      * Handle for an active offline region download allowing safe cancellation at any stage
      * (including before MapLibre finishes creating the region entry).
      */
-    class DownloadHandle {
+    class DownloadHandle(private val deleteOnCancel: Boolean = true) {
         private val cancelled = AtomicBoolean(false)
         private val lock = Any()
         private var attachedRegion: OfflineRegion? = null
@@ -83,6 +83,10 @@ object OfflineRegionManager {
             runCatching {
                 region.setObserver(null)
                 region.setDownloadState(OfflineRegion.STATE_INACTIVE)
+                if (!deleteOnCancel) {
+                    onDone?.invoke()
+                    return
+                }
                 region.delete(object : OfflineRegion.OfflineRegionDeleteCallback {
                     override fun onDelete() {
                         onDone?.invoke()
@@ -166,6 +170,18 @@ object OfflineRegionManager {
     ): Boolean = estimateTileCount(north, south, east, west, minZoom, maxZoom) <= MAX_TILES_PER_REGION
 
     fun bytesToMb(bytes: Long): Double = bytes.coerceAtLeast(0L) / (1024.0 * 1024.0)
+
+    fun totalSizeBytes(sizes: Iterable<Long>): Long = sizes.sumOf { it.coerceAtLeast(0L) }
+
+    fun boundsAround(center: GeoPoint, radiusKm: Double = 15.0): LatLngBounds {
+        val latDelta = radiusKm / 111.0
+        val cosLat = kotlin.math.cos(Math.toRadians(center.lat)).coerceAtLeast(0.1)
+        val lonDelta = radiusKm / (111.0 * cosLat)
+        return LatLngBounds.Builder()
+            .include(LatLng(center.lat + latDelta, center.lon + lonDelta))
+            .include(LatLng(center.lat - latDelta, center.lon - lonDelta))
+            .build()
+    }
 
     fun listRegions(context: Context, onResult: (List<RegionInfo>) -> Unit) {
         OfflineManager.getInstance(context).listOfflineRegions(object : OfflineManager.ListOfflineRegionsCallback {
@@ -264,36 +280,7 @@ object OfflineRegionManager {
                         onComplete(false, "")
                         return
                     }
-                    offlineRegion.setDownloadState(OfflineRegion.STATE_ACTIVE)
-                    offlineRegion.setObserver(object : OfflineRegion.OfflineRegionObserver {
-                        override fun onStatusChanged(status: OfflineRegionStatus) {
-                            if (handle.isCancelled()) return
-                            val pct = if (status.requiredResourceCount > 0) {
-                                ((100.0 * status.completedResourceCount) / status.requiredResourceCount)
-                                    .toInt().coerceIn(0, 100)
-                            } else 0
-                            onProgress(pct, status.completedResourceSize)
-                            if (status.isComplete) {
-                                offlineRegion.setObserver(null)
-                                offlineRegion.setDownloadState(OfflineRegion.STATE_INACTIVE)
-                                onComplete(true, name)
-                            }
-                        }
-
-                        override fun onError(error: OfflineRegionError) {
-                            if (handle.isCancelled()) return
-                            offlineRegion.setObserver(null)
-                            offlineRegion.setDownloadState(OfflineRegion.STATE_INACTIVE)
-                            onComplete(false, error.message)
-                        }
-
-                        override fun mapboxTileCountLimitExceeded(limit: Long) {
-                            if (handle.isCancelled()) return
-                            offlineRegion.setObserver(null)
-                            offlineRegion.setDownloadState(OfflineRegion.STATE_INACTIVE)
-                            onComplete(false, "Tile limit exceeded ($limit)")
-                        }
-                    })
+                    observeDownload(offlineRegion, handle, name, onProgress, onComplete)
                 }
 
                 override fun onError(error: String) {
@@ -331,6 +318,71 @@ object OfflineRegionManager {
             onProgress = onProgress,
             onComplete = onComplete
         )
+    }
+
+    fun updateRegion(
+        region: OfflineRegion,
+        name: String,
+        onProgress: (percent: Int, downloadedBytes: Long) -> Unit,
+        onComplete: (Boolean, String) -> Unit
+    ): DownloadHandle {
+        val handle = DownloadHandle(deleteOnCancel = false)
+        if (!handle.attach(region)) {
+            onComplete(false, "")
+            return handle
+        }
+        region.invalidate(object : OfflineRegion.OfflineRegionInvalidateCallback {
+            override fun onInvalidate() {
+                if (handle.isCancelled()) return
+                observeDownload(region, handle, name, onProgress, onComplete)
+            }
+
+            override fun onError(error: String) {
+                if (!handle.isCancelled()) {
+                    onComplete(false, error)
+                }
+            }
+        })
+        return handle
+    }
+
+    private fun observeDownload(
+        offlineRegion: OfflineRegion,
+        handle: DownloadHandle,
+        name: String,
+        onProgress: (percent: Int, downloadedBytes: Long) -> Unit,
+        onComplete: (Boolean, String) -> Unit
+    ) {
+        offlineRegion.setDownloadState(OfflineRegion.STATE_ACTIVE)
+        offlineRegion.setObserver(object : OfflineRegion.OfflineRegionObserver {
+            override fun onStatusChanged(status: OfflineRegionStatus) {
+                if (handle.isCancelled()) return
+                val pct = if (status.requiredResourceCount > 0) {
+                    ((100.0 * status.completedResourceCount) / status.requiredResourceCount)
+                        .toInt().coerceIn(0, 100)
+                } else 0
+                onProgress(pct, status.completedResourceSize)
+                if (status.isComplete) {
+                    offlineRegion.setObserver(null)
+                    offlineRegion.setDownloadState(OfflineRegion.STATE_INACTIVE)
+                    onComplete(true, name)
+                }
+            }
+
+            override fun onError(error: OfflineRegionError) {
+                if (handle.isCancelled()) return
+                offlineRegion.setObserver(null)
+                offlineRegion.setDownloadState(OfflineRegion.STATE_INACTIVE)
+                onComplete(false, error.message)
+            }
+
+            override fun mapboxTileCountLimitExceeded(limit: Long) {
+                if (handle.isCancelled()) return
+                offlineRegion.setObserver(null)
+                offlineRegion.setDownloadState(OfflineRegion.STATE_INACTIVE)
+                onComplete(false, "Tile limit exceeded ($limit)")
+            }
+        })
     }
 
     fun deleteRegion(region: OfflineRegion, onDone: () -> Unit) {

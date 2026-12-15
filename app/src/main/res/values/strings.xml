@@ -240,4 +240,7 @@
     <string name="mode_walk">Walk</string>
     <string name="mode_bike">Bike</string>
     <string name="settings_avoid_ferries">Avoid ferries</string>
+    <string name="offline_total_storage_fmt">Total storage: %1$.1f MB (%2$d areas)</string>
+    <string name="offline_download_home_btn">Download Home Area (15 km)</string>
+    <string name="offline_update">Update</string>
 </resources>
