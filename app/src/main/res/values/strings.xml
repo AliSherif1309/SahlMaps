@@ -243,4 +243,7 @@
     <string name="offline_total_storage_fmt">Total storage: %1$.1f MB (%2$d areas)</string>
     <string name="offline_download_home_btn">Download Home Area (15 km)</string>
     <string name="offline_update">Update</string>
+    <string name="preview_step_fmt">Step %1$d/%2$d · Tap to return</string>
+    <string name="eta_pill_fastest_fmt">Fastest · %1$s</string>
+    <string name="eta_pill_delta_fmt">+%1$d min</string>
 </resources>

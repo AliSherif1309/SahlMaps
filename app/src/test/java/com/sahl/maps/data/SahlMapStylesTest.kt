@@ -97,4 +97,33 @@ class SahlMapStylesTest {
         assertTrue(json.contains("\"road-motorway-casing\""))
         assertTrue(json.contains("\"fill-extrusion-vertical-gradient\":true"))
     }
+
+    @Test
+    fun flagshipCartography_includesTunnelsBridgesShieldsCenterlinesOneWayAndPoisInBothThemes() {
+        val requiredIds = listOf(
+            "waterway",
+            "aeroway-area",
+            "aeroway-runway",
+            "road-tunnel-casing",
+            "road-tunnel-fill",
+            "road-bridge-shadow",
+            "road-bridge-casing",
+            "road-bridge-highway",
+            "road-centerline-dashes",
+            "road-oneway-arrows",
+            "highway-shields",
+            "poi-landmarks",
+            "road-labels",
+            "place-labels"
+        )
+        for (theme in listOf(SahlMapStyles.MapTheme.DOHA_DUSK, SahlMapStyles.MapTheme.DAYLIGHT_CREAM)) {
+            val obj = JSONObject(SahlMapStyles.buildStyleJson(theme, showTraffic = false, tomtomApiKey = ""))
+            val layers = obj.getJSONArray("layers")
+            val ids = (0 until layers.length()).map { layers.getJSONObject(it).getString("id") }
+            assertTrue("Missing flagship layers for $theme", ids.containsAll(requiredIds))
+            assertTrue(ids.indexOf("road-tunnel-fill") < ids.indexOf("road-highway"))
+            assertTrue(ids.indexOf("road-highway") < ids.indexOf("road-bridge-highway"))
+            assertTrue(ids.indexOf("road-bridge-highway") < ids.indexOf("road-labels"))
+        }
+    }
 }

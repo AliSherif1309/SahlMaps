@@ -9,13 +9,16 @@ import androidx.car.app.AppManager
 import androidx.car.app.CarContext
 import androidx.car.app.SurfaceCallback
 import androidx.car.app.SurfaceContainer
+import com.sahl.maps.R
 import com.sahl.maps.SahlMapsApp
+import com.sahl.maps.data.ManeuverKind
 import com.sahl.maps.data.NavMode
 import com.sahl.maps.data.NavState
+import com.sahl.maps.data.RoutePlan
 import com.sahl.maps.data.SahlMapStyles
-import com.sahl.maps.nav.GeoMath
+import com.sahl.maps.ui.ChoreographerNavLoop
+import com.sahl.maps.ui.Formatters
 import com.sahl.maps.ui.MapRouteRenderer
-import com.sahl.maps.ui.SmoothPuckAnimator
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -48,9 +51,35 @@ class CarMapSurfaceRenderer(
     private var followUser = true
     private var lastFramedPreviewRouteId: Long = -1L
 
-    private val puckAnimator = SmoothPuckAnimator { point, bearing, accuracy ->
-        map?.getStyle { style ->
-            MapRouteRenderer.updateUserLocation(style, point, bearing, accuracy)
+    private val navFrameLoop = ChoreographerNavLoop { frame ->
+        val mlMap = map ?: return@ChoreographerNavLoop
+        runCatching {
+            mlMap.getStyle { style ->
+                if (!style.isFullyLoaded) return@getStyle
+                MapRouteRenderer.updateUserLocation(
+                    style,
+                    frame.puckPoint,
+                    frame.puckBearing,
+                    frame.puckAccuracy,
+                    frame.haloPulseScale
+                )
+                if (frame.isActiveNav) {
+                    MapRouteRenderer.trimActiveRouteToPoint(
+                        style,
+                        frame.puckPoint,
+                        frame.hintSegmentIndex
+                    )
+                }
+            }
+            if (frame.isActiveNav && followUser) {
+                val pos = CameraPosition.Builder()
+                    .target(LatLng(frame.cameraTarget.lat, frame.cameraTarget.lon))
+                    .zoom(frame.cameraZoom)
+                    .bearing(frame.cameraBearing.toDouble())
+                    .tilt(frame.cameraPitch)
+                    .build()
+                mlMap.moveCamera(CameraUpdateFactory.newCameraPosition(pos))
+            }
         }
     }
 
@@ -155,6 +184,14 @@ class CarMapSurfaceRenderer(
                 selectedIndex = st.selectedRouteIndex,
                 traversedPointIndex = st.traversedPointIndex
             )
+            MapRouteRenderer.updateAlternativeEtaPills(
+                style = style,
+                alternatives = if (st.mode == NavMode.PREVIEW) st.alternatives else emptyList(),
+                selectedIndex = st.selectedRouteIndex,
+                isDark = carContext.isDarkMode
+            ) { alt, _, isSelected ->
+                formatCarEtaPill(st.alternatives, alt, isSelected)
+            }
         }
     }
 
@@ -173,23 +210,72 @@ class CarMapSurfaceRenderer(
 
     private fun renderNavState(st: NavState) {
         val mlMap = map ?: return
-        puckAnimator.animateTo(st.displayLocation, st.bearingDegrees, st.accuracyMeters)
+        val isNav = st.mode == NavMode.NAVIGATING
+        val isPreview = st.mode == NavMode.PREVIEW
+        val upcomingManeuverPoint = if (isNav) {
+            st.currentStep?.takeIf {
+                it.maneuver != ManeuverKind.ARRIVE && it.maneuver != ManeuverKind.DEPART
+            }?.point
+        } else null
+        navFrameLoop.onLocationFix(
+            target = st.displayLocation,
+            targetBearing = st.bearingDegrees,
+            targetAccuracy = st.accuracyMeters,
+            speedKmh = st.speedKmh.toFloat(),
+            routePoints = st.route?.points,
+            hintSegmentIndex = st.traversedPointIndex,
+            isActiveNav = isNav,
+            distanceToNextStepMeters = st.distanceToNextStepMeters,
+            upcomingManeuver = st.currentStep?.maneuver
+        )
         mlMap.getStyle { style ->
             MapRouteRenderer.updateIncidents(style, st.incidents)
             MapRouteRenderer.updateRoadReports(style, st.roadReports)
             MapRouteRenderer.updateRoute(
                 style = style,
                 route = st.route,
-                alternatives = if (st.mode == NavMode.PREVIEW) st.alternatives else emptyList(),
+                alternatives = if (isPreview) st.alternatives else emptyList(),
                 selectedIndex = st.selectedRouteIndex,
                 traversedPointIndex = st.traversedPointIndex
             )
+            MapRouteRenderer.updateAlternativeEtaPills(
+                style = style,
+                alternatives = if (isPreview) st.alternatives else emptyList(),
+                selectedIndex = st.selectedRouteIndex,
+                isDark = carContext.isDarkMode
+            ) { alt, _, isSelected ->
+                formatCarEtaPill(st.alternatives, alt, isSelected)
+            }
+            MapRouteRenderer.updateTurnArrow(
+                style = style,
+                maneuverPoint = upcomingManeuverPoint,
+                distanceToStepMeters = st.distanceToNextStepMeters,
+                hintSegmentIndex = st.traversedPointIndex
+            )
         }
-        if (st.mode == NavMode.PREVIEW && st.route != null && st.routeId != lastFramedPreviewRouteId) {
+        if (isPreview && st.route != null && st.routeId != lastFramedPreviewRouteId) {
             lastFramedPreviewRouteId = st.routeId
             fitPreviewBounds(mlMap, st.route.points)
-        } else if (followUser && st.mode != NavMode.PREVIEW) {
+        } else if (followUser && !isPreview && !isNav) {
             animateCarCamera(st)
+        }
+    }
+
+    private fun formatCarEtaPill(
+        alternatives: List<RoutePlan>,
+        alt: RoutePlan,
+        isSelected: Boolean
+    ): String {
+        val dur = Formatters.formatDuration(carContext, alt.travelTimeSeconds)
+        if (isSelected) {
+            return carContext.getString(R.string.eta_pill_fastest_fmt, dur)
+        }
+        val baseSec = alternatives.firstOrNull()?.travelTimeSeconds ?: alt.travelTimeSeconds
+        val deltaMin = ((alt.travelTimeSeconds - baseSec) / 60.0).let { kotlin.math.round(it).toInt() }
+        return if (deltaMin > 0) {
+            carContext.getString(R.string.eta_pill_delta_fmt, deltaMin)
+        } else {
+            dur
         }
     }
 
@@ -205,28 +291,31 @@ class CarMapSurfaceRenderer(
     }
 
     private fun animateCarCamera(st: NavState) {
-        val (zoom, tilt) = if (st.mode == NavMode.NAVIGATING) {
-            GeoMath.speedAdaptiveCamera(st.speedKmh)
-        } else {
-            14.2 to 0.0
-        }
-        val targetPoint = if (st.mode == NavMode.NAVIGATING) {
-            val lookAheadM = (35.0 + st.speedKmh * 0.65).coerceIn(35.0, 95.0)
-            GeoMath.projectPoint(st.displayLocation, st.bearingDegrees.toDouble(), lookAheadM)
-        } else {
-            st.displayLocation
+        if (st.mode == NavMode.NAVIGATING) {
+            val (zoom, tilt) = MapRouteRenderer.navAdaptiveCamera(
+                speedKmh = st.speedKmh.toFloat(),
+                distanceToNextStepMeters = st.distanceToNextStepMeters,
+                upcomingManeuver = st.currentStep?.maneuver
+            )
+            navFrameLoop.snapCameraTo(
+                point = st.displayLocation,
+                bearing = st.bearingDegrees,
+                zoom = zoom,
+                pitch = tilt
+            )
+            return
         }
         val pos = CameraPosition.Builder()
-            .target(LatLng(targetPoint.lat, targetPoint.lon))
-            .zoom(zoom)
-            .bearing(if (st.mode == NavMode.NAVIGATING) st.bearingDegrees.toDouble() else 0.0)
-            .tilt(tilt)
+            .target(LatLng(st.displayLocation.lat, st.displayLocation.lon))
+            .zoom(14.2)
+            .bearing(0.0)
+            .tilt(0.0)
             .build()
-        map?.animateCamera(CameraUpdateFactory.newCameraPosition(pos), 500)
+        map?.animateCamera(CameraUpdateFactory.newCameraPosition(pos), 450)
     }
 
     private fun releaseSurface() {
-        puckAnimator.cancel()
+        navFrameLoop.cancel()
         mapView?.let { mv ->
             mv.onPause()
             mv.onStop()

@@ -3,6 +3,7 @@ package com.sahl.maps.ui
 import android.app.Application
 import android.graphics.Bitmap
 import com.sahl.maps.data.GeoPoint
+import com.sahl.maps.data.ManeuverKind
 import com.sahl.maps.data.NavAvatarColor
 import com.sahl.maps.data.NavAvatarStyle
 import org.junit.Assert.assertEquals
@@ -158,5 +159,57 @@ class CinematicNavAndAvatarTest {
         }
         assertEquals(target, MapRouteRenderer.smoothScalar(Double.NaN, target, 0.016f, 0.14f), 1e-6)
         assertEquals(20.0, MapRouteRenderer.smoothScalar(10.0, 20.0, 1.0f, 0.01f), 1e-6)
+    }
+
+    @Test
+    fun advanceAlongPolyline_followsCornerWithoutCutting() {
+        val p0 = GeoPoint(25.2800, 51.5300)
+        val p1 = GeoPoint(25.2810, 51.5300) // ~111m north
+        val p2 = GeoPoint(25.2810, 51.5310) // ~100m east
+        val route = listOf(p0, p1, p2)
+
+        val res = MapRouteRenderer.advanceAlongPolyline(route, p0, distanceMeters = 140.0, hintSegmentIndex = 0)
+        assertNotNull(res)
+        val (pt, segIdx) = res!!
+        assertEquals(1, segIdx)
+        assertEquals(p1.lat, pt.lat, 1e-5)
+        assertTrue("Expected point east of corner, lon=${pt.lon}", pt.lon > p1.lon)
+    }
+
+    @Test
+    fun maneuverAwareCamera_zoomsInAndPitchesDownNearTurn() {
+        val (farZoom, farPitch) = MapRouteRenderer.navAdaptiveCamera(60f, 500, ManeuverKind.TURN_RIGHT)
+        val (nearZoom, nearPitch) = MapRouteRenderer.navAdaptiveCamera(60f, 40, ManeuverKind.TURN_RIGHT)
+        val (straightZoom, straightPitch) = MapRouteRenderer.navAdaptiveCamera(60f, 40, ManeuverKind.STRAIGHT)
+
+        assertTrue("Expected nearZoom ($nearZoom) > farZoom ($farZoom)", nearZoom > farZoom + 0.5)
+        assertTrue("Expected nearPitch ($nearPitch) < farPitch ($farPitch)", nearPitch < farPitch - 3.0)
+        assertEquals(farZoom, straightZoom, 1e-6)
+        assertEquals(farPitch, straightPitch, 1e-6)
+    }
+
+    @Test
+    fun computeTurnArrowGeometry_buildsBentStemAndExitBearing() {
+        val p0 = GeoPoint(25.2800, 51.5300)
+        val p1 = GeoPoint(25.2805, 51.5300) // ~55m north
+        val p2 = GeoPoint(25.2805, 51.5306) // ~60m east
+        val geom = MapRouteRenderer.computeTurnArrowGeometry(listOf(p0, p1, p2), p1, hintSegmentIndex = 0)
+        assertNotNull(geom)
+        geom!!
+        assertTrue(geom.stemPoints.size >= 3)
+        assertEquals(p1.lat, geom.tipPoint.lat, 1e-4)
+        assertTrue("Expected east exit bearing near 90 deg, was ${geom.exitBearing}", geom.exitBearing in 80f..100f)
+    }
+
+    @Test
+    fun pickEtaPillAnchor_prefersDivergingSegmentOnAlternativeRoute() {
+        val routeA = (0..10).map { i -> GeoPoint(25.2800 + i * 0.001, 51.5300) }
+        val routeB = (0..10).map { i ->
+            val lonOffset = if (i in 4..6) 0.004 else 0.0
+            GeoPoint(25.2800 + i * 0.001, 51.5300 + lonOffset)
+        }
+        val anchor = MapRouteRenderer.pickEtaPillAnchor(routeB, listOf(routeA))
+        assertNotNull(anchor)
+        assertTrue("Expected anchor on diverged branch, lon=${anchor!!.lon}", anchor.lon > 51.5320)
     }
 }
