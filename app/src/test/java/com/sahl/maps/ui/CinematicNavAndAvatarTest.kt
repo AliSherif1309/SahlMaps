@@ -146,4 +146,17 @@ class CinematicNavAndAvatarTest {
         }
         assertEquals(NavAvatarStyle.entries.size * NavAvatarColor.entries.size, renderedWithCtx.size)
     }
+
+    @Test
+    fun smoothScalar_convergesMonotonicallyAndHandlesNaN() {
+        var v = 10.0
+        val target = 50.0
+        for (i in 0 until 20) {
+            val next = MapRouteRenderer.smoothScalar(v, target, dtSec = 0.016f, tauSec = 0.14f)
+            assertTrue("Expected $next in ($v, $target]", next > v && next <= target)
+            v = next
+        }
+        assertEquals(target, MapRouteRenderer.smoothScalar(Double.NaN, target, 0.016f, 0.14f), 1e-6)
+        assertEquals(20.0, MapRouteRenderer.smoothScalar(10.0, 20.0, 1.0f, 0.01f), 1e-6)
+    }
 }
