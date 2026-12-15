@@ -243,4 +243,7 @@
     <string name="offline_total_storage_fmt">إجمالي التخزين: %1$.1f م.ب (%2$d مناطق)</string>
     <string name="offline_download_home_btn">تنزيل منطقة المنزل (15 كم)</string>
     <string name="offline_update">تحديث</string>
+    <string name="preview_step_fmt">الخطوة %1$d/%2$d · اضغط للعودة</string>
+    <string name="eta_pill_fastest_fmt">الأسرع · %1$s</string>
+    <string name="eta_pill_delta_fmt">+%1$d د</string>
 </resources>

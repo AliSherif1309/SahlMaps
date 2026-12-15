@@ -7,7 +7,9 @@ import android.graphics.Color
 import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.RectF
 import android.graphics.Shader
+import android.graphics.Typeface
 import android.os.Handler
 import android.os.Looper
 import android.view.Choreographer
@@ -15,6 +17,7 @@ import android.view.animation.OvershootInterpolator
 import com.sahl.maps.data.CongestionLevel
 import com.sahl.maps.data.GeoPoint
 import com.sahl.maps.data.HazardKind
+import com.sahl.maps.data.ManeuverKind
 import com.sahl.maps.data.NavAvatarColor
 import com.sahl.maps.data.NavAvatarStyle
 import com.sahl.maps.data.NavPuckScale
@@ -59,12 +62,16 @@ object MapRouteRenderer {
     private const val IMG_REP_HAZARD = "sahl-rep-hazard"
     private const val IMG_REP_ROADWORK = "sahl-rep-roadwork"
     private const val IMG_ROUTE_CHEVRON = "sahl-route-chevron-img"
+    private const val IMG_TURN_ARROW_HEAD = "sahl-turn-arrow-head-img"
 
     private const val SRC_ALT_ROUTES = "sahl-alt-routes-src"
     private const val SRC_ROUTE_TRAVERSED = "sahl-route-traversed-src"
     private const val SRC_ROUTE_BASE = "sahl-route-base-src"
     private const val SRC_ROUTE_TRAFFIC_MOD = "sahl-route-mod-src"
     private const val SRC_ROUTE_TRAFFIC_HEAVY = "sahl-route-heavy-src"
+    private const val SRC_TURN_ARROW_LINE = "sahl-turn-arrow-line-src"
+    private const val SRC_TURN_ARROW_HEAD = "sahl-turn-arrow-head-src"
+    private const val SRC_ALT_ETA_PILLS = "sahl-alt-eta-pills-src"
     private const val SRC_INCIDENTS = "sahl-incidents-src"
     private const val SRC_REPORTS = "sahl-reports-src"
     private const val SRC_USER = "sahl-user-src"
@@ -80,6 +87,10 @@ object MapRouteRenderer {
     private const val LYR_ROUTE_HEAVY = "sahl-route-heavy"
     private const val LYR_ROUTE_SHEEN = "sahl-route-sheen"
     private const val LYR_ROUTE_CHEVRONS = "sahl-route-chevrons"
+    private const val LYR_TURN_ARROW_SHADOW = "sahl-turn-arrow-shadow"
+    private const val LYR_TURN_ARROW_LINE = "sahl-turn-arrow-line"
+    private const val LYR_TURN_ARROW_HEAD = "sahl-turn-arrow-head"
+    const val LYR_ALT_ETA_PILLS = "sahl-alt-eta-pills"
     private const val LYR_INCIDENTS = "sahl-incidents"
     private const val LYR_REPORTS = "sahl-reports"
     private const val LYR_DEST_GLOW = "sahl-dest-glow"
@@ -363,6 +374,173 @@ object MapRouteRenderer {
         return zoom to pitch
     }
 
+    internal fun navAdaptiveCamera(
+        speedKmh: Float,
+        distanceToNextStepMeters: Int,
+        upcomingManeuver: ManeuverKind?
+    ): Pair<Double, Double> {
+        val (baseZoom, basePitch) = navAdaptiveCamera(speedKmh)
+        val isTurn = upcomingManeuver != null &&
+            upcomingManeuver != ManeuverKind.STRAIGHT &&
+            upcomingManeuver != ManeuverKind.DEPART
+        if (!isTurn || distanceToNextStepMeters !in 1..260) {
+            return baseZoom to basePitch
+        }
+        val t = (1.0 - distanceToNextStepMeters / 260.0).coerceIn(0.0, 1.0)
+        val focus = t * t * (3.0 - 2.0 * t)
+        val zoom = (baseZoom + 1.05 * focus).coerceAtMost(18.6)
+        val pitch = (basePitch - 7.5 * focus).coerceAtLeast(42.0)
+        return zoom to pitch
+    }
+
+    internal data class TurnArrowGeometry(
+        val stemPoints: List<GeoPoint>,
+        val tipPoint: GeoPoint,
+        val exitBearing: Float
+    )
+
+    internal fun advanceAlongPolyline(
+        points: List<GeoPoint>,
+        startPoint: GeoPoint,
+        distanceMeters: Double,
+        hintSegmentIndex: Int = 0
+    ): Pair<GeoPoint, Int>? {
+        if (points.size < 2 || !startPoint.lat.isFinite() || !startPoint.lon.isFinite()) return null
+        val proj = projectOntoPolyline(points, startPoint, hintSegmentIndex) ?: return null
+        if (!distanceMeters.isFinite() || distanceMeters <= 0.0) {
+            return proj.projected to proj.segmentIndex
+        }
+        var walked = 0.0
+        var prev = proj.projected
+        var idx = proj.segmentIndex + 1
+        while (idx <= points.lastIndex) {
+            val next = points[idx]
+            val segLen = GeoMath.distanceMeters(prev, next)
+            if (walked + segLen >= distanceMeters && segLen > 1e-4) {
+                val frac = (distanceMeters - walked) / segLen
+                val pt = GeoPoint(
+                    lat = prev.lat + (next.lat - prev.lat) * frac,
+                    lon = prev.lon + (next.lon - prev.lon) * frac
+                )
+                return pt to (idx - 1)
+            }
+            walked += segLen
+            prev = next
+            idx++
+        }
+        return points.last() to (points.lastIndex - 1)
+    }
+
+    internal fun computeTurnArrowGeometry(
+        routePoints: List<GeoPoint>,
+        maneuverPoint: GeoPoint,
+        hintSegmentIndex: Int,
+        preMeters: Double = 22.0,
+        postMeters: Double = 20.0
+    ): TurnArrowGeometry? {
+        if (routePoints.size < 2 || !maneuverPoint.lat.isFinite() || !maneuverPoint.lon.isFinite()) return null
+        val proj = projectOntoPolyline(routePoints, maneuverPoint, hintSegmentIndex) ?: return null
+        val anchor = proj.projected
+        val segIdx = proj.segmentIndex
+
+        // Walk backward along the polyline for the approach stem
+        val backward = ArrayList<GeoPoint>(6)
+        var backWalked = 0.0
+        var bCurr = anchor
+        var bIdx = segIdx
+        while (bIdx >= 0 && backWalked < preMeters) {
+            val prevPt = routePoints[bIdx]
+            val segLen = GeoMath.distanceMeters(bCurr, prevPt)
+            if (backWalked + segLen >= preMeters && segLen > 1e-4) {
+                val frac = (preMeters - backWalked) / segLen
+                backward.add(
+                    GeoPoint(
+                        lat = bCurr.lat + (prevPt.lat - bCurr.lat) * frac,
+                        lon = bCurr.lon + (prevPt.lon - bCurr.lon) * frac
+                    )
+                )
+                backWalked = preMeters
+                break
+            }
+            backward.add(prevPt)
+            backWalked += segLen
+            bCurr = prevPt
+            bIdx--
+        }
+        backward.reverse()
+
+        // Walk forward along the polyline for the exit stem
+        val forward = ArrayList<GeoPoint>(6)
+        var fwdWalked = 0.0
+        var fCurr = anchor
+        var fIdx = segIdx + 1
+        while (fIdx <= routePoints.lastIndex && fwdWalked < postMeters) {
+            val nextPt = routePoints[fIdx]
+            val segLen = GeoMath.distanceMeters(fCurr, nextPt)
+            if (fwdWalked + segLen >= postMeters && segLen > 1e-4) {
+                val frac = (postMeters - fwdWalked) / segLen
+                forward.add(
+                    GeoPoint(
+                        lat = fCurr.lat + (nextPt.lat - fCurr.lat) * frac,
+                        lon = fCurr.lon + (nextPt.lon - fCurr.lon) * frac
+                    )
+                )
+                fwdWalked = postMeters
+                break
+            }
+            forward.add(nextPt)
+            fwdWalked += segLen
+            fCurr = nextPt
+            fIdx++
+        }
+
+        val stem = ArrayList<GeoPoint>(backward.size + 1 + forward.size)
+        stem.addAll(backward)
+        stem.add(anchor)
+        stem.addAll(forward)
+        if (stem.size < 2) return null
+
+        val tip = stem.last()
+        val prevToTip = stem[stem.lastIndex - 1]
+        val exitBearing = if (GeoMath.distanceMeters(prevToTip, tip) >= 0.5) {
+            GeoMath.bearingDegrees(prevToTip, tip)
+        } else {
+            GeoMath.bearingDegrees(routePoints[segIdx], routePoints[segIdx + 1])
+        }
+        return TurnArrowGeometry(stem, tip, exitBearing)
+    }
+
+    internal fun pickEtaPillAnchor(
+        routePoints: List<GeoPoint>,
+        otherRoutes: List<List<GeoPoint>>
+    ): GeoPoint? {
+        if (routePoints.size < 2) return routePoints.firstOrNull()
+        val startIdx = (routePoints.size * 0.25).toInt().coerceIn(0, routePoints.lastIndex)
+        val endIdx = (routePoints.size * 0.75).toInt().coerceIn(startIdx, routePoints.lastIndex)
+        if (otherRoutes.isEmpty()) {
+            return routePoints[(startIdx + endIdx) / 2]
+        }
+        val step = ((endIdx - startIdx) / 10).coerceAtLeast(1)
+        var bestPt = routePoints[(startIdx + endIdx) / 2]
+        var bestMinDist = -1.0
+        var i = startIdx
+        while (i <= endIdx) {
+            val cand = routePoints[i]
+            var minDist = Double.POSITIVE_INFINITY
+            for (other in otherRoutes) {
+                if (other.size < 2) continue
+                val d = GeoMath.distanceToPolylineMeters(cand, other)
+                if (d < minDist) minDist = d
+            }
+            if (minDist > bestMinDist) {
+                bestMinDist = minDist
+                bestPt = cand
+            }
+            i += step
+        }
+        return bestPt
+    }
+
     internal fun computeTurnArrowPlacement(
         routePoints: List<GeoPoint>,
         maneuverPoint: GeoPoint,
@@ -398,6 +576,104 @@ object MapRouteRenderer {
             GeoMath.bearingDegrees(routePoints[i0], routePoints[i0 + 1])
         }
         return proj.projected to bearing
+    }
+
+    private fun turnArrowHeadBitmap(): Bitmap {
+        val cached = badgeCache[IMG_TURN_ARROW_HEAD]
+        if (cached != null && !cached.isRecycled) return cached
+        val fresh = createTurnArrowHeadBitmap()
+        badgeCache[IMG_TURN_ARROW_HEAD] = fresh
+        return fresh
+    }
+
+    private fun createTurnArrowHeadBitmap(): Bitmap {
+        val size = 96
+        val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+        val head = Path().apply {
+            moveTo(48f, 12f)
+            lineTo(84f, 74f)
+            lineTo(48f, 60f)
+            lineTo(12f, 74f)
+            close()
+        }
+        // Soft drop shadow
+        val shadow = Path(head).apply { offset(0f, 4f) }
+        canvas.drawPath(shadow, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0x55000000
+            style = Paint.Style.FILL
+        })
+        // Warm gold outer stroke
+        canvas.drawPath(head, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#D4A359")
+            style = Paint.Style.STROKE
+            strokeWidth = 7f
+            strokeJoin = Paint.Join.ROUND
+        })
+        // Crisp luminous white fill
+        canvas.drawPath(head, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            style = Paint.Style.FILL
+        })
+        return bmp
+    }
+
+    private fun createEtaPillBitmap(label: String, isSelected: Boolean, isDark: Boolean): Bitmap {
+        val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            textSize = 34f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            color = when {
+                isSelected -> Color.parseColor("#F8F5EE")
+                isDark -> Color.parseColor("#E8EEF5")
+                else -> Color.parseColor("#182622")
+            }
+        }
+        val textWidth = textPaint.measureText(label)
+        val hPad = 26f
+        val vPad = 14f
+        val fm = textPaint.fontMetrics
+        val textHeight = fm.descent - fm.ascent
+        val w = (textWidth + hPad * 2f).toInt().coerceAtLeast(88)
+        val h = (textHeight + vPad * 2f + 8f).toInt().coerceAtLeast(56)
+        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+        val rect = RectF(4f, 2f, w - 4f, h - 6f)
+        val radius = rect.height() / 2f
+
+        // Subtle shadow
+        canvas.drawRoundRect(
+            RectF(rect.left, rect.top + 3f, rect.right, rect.bottom + 3f),
+            radius,
+            radius,
+            Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = 0x4D000000
+                style = Paint.Style.FILL
+            }
+        )
+        // Pill fill
+        val bgColor = when {
+            isSelected -> Color.parseColor("#0E4D3B")
+            isDark -> 0xEA16202B.toInt()
+            else -> 0xF2FAF8F2.toInt()
+        }
+        canvas.drawRoundRect(rect, radius, radius, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = bgColor
+            style = Paint.Style.FILL
+        })
+        // Pill border
+        val strokeColor = when {
+            isSelected -> Color.parseColor("#D4A359")
+            isDark -> 0x55FFFFFF
+            else -> 0x330E4D3B
+        }
+        canvas.drawRoundRect(rect, radius, radius, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = strokeColor
+            style = Paint.Style.STROKE
+            strokeWidth = if (isSelected) 3.5f else 2.2f
+        })
+        val baseline = rect.centerY() - (fm.ascent + fm.descent) / 2f
+        canvas.drawText(label, rect.centerX() - textWidth / 2f, baseline, textPaint)
+        return bmp
     }
 
     private fun routeChevronBitmap(): Bitmap {
@@ -557,6 +833,19 @@ object MapRouteRenderer {
         }
     }
 
+    private fun addLayerBelowIfMissing(style: Style, layer: Layer, belowLayerId: String) {
+        if (!style.isFullyLoaded) return
+        runCatching {
+            if (style.getLayer(layer.id) == null) {
+                if (style.getLayer(belowLayerId) != null) {
+                    style.addLayerBelow(layer, belowLayerId)
+                } else {
+                    style.addLayer(layer)
+                }
+            }
+        }
+    }
+
     fun updateAvatarAppearance(
         style: Style,
         avatarStyle: NavAvatarStyle,
@@ -591,20 +880,26 @@ object MapRouteRenderer {
             addImageIfValid(style, IMG_REP_HAZARD, incidentBadgeBitmap(IMG_REP_HAZARD, "#EA580C", "▲"))
             addImageIfValid(style, IMG_REP_ROADWORK, incidentBadgeBitmap(IMG_REP_ROADWORK, "#D97706", "⚒"))
             addImageIfValid(style, IMG_ROUTE_CHEVRON, routeChevronBitmap())
+            addImageIfValid(style, IMG_TURN_ARROW_HEAD, turnArrowHeadBitmap())
 
             addSourceIfMissing(style, GeoJsonSource(SRC_ALT_ROUTES))
             addSourceIfMissing(style, GeoJsonSource(SRC_ROUTE_TRAVERSED))
             addSourceIfMissing(style, GeoJsonSource(SRC_ROUTE_BASE))
             addSourceIfMissing(style, GeoJsonSource(SRC_ROUTE_TRAFFIC_MOD))
             addSourceIfMissing(style, GeoJsonSource(SRC_ROUTE_TRAFFIC_HEAVY))
+            addSourceIfMissing(style, GeoJsonSource(SRC_TURN_ARROW_LINE))
+            addSourceIfMissing(style, GeoJsonSource(SRC_TURN_ARROW_HEAD))
+            addSourceIfMissing(style, GeoJsonSource(SRC_ALT_ETA_PILLS))
             addSourceIfMissing(style, GeoJsonSource(SRC_INCIDENTS))
             addSourceIfMissing(style, GeoJsonSource(SRC_REPORTS))
             addSourceIfMissing(style, GeoJsonSource(SRC_DEST))
             addSourceIfMissing(style, GeoJsonSource(SRC_DROPPED_PIN))
             addSourceIfMissing(style, GeoJsonSource(SRC_USER))
 
-            // Inactive alternative routes (muted emerald/slate)
-            addLayerIfMissing(
+            val labelAnchor = "road-labels"
+
+            // Inactive alternative routes (muted emerald/slate) — layered cleanly under road labels
+            addLayerBelowIfMissing(
                 style,
                 LineLayer(LYR_ALT_ROUTES, SRC_ALT_ROUTES).withProperties(
                     lineColor("#4D6E64"),
@@ -612,11 +907,12 @@ object MapRouteRenderer {
                     lineWidth(zoomWidthExpr(1.4f, 8 to 4.5f, 13 to 8f, 17 to 11.5f)),
                     lineCap(Property.LINE_CAP_ROUND),
                     lineJoin(Property.LINE_JOIN_ROUND)
-                )
+                ),
+                labelAnchor
             )
 
             // Already-traversed portion whisper-faint behind the user
-            addLayerIfMissing(
+            addLayerBelowIfMissing(
                 style,
                 LineLayer(LYR_ROUTE_TRAVERSED, SRC_ROUTE_TRAVERSED).withProperties(
                     lineColor("#3B4D63"),
@@ -624,11 +920,12 @@ object MapRouteRenderer {
                     lineWidth(zoomWidthExpr(1.4f, 8 to 4f, 13 to 7.5f, 17 to 11f)),
                     lineCap(Property.LINE_CAP_ROUND),
                     lineJoin(Property.LINE_JOIN_ROUND)
-                )
+                ),
+                labelAnchor
             )
 
             // Flagship Sahl Emerald route ribbon: clean dark drop-shadow + deep emerald casing + luminous emerald-teal core
-            addLayerIfMissing(
+            addLayerBelowIfMissing(
                 style,
                 LineLayer(LYR_ROUTE_SHADOW, SRC_ROUTE_BASE).withProperties(
                     lineColor("#070C12"),
@@ -638,46 +935,51 @@ object MapRouteRenderer {
                     lineTranslate(arrayOf(0f, 3.0f)),
                     lineCap(Property.LINE_CAP_ROUND),
                     lineJoin(Property.LINE_JOIN_ROUND)
-                )
+                ),
+                labelAnchor
             )
-            addLayerIfMissing(
+            addLayerBelowIfMissing(
                 style,
                 LineLayer(LYR_ROUTE_CASING, SRC_ROUTE_BASE).withProperties(
                     lineColor("#043D2E"),
                     lineWidth(zoomWidthExpr(1.4f, 8 to 7.2f, 13 to 13.0f, 17 to 19.6f)),
                     lineCap(Property.LINE_CAP_ROUND),
                     lineJoin(Property.LINE_JOIN_ROUND)
-                )
+                ),
+                labelAnchor
             )
-            addLayerIfMissing(
+            addLayerBelowIfMissing(
                 style,
                 LineLayer(LYR_ROUTE_CLEAR, SRC_ROUTE_BASE).withProperties(
                     lineColor("#00D69E"),
                     lineWidth(zoomWidthExpr(1.4f, 8 to 5.0f, 13 to 9.8f, 17 to 15.0f)),
                     lineCap(Property.LINE_CAP_ROUND),
                     lineJoin(Property.LINE_JOIN_ROUND)
-                )
+                ),
+                labelAnchor
             )
-            addLayerIfMissing(
+            addLayerBelowIfMissing(
                 style,
                 LineLayer(LYR_ROUTE_MOD, SRC_ROUTE_TRAFFIC_MOD).withProperties(
                     lineColor("#F59E0B"),
                     lineWidth(zoomWidthExpr(1.4f, 8 to 5.0f, 13 to 9.8f, 17 to 15.0f)),
                     lineCap(Property.LINE_CAP_ROUND),
                     lineJoin(Property.LINE_JOIN_ROUND)
-                )
+                ),
+                labelAnchor
             )
-            addLayerIfMissing(
+            addLayerBelowIfMissing(
                 style,
                 LineLayer(LYR_ROUTE_HEAVY, SRC_ROUTE_TRAFFIC_HEAVY).withProperties(
                     lineColor("#EF4444"),
                     lineWidth(zoomWidthExpr(1.4f, 8 to 5.0f, 13 to 9.8f, 17 to 15.0f)),
                     lineCap(Property.LINE_CAP_ROUND),
                     lineJoin(Property.LINE_JOIN_ROUND)
-                )
+                ),
+                labelAnchor
             )
             // Soft specular highlight along the ribbon centre-line so the route reads as a glossy tube
-            addLayerIfMissing(
+            addLayerBelowIfMissing(
                 style,
                 LineLayer(LYR_ROUTE_SHEEN, SRC_ROUTE_BASE).withProperties(
                     lineColor("#FFFFFF"),
@@ -687,9 +989,10 @@ object MapRouteRenderer {
                     lineTranslate(arrayOf(0f, -1.6f)),
                     lineCap(Property.LINE_CAP_ROUND),
                     lineJoin(Property.LINE_JOIN_ROUND)
-                )
+                ),
+                labelAnchor
             )
-            addLayerIfMissing(
+            addLayerBelowIfMissing(
                 style,
                 SymbolLayer(LYR_ROUTE_CHEVRONS, SRC_ROUTE_BASE).withProperties(
                     symbolPlacement(Property.SYMBOL_PLACEMENT_LINE),
@@ -701,7 +1004,56 @@ object MapRouteRenderer {
                     iconPitchAlignment(Property.ICON_PITCH_ALIGNMENT_MAP),
                     iconAllowOverlap(false),
                     iconIgnorePlacement(false)
-                ).apply { minZoom = 14.5f }
+                ).apply { minZoom = 14.5f },
+                labelAnchor
+            )
+
+            // On-map 3D turn arrow painted directly over the route at upcoming intersections
+            addLayerBelowIfMissing(
+                style,
+                LineLayer(LYR_TURN_ARROW_SHADOW, SRC_TURN_ARROW_LINE).withProperties(
+                    lineColor("#0A1016"),
+                    lineOpacity(0.50f),
+                    lineWidth(zoomWidthExpr(1.4f, 13 to 8.5f, 16 to 12.5f, 18 to 17.0f)),
+                    lineBlur(2.5f),
+                    lineCap(Property.LINE_CAP_ROUND),
+                    lineJoin(Property.LINE_JOIN_ROUND)
+                ),
+                labelAnchor
+            )
+            addLayerBelowIfMissing(
+                style,
+                LineLayer(LYR_TURN_ARROW_LINE, SRC_TURN_ARROW_LINE).withProperties(
+                    lineColor("#FFFFFF"),
+                    lineWidth(zoomWidthExpr(1.4f, 13 to 5.0f, 16 to 7.8f, 18 to 11.2f)),
+                    lineCap(Property.LINE_CAP_ROUND),
+                    lineJoin(Property.LINE_JOIN_ROUND)
+                ),
+                labelAnchor
+            )
+            addLayerBelowIfMissing(
+                style,
+                SymbolLayer(LYR_TURN_ARROW_HEAD, SRC_TURN_ARROW_HEAD).withProperties(
+                    iconImage(IMG_TURN_ARROW_HEAD),
+                    iconSize(Expression.coalesce(Expression.get("scale"), Expression.literal(0.45))),
+                    iconRotate(Expression.coalesce(Expression.get("bearing"), Expression.literal(0.0))),
+                    iconRotationAlignment(Property.ICON_ROTATION_ALIGNMENT_MAP),
+                    iconPitchAlignment(Property.ICON_PITCH_ALIGNMENT_MAP),
+                    iconAllowOverlap(true),
+                    iconIgnorePlacement(true)
+                ),
+                labelAnchor
+            )
+
+            // Floating alternative-route ETA pills (tappable on map)
+            addLayerIfMissing(
+                style,
+                SymbolLayer(LYR_ALT_ETA_PILLS, SRC_ALT_ETA_PILLS).withProperties(
+                    iconImage(Expression.get("icon")),
+                    iconSize(0.75f),
+                    iconAllowOverlap(true),
+                    iconIgnorePlacement(true)
+                )
             )
 
             // Live TomTom Traffic Incidents markers
@@ -943,6 +1295,8 @@ object MapRouteRenderer {
                 modSrc.setGeoJson(empty)
                 heavySrc.setGeoJson(empty)
                 destSrc.setGeoJson(empty)
+                style.getSourceAs<GeoJsonSource>(SRC_TURN_ARROW_LINE)?.setGeoJson(empty)
+                style.getSourceAs<GeoJsonSource>(SRC_TURN_ARROW_HEAD)?.setGeoJson(empty)
                 return@runOnMainIfLoaded
             }
 
@@ -1113,14 +1467,78 @@ object MapRouteRenderer {
         }
     }
 
-    @Suppress("UNUSED_PARAMETER")
     fun updateTurnArrow(
         style: Style,
         maneuverPoint: GeoPoint?,
         distanceToStepMeters: Int,
         hintSegmentIndex: Int = 0
     ) {
-        // Replaced by integrated route-line directional chevrons (LYR_ROUTE_CHEVRONS).
+        runOnMainIfLoaded(style) {
+            ensureLayers(style)
+            val lineSrc = style.getSourceAs<GeoJsonSource>(SRC_TURN_ARROW_LINE) ?: return@runOnMainIfLoaded
+            val headSrc = style.getSourceAs<GeoJsonSource>(SRC_TURN_ARROW_HEAD) ?: return@runOnMainIfLoaded
+            val smoothed = cachedSmoothedPoints
+            if (maneuverPoint == null || distanceToStepMeters !in 1..450 || smoothed.size < 2) {
+                val empty = FeatureCollection.fromFeatures(emptyList())
+                lineSrc.setGeoJson(empty)
+                headSrc.setGeoJson(empty)
+                return@runOnMainIfLoaded
+            }
+            val mappedHint = if (cachedOrigToSmoothed.isNotEmpty()) {
+                cachedOrigToSmoothed[hintSegmentIndex.coerceIn(0, cachedOrigToSmoothed.lastIndex)]
+            } else hintSegmentIndex
+            val geom = computeTurnArrowGeometry(smoothed, maneuverPoint, mappedHint)
+            if (geom == null) {
+                val empty = FeatureCollection.fromFeatures(emptyList())
+                lineSrc.setGeoJson(empty)
+                headSrc.setGeoJson(empty)
+                return@runOnMainIfLoaded
+            }
+            val linePts = geom.stemPoints.map { Point.fromLngLat(it.lon, it.lat) }
+            lineSrc.setGeoJson(Feature.fromGeometry(LineString.fromLngLats(linePts)))
+            val headScale = if (distanceToStepMeters <= 120) 0.56 else 0.44
+            val headFeat = Feature.fromGeometry(Point.fromLngLat(geom.tipPoint.lon, geom.tipPoint.lat)).apply {
+                addNumberProperty("bearing", geom.exitBearing)
+                addNumberProperty("scale", headScale)
+            }
+            headSrc.setGeoJson(headFeat)
+        }
+    }
+
+    fun updateAlternativeEtaPills(
+        style: Style,
+        alternatives: List<RoutePlan>,
+        selectedIndex: Int,
+        isDark: Boolean,
+        formatEta: (RoutePlan, Int, Boolean) -> String
+    ) {
+        runOnMainIfLoaded(style) {
+            ensureLayers(style)
+            val src = style.getSourceAs<GeoJsonSource>(SRC_ALT_ETA_PILLS) ?: return@runOnMainIfLoaded
+            if (alternatives.size <= 1) {
+                src.setGeoJson(FeatureCollection.fromFeatures(emptyList()))
+                return@runOnMainIfLoaded
+            }
+            val features = ArrayList<Feature>(alternatives.size)
+            alternatives.forEachIndexed { idx, alt ->
+                val isSelected = idx == selectedIndex
+                val otherPts = alternatives.mapIndexedNotNull { oIdx, other ->
+                    if (oIdx == idx) null else other.points
+                }
+                val anchor = pickEtaPillAnchor(alt.points, otherPts) ?: return@forEachIndexed
+                val label = formatEta(alt, idx, isSelected)
+                val imgId = "sahl-eta-pill-$idx"
+                val bmp = createEtaPillBitmap(label, isSelected, isDark)
+                addImageIfValid(style, imgId, bmp)
+                features.add(
+                    Feature.fromGeometry(Point.fromLngLat(anchor.lon, anchor.lat)).apply {
+                        addStringProperty("icon", imgId)
+                        addNumberProperty("routeIndex", idx)
+                    }
+                )
+            }
+            src.setGeoJson(FeatureCollection.fromFeatures(features))
+        }
     }
 }
 
@@ -1265,6 +1683,8 @@ class ChoreographerNavLoop(
     private var routePoints: List<GeoPoint> = emptyList()
     private var hintSegmentIndex = 0
     private var isActiveNav = false
+    private var distanceToNextStepMeters = Int.MAX_VALUE
+    private var upcomingManeuver: ManeuverKind? = null
 
     private var cameraInitialized = false
     private var cameraBearing = 0f
@@ -1281,11 +1701,23 @@ class ChoreographerNavLoop(
         speedKmh: Float = 0f,
         routePoints: List<GeoPoint>? = null,
         hintSegmentIndex: Int = 0,
-        isActiveNav: Boolean = false
+        isActiveNav: Boolean = false,
+        distanceToNextStepMeters: Int = Int.MAX_VALUE,
+        upcomingManeuver: ManeuverKind? = null
     ) {
         if (Looper.myLooper() != Looper.getMainLooper()) {
             mainHandler.post {
-                onLocationFix(target, targetBearing, targetAccuracy, speedKmh, routePoints, hintSegmentIndex, isActiveNav)
+                onLocationFix(
+                    target,
+                    targetBearing,
+                    targetAccuracy,
+                    speedKmh,
+                    routePoints,
+                    hintSegmentIndex,
+                    isActiveNav,
+                    distanceToNextStepMeters,
+                    upcomingManeuver
+                )
             }
             return
         }
@@ -1299,6 +1731,8 @@ class ChoreographerNavLoop(
         this.routePoints = routePoints.orEmpty()
         this.hintSegmentIndex = hintSegmentIndex
         this.isActiveNav = isActiveNav
+        this.distanceToNextStepMeters = distanceToNextStepMeters
+        this.upcomingManeuver = upcomingManeuver
 
         val now = System.currentTimeMillis()
         val prev = currentPuckPoint
@@ -1459,16 +1893,38 @@ class ChoreographerNavLoop(
         val elapsedMs = (System.currentTimeMillis() - fixStartMs).coerceAtLeast(0L)
         val frac = (elapsedMs.toFloat() / interpDurationMs.toFloat()).coerceIn(0f, 1f)
 
-        var puckPt = GeoPoint(
-            lat = sp.lat + (tp.lat - sp.lat) * frac,
-            lon = sp.lon + (tp.lon - sp.lon) * frac
-        )
-        if (isActiveNav && elapsedMs > interpDurationMs && speedKmh >= 5f) {
-            val extraSec = ((elapsedMs - interpDurationMs).coerceAtMost(350L)) / 1000.0
-            val dampedExtraSec = extraSec * (1.0 - 0.35 * (extraSec / 0.35))
-            val extDist = (speedKmh / 3.6) * dampedExtraSec
-            if (extDist > 0.0) {
-                puckPt = GeoMath.projectPoint(puckPt, targetBearing.toDouble(), extDist)
+        var puckPt: GeoPoint
+        if (isActiveNav && routePoints.size >= 2) {
+            val totalStepDist = GeoMath.distanceMeters(sp, tp)
+            val interpArc = if (totalStepDist in 0.5..160.0) {
+                MapRouteRenderer.advanceAlongPolyline(routePoints, sp, totalStepDist * frac, hintSegmentIndex)
+            } else null
+            puckPt = interpArc?.first ?: GeoPoint(
+                lat = sp.lat + (tp.lat - sp.lat) * frac,
+                lon = sp.lon + (tp.lon - sp.lon) * frac
+            )
+            if (elapsedMs > interpDurationMs && speedKmh >= 5f) {
+                val extraSec = ((elapsedMs - interpDurationMs).coerceAtMost(900L)) / 1000.0
+                // Smooth exponential velocity decay so 1Hz GPS gaps glide continuously without abrupt stops
+                val dampedExtraSec = 0.9 * (1.0 - kotlin.math.exp(-extraSec / 0.55)) * 0.55
+                val extDist = (speedKmh / 3.6) * dampedExtraSec
+                if (extDist > 0.05) {
+                    puckPt = MapRouteRenderer.advanceAlongPolyline(routePoints, puckPt, extDist, hintSegmentIndex)?.first
+                        ?: GeoMath.projectPoint(puckPt, targetBearing.toDouble(), extDist)
+                }
+            }
+        } else {
+            puckPt = GeoPoint(
+                lat = sp.lat + (tp.lat - sp.lat) * frac,
+                lon = sp.lon + (tp.lon - sp.lon) * frac
+            )
+            if (isActiveNav && elapsedMs > interpDurationMs && speedKmh >= 5f) {
+                val extraSec = ((elapsedMs - interpDurationMs).coerceAtMost(500L)) / 1000.0
+                val dampedExtraSec = extraSec * (1.0 - 0.35 * (extraSec / 0.5))
+                val extDist = (speedKmh / 3.6) * dampedExtraSec
+                if (extDist > 0.0) {
+                    puckPt = GeoMath.projectPoint(puckPt, targetBearing.toDouble(), extDist)
+                }
             }
         }
         var snappedToRoute = false
@@ -1513,12 +1969,23 @@ class ChoreographerNavLoop(
                 dtSec = dtSec,
                 tauSec = 0.22f
             )
-            val (targetZ, targetP) = MapRouteRenderer.navAdaptiveCamera(speedKmh)
+            val (targetZ, targetP) = MapRouteRenderer.navAdaptiveCamera(
+                speedKmh = speedKmh,
+                distanceToNextStepMeters = distanceToNextStepMeters,
+                upcomingManeuver = upcomingManeuver
+            )
             val camAlpha = 1.0 - kotlin.math.exp(-dtSec.toDouble() / 0.55)
             cameraZoom += (targetZ - cameraZoom) * camAlpha
             cameraPitch += (targetP - cameraPitch) * camAlpha
 
-            val targetLookAheadM = (18.0 + speedKmh * 0.35).coerceIn(18.0, 56.0)
+            val isTurnApproach = upcomingManeuver != null &&
+                upcomingManeuver != ManeuverKind.STRAIGHT &&
+                upcomingManeuver != ManeuverKind.DEPART &&
+                distanceToNextStepMeters in 1..260
+            val turnTighten = if (isTurnApproach) {
+                (1.0 - distanceToNextStepMeters / 260.0).coerceIn(0.0, 1.0) * 0.35
+            } else 0.0
+            val targetLookAheadM = ((18.0 + speedKmh * 0.35).coerceIn(18.0, 56.0)) * (1.0 - turnTighten)
             smoothedLookAheadM = if (smoothedLookAheadM > 0.0) {
                 MapRouteRenderer.smoothScalar(smoothedLookAheadM, targetLookAheadM, dtSec, tauSec = 0.45f)
             } else targetLookAheadM

@@ -11,6 +11,16 @@
         android:layout_width="match_parent"
         android:layout_height="match_parent" />
 
+    <!-- Atmospheric 3D horizon haze behind top HUD during tilted navigation -->
+    <View
+        android:id="@+id/horizonHazeView"
+        android:layout_width="match_parent"
+        android:layout_height="150dp"
+        android:layout_gravity="top"
+        android:alpha="0"
+        android:clickable="false"
+        android:focusable="false" />
+
     <!-- Top Overlay Container (edge-to-edge WindowInsets applied in MainActivity) -->
     <LinearLayout
         android:id="@+id/topOverlayContainer"
@@ -413,6 +423,20 @@
                             android:textColor="#CFE3DC"
                             android:textSize="13sp" />
                     </LinearLayout>
+
+                    <FrameLayout
+                        android:id="@+id/turnApproachTrack"
+                        android:layout_width="match_parent"
+                        android:layout_height="4dp"
+                        android:background="#26000000"
+                        android:visibility="gone">
+
+                        <View
+                            android:id="@+id/turnApproachProgress"
+                            android:layout_width="0dp"
+                            android:layout_height="match_parent"
+                            android:background="@color/sahl_warm_gold" />
+                    </FrameLayout>
                 </LinearLayout>
             </com.google.android.material.card.MaterialCardView>
 

@@ -10,6 +10,7 @@ import android.content.res.ColorStateList
 import android.content.res.Configuration
 import android.graphics.PointF
 import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
@@ -27,9 +28,11 @@ import android.text.InputType
 import android.text.TextWatcher
 import android.transition.AutoTransition
 import android.transition.TransitionManager
+import android.view.GestureDetector
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
@@ -176,6 +179,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
     }
 
     private lateinit var rootContainer: ViewGroup
+    private lateinit var horizonHazeView: View
     private lateinit var topOverlayContainer: ViewGroup
     private lateinit var bottomOverlayContainer: ViewGroup
     private lateinit var exploreTopGroup: View
@@ -191,7 +195,11 @@ class MainActivity : AppCompatActivity(), LocationListener {
     private lateinit var chipCoffee: Chip
     private lateinit var chipPharmacy: Chip
     private lateinit var navTopGroup: View
-    private lateinit var maneuverBannerCard: View
+    private lateinit var maneuverBannerCard: MaterialCardView
+    private lateinit var turnApproachTrack: View
+    private lateinit var turnApproachProgress: View
+    private var previewStepOffset: Int = 0
+    private var lastObservedStepIndex: Int = -1
     private lateinit var exploreBottomSheet: LinearLayout
     private lateinit var exploreBottomGroup: View
     private lateinit var exploreHandleHeader: View
@@ -405,6 +413,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
     private fun bindViews() {
         rootContainer = findViewById(R.id.rootContainer)
         mapView = findViewById(R.id.mapView)
+        horizonHazeView = findViewById(R.id.horizonHazeView)
         topOverlayContainer = findViewById(R.id.topOverlayContainer)
         bottomOverlayContainer = findViewById(R.id.bottomOverlayContainer)
         exploreTopGroup = findViewById(R.id.exploreTopGroup)
@@ -413,6 +422,8 @@ class MainActivity : AppCompatActivity(), LocationListener {
         btnSettings = findViewById(R.id.btnSettings)
         navTopGroup = findViewById(R.id.navTopGroup)
         maneuverBannerCard = findViewById(R.id.maneuverBannerCard)
+        turnApproachTrack = findViewById(R.id.turnApproachTrack)
+        turnApproachProgress = findViewById(R.id.turnApproachProgress)
         exploreBottomSheet = findViewById(R.id.exploreBottomSheet)
         exploreBottomGroup = findViewById(R.id.exploreBottomGroup)
         exploreHandleHeader = findViewById(R.id.exploreHandleHeader)
@@ -635,6 +646,13 @@ class MainActivity : AppCompatActivity(), LocationListener {
         }
         searchBarCard.setCardBackgroundColor(pal.glassSurface)
         searchBarCard.strokeColor = focusStroke
+
+        val hazeColors = if (isDark) {
+            intArrayOf(0xE0161E29.toInt(), 0x70161E29.toInt(), 0x00161E29)
+        } else {
+            intArrayOf(0xE0F4F1E8.toInt(), 0x70F4F1E8.toInt(), 0x00F4F1E8)
+        }
+        horizonHazeView.background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, hazeColors)
         searchSettingsDivider.setBackgroundColor(pal.divider)
         searchInput.setTextColor(pal.textPrimary)
         searchInput.setHintTextColor(pal.textSecondary)
@@ -802,6 +820,17 @@ class MainActivity : AppCompatActivity(), LocationListener {
             }
 
             if (st.mode == NavMode.PREVIEW && st.alternatives.size > 1) {
+                val pillHit = runCatching {
+                    val tapScreen = mlMap.projection.toScreenLocation(latLng)
+                    mlMap.queryRenderedFeatures(tapScreen, MapRouteRenderer.LYR_ALT_ETA_PILLS).firstOrNull()
+                }.getOrNull()
+                val pillIdx = pillHit?.getNumberProperty("routeIndex")?.toInt()
+                if (pillIdx != null && pillIdx in st.alternatives.indices && pillIdx != st.selectedRouteIndex) {
+                    rootContainer.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+                    app.navEngine.selectAlternativeRoute(pillIdx)
+                    return@addOnMapClickListener true
+                }
+
                 var bestIdx = -1
                 var bestDist = 140.0 // meters tap tolerance
                 st.alternatives.forEachIndexed { idx, alt ->
@@ -913,9 +942,57 @@ class MainActivity : AppCompatActivity(), LocationListener {
             }
         }
 
-        // Tappable maneuver banner opens Turn List bottom sheet
+        // Swipe left/right on maneuver banner to preview upcoming steps; tap to return or open Turn List
+        val bannerGesture = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
+            override fun onFling(
+                e1: MotionEvent?,
+                e2: MotionEvent,
+                velocityX: Float,
+                velocityY: Float
+            ): Boolean {
+                val dx = (e2.x - (e1?.x ?: e2.x))
+                val dy = (e2.y - (e1?.y ?: e2.y))
+                if (kotlin.math.abs(dx) <= kotlin.math.abs(dy) || kotlin.math.abs(dx) < dp(this@MainActivity, 28f)) {
+                    return false
+                }
+                val st = app.navEngine.state.value
+                val steps = st.route?.steps ?: return false
+                if (st.mode != NavMode.NAVIGATING || steps.isEmpty()) return false
+                val maxOffset = (steps.lastIndex - st.currentStepIndex).coerceAtLeast(0)
+                val nextOffset = if (dx < 0f) {
+                    (previewStepOffset + 1).coerceAtMost(maxOffset)
+                } else {
+                    (previewStepOffset - 1).coerceAtLeast(0)
+                }
+                if (nextOffset == previewStepOffset) return true
+                previewStepOffset = nextOffset
+                maneuverBannerCard.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+                if (previewStepOffset == 0) {
+                    recenterActiveCamera()
+                } else {
+                    followUser = false
+                    updateRecenterPillVisibility()
+                    val previewStep = steps.getOrNull(st.currentStepIndex + previewStepOffset)
+                    if (previewStep != null) {
+                        centerOn(previewStep.point, zoom = 17.2, bearing = st.bearingDegrees, tiltOverride = 40.0)
+                    }
+                }
+                renderState(app.navEngine.state.value)
+                return true
+            }
+        })
+        maneuverBannerCard.setOnTouchListener { _, event ->
+            bannerGesture.onTouchEvent(event)
+            false
+        }
         maneuverBannerCard.setOnClickListener {
-            showTurnListSheet()
+            if (previewStepOffset > 0) {
+                previewStepOffset = 0
+                recenterActiveCamera()
+                renderState(app.navEngine.state.value)
+            } else {
+                showTurnListSheet()
+            }
         }
 
         // Tappable Prayer-Aware ETA pill immediately opens Mosques along the active route
@@ -1158,6 +1235,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
 
     private fun recenterActiveCamera() {
         autoRecenterJob?.cancel()
+        previewStepOffset = 0
         followUser = true
         isOverviewMode = false
         updateRecenterPillVisibility()
@@ -2553,14 +2631,60 @@ class MainActivity : AppCompatActivity(), LocationListener {
                 tvSpeedLimit.visibility = View.GONE
             }
 
-            val step = st.currentStep
-            ivManeuverIcon.setImageResource(Formatters.maneuverIconRes(step?.maneuver))
-            tvTurnDistance.text = if (st.mode == NavMode.ARRIVED) getString(R.string.arrived)
-                else Formatters.formatDistance(this, st.distanceToNextStepMeters)
+            if (!isNav || st.currentStepIndex != lastObservedStepIndex) {
+                previewStepOffset = 0
+                lastObservedStepIndex = st.currentStepIndex
+            }
+            val steps = st.route?.steps.orEmpty()
+            val clampedOffset = if (isNav && steps.isNotEmpty()) {
+                previewStepOffset.coerceIn(0, (steps.lastIndex - st.currentStepIndex).coerceAtLeast(0))
+            } else 0
+            previewStepOffset = clampedOffset
+
+            val displayStep = if (clampedOffset > 0) {
+                steps.getOrNull(st.currentStepIndex + clampedOffset) ?: st.currentStep
+            } else {
+                st.currentStep
+            }
+            ivManeuverIcon.setImageResource(Formatters.maneuverIconRes(displayStep?.maneuver))
+            tvTurnDistance.text = when {
+                clampedOffset > 0 -> getString(
+                    R.string.preview_step_fmt,
+                    st.currentStepIndex + clampedOffset + 1,
+                    steps.size
+                )
+                st.mode == NavMode.ARRIVED -> getString(R.string.arrived)
+                else -> Formatters.formatDistance(this, st.distanceToNextStepMeters)
+            }
             tvTurnInstruction.text = when {
                 st.isRerouting -> getString(R.string.rerouting)
                 st.mode == NavMode.ARRIVED -> st.route?.destination?.name.orEmpty()
-                else -> Formatters.formatStepInstruction(this, step)
+                else -> Formatters.formatStepInstruction(this, displayStep)
+            }
+            maneuverBannerCard.strokeColor = if (clampedOffset > 0) {
+                palette().gold
+            } else {
+                0x70D4A359
+            }
+
+            if (isNav && clampedOffset == 0 && st.distanceToNextStepMeters in 1..300) {
+                turnApproachTrack.visibility = View.VISIBLE
+                val frac = (1f - st.distanceToNextStepMeters / 300f).coerceIn(0.05f, 1f)
+                val barColor = if (st.distanceToNextStepMeters <= 80) 0xFF00D69E.toInt() else palette().gold
+                turnApproachProgress.setBackgroundColor(barColor)
+                turnApproachTrack.post {
+                    val trackW = turnApproachTrack.width
+                    if (trackW > 0) {
+                        val lp = turnApproachProgress.layoutParams
+                        val targetW = (trackW * frac).toInt().coerceAtLeast(1)
+                        if (lp.width != targetW) {
+                            lp.width = targetW
+                            turnApproachProgress.layoutParams = lp
+                        }
+                    }
+                }
+            } else {
+                turnApproachTrack.visibility = View.GONE
             }
 
             val next = st.nextStep
@@ -2572,7 +2696,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
                 thenRow.visibility = View.GONE
             }
 
-            renderLaneGuidance(if (st.mode == NavMode.NAVIGATING) step?.lanes.orEmpty() else emptyList())
+            renderLaneGuidance(if (st.mode == NavMode.NAVIGATING) st.currentStep?.lanes.orEmpty() else emptyList())
 
             val dest = st.route?.destination?.point
             val prayerText = if (app.prefs.prayerEtaEnabled && dest != null && st.mode == NavMode.NAVIGATING) {
@@ -2633,6 +2757,15 @@ class MainActivity : AppCompatActivity(), LocationListener {
                 it.maneuver != ManeuverKind.ARRIVE && it.maneuver != ManeuverKind.DEPART
             }?.point
         } else null
+        val targetHazeAlpha = when {
+            isNav && !isOverviewMode -> 1f
+            (map?.cameraPosition?.tilt ?: 0.0) > 20.0 -> 0.35f
+            else -> 0f
+        }
+        if (horizonHazeView.alpha != targetHazeAlpha) {
+            horizonHazeView.animate().alpha(targetHazeAlpha).setDuration(260L).start()
+        }
+
         navFrameLoop.onLocationFix(
             target = st.displayLocation,
             targetBearing = effectiveBearing,
@@ -2640,7 +2773,9 @@ class MainActivity : AppCompatActivity(), LocationListener {
             speedKmh = st.speedKmh.toFloat(),
             routePoints = st.route?.points,
             hintSegmentIndex = st.traversedPointIndex,
-            isActiveNav = isNav
+            isActiveNav = isNav,
+            distanceToNextStepMeters = st.distanceToNextStepMeters,
+            upcomingManeuver = st.currentStep?.maneuver
         )
         runCatching {
             map?.getStyle { style ->
@@ -2654,6 +2789,14 @@ class MainActivity : AppCompatActivity(), LocationListener {
                     selectedIndex = st.selectedRouteIndex,
                     traversedPointIndex = st.traversedPointIndex
                 )
+                MapRouteRenderer.updateAlternativeEtaPills(
+                    style = style,
+                    alternatives = if (isPreview) st.alternatives else emptyList(),
+                    selectedIndex = st.selectedRouteIndex,
+                    isDark = palette().isDark
+                ) { alt, _, isSelected ->
+                    formatEtaPillLabel(st.alternatives, alt, isSelected)
+                }
                 MapRouteRenderer.updateTurnArrow(
                     style = style,
                     maneuverPoint = upcomingManeuverPoint,
@@ -2791,9 +2934,35 @@ class MainActivity : AppCompatActivity(), LocationListener {
                         selectedIndex = st.selectedRouteIndex,
                         traversedPointIndex = st.traversedPointIndex
                     )
+                    MapRouteRenderer.updateAlternativeEtaPills(
+                        style = style,
+                        alternatives = if (st.mode == NavMode.PREVIEW) st.alternatives else emptyList(),
+                        selectedIndex = st.selectedRouteIndex,
+                        isDark = palette().isDark
+                    ) { alt, _, isSelected ->
+                        formatEtaPillLabel(st.alternatives, alt, isSelected)
+                    }
                     refreshIncidentsForVisibleBounds(force = false)
                 }
             }
+        }
+    }
+
+    private fun formatEtaPillLabel(
+        alternatives: List<RoutePlan>,
+        alt: RoutePlan,
+        isSelected: Boolean
+    ): String {
+        val dur = Formatters.formatDuration(this, alt.travelTimeSeconds)
+        if (isSelected) {
+            return getString(R.string.eta_pill_fastest_fmt, dur)
+        }
+        val baseSec = alternatives.firstOrNull()?.travelTimeSeconds ?: alt.travelTimeSeconds
+        val deltaMin = ((alt.travelTimeSeconds - baseSec) / 60.0).let { kotlin.math.round(it).toInt() }
+        return if (deltaMin > 0) {
+            getString(R.string.eta_pill_delta_fmt, deltaMin)
+        } else {
+            dur
         }
     }
 
