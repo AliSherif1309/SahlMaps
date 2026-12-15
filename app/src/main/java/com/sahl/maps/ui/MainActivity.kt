@@ -152,7 +152,8 @@ class MainActivity : AppCompatActivity(), LocationListener {
                     style,
                     frame.puckPoint,
                     frame.puckBearing,
-                    frame.puckAccuracy
+                    frame.puckAccuracy,
+                    frame.haloPulseScale
                 )
                 if (frame.isActiveNav) {
                     MapRouteRenderer.trimActiveRouteToPoint(
