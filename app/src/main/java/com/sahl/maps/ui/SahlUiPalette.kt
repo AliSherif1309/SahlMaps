@@ -3,8 +3,11 @@ package com.sahl.maps.ui
 import android.animation.ValueAnimator
 import android.content.Context
 import android.content.res.ColorStateList
+import android.graphics.Color
 import android.graphics.Typeface
+import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.LayerDrawable
 import android.text.TextUtils
 import android.util.TypedValue
 import android.view.Gravity
@@ -44,17 +47,17 @@ data class SahlUiPalette(
             return if (isDark) {
                 SahlUiPalette(
                     isDark = true,
-                    glassSurface = 0xE0111922.toInt(),
-                    cardSurface = 0xFF131C26.toInt(),
-                    innerBg = 0xFF0E151D.toInt(),
-                    chipBg = 0xD9192430.toInt(),
+                    glassSurface = 0xCC0F161E.toInt(),
+                    cardSurface = 0xF2121A23.toInt(),
+                    innerBg = 0xFF0B1117.toInt(),
+                    chipBg = 0xCC141E28.toInt(),
                     textPrimary = ContextCompat.getColor(context, R.color.sahl_text_dark),
                     textSecondary = ContextCompat.getColor(context, R.color.sahl_muted_dark),
                     gold = ContextCompat.getColor(context, R.color.sahl_warm_gold),
                     emerald = ContextCompat.getColor(context, R.color.sahl_deep_emerald),
-                    stroke = 0x55D4A359,
-                    hairline = 0x24FFFFFF,
-                    divider = 0x1FFFFFFF,
+                    stroke = 0x55D8B46A,
+                    hairline = 0x1EFFFFFF,
+                    divider = 0x16FFFFFF,
                     handleColor = 0x669AB0A8,
                     rippleColor = 0x22D4A359
                 )
@@ -97,17 +100,43 @@ fun roundedDrawable(
     }
 }
 
+fun emeraldGradientDrawable(
+    radiusDp: Float,
+    context: Context,
+    strokeColor: Int? = null,
+    strokeDp: Float = 1f
+): GradientDrawable = GradientDrawable(
+    GradientDrawable.Orientation.TL_BR,
+    intArrayOf(0xFF2B8A65.toInt(), 0xFF14593F.toInt())
+).apply {
+    cornerRadius = dp(context, radiusDp).toFloat()
+    if (strokeColor != null) {
+        setStroke(dp(context, strokeDp).coerceAtLeast(1), strokeColor)
+    }
+}
+
 fun topRoundedSheetDrawable(
     fillColor: Int,
     strokeColor: Int,
     context: Context,
     radiusDp: Float = 28f
-): GradientDrawable {
+): Drawable {
     val r = dp(context, radiusDp).toFloat()
-    return GradientDrawable().apply {
+    val radii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
+    val isDarkFill = Color.red(fillColor) < 60 && Color.green(fillColor) < 60 && Color.blue(fillColor) < 60
+    val highlightStroke = if (isDarkFill) 0x22FFFFFF else 0xCCFFFFFF.toInt()
+    val highlightLayer = GradientDrawable().apply {
+        setColor(Color.TRANSPARENT)
+        cornerRadii = radii
+        setStroke(dp(context, 1.5f).coerceAtLeast(1), highlightStroke)
+    }
+    val baseLayer = GradientDrawable().apply {
         setColor(fillColor)
-        cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
+        cornerRadii = radii
         setStroke(dp(context, 1f).coerceAtLeast(1), strokeColor)
+    }
+    return LayerDrawable(arrayOf(baseLayer, highlightLayer)).apply {
+        setLayerInset(1, 0, dp(context, 1f), 0, 0)
     }
 }
 
@@ -164,38 +193,82 @@ fun buildPlaceRow(
 
         val isExactCoord = !isFav && com.sahl.maps.data.SearchCoordinateHelper.isExactCoordPlace(place)
         val isBluePlate = !isFav && com.sahl.maps.data.QatarInwaniClient.isBluePlatePlace(place)
-        val badgeBgColor = when {
-            isBluePlate -> 0xFF1D4ED8.toInt()
-            isFav -> if (palette.isDark) 0x33D4A359 else 0x26D4A359
-            isExactCoord -> if (palette.isDark) 0x33D4A359 else 0x20D4A359
-            else -> if (palette.isDark) 0x290E4D3B else 0x140E4D3B
-        }
-        val badgeStrokeColor = when {
-            isBluePlate -> 0xFF60A5FA.toInt()
-            isFav || isExactCoord -> 0x66D4A359
-            else -> palette.hairline
-        }
-        val iconBadge = ImageView(context).apply {
-            setImageResource(
-                when {
-                    isFav -> R.drawable.ic_star
-                    isBluePlate -> R.drawable.ic_blue_plate
-                    else -> R.drawable.ic_pin
+        if (isBluePlate) {
+            val numbers = Regex("\\d+").findAll(place.name).map { it.value }.toList()
+            val plateCode = when {
+                numbers.size >= 2 -> {
+                    val lower = place.name.lowercase()
+                    val prefix = if (lower.contains("building") || lower.contains("bldg") || lower.contains("مبنى")) "B" else "Z"
+                    "$prefix${numbers[0]}·${numbers[1]}"
                 }
-            )
-            if (isBluePlate) {
-                imageTintList = ColorStateList.valueOf(0xFFFFFFFF.toInt())
-            } else if (!isFav) {
-                imageTintList = ColorStateList.valueOf(if (palette.isDark) palette.gold else palette.emerald)
+                else -> null
             }
-            scaleType = ImageView.ScaleType.CENTER_INSIDE
-            background = roundedDrawable(badgeBgColor, 19f, context, badgeStrokeColor, 1f)
-            val pad = dp(context, 9f)
-            setPadding(pad, pad, pad, pad)
+            val bluePlateBg = GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(0xFF0E56A7.toInt(), 0xFF0A3D7A.toInt())
+            ).apply {
+                cornerRadius = dp(context, 10f).toFloat()
+                setStroke(dp(context, 1f).coerceAtLeast(1), 0x55FFFFFF)
+            }
+            val plateBadge = LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+                background = bluePlateBg
+                setPadding(dp(context, 2f), dp(context, 2f), dp(context, 2f), dp(context, 2f))
+                addView(TextView(context).apply {
+                    text = "QATAR"
+                    setTextColor(0xD9FFFFFF.toInt())
+                    textSize = 7.5f
+                    setTypeface(typeface, Typeface.BOLD)
+                    letterSpacing = 0.08f
+                    gravity = Gravity.CENTER
+                    includeFontPadding = false
+                })
+                if (plateCode != null) {
+                    addView(TextView(context).apply {
+                        text = plateCode
+                        setTextColor(0xFFFFFFFF.toInt())
+                        textSize = 10f
+                        setTypeface(typeface, Typeface.BOLD)
+                        maxLines = 1
+                        gravity = Gravity.CENTER
+                        includeFontPadding = false
+                    })
+                } else {
+                    addView(ImageView(context).apply {
+                        setImageResource(R.drawable.ic_blue_plate)
+                        imageTintList = ColorStateList.valueOf(0xFFFFFFFF.toInt())
+                        scaleType = ImageView.ScaleType.CENTER_INSIDE
+                    }, LinearLayout.LayoutParams(dp(context, 18f), dp(context, 18f)))
+                }
+            }
+            addView(plateBadge, LinearLayout.LayoutParams(dp(context, 42f), dp(context, 42f)).apply {
+                marginEnd = dp(context, 12f)
+            })
+        } else {
+            val badgeBgColor = when {
+                isFav -> if (palette.isDark) 0x33D4A359 else 0x26D4A359
+                isExactCoord -> if (palette.isDark) 0x33D4A359 else 0x20D4A359
+                else -> if (palette.isDark) 0x290E4D3B else 0x140E4D3B
+            }
+            val badgeStrokeColor = when {
+                isFav || isExactCoord -> 0x66D4A359
+                else -> palette.hairline
+            }
+            val iconBadge = ImageView(context).apply {
+                setImageResource(if (isFav) R.drawable.ic_star else R.drawable.ic_pin)
+                if (!isFav) {
+                    imageTintList = ColorStateList.valueOf(if (palette.isDark) palette.gold else palette.emerald)
+                }
+                scaleType = ImageView.ScaleType.CENTER_INSIDE
+                background = roundedDrawable(badgeBgColor, 19f, context, badgeStrokeColor, 1f)
+                val pad = dp(context, 9f)
+                setPadding(pad, pad, pad, pad)
+            }
+            addView(iconBadge, LinearLayout.LayoutParams(dp(context, 38f), dp(context, 38f)).apply {
+                marginEnd = dp(context, 12f)
+            })
         }
-        addView(iconBadge, LinearLayout.LayoutParams(dp(context, 38f), dp(context, 38f)).apply {
-            marginEnd = dp(context, 12f)
-        })
 
         val textColWrap = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
@@ -233,7 +306,7 @@ fun buildPlaceRow(
                     fillColor = if (palette.isDark) 0x22D4A359 else 0x140E4D3B,
                     radiusDp = 12f,
                     context = context,
-                    strokeColor = if (onQuickRoute != null) palette.hairline else null,
+                    strokeColor = if (palette.isDark) 0x44D4A359 else 0x260E4D3B,
                     strokeDp = 1f
                 )
                 setPadding(dp(context, 9f), dp(context, 5f), dp(context, 9f), dp(context, 5f))

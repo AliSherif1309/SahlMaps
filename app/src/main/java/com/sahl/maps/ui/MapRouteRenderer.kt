@@ -51,6 +51,7 @@ import java.util.concurrent.ConcurrentHashMap
 object MapRouteRenderer {
 
     private const val IMG_PUCK_CHEVRON = "sahl-puck-chevron"
+    private const val IMG_HEADING_CONE = "sahl-heading-cone"
     private const val IMG_INC_ACCIDENT = "sahl-inc-accident"
     private const val IMG_INC_ROADWORK = "sahl-inc-roadwork"
     private const val IMG_INC_CLOSURE = "sahl-inc-closure"
@@ -99,6 +100,7 @@ object MapRouteRenderer {
     private const val LYR_DROPPED_RING = "sahl-dropped-ring"
     private const val LYR_DROPPED_DOT = "sahl-dropped-dot"
     private const val LYR_USER_HALO = "sahl-user-halo"
+    private const val LYR_USER_CONE = "sahl-user-cone"
     private const val LYR_USER_CHEVRON = "sahl-user-chevron"
 
     private val mainHandler: Handler by lazy { Handler(Looper.getMainLooper()) }
@@ -869,6 +871,7 @@ object MapRouteRenderer {
                 IMG_PUCK_CHEVRON,
                 NavAvatarRenderer.renderPuckBitmap(currentAvatarStyle, currentAvatarColor)
             )
+            addImageIfValid(style, IMG_HEADING_CONE, renderHeadingConeBitmap())
             addImageIfValid(style, IMG_INC_ACCIDENT, incidentBadgeBitmap(IMG_INC_ACCIDENT, "#EF4444", "!"))
             addImageIfValid(style, IMG_INC_ROADWORK, incidentBadgeBitmap(IMG_INC_ROADWORK, "#F59E0B", "▲"))
             addImageIfValid(style, IMG_INC_CLOSURE, incidentBadgeBitmap(IMG_INC_CLOSURE, "#DC2626", "×"))
@@ -1125,17 +1128,30 @@ object MapRouteRenderer {
                 )
             )
 
-            // User location subtle accuracy halo + directional emerald/gold chevron
+            // User location subtle accuracy halo + directional heading cone + emerald/gold chevron
             addLayerIfMissing(
                 style,
                 CircleLayer(LYR_USER_HALO, SRC_USER).withProperties(
                     circleRadius(Expression.coalesce(Expression.get("haloRadius"), Expression.literal(18.0))),
-                    circleColor("#0D9488"),
-                    circleOpacity(0.11f),
-                    circleStrokeColor("#D4A359"),
-                    circleStrokeWidth(1.25f),
-                    circleStrokeOpacity(0.32f),
+                    circleColor("#2B8A65"),
+                    circleOpacity(0.15f),
+                    circleStrokeColor("#D8B46A"),
+                    circleStrokeWidth(1.3f),
+                    circleStrokeOpacity(0.38f),
                     circlePitchAlignment(Property.CIRCLE_PITCH_ALIGNMENT_MAP)
+                )
+            )
+            addLayerIfMissing(
+                style,
+                SymbolLayer(LYR_USER_CONE, SRC_USER).withProperties(
+                    iconImage(IMG_HEADING_CONE),
+                    iconSize(puckZoomScaleExpr()),
+                    iconAnchor(Property.ICON_ANCHOR_BOTTOM),
+                    iconRotate(Expression.coalesce(Expression.get("bearing"), Expression.literal(0.0))),
+                    iconRotationAlignment(Property.ICON_ROTATION_ALIGNMENT_MAP),
+                    iconPitchAlignment(Property.ICON_PITCH_ALIGNMENT_MAP),
+                    iconAllowOverlap(true),
+                    iconIgnorePlacement(true)
                 )
             )
             addLayerIfMissing(
@@ -1151,6 +1167,30 @@ object MapRouteRenderer {
                 )
             )
         }
+    }
+
+    private fun renderHeadingConeBitmap(): Bitmap {
+        badgeCache[IMG_HEADING_CONE]?.let { if (!it.isRecycled) return it }
+        val size = 128
+        val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+        val path = Path().apply {
+            moveTo(64f, 124f)
+            lineTo(18f, 10f)
+            lineTo(110f, 10f)
+            close()
+        }
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = LinearGradient(
+                64f, 124f, 64f, 10f,
+                intArrayOf(0x662B8A65, 0x222B8A65, 0x002B8A65),
+                floatArrayOf(0f, 0.55f, 1f),
+                Shader.TileMode.CLAMP
+            )
+        }
+        canvas.drawPath(path, paint)
+        badgeCache[IMG_HEADING_CONE] = bmp
+        return bmp
     }
 
     fun updateIncidents(style: Style, incidents: List<com.sahl.maps.data.TrafficIncident>) {

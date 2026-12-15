@@ -1,7 +1,15 @@
 package com.sahl.maps.ui
 
 import android.content.Context
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.DashPathEffect
+import android.graphics.LinearGradient
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.RadialGradient
+import android.graphics.RectF
+import android.graphics.Shader
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
@@ -37,24 +45,20 @@ object NavAvatarPickerUi {
             orientation = LinearLayout.VERTICAL
         }
 
-        // Live preview road-strip stage
+        // Live perspective road-strip stage
         val previewStage = FrameLayout(context).apply {
             background = roundedDrawable(
-                fillColor = if (pal.isDark) 0xFF0E1714.toInt() else 0xFFE9E4D6.toInt(),
+                fillColor = if (pal.isDark) 0xFF0B1117.toInt() else 0xFFEBE5D8.toInt(),
                 radiusDp = 16f,
                 context = context,
                 strokeColor = pal.hairline,
                 strokeDp = 1f
             )
+            clipToOutline = true
         }
-        // Subtle road center dashed line for realism
-        val roadLane = View(context).apply {
-            setBackgroundColor(if (pal.isDark) 0xFF283C34.toInt() else 0xFFD4CCB9.toInt())
-        }
-        previewStage.addView(roadLane, FrameLayout.LayoutParams(
-            dp(context, 46f),
+        previewStage.addView(RoadStageBackdropView(context, pal.isDark), FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.MATCH_PARENT,
-            Gravity.CENTER_HORIZONTAL
+            FrameLayout.LayoutParams.MATCH_PARENT
         ))
         val previewImage = ImageView(context).apply {
             scaleType = ImageView.ScaleType.FIT_CENTER
@@ -66,7 +70,7 @@ object NavAvatarPickerUi {
         ))
         root.addView(previewStage, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT,
-            dp(context, 108f)
+            dp(context, 114f)
         ).apply { bottomMargin = dp(context, 14f) })
 
         val styleTitle = TextView(context).apply {
@@ -118,6 +122,8 @@ object NavAvatarPickerUi {
                         if (sel) pal.gold else pal.hairline
                     )
                 }
+                val targetScale = if (sel) 1.10f else 1f
+                frame.animate().scaleX(targetScale).scaleY(targetScale).setDuration(150L).start()
             }
         }
 
@@ -199,5 +205,89 @@ object NavAvatarPickerUi {
 
         refreshAll()
         return root
+    }
+
+    private class RoadStageBackdropView(
+        context: Context,
+        private val isDark: Boolean
+    ) : View(context) {
+        private val clipPath = Path()
+        private val roadPath = Path()
+        private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val roadPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val shoulderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = dp(context, 1.2f).toFloat()
+        }
+        private val centerDashPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = dp(context, 2f).toFloat()
+            pathEffect = DashPathEffect(
+                floatArrayOf(dp(context, 7f).toFloat(), dp(context, 6f).toFloat()),
+                0f
+            )
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            val w = width.toFloat()
+            val h = height.toFloat()
+            if (w <= 0f || h <= 0f) return
+
+            val r = dp(context, 16f).toFloat()
+            clipPath.reset()
+            clipPath.addRoundRect(RectF(0f, 0f, w, h), r, r, Path.Direction.CW)
+            canvas.save()
+            canvas.clipPath(clipPath)
+
+            // Studio radial glow
+            bgPaint.shader = RadialGradient(
+                w * 0.5f, h * 0.35f, w * 0.65f,
+                if (isDark) 0xFF163026.toInt() else 0xFFD9E8E0.toInt(),
+                if (isDark) 0xFF0B1117.toInt() else 0xFFEBE5D8.toInt(),
+                Shader.TileMode.CLAMP
+            )
+            canvas.drawRect(0f, 0f, w, h, bgPaint)
+
+            // Perspective trapezoid road with horizon fade
+            val topHalf = w * 0.09f
+            val botHalf = w * 0.22f
+            val cx = w * 0.5f
+            roadPath.reset()
+            roadPath.moveTo(cx - topHalf, 0f)
+            roadPath.lineTo(cx + topHalf, 0f)
+            roadPath.lineTo(cx + botHalf, h)
+            roadPath.lineTo(cx - botHalf, h)
+            roadPath.close()
+
+            val roadBottomColor = if (isDark) 0xFF1E3B2F.toInt() else 0xFFCFC7B4.toInt()
+            roadPaint.shader = LinearGradient(
+                0f, 0f, 0f, h,
+                Color.TRANSPARENT, roadBottomColor,
+                Shader.TileMode.CLAMP
+            )
+            canvas.drawPath(roadPath, roadPaint)
+
+            // Shoulder lines
+            val shoulderBottom = if (isDark) 0x662B8A65 else 0x551F6F50
+            shoulderPaint.shader = LinearGradient(
+                0f, 0f, 0f, h,
+                Color.TRANSPARENT, shoulderBottom,
+                Shader.TileMode.CLAMP
+            )
+            canvas.drawLine(cx - topHalf, 0f, cx - botHalf, h, shoulderPaint)
+            canvas.drawLine(cx + topHalf, 0f, cx + botHalf, h, shoulderPaint)
+
+            // Dashed champagne-gold center line
+            val dashBottom = if (isDark) 0x88D8B46A.toInt() else 0x88A97E2C.toInt()
+            centerDashPaint.shader = LinearGradient(
+                0f, h * 0.1f, 0f, h,
+                Color.TRANSPARENT, dashBottom,
+                Shader.TileMode.CLAMP
+            )
+            canvas.drawLine(cx, h * 0.1f, cx, h, centerDashPaint)
+
+            canvas.restore()
+        }
     }
 }

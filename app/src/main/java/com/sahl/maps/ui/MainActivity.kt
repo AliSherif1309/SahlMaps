@@ -648,14 +648,15 @@ class MainActivity : AppCompatActivity(), LocationListener {
         searchBarCard.strokeColor = focusStroke
 
         val hazeColors = if (isDark) {
-            intArrayOf(0xE0161E29.toInt(), 0x70161E29.toInt(), 0x00161E29)
+            intArrayOf(0xE80B1117.toInt(), 0x780B1117.toInt(), 0x000B1117)
         } else {
-            intArrayOf(0xE0F4F1E8.toInt(), 0x70F4F1E8.toInt(), 0x00F4F1E8)
+            intArrayOf(0xE8F3EFE6.toInt(), 0x78F3EFE6.toInt(), 0x00F3EFE6)
         }
         horizonHazeView.background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, hazeColors)
         searchSettingsDivider.setBackgroundColor(pal.divider)
         searchInput.setTextColor(pal.textPrimary)
         searchInput.setHintTextColor(pal.textSecondary)
+        btnVoiceSearch.imageTintList = ColorStateList.valueOf(pal.textSecondary)
         btnClearSearch.imageTintList = ColorStateList.valueOf(pal.textSecondary)
         btnSettings.imageTintList = ColorStateList.valueOf(if (pal.isDark) pal.gold else pal.emerald)
 
@@ -679,6 +680,8 @@ class MainActivity : AppCompatActivity(), LocationListener {
         mapControlDockCard.setCardBackgroundColor(pal.glassSurface)
         mapControlDockCard.strokeColor = pal.hairline
         fabCompass.backgroundTintList = ColorStateList.valueOf(pal.glassSurface)
+        fabRecenter.backgroundTintList = ColorStateList.valueOf(0xFF1F6F50.toInt())
+        fabRecenter.imageTintList = ColorStateList.valueOf(0xFFF4E3B8.toInt())
         listOf(divDock1, divDock2, divDock3, divDock4, divDock5).forEach {
             it.setBackgroundColor(pal.divider)
         }
@@ -697,7 +700,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
         tvArrivedDuration.setTextColor(pal.textPrimary)
 
         prayerEtaPillCard.setCardBackgroundColor(pal.glassSurface)
-        prayerEtaPillCard.strokeColor = pal.hairline
+        prayerEtaPillCard.strokeColor = pal.stroke
         incidentBannerCard.setCardBackgroundColor(pal.glassSurface)
         offlineBannerCard.setCardBackgroundColor(pal.glassSurface)
         reportAlertCard.setCardBackgroundColor(pal.glassSurface)
@@ -717,6 +720,9 @@ class MainActivity : AppCompatActivity(), LocationListener {
         btnClearAllRecents.setTextColor(pal.textSecondary)
 
         tvRecentTitle.setTextColor(if (isDark) pal.gold else pal.emerald)
+        tvRecentTitle.isAllCaps = true
+        tvRecentTitle.letterSpacing = 0.08f
+        tvRecentTitle.textSize = 12f
         ivExploreChevron.imageTintList = ColorStateList.valueOf(pal.textSecondary)
         tvDestinationTitle.setTextColor(pal.textPrimary)
         tvEtaSub.setTextColor(pal.textSecondary)
@@ -2759,8 +2765,8 @@ class MainActivity : AppCompatActivity(), LocationListener {
         } else null
         val targetHazeAlpha = when {
             isNav && !isOverviewMode -> 1f
-            (map?.cameraPosition?.tilt ?: 0.0) > 20.0 -> 0.35f
-            else -> 0f
+            (map?.cameraPosition?.tilt ?: 0.0) > 20.0 -> 0.55f
+            else -> 0.68f
         }
         if (horizonHazeView.alpha != targetHazeAlpha) {
             horizonHazeView.animate().alpha(targetHazeAlpha).setDuration(260L).start()

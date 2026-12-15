@@ -1,8 +1,14 @@
 package com.sahl.maps.ui
 
+import android.content.Context
 import android.content.Intent
 import android.content.res.ColorStateList
 import android.content.res.Configuration
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.RectF
 import android.graphics.Typeface
 import android.os.Bundle
 import android.text.InputType
@@ -67,7 +73,7 @@ class SettingsActivity : AppCompatActivity() {
         val accentTitle = if (pal.isDark) pal.gold else pal.emerald
         val textDark = ContextCompat.getColor(this, R.color.sahl_text_dark)
 
-        // Sticky top app bar (back arrow + "Settings") – insets applied below.
+        // Sticky top app bar (back arrow pill + "Settings") – insets applied below.
         val topBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -77,11 +83,16 @@ class SettingsActivity : AppCompatActivity() {
         val backBtn = ImageButton(this).apply {
             setImageResource(R.drawable.ic_back)
             imageTintList = ColorStateList.valueOf(accentTitle)
-            background = null
+            background = roundedDrawable(pal.innerBg, 12f, this@SettingsActivity, pal.hairline, 1f)
             contentDescription = getString(R.string.settings_back)
             setOnClickListener { finish() }
         }
-        topBar.addView(backBtn, LinearLayout.LayoutParams(dp(this, 48f), dp(this, 56f)))
+        topBar.addView(backBtn, LinearLayout.LayoutParams(dp(this, 38f), dp(this, 38f)).apply {
+            marginStart = dp(this@SettingsActivity, 14f)
+            marginEnd = dp(this@SettingsActivity, 12f)
+            topMargin = dp(this@SettingsActivity, 9f)
+            bottomMargin = dp(this@SettingsActivity, 9f)
+        })
         topBar.addView(TextView(this).apply {
             text = getString(R.string.settings_header)
             setTextColor(accentTitle)
@@ -149,12 +160,75 @@ class SettingsActivity : AppCompatActivity() {
         fun addCard(c: View) = col.addView(c, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
         ).apply { bottomMargin = dp(this@SettingsActivity, 12f) })
-        fun toggle(label: String, checked: Boolean, onChange: (Boolean) -> Unit) = MaterialSwitch(this).apply {
-            text = label
-            setTextColor(pal.textPrimary)
-            isChecked = checked
-            minHeight = dp(this@SettingsActivity, 48f)
-            setOnCheckedChangeListener { _, v -> onChange(v) }
+        fun navToggleRow(
+            iconRes: Int,
+            label: String,
+            subtitle: String?,
+            checked: Boolean,
+            onChange: (Boolean) -> Unit
+        ): View {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                minimumHeight = dp(this@SettingsActivity, 52f)
+                setPadding(0, dp(this@SettingsActivity, 6f), 0, dp(this@SettingsActivity, 6f))
+            }
+            val badge = ImageView(this).apply {
+                setImageResource(iconRes)
+                imageTintList = ColorStateList.valueOf(if (pal.isDark) pal.gold else pal.emerald)
+                scaleType = ImageView.ScaleType.CENTER_INSIDE
+                background = roundedDrawable(
+                    fillColor = if (pal.isDark) 0x22D8B46A else 0x140E4D3B,
+                    radiusDp = 16f,
+                    context = this@SettingsActivity,
+                    strokeColor = pal.hairline,
+                    strokeDp = 0.8f
+                )
+                val p = dp(this@SettingsActivity, 7f)
+                setPadding(p, p, p, p)
+            }
+            row.addView(badge, LinearLayout.LayoutParams(dp(this, 32f), dp(this, 32f)).apply {
+                marginEnd = dp(this@SettingsActivity, 12f)
+            })
+
+            val textCol = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(TextView(this@SettingsActivity).apply {
+                    text = label
+                    setTextColor(pal.textPrimary)
+                    textSize = 14f
+                    textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+                })
+                if (!subtitle.isNullOrBlank()) {
+                    addView(TextView(this@SettingsActivity).apply {
+                        text = subtitle
+                        setTextColor(pal.textSecondary)
+                        textSize = 11.5f
+                        textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+                    })
+                }
+            }
+            row.addView(textCol, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginEnd = dp(this@SettingsActivity, 8f)
+            })
+
+            val states = arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf())
+            val sw = MaterialSwitch(this).apply {
+                isChecked = checked
+                thumbTintList = ColorStateList(states, intArrayOf(0xFFFAF7F0.toInt(), 0xFF94A3B8.toInt()))
+                trackTintList = ColorStateList(
+                    states,
+                    intArrayOf(0xFF2B8A65.toInt(), if (pal.isDark) 0xFF273341.toInt() else 0xFFCBD5E1.toInt())
+                )
+                trackDecorationTintList = ColorStateList.valueOf(Color.TRANSPARENT)
+                setOnCheckedChangeListener { _, v ->
+                    performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+                    onChange(v)
+                }
+            }
+            row.addView(sw)
+            row.setOnClickListener { sw.toggle() }
+            return row
         }
 
         // Sleek Brand Header Card
@@ -165,11 +239,11 @@ class SettingsActivity : AppCompatActivity() {
             }
             val iconFrame = ImageView(this@SettingsActivity).apply {
                 setImageResource(R.drawable.ic_launcher_foreground)
-                background = roundedDrawable(pal.emerald, 14f, this@SettingsActivity, pal.gold, 1.2f)
+                background = emeraldGradientDrawable(16f, this@SettingsActivity, pal.gold, 1.2f)
                 val p = dp(this@SettingsActivity, 4f)
                 setPadding(p, p, p, p)
             }
-            headerRow.addView(iconFrame, LinearLayout.LayoutParams(dp(this@SettingsActivity, 48f), dp(this@SettingsActivity, 48f)).apply {
+            headerRow.addView(iconFrame, LinearLayout.LayoutParams(dp(this@SettingsActivity, 50f), dp(this@SettingsActivity, 50f)).apply {
                 marginEnd = dp(this@SettingsActivity, 14f)
             })
             val titleCol = LinearLayout(this@SettingsActivity).apply {
@@ -184,21 +258,24 @@ class SettingsActivity : AppCompatActivity() {
                 addView(TextView(this@SettingsActivity).apply {
                     text = getString(R.string.settings_version_fmt, BuildConfig.VERSION_NAME)
                     setTextColor(accentTitle)
-                    textSize = 12f
+                    textSize = 11.5f
                     setTypeface(typeface, Typeface.BOLD)
-                    textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+                    background = roundedDrawable(if (pal.isDark) 0x24D8B46A else 0x160E4D3B, 10f, this@SettingsActivity)
+                    setPadding(dp(this@SettingsActivity, 8f), dp(this@SettingsActivity, 2f), dp(this@SettingsActivity, 8f), dp(this@SettingsActivity, 2f))
+                }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                    topMargin = dp(this@SettingsActivity, 4f)
                 })
             }
             headerRow.addView(titleCol, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
             addView(headerRow)
         })
 
-        // Visual Map Theme Swatch Cards
+        // Visual Map Theme Swatch Cards with Stylized Mini-Map Previews
         addCard(card(getString(R.string.settings_theme_label)) {
             val themes = listOf(
-                Triple(SahlMapStyles.MapTheme.AUTO, getString(R.string.theme_auto), intArrayOf(0xFF0E4D3B.toInt(), 0xFFF3F0E6.toInt())),
-                Triple(SahlMapStyles.MapTheme.DOHA_DUSK, getString(R.string.theme_doha_dusk), intArrayOf(0xFF131C19.toInt(), 0xFF0E4D3B.toInt())),
-                Triple(SahlMapStyles.MapTheme.DAYLIGHT_CREAM, getString(R.string.theme_daylight_cream), intArrayOf(0xFFF3F0E6.toInt(), 0xFFDFD9C8.toInt()))
+                SahlMapStyles.MapTheme.AUTO to getString(R.string.theme_auto),
+                SahlMapStyles.MapTheme.DOHA_DUSK to getString(R.string.theme_doha_dusk),
+                SahlMapStyles.MapTheme.DAYLIGHT_CREAM to getString(R.string.theme_daylight_cream)
             )
             val swatchRow = LinearLayout(this@SettingsActivity).apply { orientation = LinearLayout.HORIZONTAL }
             val cards = mutableListOf<Triple<SahlMapStyles.MapTheme, MaterialCardView, TextView>>()
@@ -214,17 +291,18 @@ class SettingsActivity : AppCompatActivity() {
                 }
             }
 
-            themes.forEachIndexed { idx, (theme, label, colors) ->
+            themes.forEachIndexed { idx, (theme, label) ->
                 val labelView = TextView(this@SettingsActivity).apply {
                     text = label
                     textSize = 11.5f
                     gravity = Gravity.CENTER
                     maxLines = 2
-                    setPadding(0, dp(this@SettingsActivity, 6f), 0, 0)
+                    setPadding(0, dp(this@SettingsActivity, 7f), 0, 0)
                 }
                 val swatchCard = MaterialCardView(this@SettingsActivity).apply {
                     radius = dp(this@SettingsActivity, 14f).toFloat()
                     cardElevation = 0f
+                    attachSahlPressSpring()
                     setOnClickListener {
                         it.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
                         prefs.mapTheme = theme
@@ -234,15 +312,11 @@ class SettingsActivity : AppCompatActivity() {
                 swatchCard.addView(LinearLayout(this@SettingsActivity).apply {
                     orientation = LinearLayout.VERTICAL
                     gravity = Gravity.CENTER_HORIZONTAL
-                    setPadding(dp(this@SettingsActivity, 8f), dp(this@SettingsActivity, 10f), dp(this@SettingsActivity, 8f), dp(this@SettingsActivity, 10f))
-                    val previewStrip = LinearLayout(this@SettingsActivity).apply {
-                        orientation = LinearLayout.HORIZONTAL
-                        clipToOutline = true
-                        background = roundedDrawable(colors[0], 8f, this@SettingsActivity, pal.gold, 1f)
-                        addView(View(this@SettingsActivity).apply { setBackgroundColor(colors[0]) }, LinearLayout.LayoutParams(0, dp(this@SettingsActivity, 24f), 1f))
-                        addView(View(this@SettingsActivity).apply { setBackgroundColor(colors[1]) }, LinearLayout.LayoutParams(0, dp(this@SettingsActivity, 24f), 1f))
-                    }
-                    addView(previewStrip, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(this@SettingsActivity, 24f)))
+                    setPadding(dp(this@SettingsActivity, 8f), dp(this@SettingsActivity, 8f), dp(this@SettingsActivity, 8f), dp(this@SettingsActivity, 10f))
+                    addView(
+                        MiniMapPreviewView(this@SettingsActivity, theme, pal.hairline),
+                        LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(this@SettingsActivity, 38f))
+                    )
                     addView(labelView)
                 })
                 cards.add(Triple(theme, swatchCard, labelView))
@@ -269,73 +343,64 @@ class SettingsActivity : AppCompatActivity() {
             )
         })
 
-        // Segmented Pill Selector for Map Road Labels Language
+        // Unified Segmented Pill Selector for Map Road Labels Language
         addCard(card(getString(R.string.settings_label_lang)) {
             val langs = listOf(
                 MapsPrefs.LabelLanguage.AUTO to getString(R.string.label_lang_auto),
                 MapsPrefs.LabelLanguage.ARABIC to getString(R.string.label_lang_ar),
                 MapsPrefs.LabelLanguage.ENGLISH to getString(R.string.label_lang_en)
             )
-            val segRow = LinearLayout(this@SettingsActivity).apply { orientation = LinearLayout.HORIZONTAL }
-            val pills = mutableListOf<Pair<MapsPrefs.LabelLanguage, MaterialCardView>>()
+            val segTrack = LinearLayout(this@SettingsActivity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                background = roundedDrawable(pal.innerBg, 14f, this@SettingsActivity, pal.hairline, 1f)
+                val p = dp(this@SettingsActivity, 4f)
+                setPadding(p, p, p, p)
+            }
             val pillTexts = mutableListOf<Pair<MapsPrefs.LabelLanguage, TextView>>()
 
             fun refreshLangPills(active: MapsPrefs.LabelLanguage) {
-                pills.forEach { (lang, c) ->
-                    val sel = lang == active
-                    c.setCardBackgroundColor(if (sel) pal.emerald else pal.innerBg)
-                    c.strokeColor = if (sel) pal.gold else pal.hairline
-                    c.strokeWidth = dp(this@SettingsActivity, if (sel) 1.5f else 1f)
-                }
                 pillTexts.forEach { (lang, tv) ->
                     val sel = lang == active
-                    tv.setTextColor(if (sel) textDark else pal.textPrimary)
+                    tv.background = if (sel) emeraldGradientDrawable(10f, this@SettingsActivity, 0x44D8B46A, 0.8f) else null
+                    tv.setTextColor(if (sel) textDark else pal.textSecondary)
                     tv.setTypeface(tv.typeface, if (sel) Typeface.BOLD else Typeface.NORMAL)
                 }
             }
 
-            langs.forEachIndexed { idx, (lang, label) ->
+            langs.forEach { (lang, label) ->
                 val tv = TextView(this@SettingsActivity).apply {
                     text = label
                     textSize = 12f
                     gravity = Gravity.CENTER
                     maxLines = 2
-                    setPadding(dp(this@SettingsActivity, 6f), dp(this@SettingsActivity, 10f), dp(this@SettingsActivity, 6f), dp(this@SettingsActivity, 10f))
-                }
-                val pillCard = MaterialCardView(this@SettingsActivity).apply {
-                    radius = dp(this@SettingsActivity, 12f).toFloat()
-                    cardElevation = 0f
-                    addView(tv)
+                    setPadding(dp(this@SettingsActivity, 6f), dp(this@SettingsActivity, 9f), dp(this@SettingsActivity, 6f), dp(this@SettingsActivity, 9f))
                     setOnClickListener {
                         it.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
                         prefs.labelLanguage = lang
                         refreshLangPills(lang)
                     }
                 }
-                pills.add(lang to pillCard)
                 pillTexts.add(lang to tv)
-                segRow.addView(pillCard, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                    if (idx < langs.lastIndex) marginEnd = dp(this@SettingsActivity, 8f)
-                })
+                segTrack.addView(tv, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
             }
             refreshLangPills(prefs.labelLanguage)
-            addView(segRow)
+            addView(segTrack)
         })
 
-        // Navigation toggles with hairline dividers
+        // Navigation toggles with leading icon badges, subtitle, and hairline dividers
         addCard(card(getString(R.string.settings_section_navigation)) {
             val navToggles = listOf(
-                toggle(getString(R.string.settings_traffic_label), prefs.showTraffic) { prefs.showTraffic = it },
-                toggle(getString(R.string.settings_voice_label), prefs.voiceEnabled) { prefs.voiceEnabled = it },
-                toggle(getString(R.string.settings_prayer_eta_label), prefs.prayerEtaEnabled) { prefs.prayerEtaEnabled = it },
-                toggle(getString(R.string.settings_speed_alerts), prefs.speedAlertsEnabled) { prefs.speedAlertsEnabled = it },
-                toggle(getString(R.string.settings_avoid_tolls), prefs.avoidTolls) { prefs.avoidTolls = it },
-                toggle(getString(R.string.settings_avoid_highways), prefs.avoidHighways) { prefs.avoidHighways = it },
-                toggle(getString(R.string.settings_avoid_ferries), prefs.avoidFerries) { prefs.avoidFerries = it }
+                navToggleRow(R.drawable.ic_traffic, getString(R.string.settings_traffic_label), null, prefs.showTraffic) { prefs.showTraffic = it },
+                navToggleRow(R.drawable.ic_voice, getString(R.string.settings_voice_label), null, prefs.voiceEnabled) { prefs.voiceEnabled = it },
+                navToggleRow(R.drawable.ic_mosque, getString(R.string.settings_prayer_eta_label), getString(R.string.settings_prayer_eta_sub), prefs.prayerEtaEnabled) { prefs.prayerEtaEnabled = it },
+                navToggleRow(R.drawable.ic_speed_camera, getString(R.string.settings_speed_alerts), null, prefs.speedAlertsEnabled) { prefs.speedAlertsEnabled = it },
+                navToggleRow(R.drawable.ic_roadwork, getString(R.string.settings_avoid_tolls), null, prefs.avoidTolls) { prefs.avoidTolls = it },
+                navToggleRow(R.drawable.ic_overview, getString(R.string.settings_avoid_highways), null, prefs.avoidHighways) { prefs.avoidHighways = it },
+                navToggleRow(R.drawable.ic_warning, getString(R.string.settings_avoid_ferries), null, prefs.avoidFerries) { prefs.avoidFerries = it }
             )
-            navToggles.forEachIndexed { idx, sw ->
-                addView(sw)
-                if (idx < navToggles.lastIndex) addView(buildHairlineDivider(this@SettingsActivity, pal))
+            navToggles.forEachIndexed { idx, row ->
+                addView(row)
+                if (idx < navToggles.lastIndex) addView(buildHairlineDivider(this@SettingsActivity, pal, startMarginDp = 44f))
             }
         })
 
@@ -364,7 +429,8 @@ class SettingsActivity : AppCompatActivity() {
                 text = getString(R.string.offline_download_btn)
                 setIconResource(R.drawable.ic_download)
                 iconTint = ColorStateList.valueOf(pal.gold)
-                setBackgroundColor(pal.emerald)
+                backgroundTintList = null
+                background = emeraldGradientDrawable(14f, this@SettingsActivity, 0x55D8B46A, 1f)
                 setTextColor(textDark)
                 cornerRadius = dp(this@SettingsActivity, 14f)
             }
@@ -815,5 +881,72 @@ class SettingsActivity : AppCompatActivity() {
         activeDownloadHandle?.cancel()
         activeDownloadHandle = null
         super.onDestroy()
+    }
+
+    private class MiniMapPreviewView(
+        context: Context,
+        private val theme: SahlMapStyles.MapTheme,
+        private val strokeCol: Int
+    ) : View(context) {
+        private val clipPath = Path()
+        private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val roadPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeCap = Paint.Cap.ROUND
+        }
+        private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            color = strokeCol
+            strokeWidth = dp(context, 1f).toFloat()
+        }
+
+        private fun drawMapHalf(canvas: Canvas, w: Float, h: Float, isDark: Boolean) {
+            fillPaint.color = if (isDark) 0xFF0E1820.toInt() else 0xFFF3EFE6.toInt()
+            canvas.drawRect(0f, 0f, w, h, fillPaint)
+
+            roadPaint.color = if (isDark) 0xFF263B4D.toInt() else 0xFFD5CCB8.toInt()
+            roadPaint.strokeWidth = dp(context, 3f).toFloat()
+            canvas.drawLine(-w * 0.05f, h * 0.78f, w * 1.05f, h * 0.22f, roadPaint)
+
+            roadPaint.color = if (isDark) 0xFF1D2C3A.toInt() else 0xFFE3DAC7.toInt()
+            roadPaint.strokeWidth = dp(context, 1.8f).toFloat()
+            canvas.drawLine(w * 0.15f, -h * 0.05f, w * 0.85f, h * 1.05f, roadPaint)
+
+            roadPaint.color = if (isDark) 0xFF2B8A65.toInt() else 0xFF1F6F50.toInt()
+            roadPaint.strokeWidth = dp(context, 2.5f).toFloat()
+            canvas.drawLine(w * 0.22f, h * 0.05f, w * 0.56f, h * 0.95f, roadPaint)
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            val w = width.toFloat()
+            val h = height.toFloat()
+            if (w <= 0f || h <= 0f) return
+
+            val r = dp(context, 8f).toFloat()
+            clipPath.reset()
+            clipPath.addRoundRect(RectF(0f, 0f, w, h), r, r, Path.Direction.CW)
+            canvas.save()
+            canvas.clipPath(clipPath)
+
+            when (theme) {
+                SahlMapStyles.MapTheme.DOHA_DUSK -> drawMapHalf(canvas, w, h, true)
+                SahlMapStyles.MapTheme.DAYLIGHT_CREAM -> drawMapHalf(canvas, w, h, false)
+                SahlMapStyles.MapTheme.AUTO -> {
+                    canvas.save()
+                    canvas.clipRect(0f, 0f, w * 0.5f, h)
+                    drawMapHalf(canvas, w, h, true)
+                    canvas.restore()
+
+                    canvas.save()
+                    canvas.clipRect(w * 0.5f, 0f, w, h)
+                    drawMapHalf(canvas, w, h, false)
+                    canvas.restore()
+                }
+            }
+
+            canvas.restore()
+            canvas.drawRoundRect(RectF(0.5f, 0.5f, w - 0.5f, h - 0.5f), r, r, borderPaint)
+        }
     }
 }
