@@ -22,8 +22,8 @@
     <color name="sahl_stroke_gold_dark">#4DD4A359</color>
     <color name="sahl_stroke_gold_strong">#B3D4A359</color>
     <color name="sahl_divider_dark">#22EDEBE4</color>
-    <color name="sahl_glass_light">#F2FAF7F0</color>
-    <color name="sahl_glass_elevated_light">#FAFFFDF8</color>
+    <color name="sahl_glass_light">#EBFDFBF6</color>
+    <color name="sahl_glass_elevated_light">#E6F7F4EC</color>
     <color name="sahl_stroke_light">#330E4D3B</color>
     <color name="sahl_divider_light">#1A1B2A26</color>
     <color name="sahl_gold_bright">#E6B86A</color>

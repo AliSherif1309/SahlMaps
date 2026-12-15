@@ -34,8 +34,8 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 app:cardBackgroundColor="@color/sahl_glass_dark"
-                app:cardCornerRadius="26dp"
-                app:cardElevation="14dp"
+                app:cardCornerRadius="28dp"
+                app:cardElevation="8dp"
                 app:strokeColor="@color/sahl_hairline_dark"
                 app:strokeWidth="1dp">
 
@@ -45,9 +45,9 @@
                     android:gravity="center_vertical"
                     android:orientation="horizontal"
                     android:paddingStart="16dp"
-                    android:paddingTop="4dp"
+                    android:paddingTop="2dp"
                     android:paddingEnd="8dp"
-                    android:paddingBottom="4dp">
+                    android:paddingBottom="2dp">
 
                     <ImageView
                         android:layout_width="20dp"
@@ -59,7 +59,7 @@
                     <EditText
                         android:id="@+id/searchInput"
                         android:layout_width="0dp"
-                        android:layout_height="46dp"
+                        android:layout_height="42dp"
                         android:layout_weight="1"
                         android:background="@android:color/transparent"
                         android:clickable="true"
@@ -75,7 +75,7 @@
                         android:textColor="@color/sahl_text_dark"
                         android:textColorHint="@color/sahl_muted_dark"
                         android:textDirection="firstStrong"
-                        android:textSize="15.5sp" />
+                        android:textSize="15sp" />
 
                     <ProgressBar
                         android:id="@+id/searchProgress"
@@ -128,7 +128,7 @@
                 android:id="@+id/quickChipsScroll"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="10dp"
+                android:layout_marginTop="8dp"
                 android:clipToPadding="false"
                 android:fadingEdge="horizontal"
                 android:fadingEdgeLength="36dp"
@@ -306,8 +306,8 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 app:cardBackgroundColor="@color/sahl_deep_emerald"
-                app:cardCornerRadius="20dp"
-                app:cardElevation="10dp"
+                app:cardCornerRadius="24dp"
+                app:cardElevation="8dp"
                 app:strokeColor="#70D4A359"
                 app:strokeWidth="1.2dp">
 
@@ -719,8 +719,8 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="10dp"
             app:cardBackgroundColor="@color/sahl_glass_dark"
-            app:cardCornerRadius="24dp"
-            app:cardElevation="8dp"
+            app:cardCornerRadius="22dp"
+            app:cardElevation="6dp"
             app:strokeColor="@color/sahl_hairline_dark"
             app:strokeWidth="1dp">
 
@@ -859,7 +859,7 @@
         app:behavior_fitToContents="false"
         app:behavior_halfExpandedRatio="0.44"
         app:behavior_hideable="false"
-        app:behavior_peekHeight="92dp"
+        app:behavior_peekHeight="68dp"
         app:layout_behavior="com.google.android.material.bottomsheet.BottomSheetBehavior">
 
         <LinearLayout
@@ -990,8 +990,8 @@
                 android:layout_gravity="end|bottom"
                 android:visibility="gone"
                 app:cardBackgroundColor="@color/sahl_glass_dark"
-                app:cardCornerRadius="18dp"
-                app:cardElevation="8dp"
+                app:cardCornerRadius="20dp"
+                app:cardElevation="6dp"
                 app:strokeColor="@color/sahl_hairline_dark"
                 app:strokeWidth="1dp">
 
@@ -1040,9 +1040,9 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:visibility="gone"
-            app:cardBackgroundColor="#F5111922"
-            app:cardCornerRadius="24dp"
-            app:cardElevation="12dp"
+            app:cardBackgroundColor="#E0111922"
+            app:cardCornerRadius="26dp"
+            app:cardElevation="8dp"
             app:strokeColor="#24FFFFFF"
             app:strokeWidth="1dp">
 
