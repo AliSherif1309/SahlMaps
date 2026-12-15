@@ -101,6 +101,9 @@ class SavedPlacesStore(context: Context) {
         put("lat", p.point.lat)
         put("lon", p.point.lon)
         if (p.category != null) put("category", p.category)
+        if (p.phone != null) put("phone", p.phone)
+        if (p.website != null) put("website", p.website)
+        if (p.brand != null) put("brand", p.brand)
     }
 
     private fun parsePlace(obj: JSONObject): PlaceResult? {
@@ -113,7 +116,10 @@ class SavedPlacesStore(context: Context) {
             name = name,
             address = obj.optString("address", ""),
             point = GeoPoint(lat, lon),
-            category = obj.optString("category").ifBlank { null }
+            category = obj.optString("category").ifBlank { null },
+            phone = obj.optString("phone").ifBlank { null },
+            website = obj.optString("website").ifBlank { null },
+            brand = obj.optString("brand").ifBlank { null }
         )
     }
 

@@ -9,6 +9,10 @@ import java.io.InputStreamReader
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
+import java.time.LocalDate
+import java.time.LocalTime
+import java.time.ZoneId
+import java.time.ZonedDateTime
 
 /**
  * Lightweight zero-dependency TomTom REST client for:
@@ -31,13 +35,13 @@ class TomTomClient {
         val encoded = URLEncoder.encode(query.trim(), "UTF-8")
         val nearParams = near?.let { "&lat=${it.lat}&lon=${it.lon}" }.orEmpty()
         val biasedUrl = "https://api.tomtom.com/search/2/search/$encoded.json" +
-            "?key=$apiKey&limit=10&typeahead=true&language=$language$nearParams"
+            "?key=$apiKey&limit=10&typeahead=true&openingHours=nextSevenDays&language=$language$nearParams"
         val primary = runCatching { parseSearchResponse(httpGet(biasedUrl, connectTimeoutMs = 4_000, readTimeoutMs = 4_000)) }
         if (autoWiden && near != null) {
             val primaryList = primary.getOrNull()
             if (primaryList != null && primaryList.size < 3) {
                 val wideUrl = "https://api.tomtom.com/search/2/search/$encoded.json" +
-                    "?key=$apiKey&limit=10&typeahead=true&language=$language"
+                    "?key=$apiKey&limit=10&typeahead=true&openingHours=nextSevenDays&language=$language"
                 val wideList = runCatching {
                     parseSearchResponse(httpGet(wideUrl, connectTimeoutMs = 4_000, readTimeoutMs = 4_000))
                 }.getOrNull()
@@ -61,7 +65,7 @@ class TomTomClient {
         if (apiKey.isBlank()) return@withContext Result.failure(IllegalStateException("Missing TomTom API key"))
         val encoded = URLEncoder.encode(categoryQuery.trim(), "UTF-8")
         val url = "https://api.tomtom.com/search/2/poiSearch/$encoded.json" +
-            "?key=$apiKey&limit=8&lat=${near.lat}&lon=${near.lon}&radius=$radiusMeters&language=$language"
+            "?key=$apiKey&limit=8&lat=${near.lat}&lon=${near.lon}&radius=$radiusMeters&openingHours=nextSevenDays&language=$language"
         runCatching { parseSearchResponse(httpGet(url)) }
     }
 
@@ -328,6 +332,18 @@ class TomTomClient {
                         ?: freeform.ifBlank { "${"%.4f".format(lat)}, ${"%.4f".format(lon)}" }
                     val category = poi?.optJSONArray("categories")?.optString(0)?.takeIf { it.isNotBlank() }
                     val dist = if (item.has("dist")) item.optDouble("dist") else null
+                    val phone = poi?.optString("phone")?.trim()?.takeIf { it.isNotBlank() }
+                    val website = poi?.optString("url")?.trim()?.takeIf { it.isNotBlank() }?.let { raw ->
+                        if (raw.startsWith("http://", ignoreCase = true) ||
+                            raw.startsWith("https://", ignoreCase = true)
+                        ) raw else "https://$raw"
+                    }
+                    val brand = poi?.optJSONArray("brands")
+                        ?.optJSONObject(0)
+                        ?.optString("name")
+                        ?.trim()
+                        ?.takeIf { it.isNotBlank() }
+                    val openingHours = parseOpeningHours(poi)
 
                     add(
                         PlaceResult(
@@ -336,11 +352,47 @@ class TomTomClient {
                             address = freeform,
                             point = GeoPoint(lat, lon),
                             distanceMeters = dist,
-                            category = category
+                            category = category,
+                            phone = phone,
+                            website = website,
+                            openingHours = openingHours,
+                            brand = brand
                         )
                     )
                 }
             }
+        }
+
+        private fun parseOpeningHours(
+            poi: JSONObject?,
+            zoneId: ZoneId = ZoneId.systemDefault()
+        ): List<OpeningRange> {
+            val ranges = poi?.optJSONObject("openingHours")?.optJSONArray("timeRanges") ?: return emptyList()
+            return buildList {
+                for (i in 0 until ranges.length()) {
+                    val rangeObj = ranges.optJSONObject(i) ?: continue
+                    val parsed = runCatching {
+                        val startMillis = parseTomTomDateTime(rangeObj.optJSONObject("startTime"), zoneId)
+                        val endMillis = parseTomTomDateTime(rangeObj.optJSONObject("endTime"), zoneId)
+                        if (startMillis != null && endMillis != null && endMillis >= startMillis) {
+                            OpeningRange(startMillis, endMillis)
+                        } else null
+                    }.getOrNull()
+                    if (parsed != null) add(parsed)
+                }
+            }
+        }
+
+        private fun parseTomTomDateTime(obj: JSONObject?, zoneId: ZoneId): Long? {
+            if (obj == null) return null
+            val dateStr = obj.optString("date").trim()
+            if (dateStr.isEmpty()) return null
+            val hour = obj.optInt("hour", -1)
+            val minute = obj.optInt("minute", -1)
+            if (hour !in 0..23 || minute !in 0..59) return null
+            val date = LocalDate.parse(dateStr)
+            val time = LocalTime.of(hour, minute)
+            return ZonedDateTime.of(date, time, zoneId).toInstant().toEpochMilli()
         }
 
         fun parseRouteResponse(json: String, destination: PlaceResult): RoutePlan =

@@ -5,13 +5,22 @@ data class GeoPoint(
     val lon: Double
 )
 
+data class OpeningRange(
+    val startMillis: Long,
+    val endMillis: Long
+)
+
 data class PlaceResult(
     val id: String,
     val name: String,
     val address: String,
     val point: GeoPoint,
     val distanceMeters: Double? = null,
-    val category: String? = null
+    val category: String? = null,
+    val phone: String? = null,
+    val website: String? = null,
+    val openingHours: List<OpeningRange> = emptyList(),
+    val brand: String? = null
 )
 
 data class ParkedCar(

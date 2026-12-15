@@ -233,4 +233,46 @@ class TomTomClientTest {
         assertTrue(!without.contains("vehicleHeading"))
     }
 
+    @Test
+    fun parseSearchResponse_parsesPhoneWebsiteBrandAndOpeningHoursDefensively() {
+        val sample = """
+            {
+              "results": [
+                {
+                  "id": "poi-1",
+                  "poi": {
+                    "name": "Pearl Cafe",
+                    "phone": "+974 4400 1234",
+                    "url": "pearlcafe.qa",
+                    "brands": [{ "name": "Pearl Group" }],
+                    "openingHours": {
+                      "timeRanges": [
+                        {
+                          "startTime": { "date": "2026-12-15", "hour": 8, "minute": 0 },
+                          "endTime": { "date": "2026-12-15", "hour": 22, "minute": 30 }
+                        },
+                        {
+                          "startTime": { "date": "bad-date", "hour": 8, "minute": 0 },
+                          "endTime": { "date": "2026-12-15", "hour": 22, "minute": 0 }
+                        }
+                      ]
+                    }
+                  },
+                  "address": { "freeformAddress": "The Pearl, Doha" },
+                  "position": { "lat": 25.3692, "lon": 51.5513 }
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val places = TomTomClient.parseSearchResponse(sample)
+        assertEquals(1, places.size)
+        val p = places[0]
+        assertEquals("+974 4400 1234", p.phone)
+        assertEquals("https://pearlcafe.qa", p.website)
+        assertEquals("Pearl Group", p.brand)
+        assertEquals(1, p.openingHours.size)
+        assertTrue(p.openingHours[0].endMillis > p.openingHours[0].startMillis)
+    }
+
 }

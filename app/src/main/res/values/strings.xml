@@ -229,4 +229,11 @@
     <string name="blue_plate_search_action">Find Address</string>
     <string name="blue_plate_invalid_input">Enter valid Zone (1–99) and Street (1–999) numbers.</string>
     <string name="blue_plate_subtitle">Qatar Blue Plate (Inwani)</string>
+    <string name="place_open_closes_fmt">Open \u00b7 closes %1$s</string>
+    <string name="place_closed_opens_fmt">Closed \u00b7 opens %1$s</string>
+    <string name="place_open_24h">Open 24 hours</string>
+    <string name="action_call">Call</string>
+    <string name="action_website">Website</string>
+    <string name="action_copy_coords">Copy Coords</string>
+    <string name="coords_copied_toast">Coordinates copied</string>
 </resources>
