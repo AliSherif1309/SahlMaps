@@ -61,4 +61,23 @@ class OfflineRegionManagerTest {
         assertEquals(1.0, OfflineRegionManager.bytesToMb(1024L * 1024L), 0.0001)
         assertEquals(2.5, OfflineRegionManager.bytesToMb((2.5 * 1024 * 1024).toLong()), 0.001)
     }
+
+    @Test
+    fun totalSizeBytesSumsNonNegativeValues() {
+        assertEquals(0L, OfflineRegionManager.totalSizeBytes(emptyList()))
+        assertEquals(350L, OfflineRegionManager.totalSizeBytes(listOf(100L, -50L, 250L)))
+    }
+
+    @Test
+    fun boundsAroundCreatesValidBoxWithinTileLimit() {
+        val center = GeoPoint(25.2854, 51.5310)
+        val bounds = OfflineRegionManager.boundsAround(center, 15.0)
+        assertEquals(center.lat, bounds.center.latitude, 0.001)
+        assertEquals(center.lon, bounds.center.longitude, 0.001)
+        assertTrue(bounds.latitudeNorth > center.lat)
+        assertTrue(bounds.latitudeSouth < center.lat)
+        assertTrue(bounds.longitudeEast > center.lon)
+        assertTrue(bounds.longitudeWest < center.lon)
+        assertTrue(OfflineRegionManager.estimateTileCount(bounds) <= OfflineRegionManager.MAX_TILES_PER_REGION)
+    }
 }
