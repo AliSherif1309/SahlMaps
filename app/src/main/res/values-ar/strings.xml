@@ -229,4 +229,11 @@
     <string name="blue_plate_search_action">بحث</string>
     <string name="blue_plate_invalid_input">أدخل رقم المنطقة والشارع بشكل صحيح.</string>
     <string name="blue_plate_subtitle">عنواني · اللوحة الزرقاء</string>
+    <string name="place_open_closes_fmt">مفتوح \u00b7 يغلق %1$s</string>
+    <string name="place_closed_opens_fmt">مغلق \u00b7 يفتح %1$s</string>
+    <string name="place_open_24h">مفتوح على مدار 24 ساعة</string>
+    <string name="action_call">اتصال</string>
+    <string name="action_website">الموقع</string>
+    <string name="action_copy_coords">نسخ الإحداثيات</string>
+    <string name="coords_copied_toast">تم نسخ الإحداثيات</string>
 </resources>

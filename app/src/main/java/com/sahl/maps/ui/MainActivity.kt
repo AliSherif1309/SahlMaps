@@ -1,6 +1,8 @@
 package com.sahl.maps.ui
 
 import android.Manifest
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
@@ -1776,8 +1778,34 @@ class MainActivity : AppCompatActivity(), LocationListener {
                 setTextColor(pal.textSecondary)
                 textSize = 13f
                 textAlignment = View.TEXT_ALIGNMENT_VIEW_START
-                setPadding(0, dp(this@MainActivity, 4f), 0, dp(this@MainActivity, 10f))
+                setPadding(0, dp(this@MainActivity, 4f), 0, dp(this@MainActivity, 6f))
             })
+
+            val openStatus = OpeningHoursFormatter.status(place.openingHours, System.currentTimeMillis())
+            if (openStatus != OpenStatus.Unknown) {
+                val timeFmt = android.text.format.DateFormat.getTimeFormat(this@MainActivity)
+                val (statusText, statusColor) = when (openStatus) {
+                    is OpenStatus.Open24H -> getString(R.string.place_open_24h) to
+                        if (pal.isDark) ContextCompat.getColor(this@MainActivity, R.color.sahl_traffic_green) else pal.emerald
+                    is OpenStatus.OpenClosesAt -> getString(
+                        R.string.place_open_closes_fmt,
+                        timeFmt.format(Date(openStatus.closesAtMillis))
+                    ) to if (pal.isDark) ContextCompat.getColor(this@MainActivity, R.color.sahl_traffic_green) else pal.emerald
+                    is OpenStatus.ClosedOpensAt -> getString(
+                        R.string.place_closed_opens_fmt,
+                        timeFmt.format(Date(openStatus.opensAtMillis))
+                    ) to ContextCompat.getColor(this@MainActivity, R.color.sahl_traffic_red)
+                    OpenStatus.Unknown -> "" to pal.textSecondary
+                }
+                addView(TextView(this@MainActivity).apply {
+                    text = statusText
+                    setTextColor(statusColor)
+                    textSize = 12.5f
+                    setTypeface(typeface, Typeface.BOLD)
+                    textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+                    setPadding(0, 0, 0, dp(this@MainActivity, 8f))
+                })
+            }
 
             val badgeText = TextView(this@MainActivity).apply {
                 setTextColor(textDark)
@@ -1848,7 +1876,8 @@ class MainActivity : AppCompatActivity(), LocationListener {
             }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(this@MainActivity, 6f) })
 
             row.addView(sahlOutlinedButton(getString(R.string.action_share), pal) {
-                val shareText = "${place.name}\nhttps://maps.google.com/?q=${place.point.lat},${place.point.lon}"
+                val coords = String.format(Locale.US, "%.6f,%.6f", place.point.lat, place.point.lon)
+                val shareText = "${place.name}\ngeo:$coords\nhttps://maps.google.com/?q=$coords"
                 startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
                     type = "text/plain"
                     putExtra(Intent.EXTRA_TEXT, shareText)
@@ -1884,6 +1913,41 @@ class MainActivity : AppCompatActivity(), LocationListener {
                 sheet.dismiss()
             }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
             addView(hwRow)
+
+            val infoRow = LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                setPadding(0, dp(this@MainActivity, 6f), 0, 0)
+            }
+            val phone = place.phone?.takeIf { it.isNotBlank() }
+            if (phone != null) {
+                infoRow.addView(sahlOutlinedButton(getString(R.string.action_call), pal) {
+                    runCatching {
+                        startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:$phone")))
+                    }
+                    sheet.dismiss()
+                }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    marginEnd = dp(this@MainActivity, 6f)
+                })
+            }
+            val website = place.website?.takeIf { it.isNotBlank() }
+            if (website != null) {
+                infoRow.addView(sahlOutlinedButton(getString(R.string.action_website), pal) {
+                    runCatching {
+                        startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(website)))
+                    }
+                    sheet.dismiss()
+                }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    marginEnd = dp(this@MainActivity, 6f)
+                })
+            }
+            infoRow.addView(sahlOutlinedButton(getString(R.string.action_copy_coords), pal) {
+                val coords = String.format(Locale.US, "%.6f, %.6f", place.point.lat, place.point.lon)
+                val cm = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+                cm.setPrimaryClip(ClipData.newPlainText(place.name, coords))
+                Toast.makeText(this@MainActivity, R.string.coords_copied_toast, Toast.LENGTH_SHORT).show()
+                sheet.dismiss()
+            }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            addView(infoRow)
         }
 
         val reverseBluePlateJob = if (
