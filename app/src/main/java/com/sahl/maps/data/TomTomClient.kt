@@ -402,7 +402,8 @@ class TomTomClient {
                             instruction = message,
                             street = street,
                             roundaboutExitNumber = exitNum,
-                            lanes = lanes
+                            lanes = lanes,
+                            routeOffsetSeconds = if (ins.has("travelTimeInSeconds")) ins.optInt("travelTimeInSeconds", -1) else -1
                         )
                     )
                 }

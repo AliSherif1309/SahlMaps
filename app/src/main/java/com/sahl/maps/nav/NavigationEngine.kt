@@ -601,8 +601,12 @@ class NavigationEngine(
         val alongDist = snap.distanceAlongRouteMeters
         val totalLen = snap.totalRouteLengthMeters.takeIf { it > 1.0 } ?: route.lengthMeters.toDouble().coerceAtLeast(1.0)
         val remainingDist = snap.remainingDistanceMeters.roundToInt()
-        val ratio = (remainingDist.toDouble() / totalLen).coerceIn(0.0, 1.0)
-        val remainingSec = (route.travelTimeSeconds * ratio).roundToInt()
+        val remainingSec = EtaMath.remainingSeconds(
+            steps = route.steps,
+            alongMeters = alongDist * (route.lengthMeters / totalLen),
+            routeLengthMeters = route.lengthMeters.toDouble(),
+            routeTravelSeconds = route.travelTimeSeconds
+        )
 
         // Reliable along-route step progression
         var stepIdx = cur.currentStepIndex.coerceIn(0, max(0, route.steps.lastIndex))
