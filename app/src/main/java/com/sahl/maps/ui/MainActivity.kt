@@ -59,6 +59,7 @@ import com.google.android.material.materialswitch.MaterialSwitch
 import com.sahl.maps.R
 import com.sahl.maps.SahlMapsApp
 import com.sahl.maps.data.*
+import com.sahl.maps.ui.sheets.*
 import com.sahl.maps.nav.BearingSourceSelector
 import com.sahl.maps.nav.CompassHeadingProvider
 import com.sahl.maps.nav.GeoMath
@@ -83,9 +84,9 @@ import kotlin.math.hypot
 
 class MainActivity : AppCompatActivity(), LocationListener {
 
-    private lateinit var app: SahlMapsApp
+    internal lateinit var app: SahlMapsApp
     private lateinit var mapView: MapView
-    private var map: MapLibreMap? = null
+    internal var map: MapLibreMap? = null
     private var locationManager: LocationManager? = null
     private var isPassiveLocationRunning = false
     private var gpsOffSnackbar: Snackbar? = null
@@ -120,7 +121,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
 
     private var connectivityManager: ConnectivityManager? = null
     private var isNetworkCallbackRegistered = false
-    private var isNetworkOnline = true
+    internal var isNetworkOnline = true
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
 
     private lateinit var compassProvider: CompassHeadingProvider
@@ -129,10 +130,10 @@ class MainActivity : AppCompatActivity(), LocationListener {
     private var compassFollowMode = false
 
     private var pendingJumpBounds: LatLngBounds? = null
-    private var activeOfflineDownload: OfflineRegionManager.DownloadHandle? = null
+    internal var activeOfflineDownload: OfflineRegionManager.DownloadHandle? = null
     private var crashDialogChecked = false
 
-    private fun palette(): SahlUiPalette =
+    internal fun palette(): SahlUiPalette =
         currentPalette ?: SahlUiPalette.of(this, isSystemDarkMode()).also { currentPalette = it }
 
     private val navFrameLoop = ChoreographerNavLoop { frame ->
@@ -193,8 +194,8 @@ class MainActivity : AppCompatActivity(), LocationListener {
     private lateinit var bottomCard: MaterialCardView
     private lateinit var navBottomGroup: View
     private lateinit var previewOptionsScroll: View
-    private lateinit var chipPreviewAvoidTolls: Chip
-    private lateinit var chipPreviewAvoidHighways: Chip
+    internal lateinit var chipPreviewAvoidTolls: Chip
+    internal lateinit var chipPreviewAvoidHighways: Chip
     private lateinit var searchInput: EditText
     private lateinit var searchProgress: ProgressBar
     private lateinit var btnVoiceSearch: ImageButton
@@ -829,7 +830,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
         }
     }
 
-    private fun refreshIncidentsForVisibleBounds(force: Boolean) {
+    internal fun refreshIncidentsForVisibleBounds(force: Boolean) {
         if (!isNetworkOnline) return
         val mlMap = map ?: return
         val bounds = runCatching { mlMap.projection.visibleRegion.latLngBounds }.getOrNull() ?: return
@@ -1285,6 +1286,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
     }
 
     private fun closeSearchOverlay() {
+        searchOverlayProgress.visibility = View.GONE
         searchJob?.cancel()
         searchRequestSeq++
         currentExactCoordPlace = null
@@ -1744,445 +1746,6 @@ class MainActivity : AppCompatActivity(), LocationListener {
     /**
      * Quick on-map Layers & Theme Sheet (Auto / Doha Dusk / Daylight Cream + Traffic + Route Avoids).
      */
-    private fun showMapLayersSheet() {
-        val sheet = BottomSheetDialog(this)
-        val pal = palette()
-        val root = createSheetRoot(this, pal)
-
-        root.addView(TextView(this).apply {
-            text = getString(R.string.map_layers_title)
-            setTextColor(if (pal.isDark) pal.gold else pal.emerald)
-            textSize = 18f
-            setTypeface(typeface, Typeface.BOLD)
-            textAlignment = View.TEXT_ALIGNMENT_VIEW_START
-            setPadding(0, 0, 0, dp(this@MainActivity, 14f))
-        })
-
-        val themeRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setPadding(0, 0, 0, dp(this@MainActivity, 14f))
-        }
-        val themes = listOf(
-            Triple(SahlMapStyles.MapTheme.AUTO, getString(R.string.theme_auto), intArrayOf(0xFF0E4D3B.toInt(), 0xFFF3F0E6.toInt())),
-            Triple(SahlMapStyles.MapTheme.DOHA_DUSK, getString(R.string.theme_doha_dusk), intArrayOf(0xFF131C19.toInt(), 0xFF0E4D3B.toInt())),
-            Triple(SahlMapStyles.MapTheme.DAYLIGHT_CREAM, getString(R.string.theme_daylight_cream), intArrayOf(0xFFF3F0E6.toInt(), 0xFFDFD9C8.toInt()))
-        )
-        themes.forEachIndexed { idx, (theme, label, colors) ->
-            val selected = app.prefs.mapTheme == theme
-            val swatchCard = MaterialCardView(this).apply {
-                radius = dp(this@MainActivity, 14f).toFloat()
-                setCardBackgroundColor(if (selected) pal.emerald else pal.innerBg)
-                strokeColor = if (selected) pal.gold else pal.stroke
-                strokeWidth = dp(this@MainActivity, if (selected) 2f else 1f)
-                setOnClickListener {
-                    it.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
-                    app.prefs.mapTheme = theme
-                    applyMapStyle(force = true)
-                    sheet.dismiss()
-                }
-            }
-            val inner = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                gravity = Gravity.CENTER_HORIZONTAL
-                setPadding(dp(this@MainActivity, 8f), dp(this@MainActivity, 10f), dp(this@MainActivity, 8f), dp(this@MainActivity, 10f))
-                val previewStrip = LinearLayout(this@MainActivity).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    clipToOutline = true
-                    background = roundedDrawable(colors[0], 8f, this@MainActivity, pal.gold, 1f)
-                    addView(View(this@MainActivity).apply { setBackgroundColor(colors[0]) }, LinearLayout.LayoutParams(0, dp(this@MainActivity, 24f), 1f))
-                    addView(View(this@MainActivity).apply { setBackgroundColor(colors[1]) }, LinearLayout.LayoutParams(0, dp(this@MainActivity, 24f), 1f))
-                }
-                addView(previewStrip, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(this@MainActivity, 24f)))
-                addView(TextView(this@MainActivity).apply {
-                    text = label
-                    setTextColor(if (selected) ContextCompat.getColor(this@MainActivity, R.color.sahl_text_dark) else pal.textPrimary)
-                    textSize = 11.5f
-                    setTypeface(typeface, if (selected) Typeface.BOLD else Typeface.NORMAL)
-                    gravity = Gravity.CENTER
-                    maxLines = 2
-                    setPadding(0, dp(this@MainActivity, 6f), 0, 0)
-                })
-            }
-            swatchCard.addView(inner)
-            themeRow.addView(swatchCard, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                if (idx < themes.lastIndex) marginEnd = dp(this@MainActivity, 8f)
-            })
-        }
-        root.addView(themeRow)
-        root.addView(buildHairlineDivider(this, pal))
-
-        fun layerToggle(label: String, checked: Boolean, onToggle: (Boolean) -> Unit): MaterialSwitch =
-            MaterialSwitch(this).apply {
-                text = label
-                setTextColor(pal.textPrimary)
-                isChecked = checked
-                minHeight = dp(this@MainActivity, 48f)
-                setOnCheckedChangeListener { _, v -> onToggle(v) }
-            }
-
-        root.addView(layerToggle(getString(R.string.settings_traffic_label), app.navEngine.state.value.showTraffic) { on ->
-            if (app.navEngine.state.value.showTraffic != on) {
-                app.navEngine.toggleTraffic()
-                applyMapStyle(force = true)
-                if (on) refreshIncidentsForVisibleBounds(force = true)
-            }
-        })
-        root.addView(layerToggle(getString(R.string.settings_avoid_tolls), app.prefs.avoidTolls) { on ->
-            app.prefs.avoidTolls = on
-            chipPreviewAvoidTolls.isChecked = on
-            app.navEngine.recalculatePreviewIfActive()
-        })
-        root.addView(layerToggle(getString(R.string.settings_avoid_highways), app.prefs.avoidHighways) { on ->
-            app.prefs.avoidHighways = on
-            chipPreviewAvoidHighways.isChecked = on
-            app.navEngine.recalculatePreviewIfActive()
-        })
-
-        root.addView(buildHairlineDivider(this, pal))
-        root.addView(MaterialButton(this).apply {
-            text = getString(R.string.offline_manage_btn)
-            setIconResource(R.drawable.ic_download)
-            iconTint = ColorStateList.valueOf(pal.gold)
-            setBackgroundColor(pal.innerBg)
-            setTextColor(if (pal.isDark) pal.gold else pal.emerald)
-            strokeColor = ColorStateList.valueOf(pal.stroke)
-            strokeWidth = dp(this@MainActivity, 1f)
-            cornerRadius = dp(this@MainActivity, 14f)
-            minHeight = dp(this@MainActivity, 46f)
-            setOnClickListener {
-                sheet.dismiss()
-                showOfflineMapsSheet()
-            }
-        }, LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT,
-            LinearLayout.LayoutParams.WRAP_CONTENT
-        ).apply { topMargin = dp(this@MainActivity, 12f) })
-
-        sheet.setContentView(root)
-        sheet.show()
-    }
-
-    private fun showOfflineMapsSheet() {
-        val sheet = BottomSheetDialog(this)
-        val pal = palette()
-        val accent = if (pal.isDark) pal.gold else pal.emerald
-        val textDark = ContextCompat.getColor(this, R.color.sahl_text_dark)
-
-        val visibleBounds = map?.projection?.visibleRegion?.latLngBounds
-        val fallbackCenter = app.navEngine.state.value.displayLocation
-        val targetBounds = visibleBounds ?: LatLngBounds.Builder()
-            .include(LatLng(fallbackCenter.lat + 0.12, fallbackCenter.lon + 0.12))
-            .include(LatLng(fallbackCenter.lat - 0.12, fallbackCenter.lon - 0.12))
-            .build()
-
-        val root = createSheetRoot(this, pal)
-        root.addView(TextView(this).apply {
-            text = getString(R.string.offline_title)
-            setTextColor(accent)
-            textSize = 18f
-            setTypeface(typeface, Typeface.BOLD)
-            textAlignment = View.TEXT_ALIGNMENT_VIEW_START
-            setPadding(0, 0, 0, dp(this@MainActivity, 8f))
-        })
-
-        val statusView = TextView(this).apply {
-            setTextColor(pal.textSecondary)
-            textSize = 12.5f
-            textAlignment = View.TEXT_ALIGNMENT_VIEW_START
-            visibility = View.GONE
-            setPadding(0, 0, 0, dp(this@MainActivity, 6f))
-        }
-        val progressBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
-            max = 100
-            progress = 0
-            progressTintList = ColorStateList.valueOf(pal.gold)
-            visibility = View.GONE
-        }
-        val cancelBtn = MaterialButton(this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply {
-            text = getString(R.string.offline_cancel_download)
-            setTextColor(ContextCompat.getColor(this@MainActivity, R.color.sahl_traffic_red))
-            strokeColor = ColorStateList.valueOf(pal.stroke)
-            cornerRadius = dp(this@MainActivity, 14f)
-            visibility = View.GONE
-        }
-        val downloadBtn = MaterialButton(this).apply {
-            text = getString(R.string.offline_download_visible_btn)
-            setIconResource(R.drawable.ic_download)
-            iconTint = ColorStateList.valueOf(pal.gold)
-            setBackgroundColor(pal.emerald)
-            setTextColor(textDark)
-            cornerRadius = dp(this@MainActivity, 14f)
-            minHeight = dp(this@MainActivity, 48f)
-        }
-        val listContainer = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-        }
-
-        fun refreshRegions() {
-            OfflineRegionManager.listRegions(this) { regions ->
-                runOnUiThread {
-                    if (isFinishing || isDestroyed) return@runOnUiThread
-                    listContainer.removeAllViews()
-                    if (regions.isEmpty()) {
-                        listContainer.addView(TextView(this).apply {
-                            text = getString(R.string.offline_empty)
-                            setTextColor(pal.textSecondary)
-                            textSize = 13f
-                            textAlignment = View.TEXT_ALIGNMENT_VIEW_START
-                            setPadding(0, dp(this@MainActivity, 8f), 0, dp(this@MainActivity, 4f))
-                        })
-                        return@runOnUiThread
-                    }
-                    regions.forEachIndexed { idx, info ->
-                        val row = LinearLayout(this).apply {
-                            orientation = LinearLayout.HORIZONTAL
-                            gravity = Gravity.CENTER_VERTICAL
-                            setPadding(0, dp(this@MainActivity, 10f), 0, dp(this@MainActivity, 10f))
-                            setOnClickListener {
-                                val b = info.bounds ?: return@setOnClickListener
-                                sheet.dismiss()
-                                jumpToBounds(b)
-                            }
-                        }
-                        val metaCol = LinearLayout(this).apply {
-                            orientation = LinearLayout.VERTICAL
-                            addView(TextView(this@MainActivity).apply {
-                                text = info.name
-                                setTextColor(pal.textPrimary)
-                                textSize = 14.5f
-                                setTypeface(typeface, Typeface.BOLD)
-                                textAlignment = View.TEXT_ALIGNMENT_VIEW_START
-                            })
-                            val mb = OfflineRegionManager.bytesToMb(info.sizeBytes)
-                            val sub = "${getString(R.string.offline_size_mb_fmt, mb)} · ${getString(R.string.offline_jump_hint)}"
-                            addView(TextView(this@MainActivity).apply {
-                                text = sub
-                                setTextColor(pal.textSecondary)
-                                textSize = 12f
-                                textAlignment = View.TEXT_ALIGNMENT_VIEW_START
-                            })
-                        }
-                        row.addView(metaCol, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-                        row.addView(TextView(this).apply {
-                            text = getString(R.string.offline_delete)
-                            setTextColor(ContextCompat.getColor(this@MainActivity, R.color.sahl_traffic_red))
-                            textSize = 13f
-                            setTypeface(typeface, Typeface.BOLD)
-                            setPadding(dp(this@MainActivity, 12f), dp(this@MainActivity, 6f), dp(this@MainActivity, 4f), dp(this@MainActivity, 6f))
-                            setOnClickListener {
-                                showDeleteOfflineConfirm(info, pal) {
-                                    refreshRegions()
-                                }
-                            }
-                        })
-                        listContainer.addView(row)
-                        if (idx < regions.lastIndex) {
-                            listContainer.addView(buildHairlineDivider(this, pal))
-                        }
-                    }
-                }
-            }
-        }
-
-        cancelBtn.setOnClickListener {
-            val handle = activeOfflineDownload ?: return@setOnClickListener
-            activeOfflineDownload = null
-            cancelBtn.isEnabled = false
-            handle.cancel {
-                runOnUiThread {
-                    if (isFinishing || isDestroyed) return@runOnUiThread
-                    progressBar.visibility = View.GONE
-                    cancelBtn.visibility = View.GONE
-                    cancelBtn.isEnabled = true
-                    downloadBtn.isEnabled = true
-                    statusView.visibility = View.VISIBLE
-                    statusView.text = getString(R.string.offline_cancelled)
-                    refreshRegions()
-                }
-            }
-        }
-
-        downloadBtn.setOnClickListener {
-            val tileCount = OfflineRegionManager.estimateTileCount(targetBounds)
-            if (tileCount > OfflineRegionManager.MAX_TILES_PER_REGION) {
-                statusView.visibility = View.VISIBLE
-                statusView.text = getString(R.string.offline_area_too_large_fmt, tileCount)
-                Toast.makeText(
-                    this,
-                    getString(R.string.offline_area_too_large_fmt, tileCount),
-                    Toast.LENGTH_LONG
-                ).show()
-                return@setOnClickListener
-            }
-
-            val stamp = SimpleDateFormat("dd MMM HH:mm", Locale.getDefault()).format(Date())
-            val defaultName = getString(R.string.offline_default_area_fmt, stamp)
-            val centerPt = GeoPoint(targetBounds.center.latitude, targetBounds.center.longitude)
-
-            promptOfflineRegionName(defaultName, centerPt, pal) { regionName ->
-                activeOfflineDownload?.cancel()
-                downloadBtn.isEnabled = false
-                statusView.visibility = View.VISIBLE
-                statusView.text = getString(R.string.offline_downloading_mb_fmt, 0, 0.0)
-                progressBar.progress = 0
-                progressBar.visibility = View.VISIBLE
-                cancelBtn.visibility = View.VISIBLE
-
-                activeOfflineDownload = OfflineRegionManager.downloadBounds(
-                    context = this,
-                    name = regionName,
-                    bounds = targetBounds,
-                    onProgress = { pct, bytes ->
-                        runOnUiThread {
-                            if (isFinishing || isDestroyed) return@runOnUiThread
-                            progressBar.progress = pct
-                            statusView.text = getString(
-                                R.string.offline_downloading_mb_fmt,
-                                pct,
-                                OfflineRegionManager.bytesToMb(bytes)
-                            )
-                        }
-                    },
-                    onComplete = { ok, msg ->
-                        runOnUiThread {
-                            activeOfflineDownload = null
-                            if (isFinishing || isDestroyed) return@runOnUiThread
-                            progressBar.visibility = View.GONE
-                            cancelBtn.visibility = View.GONE
-                            downloadBtn.isEnabled = true
-                            if (ok) {
-                                statusView.text = getString(R.string.offline_saved_fmt, msg)
-                            } else if (msg.isNotBlank()) {
-                                statusView.text = msg
-                            }
-                            refreshRegions()
-                        }
-                    }
-                )
-            }
-        }
-
-        root.addView(statusView)
-        root.addView(progressBar, LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT,
-            LinearLayout.LayoutParams.WRAP_CONTENT
-        ).apply { bottomMargin = dp(this@MainActivity, 8f) })
-        root.addView(downloadBtn, LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT,
-            LinearLayout.LayoutParams.WRAP_CONTENT
-        ))
-        root.addView(cancelBtn, LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT,
-            LinearLayout.LayoutParams.WRAP_CONTENT
-        ).apply { topMargin = dp(this@MainActivity, 8f) })
-        root.addView(buildHairlineDivider(this, pal).apply {
-            (layoutParams as? ViewGroup.MarginLayoutParams)?.apply {
-                topMargin = dp(this@MainActivity, 14f)
-                bottomMargin = dp(this@MainActivity, 4f)
-            }
-        })
-        root.addView(ScrollView(this).apply {
-            addView(listContainer)
-        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(this, 240f)))
-
-        sheet.setContentView(root)
-        sheet.show()
-        refreshRegions()
-    }
-
-    private fun promptOfflineRegionName(
-        defaultName: String,
-        centerPoint: GeoPoint,
-        pal: SahlUiPalette,
-        onConfirm: (String) -> Unit
-    ) {
-        val input = EditText(this).apply {
-            setText(defaultName)
-            setSelection(defaultName.length)
-            hint = getString(R.string.offline_name_hint)
-            setTextColor(pal.textPrimary)
-            setHintTextColor(pal.textSecondary)
-            background = roundedDrawable(pal.innerBg, 12f, this@MainActivity, pal.stroke, 1f)
-            setPadding(dp(this@MainActivity, 14f), dp(this@MainActivity, 12f), dp(this@MainActivity, 14f), dp(this@MainActivity, 12f))
-            setSingleLine()
-            textAlignment = View.TEXT_ALIGNMENT_VIEW_START
-            textDirection = View.TEXT_DIRECTION_FIRST_STRONG
-        }
-        var userEdited = false
-        input.addTextChangedListener(object : TextWatcher {
-            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
-            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
-                if (count > 0 || before > 0) userEdited = true
-            }
-            override fun afterTextChanged(s: Editable?) = Unit
-        })
-
-        val container = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(this@MainActivity, 20f), dp(this@MainActivity, 12f), dp(this@MainActivity, 20f), dp(this@MainActivity, 4f))
-            addView(input)
-        }
-
-        val dialog = ArabicDialogBuilder(this)
-            .setTitle(R.string.offline_name_dialog_title)
-            .setView(container)
-            .setPositiveButton(R.string.offline_download_action) { _, _ ->
-                val chosen = input.text.toString().trim().ifBlank { defaultName }
-                onConfirm(chosen)
-            }
-            .setNegativeButton(R.string.cancel, null)
-            .create()
-
-        dialog.setOnShowListener {
-            dialog.window?.setBackgroundDrawable(roundedDrawable(pal.cardSurface, 20f, this, pal.stroke, 1f))
-            val accent = if (pal.isDark) pal.gold else pal.emerald
-            dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE)?.setTextColor(accent)
-            dialog.getButton(android.app.AlertDialog.BUTTON_NEGATIVE)?.setTextColor(pal.textSecondary)
-            dialog.findViewById<TextView>(android.R.id.title)?.setTextColor(accent)
-        }
-        dialog.show()
-
-        if (isNetworkOnline && app.prefs.tomtomApiKey.isNotBlank()) {
-            lifecycleScope.launch {
-                val place = app.navEngine.reverseGeocode(centerPoint.lat, centerPoint.lon).getOrNull()
-                val city = place?.name?.trim().orEmpty()
-                if (dialog.isShowing && !userEdited && city.isNotBlank()) {
-                    input.setText(city)
-                    input.setSelection(city.length)
-                    userEdited = false
-                }
-            }
-        }
-    }
-
-    private fun showDeleteOfflineConfirm(
-        info: OfflineRegionManager.RegionInfo,
-        pal: SahlUiPalette,
-        onDeleted: () -> Unit
-    ) {
-        val dialog = ArabicDialogBuilder(this)
-            .setTitle(R.string.offline_delete_title)
-            .setMessage(getString(R.string.offline_delete_confirm_fmt, info.name))
-            .setPositiveButton(R.string.offline_delete) { _, _ ->
-                OfflineRegionManager.deleteRegion(info.region) {
-                    onDeleted()
-                }
-            }
-            .setNegativeButton(R.string.cancel, null)
-            .create()
-
-        dialog.setOnShowListener {
-            dialog.window?.setBackgroundDrawable(roundedDrawable(pal.cardSurface, 20f, this, pal.stroke, 1f))
-            val accent = if (pal.isDark) pal.gold else pal.emerald
-            dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE)
-                ?.setTextColor(ContextCompat.getColor(this, R.color.sahl_traffic_red))
-            dialog.getButton(android.app.AlertDialog.BUTTON_NEGATIVE)?.setTextColor(pal.textSecondary)
-            dialog.findViewById<TextView>(android.R.id.title)?.setTextColor(accent)
-            dialog.findViewById<TextView>(android.R.id.message)?.setTextColor(pal.textPrimary)
-        }
-        dialog.show()
-    }
-
     /**
      * Sahl-styled BottomSheetDialog for dropped pins & long-pressed places:
      * 4 primary actions (Directions, Save/Unsave, Share Location, Park Here) + Save as Home/Work.
@@ -2284,42 +1847,24 @@ class MainActivity : AppCompatActivity(), LocationListener {
                 }
             }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(this@MainActivity, 6f) })
 
-            row.addView(MaterialButton(this@MainActivity).apply {
-                text = getString(R.string.action_share)
-                setBackgroundColor(pal.innerBg)
-                setTextColor(pal.textPrimary)
-                strokeColor = ColorStateList.valueOf(pal.hairline)
-                strokeWidth = dp(this@MainActivity, 1f)
-                cornerRadius = dp(this@MainActivity, 14f)
-                attachSahlPressSpring()
-                setOnClickListener {
-                    val shareText = "${place.name}\nhttps://maps.google.com/?q=${place.point.lat},${place.point.lon}"
-                    startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
-                        type = "text/plain"
-                        putExtra(Intent.EXTRA_TEXT, shareText)
-                    }, place.name))
-                    sheet.dismiss()
-                }
+            row.addView(sahlOutlinedButton(getString(R.string.action_share), pal) {
+                val shareText = "${place.name}\nhttps://maps.google.com/?q=${place.point.lat},${place.point.lon}"
+                startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(Intent.EXTRA_TEXT, shareText)
+                }, place.name))
+                sheet.dismiss()
             }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(this@MainActivity, 6f) })
 
-            row.addView(MaterialButton(this@MainActivity).apply {
-                text = getString(R.string.action_park_here)
-                setBackgroundColor(pal.innerBg)
-                setTextColor(pal.textPrimary)
-                strokeColor = ColorStateList.valueOf(pal.hairline)
-                strokeWidth = dp(this@MainActivity, 1f)
-                cornerRadius = dp(this@MainActivity, 14f)
-                attachSahlPressSpring()
-                setOnClickListener {
-                    app.savedPlaces.parkedCar = ParkedCar(
-                        point = place.point,
-                        savedAtMillis = System.currentTimeMillis(),
-                        address = place.address.ifBlank { place.name }
-                    )
-                    refreshParkingChip()
-                    Toast.makeText(this@MainActivity, R.string.parking_saved_toast, Toast.LENGTH_SHORT).show()
-                    sheet.dismiss()
-                }
+            row.addView(sahlOutlinedButton(getString(R.string.action_park_here), pal) {
+                app.savedPlaces.parkedCar = ParkedCar(
+                    point = place.point,
+                    savedAtMillis = System.currentTimeMillis(),
+                    address = place.address.ifBlank { place.name }
+                )
+                refreshParkingChip()
+                Toast.makeText(this@MainActivity, R.string.parking_saved_toast, Toast.LENGTH_SHORT).show()
+                sheet.dismiss()
             }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
             addView(row)
 
@@ -2327,32 +1872,16 @@ class MainActivity : AppCompatActivity(), LocationListener {
                 orientation = LinearLayout.HORIZONTAL
                 setPadding(0, dp(this@MainActivity, 2f), 0, 0)
             }
-            hwRow.addView(MaterialButton(this@MainActivity).apply {
-                text = getString(R.string.chip_home)
-                setBackgroundColor(pal.innerBg)
-                setTextColor(pal.textPrimary)
-                strokeColor = ColorStateList.valueOf(pal.hairline)
-                strokeWidth = dp(this@MainActivity, 1f)
-                cornerRadius = dp(this@MainActivity, 14f)
-                setOnClickListener {
-                    app.savedPlaces.home = place
-                    Toast.makeText(this@MainActivity, R.string.saved_as_home, Toast.LENGTH_SHORT).show()
-                    sheet.dismiss()
-                }
+            hwRow.addView(sahlOutlinedButton(getString(R.string.chip_home), pal) {
+                app.savedPlaces.home = place
+                Toast.makeText(this@MainActivity, R.string.saved_as_home, Toast.LENGTH_SHORT).show()
+                sheet.dismiss()
             }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(this@MainActivity, 8f) })
 
-            hwRow.addView(MaterialButton(this@MainActivity).apply {
-                text = getString(R.string.chip_work)
-                setBackgroundColor(pal.innerBg)
-                setTextColor(pal.textPrimary)
-                strokeColor = ColorStateList.valueOf(pal.hairline)
-                strokeWidth = dp(this@MainActivity, 1f)
-                cornerRadius = dp(this@MainActivity, 14f)
-                setOnClickListener {
-                    app.savedPlaces.work = place
-                    Toast.makeText(this@MainActivity, R.string.saved_as_work, Toast.LENGTH_SHORT).show()
-                    sheet.dismiss()
-                }
+            hwRow.addView(sahlOutlinedButton(getString(R.string.chip_work), pal) {
+                app.savedPlaces.work = place
+                Toast.makeText(this@MainActivity, R.string.saved_as_work, Toast.LENGTH_SHORT).show()
+                sheet.dismiss()
             }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
             addView(hwRow)
         }
@@ -2587,40 +2116,6 @@ class MainActivity : AppCompatActivity(), LocationListener {
         sheet.show()
     }
 
-    private fun showIncidentSheet(inc: TrafficIncident) {
-        val sheet = BottomSheetDialog(this)
-        val pal = palette()
-        val amberCol = ContextCompat.getColor(this, R.color.sahl_traffic_amber)
-
-        val root = createSheetRoot(this, pal).apply {
-            addView(TextView(this@MainActivity).apply {
-                text = if (inc.roadName.isNotBlank()) "${getString(R.string.incident_card_title)} · ${inc.roadName}"
-                else getString(R.string.incident_card_title)
-                setTextColor(amberCol)
-                textSize = 17f
-                setTypeface(typeface, Typeface.BOLD)
-                textAlignment = View.TEXT_ALIGNMENT_VIEW_START
-            })
-            addView(TextView(this@MainActivity).apply {
-                text = inc.description
-                setTextColor(pal.textPrimary)
-                textSize = 15f
-                textAlignment = View.TEXT_ALIGNMENT_VIEW_START
-                setPadding(0, dp(this@MainActivity, 8f), 0, dp(this@MainActivity, 6f))
-            })
-            if (inc.delaySeconds >= 60) {
-                addView(TextView(this@MainActivity).apply {
-                    text = getString(R.string.incident_delay_fmt, inc.delaySeconds / 60)
-                    setTextColor(pal.textSecondary)
-                    textSize = 13f
-                    textAlignment = View.TEXT_ALIGNMENT_VIEW_START
-                })
-            }
-        }
-        sheet.setContentView(root)
-        sheet.show()
-    }
-
     private fun showAddStopSheet(initialCategory: String?) {
         val sheet = BottomSheetDialog(this)
         val pal = palette()
@@ -2719,93 +2214,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
         loadCategory(initialCategory ?: "mosque")
     }
 
-    private fun showParkingSheet(parked: ParkedCar) {
-        val sheet = BottomSheetDialog(this)
-        val pal = palette()
-        val textDark = ContextCompat.getColor(this, R.color.sahl_text_dark)
-        val dist = GeoMath.distanceMeters(app.navEngine.state.value.displayLocation, parked.point).toInt()
-        val timeStr = java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT)
-            .format(java.util.Date(parked.savedAtMillis))
-
-        val root = createSheetRoot(this, pal).apply {
-            addView(TextView(this@MainActivity).apply {
-                text = getString(R.string.chip_parking)
-                setTextColor(if (pal.isDark) pal.gold else pal.emerald)
-                textSize = 18f
-                setTypeface(typeface, Typeface.BOLD)
-                textAlignment = View.TEXT_ALIGNMENT_VIEW_START
-            })
-            addView(TextView(this@MainActivity).apply {
-                val distStr = Formatters.formatDistance(this@MainActivity, dist)
-                val savedStr = getString(R.string.parking_saved_at_fmt, timeStr)
-                text = if (parked.address.isNotBlank()) "$distStr · $savedStr · ${parked.address}"
-                else "$distStr · $savedStr"
-                setTextColor(pal.textSecondary)
-                textSize = 13f
-                textAlignment = View.TEXT_ALIGNMENT_VIEW_START
-                setPadding(0, dp(this@MainActivity, 4f), 0, dp(this@MainActivity, 16f))
-            })
-            addView(MaterialButton(this@MainActivity).apply {
-                text = getString(R.string.parking_route_back)
-                setIconResource(R.drawable.ic_nav_arrow)
-                iconTint = ColorStateList.valueOf(pal.gold)
-                setBackgroundColor(pal.emerald)
-                setTextColor(textDark)
-                cornerRadius = dp(this@MainActivity, 14f)
-                minHeight = dp(this@MainActivity, 48f)
-                setOnClickListener {
-                    sheet.dismiss()
-                    app.navEngine.previewRouteTo(
-                        PlaceResult(
-                            id = "parked_car",
-                            name = getString(R.string.chip_parking),
-                            address = parked.address,
-                            point = parked.point
-                        )
-                    )
-                }
-            }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
-
-            val row = LinearLayout(this@MainActivity).apply {
-                orientation = LinearLayout.HORIZONTAL
-                setPadding(0, dp(this@MainActivity, 10f), 0, 0)
-            }
-            row.addView(MaterialButton(this@MainActivity).apply {
-                text = getString(R.string.parking_update_here)
-                setBackgroundColor(pal.innerBg)
-                setTextColor(if (pal.isDark) pal.gold else pal.emerald)
-                strokeColor = ColorStateList.valueOf(pal.stroke)
-                strokeWidth = dp(this@MainActivity, 1f)
-                cornerRadius = dp(this@MainActivity, 14f)
-                setOnClickListener {
-                    app.navEngine.saveParkedCarHere()
-                    refreshParkingChip()
-                    Toast.makeText(this@MainActivity, R.string.parking_saved_toast, Toast.LENGTH_SHORT).show()
-                    sheet.dismiss()
-                }
-            }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(this@MainActivity, 8f) })
-
-            row.addView(MaterialButton(this@MainActivity).apply {
-                text = getString(R.string.clear_search)
-                setBackgroundColor(pal.innerBg)
-                setTextColor(ContextCompat.getColor(this@MainActivity, R.color.sahl_traffic_red))
-                strokeColor = ColorStateList.valueOf(pal.stroke)
-                strokeWidth = dp(this@MainActivity, 1f)
-                cornerRadius = dp(this@MainActivity, 14f)
-                setOnClickListener {
-                    app.savedPlaces.parkedCar = null
-                    refreshParkingChip()
-                    Toast.makeText(this@MainActivity, R.string.parking_cleared_toast, Toast.LENGTH_SHORT).show()
-                    sheet.dismiss()
-                }
-            }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-            addView(row)
-        }
-        sheet.setContentView(root)
-        sheet.show()
-    }
-
-    private fun refreshParkingChip() {
+    internal fun refreshParkingChip() {
         val hasParked = app.savedPlaces.parkedCar != null
         chipMyCar.visibility = if (hasParked) View.VISIBLE else View.GONE
         chipParking.text = getString(if (hasParked) R.string.chip_parking else R.string.chip_save_parking)
@@ -3196,89 +2605,13 @@ class MainActivity : AppCompatActivity(), LocationListener {
         }
     }
 
-    private fun hazardIconRes(kind: HazardKind): Int = when (kind) {
+    internal fun hazardIconRes(kind: HazardKind): Int = when (kind) {
         HazardKind.ACCIDENT -> R.drawable.ic_warning
         HazardKind.TRAFFIC_JAM -> R.drawable.ic_traffic
         HazardKind.POLICE -> R.drawable.ic_police
         HazardKind.SPEED_CAMERA -> R.drawable.ic_speed_camera
         HazardKind.HAZARD -> R.drawable.ic_report
         HazardKind.ROADWORK -> R.drawable.ic_roadwork
-    }
-
-    private fun showReportHazardSheet() {
-        val sheet = BottomSheetDialog(this)
-        val pal = palette()
-
-        val root = createSheetRoot(this, pal).apply {
-            addView(TextView(this@MainActivity).apply {
-                text = getString(R.string.report_hazard_title)
-                setTextColor(if (pal.isDark) pal.gold else pal.emerald)
-                textSize = 18f
-                setTypeface(typeface, Typeface.BOLD)
-                textAlignment = View.TEXT_ALIGNMENT_VIEW_START
-                setPadding(0, 0, 0, dp(this@MainActivity, 14f))
-            })
-        }
-
-        val grid = GridLayout(this).apply {
-            columnCount = 2
-            rowCount = 3
-        }
-        val items = listOf(
-            Triple(HazardKind.ACCIDENT, R.string.hazard_accident, 0x30EF4444),
-            Triple(HazardKind.TRAFFIC_JAM, R.string.hazard_jam, 0x30F59E0B),
-            Triple(HazardKind.POLICE, R.string.hazard_police, 0x302563EB),
-            Triple(HazardKind.SPEED_CAMERA, R.string.hazard_speed_camera, 0x30DB2777),
-            Triple(HazardKind.HAZARD, R.string.hazard_road, 0x30EA580C),
-            Triple(HazardKind.ROADWORK, R.string.hazard_roadwork, 0x30D97706)
-        )
-
-        items.forEach { (kind, labelRes, haloColor) ->
-            val tileCard = MaterialCardView(this).apply {
-                radius = dp(this@MainActivity, 16f).toFloat()
-                setCardBackgroundColor(pal.innerBg)
-                strokeColor = pal.stroke
-                strokeWidth = dp(this@MainActivity, 1f)
-                cardElevation = 0f
-                setOnClickListener {
-                    it.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
-                    app.navEngine.reportHazard(kind)
-                    Toast.makeText(this@MainActivity, R.string.report_thanks, Toast.LENGTH_SHORT).show()
-                    sheet.dismiss()
-                }
-            }
-            val inner = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                gravity = Gravity.CENTER_HORIZONTAL
-                setPadding(dp(this@MainActivity, 10f), dp(this@MainActivity, 14f), dp(this@MainActivity, 10f), dp(this@MainActivity, 14f))
-                addView(ImageView(this@MainActivity).apply {
-                    setImageResource(hazardIconRes(kind))
-                    background = roundedDrawable(haloColor, 22f, this@MainActivity)
-                    val p = dp(this@MainActivity, 10f)
-                    setPadding(p, p, p, p)
-                }, LinearLayout.LayoutParams(dp(this@MainActivity, 44f), dp(this@MainActivity, 44f)))
-                addView(TextView(this@MainActivity).apply {
-                    text = getString(labelRes)
-                    setTextColor(pal.textPrimary)
-                    textSize = 13f
-                    setTypeface(typeface, Typeface.BOLD)
-                    gravity = Gravity.CENTER
-                    setPadding(0, dp(this@MainActivity, 8f), 0, 0)
-                })
-            }
-            tileCard.addView(inner)
-            val lp = GridLayout.LayoutParams().apply {
-                width = 0
-                height = GridLayout.LayoutParams.WRAP_CONTENT
-                columnSpec = GridLayout.spec(GridLayout.UNDEFINED, 1f)
-                val m = dp(this@MainActivity, 5f)
-                setMargins(m, m, m, m)
-            }
-            grid.addView(tileCard, lp)
-        }
-        root.addView(grid)
-        sheet.setContentView(root)
-        sheet.show()
     }
 
     private fun updateMapPadding(isNav: Boolean) {
@@ -3306,7 +2639,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
         return uiMode == Configuration.UI_MODE_NIGHT_YES
     }
 
-    private fun applyMapStyle(force: Boolean = false) {
+    internal fun applyMapStyle(force: Boolean = false) {
         val mlMap = map ?: return
         val theme = app.prefs.mapTheme
         val labelLang = app.prefs.labelLanguage
@@ -3388,7 +2721,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
         }
     }
 
-    private fun jumpToBounds(bounds: LatLngBounds) {
+    internal fun jumpToBounds(bounds: LatLngBounds) {
         val mlMap = map
         if (mlMap == null) {
             pendingJumpBounds = bounds
