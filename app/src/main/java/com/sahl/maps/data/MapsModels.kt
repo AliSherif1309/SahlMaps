@@ -93,7 +93,9 @@ data class NavStep(
     val instruction: String,
     val street: String = "",
     val roundaboutExitNumber: Int? = null,
-    val lanes: List<LaneHint> = emptyList()
+    val lanes: List<LaneHint> = emptyList(),
+    /** Seconds from route start to this instruction, or -1 when unknown. */
+    val routeOffsetSeconds: Int = -1
 )
 
 enum class CongestionLevel {
