@@ -78,6 +78,7 @@ object MapRouteRenderer {
     private const val LYR_ROUTE_CLEAR = "sahl-route-clear"
     private const val LYR_ROUTE_MOD = "sahl-route-mod"
     private const val LYR_ROUTE_HEAVY = "sahl-route-heavy"
+    private const val LYR_ROUTE_SHEEN = "sahl-route-sheen"
     private const val LYR_ROUTE_CHEVRONS = "sahl-route-chevrons"
     private const val LYR_INCIDENTS = "sahl-incidents"
     private const val LYR_REPORTS = "sahl-reports"
@@ -659,6 +660,19 @@ object MapRouteRenderer {
                 LineLayer(LYR_ROUTE_HEAVY, SRC_ROUTE_TRAFFIC_HEAVY).withProperties(
                     lineColor("#EF4444"),
                     lineWidth(zoomWidthExpr(1.4f, 8 to 5.0f, 13 to 9.8f, 17 to 15.0f)),
+                    lineCap(Property.LINE_CAP_ROUND),
+                    lineJoin(Property.LINE_JOIN_ROUND)
+                )
+            )
+            // Soft specular highlight along the ribbon centre-line so the route reads as a glossy tube
+            addLayerIfMissing(
+                style,
+                LineLayer(LYR_ROUTE_SHEEN, SRC_ROUTE_BASE).withProperties(
+                    lineColor("#FFFFFF"),
+                    lineOpacity(0.26f),
+                    lineWidth(zoomWidthExpr(1.4f, 8 to 1.6f, 13 to 3.2f, 17 to 5.0f)),
+                    lineBlur(1.2f),
+                    lineTranslate(arrayOf(0f, -1.6f)),
                     lineCap(Property.LINE_CAP_ROUND),
                     lineJoin(Property.LINE_JOIN_ROUND)
                 )

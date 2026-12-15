@@ -1131,7 +1131,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
                 pitch = tilt
             )
         } else {
-            centerOn(st.displayLocation, zoom = 15.0, bearing = 0f, tilt = 0.0)
+            centerOn(st.displayLocation, zoom = 15.0, bearing = 0f)
         }
     }
 
@@ -3332,10 +3332,12 @@ class MainActivity : AppCompatActivity(), LocationListener {
         }
     }
 
-    private fun centerOn(point: GeoPoint, zoom: Double, bearing: Float = 0f, tilt: Double = 0.0) {
+    private fun centerOn(point: GeoPoint, zoom: Double, bearing: Float = 0f, tiltOverride: Double? = null) {
         if (!point.lat.isFinite() || !point.lon.isFinite() ||
-            !zoom.isFinite() || !bearing.isFinite() || !tilt.isFinite()
+            !zoom.isFinite() || !bearing.isFinite() || tiltOverride?.isFinite() == false
         ) return
+        // Close-up views tilt gently so buildings read in 3D; wide views stay flat.
+        val tilt = tiltOverride ?: if (zoom >= 15.0) EXPLORE_TILT_DEG else 0.0
         val pos = CameraPosition.Builder()
             .target(LatLng(point.lat, point.lon))
             .zoom(zoom)
@@ -3682,6 +3684,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
     }
 
     companion object {
+        private const val EXPLORE_TILT_DEG = 40.0
         private const val AUTO_RECENTER_DELAY_MS = 8_000L
         const val EXTRA_JUMP_BOUNDS = "extra_jump_bounds"
     }
