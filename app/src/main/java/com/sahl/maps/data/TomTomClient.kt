@@ -119,13 +119,15 @@ class TomTomClient {
         avoidTolls: Boolean = false,
         avoidHighways: Boolean = false,
         maxAlternatives: Int = 2,
-        waypoints: List<GeoPoint> = emptyList()
+        waypoints: List<GeoPoint> = emptyList(),
+        vehicleHeadingDeg: Int? = null
     ): Result<List<RoutePlan>> = withContext(Dispatchers.IO) {
         if (apiKey.isBlank()) return@withContext Result.failure(IllegalStateException("Missing TomTom API key"))
         val url = buildRouteUrl(
             origin = origin,
             destination = destination.point,
             waypoints = waypoints,
+            vehicleHeadingDeg = vehicleHeadingDeg,
             language = language,
             apiKey = apiKey,
             avoidTolls = avoidTolls,
@@ -209,7 +211,8 @@ class TomTomClient {
             apiKey: String,
             avoidTolls: Boolean = false,
             avoidHighways: Boolean = false,
-            maxAlternatives: Int = 2
+            maxAlternatives: Int = 2,
+            vehicleHeadingDeg: Int? = null
         ): String {
             val allStops = buildList {
                 add(origin)
@@ -226,7 +229,8 @@ class TomTomClient {
             } else ""
             return "https://api.tomtom.com/routing/1/calculateRoute/$coords/json" +
                 "?key=$apiKey&traffic=true&routeType=fastest&instructionsType=text" +
-                "&sectionType=traffic&sectionType=speedLimit&language=$language$avoidParams$altParam"
+                "&sectionType=traffic&sectionType=speedLimit&language=$language$avoidParams$altParam" +
+                vehicleHeadingDeg?.let { "&vehicleHeading=${((it % 360) + 360) % 360}" }.orEmpty()
         }
 
         fun parseIncidentsResponse(json: String): List<TrafficIncident> {
@@ -388,7 +392,8 @@ class TomTomClient {
                     val exitNum = if (ins.has("roundaboutExitNumber")) ins.optInt("roundaboutExitNumber") else null
                     val maneuver = mapManeuver(ins.optString("maneuver", ""))
                     val parsedLanes = parseLanes(ins.optJSONArray("lanes"))
-                    val lanes = parsedLanes.ifEmpty { deriveLaneHints(maneuver) }
+                    // Only show lanes the provider actually sent; never guess them.
+                    val lanes = parsedLanes
                     steps.add(
                         NavStep(
                             point = pt,
@@ -494,35 +499,6 @@ class TomTomClient {
             "SLIGHT_RIGHT", "BEAR_RIGHT", "KEEP_RIGHT" -> LaneArrow.SLIGHT_RIGHT
             "UTURN", "U_TURN", "U_TURN_LEFT", "U_TURN_RIGHT" -> LaneArrow.UTURN
             else -> null
-        }
-
-        fun deriveLaneHints(maneuver: ManeuverKind): List<LaneHint> = when (maneuver) {
-            ManeuverKind.TURN_LEFT, ManeuverKind.SHARP_LEFT -> listOf(
-                LaneHint(listOf(LaneArrow.LEFT), recommended = true),
-                LaneHint(listOf(LaneArrow.STRAIGHT), recommended = false),
-                LaneHint(listOf(LaneArrow.STRAIGHT, LaneArrow.RIGHT), recommended = false)
-            )
-            ManeuverKind.SLIGHT_LEFT, ManeuverKind.EXIT_LEFT -> listOf(
-                LaneHint(listOf(LaneArrow.SLIGHT_LEFT), recommended = true),
-                LaneHint(listOf(LaneArrow.STRAIGHT), recommended = false),
-                LaneHint(listOf(LaneArrow.STRAIGHT), recommended = false)
-            )
-            ManeuverKind.TURN_RIGHT, ManeuverKind.SHARP_RIGHT -> listOf(
-                LaneHint(listOf(LaneArrow.STRAIGHT, LaneArrow.LEFT), recommended = false),
-                LaneHint(listOf(LaneArrow.STRAIGHT), recommended = false),
-                LaneHint(listOf(LaneArrow.RIGHT), recommended = true)
-            )
-            ManeuverKind.SLIGHT_RIGHT, ManeuverKind.EXIT_RIGHT -> listOf(
-                LaneHint(listOf(LaneArrow.STRAIGHT), recommended = false),
-                LaneHint(listOf(LaneArrow.STRAIGHT), recommended = false),
-                LaneHint(listOf(LaneArrow.SLIGHT_RIGHT), recommended = true)
-            )
-            ManeuverKind.UTURN -> listOf(
-                LaneHint(listOf(LaneArrow.UTURN), recommended = true),
-                LaneHint(listOf(LaneArrow.STRAIGHT), recommended = false),
-                LaneHint(listOf(LaneArrow.STRAIGHT), recommended = false)
-            )
-            else -> emptyList()
         }
     }
 }

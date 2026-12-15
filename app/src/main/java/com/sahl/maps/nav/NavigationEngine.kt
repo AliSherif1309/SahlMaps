@@ -346,7 +346,8 @@ class NavigationEngine(
     fun previewRouteTo(
         destination: PlaceResult,
         autoStart: Boolean = false,
-        waypoints: List<PlaceResult> = emptyList()
+        waypoints: List<PlaceResult> = emptyList(),
+        vehicleHeadingDeg: Int? = null
     ) {
         val key = prefs.tomtomApiKey
         if (key.isBlank()) {
@@ -363,7 +364,8 @@ class NavigationEngine(
                 avoidTolls = prefs.avoidTolls,
                 avoidHighways = prefs.avoidHighways,
                 maxAlternatives = if (autoStart || waypoints.isNotEmpty()) 0 else 2,
-                waypoints = waypoints.map { it.point }
+                waypoints = waypoints.map { it.point },
+                vehicleHeadingDeg = vehicleHeadingDeg
             )
             result.onSuccess { plans ->
                 val withWp = plans.map { it.copy(waypoints = waypoints) }
@@ -540,6 +542,13 @@ class NavigationEngine(
         }
 
         val route = cur.route
+        // Drop stops already reached so a reroute never sends the driver back to them.
+        var pendingStops = cur.waypoints
+        while (pendingStops.isNotEmpty() &&
+            GeoMath.distanceMeters(point, pendingStops.first().point) <= STOP_REACHED_M
+        ) {
+            pendingStops = pendingStops.drop(1)
+        }
         val distToDest = GeoMath.distanceMeters(point, route.destination.point)
         if (distToDest <= ARRIVAL_THRESHOLD_M) {
             stopSimulation()
@@ -585,7 +594,9 @@ class NavigationEngine(
 
         // Forward-biased polyline snap prevents backward jumps on U-turns / cloverleafs
         val snap = GeoMath.snapToPolyline(point, route.points, hintSegmentIndex = cur.traversedPointIndex)
-        val isOnRoute = snap.distanceOffRouteMeters <= OFF_ROUTE_THRESHOLD_M
+        // A weak GPS fix (towers, tunnels, parking) widens the margin to avoid false reroutes.
+        val offRouteLimit = (safeAccuracy * 1.5).coerceIn(OFF_ROUTE_THRESHOLD_M, MAX_OFF_ROUTE_THRESHOLD_M)
+        val isOnRoute = snap.distanceOffRouteMeters <= offRouteLimit
         val snappedPos = if (isOnRoute) snap.snappedPoint else point
         val alongDist = snap.distanceAlongRouteMeters
         val totalLen = snap.totalRouteLengthMeters.takeIf { it > 1.0 } ?: route.lengthMeters.toDouble().coerceAtLeast(1.0)
@@ -658,6 +669,7 @@ class NavigationEngine(
                 currentSpeedLimitKmh = speedLimit,
                 isOverSpeedLimit = overLimit,
                 traversedPointIndex = snap.segmentIndex,
+                waypoints = pendingStops,
                 currentStepIndex = stepIdx,
                 distanceToNextStepMeters = distToStep,
                 remainingDistanceMeters = remainingDist,
@@ -673,7 +685,12 @@ class NavigationEngine(
         if (shouldReroute) {
             lastRerouteTimeMs = now
             if (!cur.voiceMuted) speakSafely(appContext.getString(R.string.rerouting))
-            previewRouteTo(route.destination, autoStart = true, waypoints = cur.waypoints)
+            previewRouteTo(
+                route.destination,
+                autoStart = true,
+                waypoints = pendingStops,
+                vehicleHeadingDeg = if (hasValidBearing) safeBearing.roundToInt() else null
+            )
         } else {
             announceTieredPromptIfNeeded()
             announceUpcomingIncidentIfNeeded()
@@ -774,6 +791,8 @@ class NavigationEngine(
         const val ARRIVAL_THRESHOLD_M = 35.0
         const val STEP_ADVANCE_THRESHOLD_M = 28.0
         const val OFF_ROUTE_THRESHOLD_M = 70.0
+        const val MAX_OFF_ROUTE_THRESHOLD_M = 150.0
+        const val STOP_REACHED_M = 80.0
         const val REROUTE_COOLDOWN_MS = 12_000L
         const val SPEED_ALERT_TOLERANCE_KMH = 5
         const val SPEED_ALERT_COOLDOWN_MS = 25_000L

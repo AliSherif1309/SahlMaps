@@ -224,17 +224,13 @@ class TomTomClientTest {
     }
 
     @Test
-    fun deriveLaneHints_producesRecommendedLaneForDirectionalManeuvers() {
-        val rightLanes = TomTomClient.deriveLaneHints(ManeuverKind.TURN_RIGHT)
-        assertEquals(3, rightLanes.size)
-        assertTrue(rightLanes.last().recommended)
-        assertTrue(rightLanes.last().directions.contains(LaneArrow.RIGHT))
-
-        val leftLanes = TomTomClient.deriveLaneHints(ManeuverKind.TURN_LEFT)
-        assertEquals(3, leftLanes.size)
-        assertTrue(leftLanes.first().recommended)
-        assertTrue(leftLanes.first().directions.contains(LaneArrow.LEFT))
-
-        assertTrue(TomTomClient.deriveLaneHints(ManeuverKind.STRAIGHT).isEmpty())
+    fun buildRouteUrl_sendsHeadingOnlyWhenKnown() {
+        val a = GeoPoint(25.28, 51.53)
+        val b = GeoPoint(25.32, 51.50)
+        val with = TomTomClient.buildRouteUrl(a, b, language = "en-US", apiKey = "k", vehicleHeadingDeg = 90)
+        val without = TomTomClient.buildRouteUrl(a, b, language = "en-US", apiKey = "k")
+        assertTrue(with.contains("&vehicleHeading=90"))
+        assertTrue(!without.contains("vehicleHeading"))
     }
+
 }

@@ -10,3 +10,6 @@ local.properties
 build.log
 notes.txt
 SHA256SUMS.txt
+
+_backup_avatars/
+sahlmaps-navigation-fixes.patch

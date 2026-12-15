@@ -318,22 +318,22 @@
                         android:layout_height="wrap_content"
                         android:gravity="center_vertical"
                         android:orientation="horizontal"
-                        android:padding="14dp">
+                        android:padding="10dp">
 
                         <ImageView
                             android:id="@+id/ivManeuverIcon"
-                            android:layout_width="48dp"
-                            android:layout_height="48dp"
+                            android:layout_width="42dp"
+                            android:layout_height="42dp"
                             android:background="@drawable/bg_maneuver_icon_box"
                             android:contentDescription="@string/car_navigate_title"
-                            android:padding="10dp"
+                            android:padding="8dp"
                             android:src="@drawable/ic_maneuver_straight"
                             app:tint="@color/sahl_warm_gold" />
 
                         <LinearLayout
                             android:layout_width="0dp"
                             android:layout_height="wrap_content"
-                            android:layout_marginStart="14dp"
+                            android:layout_marginStart="12dp"
                             android:layout_weight="1"
                             android:orientation="vertical">
 
@@ -342,7 +342,7 @@
                                 android:layout_width="wrap_content"
                                 android:layout_height="wrap_content"
                                 android:textColor="@color/sahl_text_dark"
-                                android:textSize="26sp"
+                                android:textSize="22sp"
                                 android:textStyle="bold" />
 
                             <TextView
@@ -352,7 +352,7 @@
                                 android:ellipsize="end"
                                 android:maxLines="2"
                                 android:textColor="#EEF6F3"
-                                android:textSize="15sp" />
+                                android:textSize="14sp" />
                         </LinearLayout>
 
                         <ImageView
@@ -372,9 +372,9 @@
                         android:gravity="center"
                         android:orientation="horizontal"
                         android:paddingStart="12dp"
-                        android:paddingTop="8dp"
+                        android:paddingTop="5dp"
                         android:paddingEnd="12dp"
-                        android:paddingBottom="8dp"
+                        android:paddingBottom="5dp"
                         android:visibility="gone" />
 
                     <LinearLayout
@@ -384,10 +384,10 @@
                         android:background="@color/sahl_deep_emerald_dark"
                         android:gravity="center_vertical"
                         android:orientation="horizontal"
-                        android:paddingStart="14dp"
-                        android:paddingTop="7dp"
-                        android:paddingEnd="14dp"
-                        android:paddingBottom="7dp"
+                        android:paddingStart="12dp"
+                        android:paddingTop="5dp"
+                        android:paddingEnd="12dp"
+                        android:paddingBottom="5dp"
                         android:visibility="gone">
 
                         <ImageView
@@ -675,10 +675,10 @@
     <!-- Waze-style Live Trip Traffic Bar docked along map start edge -->
     <com.sahl.maps.ui.TripTrafficBarView
         android:id="@+id/tripTrafficBar"
-        android:layout_width="24dp"
-        android:layout_height="220dp"
+        android:layout_width="10dp"
+        android:layout_height="140dp"
         android:layout_gravity="start|center_vertical"
-        android:layout_marginStart="10dp"
+        android:layout_marginStart="6dp"
         android:visibility="gone" />
 
     <!-- Compass FAB positioned strictly below topOverlayContainer via MainActivity -->
@@ -1036,17 +1036,17 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:visibility="gone"
-            app:cardBackgroundColor="@color/sahl_glass_dark"
+            app:cardBackgroundColor="#F5111922"
             app:cardCornerRadius="24dp"
             app:cardElevation="12dp"
-            app:strokeColor="@color/sahl_hairline_dark"
+            app:strokeColor="#24FFFFFF"
             app:strokeWidth="1dp">
 
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:orientation="vertical"
-                android:padding="16dp">
+                android:padding="13dp">
 
                 <!-- Arrived Trip Summary Panel -->
                 <LinearLayout
