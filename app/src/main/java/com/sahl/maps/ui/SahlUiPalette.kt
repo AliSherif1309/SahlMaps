@@ -1,5 +1,6 @@
 package com.sahl.maps.ui
 
+import android.animation.ValueAnimator
 import android.content.Context
 import android.content.res.ColorStateList
 import android.graphics.Typeface
@@ -294,4 +295,83 @@ fun Context.sahlOutlinedButton(
     cornerRadius = dp(this@sahlOutlinedButton, 14f)
     attachSahlPressSpring()
     setOnClickListener { onClick() }
+}
+
+fun buildSearchSkeletonView(
+    context: Context,
+    pal: SahlUiPalette,
+    rows: Int = 4
+): Pair<View, ValueAnimator> {
+    val container = LinearLayout(context).apply {
+        orientation = LinearLayout.VERTICAL
+        alpha = 0.65f
+    }
+    repeat(rows) { idx ->
+        val row = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            val pad = dp(context, 10f)
+            setPadding(pad, pad, pad, pad)
+
+            val avatar = View(context).apply {
+                background = roundedDrawable(pal.hairline, 19f, context)
+            }
+            addView(avatar, LinearLayout.LayoutParams(dp(context, 38f), dp(context, 38f)).apply {
+                marginEnd = dp(context, 12f)
+            })
+
+            val col = LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(View(context).apply {
+                    background = roundedDrawable(pal.hairline, 7f, context)
+                }, LinearLayout.LayoutParams(dp(context, 170f), dp(context, 14f)))
+                addView(View(context).apply {
+                    background = roundedDrawable(pal.divider, 5f, context)
+                }, LinearLayout.LayoutParams(dp(context, 110f), dp(context, 10f)).apply {
+                    topMargin = dp(context, 8f)
+                })
+            }
+            addView(col, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        }
+        container.addView(row)
+        if (idx < rows - 1) {
+            container.addView(buildHairlineDivider(context, pal, startMarginDp = 60f))
+        }
+    }
+    val animator = ValueAnimator.ofFloat(0.35f, 0.9f).apply {
+        duration = 900L
+        repeatMode = ValueAnimator.REVERSE
+        repeatCount = ValueAnimator.INFINITE
+        addUpdateListener { container.alpha = it.animatedValue as Float }
+        start()
+    }
+    return container to animator
+}
+
+fun buildSearchEmptyStateView(
+    context: Context,
+    pal: SahlUiPalette,
+    message: String
+): View = LinearLayout(context).apply {
+    orientation = LinearLayout.VERTICAL
+    gravity = Gravity.CENTER_HORIZONTAL
+    setPadding(dp(context, 16f), dp(context, 28f), dp(context, 16f), dp(context, 24f))
+
+    val badge = ImageView(context).apply {
+        setImageResource(R.drawable.ic_search)
+        imageTintList = ColorStateList.valueOf(pal.textSecondary)
+        scaleType = ImageView.ScaleType.CENTER_INSIDE
+        background = roundedDrawable(pal.innerBg, 28f, context, pal.hairline, 1f)
+        val p = dp(context, 14f)
+        setPadding(p, p, p, p)
+    }
+    addView(badge, LinearLayout.LayoutParams(dp(context, 56f), dp(context, 56f)))
+
+    addView(TextView(context).apply {
+        text = message
+        setTextColor(pal.textSecondary)
+        textSize = 14f
+        gravity = Gravity.CENTER
+        setPadding(0, dp(context, 12f), 0, 0)
+    })
 }

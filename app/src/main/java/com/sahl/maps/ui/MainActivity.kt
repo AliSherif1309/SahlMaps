@@ -1,6 +1,7 @@
 package com.sahl.maps.ui
 
 import android.Manifest
+import android.animation.ValueAnimator
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
@@ -24,6 +25,8 @@ import android.text.Editable
 import android.text.InputFilter
 import android.text.InputType
 import android.text.TextWatcher
+import android.transition.AutoTransition
+import android.transition.TransitionManager
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.KeyEvent
@@ -101,6 +104,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
     private var lastPaddingKey: String? = null
     private var searchJob: Job? = null
     private var autoRecenterJob: Job? = null
+    private var searchSkeletonAnimator: ValueAnimator? = null
     private var searchRequestSeq = 0L
     private var currentExactCoordPlace: PlaceResult? = null
     private val federatedSearch by lazy {
@@ -1190,6 +1194,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
             currentExactCoordPlace = null
             searchOverlayInput.text.clear()
             searchOverlayProgress.visibility = View.GONE
+            hideOverlayLoadingSkeleton()
             refreshOverlayRecents()
         }
         btnClearAllRecents.setOnClickListener {
@@ -1226,6 +1231,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
                 if (!isLink && !isBluePlate && q.trim().length < 2) {
                     searchRequestSeq++
                     searchOverlayProgress.visibility = View.GONE
+                    hideOverlayLoadingSkeleton()
                     searchOverlayResultsList.visibility = View.GONE
                     searchOverlayRecentsHeader.visibility = View.VISIBLE
                     searchOverlayRecentsList.visibility = View.VISIBLE
@@ -1306,6 +1312,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
 
     private fun closeSearchOverlay() {
         searchOverlayProgress.visibility = View.GONE
+        hideOverlayLoadingSkeleton()
         searchJob?.cancel()
         searchRequestSeq++
         currentExactCoordPlace = null
@@ -1395,6 +1402,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
         }
 
         searchOverlayProgress.visibility = if (ctx.isOnline) View.VISIBLE else View.GONE
+        if (ctx.isOnline) showOverlayLoadingSkeleton()
         lifecycleScope.launch {
             val finalUpdate = federatedSearch.search(query, ctx) { partial ->
                 if (reqSeq != searchRequestSeq) return@search
@@ -1405,6 +1413,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
             }
             if (reqSeq != searchRequestSeq) return@launch
             searchOverlayProgress.visibility = View.GONE
+            hideOverlayLoadingSkeleton()
             if (finalUpdate.exactPlace != null) {
                 currentExactCoordPlace = finalUpdate.exactPlace
             }
@@ -1416,7 +1425,24 @@ class MainActivity : AppCompatActivity(), LocationListener {
         }
     }
 
+    private fun showOverlayLoadingSkeleton() {
+        hideOverlayLoadingSkeleton()
+        val (skeleton, animator) = buildSearchSkeletonView(this, palette())
+        searchSkeletonAnimator = animator
+        searchOverlayRecentsHeader.visibility = View.GONE
+        searchOverlayRecentsList.visibility = View.GONE
+        searchOverlayResultsList.removeAllViews()
+        searchOverlayResultsList.addView(skeleton)
+        searchOverlayResultsList.visibility = View.VISIBLE
+    }
+
+    private fun hideOverlayLoadingSkeleton() {
+        searchSkeletonAnimator?.cancel()
+        searchSkeletonAnimator = null
+    }
+
     private fun showOverlayResults(results: List<PlaceResult>, showEmptyToast: Boolean) {
+        hideOverlayLoadingSkeleton()
         searchOverlayResultsList.removeAllViews()
         searchOverlayRecentsHeader.visibility = View.GONE
         searchOverlayRecentsList.visibility = View.GONE
@@ -1425,14 +1451,9 @@ class MainActivity : AppCompatActivity(), LocationListener {
         val pal = palette()
         val deduped = SearchCoordinateHelper.deduplicatePlaces(results)
         if (deduped.isEmpty()) {
-            if (showEmptyToast) Toast.makeText(this, R.string.no_results, Toast.LENGTH_SHORT).show()
-            searchOverlayResultsList.addView(TextView(this).apply {
-                text = getString(R.string.no_results)
-                setTextColor(pal.textSecondary)
-                textSize = 13.5f
-                textAlignment = View.TEXT_ALIGNMENT_VIEW_START
-                setPadding(dp(this@MainActivity, 8f), dp(this@MainActivity, 14f), dp(this@MainActivity, 8f), dp(this@MainActivity, 8f))
-            })
+            searchOverlayResultsList.addView(
+                buildSearchEmptyStateView(this, pal, getString(R.string.no_results))
+            )
             return
         }
         val shown = deduped.take(8)
@@ -2066,46 +2087,34 @@ class MainActivity : AppCompatActivity(), LocationListener {
                 topMargin = dp(this@MainActivity, 8f)
             })
 
-            addView(MaterialButton(this@MainActivity).apply {
-                text = getString(R.string.saved_place_use_current)
-                setBackgroundColor(pal.innerBg)
+            addView(sahlOutlinedButton(getString(R.string.saved_place_use_current), pal) {
+                val pos = app.navEngine.state.value.displayLocation
+                val place = PlaceResult(
+                    id = if (isHome) "home:${pos.lat},${pos.lon}" else "work:${pos.lat},${pos.lon}",
+                    name = getString(if (isHome) R.string.chip_home else R.string.chip_work),
+                    address = "${"%.5f".format(pos.lat)}, ${"%.5f".format(pos.lon)}",
+                    point = pos
+                )
+                if (isHome) app.savedPlaces.home = place else app.savedPlaces.work = place
+                Toast.makeText(
+                    this@MainActivity,
+                    if (isHome) R.string.saved_as_home else R.string.saved_as_work,
+                    Toast.LENGTH_SHORT
+                ).show()
+                sheet.dismiss()
+            }.apply {
                 setTextColor(if (pal.isDark) pal.gold else pal.emerald)
-                strokeColor = ColorStateList.valueOf(pal.hairline)
-                strokeWidth = dp(this@MainActivity, 1f)
-                cornerRadius = dp(this@MainActivity, 14f)
-                setOnClickListener {
-                    val pos = app.navEngine.state.value.displayLocation
-                    val place = PlaceResult(
-                        id = if (isHome) "home:${pos.lat},${pos.lon}" else "work:${pos.lat},${pos.lon}",
-                        name = getString(if (isHome) R.string.chip_home else R.string.chip_work),
-                        address = "${"%.5f".format(pos.lat)}, ${"%.5f".format(pos.lon)}",
-                        point = pos
-                    )
-                    if (isHome) app.savedPlaces.home = place else app.savedPlaces.work = place
-                    Toast.makeText(
-                        this@MainActivity,
-                        if (isHome) R.string.saved_as_home else R.string.saved_as_work,
-                        Toast.LENGTH_SHORT
-                    ).show()
-                    sheet.dismiss()
-                }
             }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
                 topMargin = dp(this@MainActivity, 8f)
             })
 
             if (existing != null) {
-                addView(MaterialButton(this@MainActivity).apply {
-                    text = getString(R.string.clear_search)
-                    setBackgroundColor(pal.innerBg)
+                addView(sahlOutlinedButton(getString(R.string.clear_search), pal) {
+                    if (isHome) app.savedPlaces.home = null else app.savedPlaces.work = null
+                    Toast.makeText(this@MainActivity, R.string.saved_place_cleared, Toast.LENGTH_SHORT).show()
+                    sheet.dismiss()
+                }.apply {
                     setTextColor(ContextCompat.getColor(this@MainActivity, R.color.sahl_traffic_red))
-                    strokeColor = ColorStateList.valueOf(pal.hairline)
-                    strokeWidth = dp(this@MainActivity, 1f)
-                    cornerRadius = dp(this@MainActivity, 14f)
-                    setOnClickListener {
-                        if (isHome) app.savedPlaces.home = null else app.savedPlaces.work = null
-                        Toast.makeText(this@MainActivity, R.string.saved_place_cleared, Toast.LENGTH_SHORT).show()
-                        sheet.dismiss()
-                    }
                 }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
                     topMargin = dp(this@MainActivity, 8f)
                 })
@@ -2363,6 +2372,11 @@ class MainActivity : AppCompatActivity(), LocationListener {
             }
         }
 
+        if (st.mode != lastRenderedMode) {
+            (bottomCard.parent as? ViewGroup)?.let { parent ->
+                TransitionManager.beginDelayedTransition(parent, AutoTransition().setDuration(180))
+            }
+        }
         exploreTopGroup.visibility = if (isNav) View.GONE else View.VISIBLE
         quickChipsScroll.visibility = if (st.mode == NavMode.EXPLORE) View.VISIBLE else View.GONE
         // Keep the right-edge dock & recenter FAB off the route and destination pin while previewing.
@@ -3048,6 +3062,11 @@ class MainActivity : AppCompatActivity(), LocationListener {
 
     private fun syncTravelModeChips(mode: TravelMode) {
         val pal = palette()
+        if (previewOptionsScroll.visibility == View.VISIBLE) {
+            (previewOptionsScroll as? ViewGroup)?.let { group ->
+                TransitionManager.beginDelayedTransition(group, AutoTransition().setDuration(150))
+            }
+        }
         val pairs = listOf(
             chipModeCar to (mode == TravelMode.CAR),
             chipModeWalk to (mode == TravelMode.WALK),
@@ -3122,6 +3141,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
     }
 
     override fun onDestroy() {
+        hideOverlayLoadingSkeleton()
         activeOfflineDownload?.cancel()
         activeOfflineDownload = null
         unregisterNetworkCallback()

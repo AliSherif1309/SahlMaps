@@ -17,6 +17,7 @@ import com.sahl.maps.ui.Formatters
 import com.sahl.maps.ui.MainActivity
 import com.sahl.maps.ui.createSheetRoot
 import com.sahl.maps.ui.dp
+import com.sahl.maps.ui.sahlOutlinedButton
 
 internal fun MainActivity.showParkingSheet(parked: ParkedCar) {
     val sheet = BottomSheetDialog(this)
@@ -69,34 +70,22 @@ internal fun MainActivity.showParkingSheet(parked: ParkedCar) {
             orientation = LinearLayout.HORIZONTAL
             setPadding(0, dp(this@showParkingSheet, 10f), 0, 0)
         }
-        row.addView(MaterialButton(this@showParkingSheet).apply {
-            text = getString(R.string.parking_update_here)
-            setBackgroundColor(pal.innerBg)
+        row.addView(sahlOutlinedButton(getString(R.string.parking_update_here), pal) {
+            app.navEngine.saveParkedCarHere()
+            refreshParkingChip()
+            Toast.makeText(this@showParkingSheet, R.string.parking_saved_toast, Toast.LENGTH_SHORT).show()
+            sheet.dismiss()
+        }.apply {
             setTextColor(if (pal.isDark) pal.gold else pal.emerald)
-            strokeColor = ColorStateList.valueOf(pal.stroke)
-            strokeWidth = dp(this@showParkingSheet, 1f)
-            cornerRadius = dp(this@showParkingSheet, 14f)
-            setOnClickListener {
-                app.navEngine.saveParkedCarHere()
-                refreshParkingChip()
-                Toast.makeText(this@showParkingSheet, R.string.parking_saved_toast, Toast.LENGTH_SHORT).show()
-                sheet.dismiss()
-            }
         }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(this@showParkingSheet, 8f) })
 
-        row.addView(MaterialButton(this@showParkingSheet).apply {
-            text = getString(R.string.clear_search)
-            setBackgroundColor(pal.innerBg)
+        row.addView(sahlOutlinedButton(getString(R.string.clear_search), pal) {
+            app.savedPlaces.parkedCar = null
+            refreshParkingChip()
+            Toast.makeText(this@showParkingSheet, R.string.parking_cleared_toast, Toast.LENGTH_SHORT).show()
+            sheet.dismiss()
+        }.apply {
             setTextColor(ContextCompat.getColor(this@showParkingSheet, R.color.sahl_traffic_red))
-            strokeColor = ColorStateList.valueOf(pal.stroke)
-            strokeWidth = dp(this@showParkingSheet, 1f)
-            cornerRadius = dp(this@showParkingSheet, 14f)
-            setOnClickListener {
-                app.savedPlaces.parkedCar = null
-                refreshParkingChip()
-                Toast.makeText(this@showParkingSheet, R.string.parking_cleared_toast, Toast.LENGTH_SHORT).show()
-                sheet.dismiss()
-            }
         }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
         addView(row)
     }
