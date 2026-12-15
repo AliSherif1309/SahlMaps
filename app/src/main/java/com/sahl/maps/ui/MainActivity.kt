@@ -3296,7 +3296,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
         val key = "$isNav:$sheetState:${pad[1]}:${pad[3]}"
         if (key == lastPaddingKey) return
         lastPaddingKey = key
-        runCatching { mlMap.setPadding(pad[0], pad[1], pad[2], pad[3]) }
+        runCatching { mlMap.moveCamera(CameraUpdateFactory.paddingTo(pad[0].toDouble(), pad[1].toDouble(), pad[2].toDouble(), pad[3].toDouble())) }
     }
 
     private fun isSystemDarkMode(): Boolean {
