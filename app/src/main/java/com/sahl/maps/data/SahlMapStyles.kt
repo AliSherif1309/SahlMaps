@@ -168,6 +168,17 @@ object SahlMapStyles {
                 put("source-layer", "water")
                 put("paint", JSONObject().put("fill-color", water))
             })
+            put(JSONObject().apply {
+                put("id", "water-shoreline")
+                put("type", "line")
+                put("source", "openmaptiles")
+                put("source-layer", "water")
+                put("paint", JSONObject().apply {
+                    put("line-color", if (isDark) "#1E4E6E" else "#96C5C5")
+                    put("line-width", expZoomWidth(1.3, 8 to 0.6, 14 to 1.4, 18 to 2.2))
+                    put("line-opacity", 0.65)
+                })
+            })
             // 2D building footprints at mid-zoom (13..15)
             put(JSONObject().apply {
                 put("id", "buildings-2d")
@@ -204,6 +215,7 @@ object SahlMapStyles {
                         .put(JSONArray().put("get").put("render_min_height"))
                         .put(0))
                     put("fill-extrusion-opacity", if (isDark) 0.92 else 0.90)
+                    put("fill-extrusion-vertical-gradient", true)
                 })
             })
             // Road casing (zoom-interpolated exponential)
@@ -217,6 +229,19 @@ object SahlMapStyles {
                 put("paint", JSONObject().apply {
                     put("line-color", roadOutline)
                     put("line-width", expZoomWidth(1.5, 6 to 1.2, 11 to 3.8, 14 to 8.5, 18 to 20.0))
+                })
+            })
+            // Dedicated motorway/trunk casing for unmistakable highway hierarchy
+            put(JSONObject().apply {
+                put("id", "road-motorway-casing")
+                put("type", "line")
+                put("source", "openmaptiles")
+                put("source-layer", "transportation")
+                put("filter", JSONArray().put("in").put("class").put("motorway").put("trunk"))
+                put("layout", JSONObject().put("line-cap", "round").put("line-join", "round"))
+                put("paint", JSONObject().apply {
+                    put("line-color", roadOutline)
+                    put("line-width", expZoomWidth(1.5, 6 to 1.8, 11 to 5.2, 14 to 11.2, 18 to 25.0))
                 })
             })
             // Minor road casing for crisp residential street geometry
@@ -307,14 +332,14 @@ object SahlMapStyles {
                     put("text-field", labelExpression())
                     put("text-font", JSONArray().put("Noto Sans Bold"))
                     put("text-size", expZoomWidth(1.2, 12 to 11.0, 16 to 13.5))
-                    put("text-padding", 10)
+                    put("text-padding", 4)
                     put("text-max-angle", 30)
                 })
                 put("paint", JSONObject().apply {
                     put("text-color", textColor)
                     put("text-halo-color", textHalo)
-                    put("text-halo-width", 2.4)
-                    put("text-halo-blur", 0.5)
+                    put("text-halo-width", 1.8)
+                    put("text-halo-blur", 0.6)
                 })
             })
             // City & neighborhood labels
@@ -327,11 +352,13 @@ object SahlMapStyles {
                     put("text-field", labelExpression())
                     put("text-font", JSONArray().put("Noto Sans Bold"))
                     put("text-size", expZoomWidth(1.2, 8 to 11.5, 14 to 14.5))
+                    put("text-padding", 4)
                 })
                 put("paint", JSONObject().apply {
                     put("text-color", placeColor)
                     put("text-halo-color", textHalo)
                     put("text-halo-width", 2.0)
+                    put("text-halo-blur", 0.6)
                 })
             })
         }

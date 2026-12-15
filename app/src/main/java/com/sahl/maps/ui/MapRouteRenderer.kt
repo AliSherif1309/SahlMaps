@@ -627,14 +627,14 @@ object MapRouteRenderer {
                 )
             )
 
-            // Flagship Sahl Emerald route ribbon: clean dark drop-shadow + deep emerald casing + saturated emerald core
+            // Flagship Sahl Emerald route ribbon: clean dark drop-shadow + deep emerald casing + luminous emerald-teal core
             addLayerIfMissing(
                 style,
                 LineLayer(LYR_ROUTE_SHADOW, SRC_ROUTE_BASE).withProperties(
                     lineColor("#070C12"),
-                    lineOpacity(0.50f),
+                    lineOpacity(0.44f),
                     lineWidth(zoomWidthExpr(1.4f, 8 to 9.5f, 13 to 16.5f, 17 to 25.0f)),
-                    lineBlur(3.5f),
+                    lineBlur(4.2f),
                     lineTranslate(arrayOf(0f, 3.0f)),
                     lineCap(Property.LINE_CAP_ROUND),
                     lineJoin(Property.LINE_JOIN_ROUND)
@@ -643,7 +643,7 @@ object MapRouteRenderer {
             addLayerIfMissing(
                 style,
                 LineLayer(LYR_ROUTE_CASING, SRC_ROUTE_BASE).withProperties(
-                    lineColor("#054A38"),
+                    lineColor("#043D2E"),
                     lineWidth(zoomWidthExpr(1.4f, 8 to 7.2f, 13 to 13.0f, 17 to 19.6f)),
                     lineCap(Property.LINE_CAP_ROUND),
                     lineJoin(Property.LINE_JOIN_ROUND)
@@ -652,7 +652,7 @@ object MapRouteRenderer {
             addLayerIfMissing(
                 style,
                 LineLayer(LYR_ROUTE_CLEAR, SRC_ROUTE_BASE).withProperties(
-                    lineColor("#00C896"),
+                    lineColor("#00D69E"),
                     lineWidth(zoomWidthExpr(1.4f, 8 to 5.0f, 13 to 9.8f, 17 to 15.0f)),
                     lineCap(Property.LINE_CAP_ROUND),
                     lineJoin(Property.LINE_JOIN_ROUND)
@@ -681,7 +681,7 @@ object MapRouteRenderer {
                 style,
                 LineLayer(LYR_ROUTE_SHEEN, SRC_ROUTE_BASE).withProperties(
                     lineColor("#FFFFFF"),
-                    lineOpacity(0.26f),
+                    lineOpacity(0.32f),
                     lineWidth(zoomWidthExpr(1.4f, 8 to 1.6f, 13 to 3.2f, 17 to 5.0f)),
                     lineBlur(1.2f),
                     lineTranslate(arrayOf(0f, -1.6f)),
@@ -693,10 +693,10 @@ object MapRouteRenderer {
                 style,
                 SymbolLayer(LYR_ROUTE_CHEVRONS, SRC_ROUTE_BASE).withProperties(
                     symbolPlacement(Property.SYMBOL_PLACEMENT_LINE),
-                    symbolSpacing(170f),
+                    symbolSpacing(135f),
                     iconImage(IMG_ROUTE_CHEVRON),
                     iconSize(zoomWidthExpr(1.4f, 14 to 0.30f, 16 to 0.38f, 18 to 0.46f)),
-                    iconOpacity(0.42f),
+                    iconOpacity(0.55f),
                     iconRotationAlignment(Property.ICON_ROTATION_ALIGNMENT_MAP),
                     iconPitchAlignment(Property.ICON_PITCH_ALIGNMENT_MAP),
                     iconAllowOverlap(false),
@@ -733,7 +733,8 @@ object MapRouteRenderer {
                     circleRadius(18f),
                     circleColor("#D4A359"),
                     circleOpacity(0.30f),
-                    circleBlur(0.8f)
+                    circleBlur(0.8f),
+                    circlePitchAlignment(Property.CIRCLE_PITCH_ALIGNMENT_MAP)
                 )
             )
             addLayerIfMissing(
@@ -742,7 +743,8 @@ object MapRouteRenderer {
                     circleRadius(10f),
                     circleColor("#D4A359"),
                     circleStrokeColor("#0E4D3B"),
-                    circleStrokeWidth(2.5f)
+                    circleStrokeWidth(2.5f),
+                    circlePitchAlignment(Property.CIRCLE_PITCH_ALIGNMENT_MAP)
                 )
             )
             addLayerIfMissing(

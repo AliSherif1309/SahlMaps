@@ -85,4 +85,16 @@ class SahlMapStylesTest {
         )
         assertTrue(json.contains("\"name:ar\""))
     }
+
+    @Test
+    fun style_includesShorelineMotorwayCasingAndVerticalBuildingGradient() {
+        val json = SahlMapStyles.buildStyleJson(
+            theme = SahlMapStyles.MapTheme.DOHA_DUSK,
+            showTraffic = false,
+            tomtomApiKey = ""
+        )
+        assertTrue(json.contains("\"water-shoreline\""))
+        assertTrue(json.contains("\"road-motorway-casing\""))
+        assertTrue(json.contains("\"fill-extrusion-vertical-gradient\":true"))
+    }
 }
