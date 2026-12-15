@@ -1217,6 +1217,48 @@
                             android:orientation="horizontal">
 
                             <com.google.android.material.chip.Chip
+                                android:id="@+id/chipModeCar"
+                                style="@style/Widget.Material3.Chip.Filter"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:layout_marginEnd="6dp"
+                                android:checkable="true"
+                                android:text="@string/mode_car"
+                                android:textColor="@color/sahl_text_dark"
+                                app:chipBackgroundColor="@color/sahl_bg_dark"
+                                app:chipCornerRadius="16dp"
+                                app:chipStrokeColor="@color/sahl_hairline_dark"
+                                app:chipStrokeWidth="1dp" />
+
+                            <com.google.android.material.chip.Chip
+                                android:id="@+id/chipModeWalk"
+                                style="@style/Widget.Material3.Chip.Filter"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:layout_marginEnd="6dp"
+                                android:checkable="true"
+                                android:text="@string/mode_walk"
+                                android:textColor="@color/sahl_text_dark"
+                                app:chipBackgroundColor="@color/sahl_bg_dark"
+                                app:chipCornerRadius="16dp"
+                                app:chipStrokeColor="@color/sahl_hairline_dark"
+                                app:chipStrokeWidth="1dp" />
+
+                            <com.google.android.material.chip.Chip
+                                android:id="@+id/chipModeBike"
+                                style="@style/Widget.Material3.Chip.Filter"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:layout_marginEnd="6dp"
+                                android:checkable="true"
+                                android:text="@string/mode_bike"
+                                android:textColor="@color/sahl_text_dark"
+                                app:chipBackgroundColor="@color/sahl_bg_dark"
+                                app:chipCornerRadius="16dp"
+                                app:chipStrokeColor="@color/sahl_hairline_dark"
+                                app:chipStrokeWidth="1dp" />
+
+                            <com.google.android.material.chip.Chip
                                 android:id="@+id/chipPreviewAvoidTolls"
                                 style="@style/Widget.Material3.Chip.Filter"
                                 android:layout_width="wrap_content"

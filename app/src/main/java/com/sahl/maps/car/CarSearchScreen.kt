@@ -9,6 +9,7 @@ import com.sahl.maps.R
 import com.sahl.maps.SahlMapsApp
 import com.sahl.maps.data.FederatedSearchEngine
 import com.sahl.maps.data.PlaceResult
+import com.sahl.maps.data.TravelMode
 import com.sahl.maps.data.QatarAddressParser
 import com.sahl.maps.data.SearchContext
 import com.sahl.maps.data.SearchCoordinateHelper
@@ -144,7 +145,7 @@ class CarSearchScreen(
                 if (asWaypoint) {
                     app.navEngine.addWaypointStop(place)
                 } else {
-                    app.navEngine.previewRouteTo(place, autoStart = true)
+                    app.navEngine.previewRouteTo(place, autoStart = true, travelModeOverride = TravelMode.CAR)
                 }
                 screenManager.pop()
             }

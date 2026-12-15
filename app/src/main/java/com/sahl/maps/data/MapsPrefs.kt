@@ -66,6 +66,19 @@ class MapsPrefs(context: Context) {
         get() = prefs.getBoolean(KEY_AVOID_HIGHWAYS, false)
         set(value) = prefs.edit().putBoolean(KEY_AVOID_HIGHWAYS, value).apply()
 
+    var avoidFerries: Boolean
+        get() = prefs.getBoolean(KEY_AVOID_FERRIES, false)
+        set(value) = prefs.edit().putBoolean(KEY_AVOID_FERRIES, value).apply()
+
+    var travelMode: TravelMode
+        get() {
+            val raw = prefs.getString(KEY_TRAVEL_MODE, TravelMode.CAR.name)
+            return runCatching { TravelMode.valueOf(raw ?: "") }.getOrDefault(TravelMode.CAR)
+        }
+        set(value) {
+            prefs.edit().putString(KEY_TRAVEL_MODE, value.name).apply()
+        }
+
     var speedAlertsEnabled: Boolean
         get() = prefs.getBoolean(KEY_SPEED_ALERTS, true)
         set(value) = prefs.edit().putBoolean(KEY_SPEED_ALERTS, value).apply()
@@ -100,6 +113,8 @@ class MapsPrefs(context: Context) {
         private const val KEY_PRAYER_ETA = "prayer_eta_enabled"
         private const val KEY_AVOID_TOLLS = "avoid_tolls"
         private const val KEY_AVOID_HIGHWAYS = "avoid_highways"
+        private const val KEY_AVOID_FERRIES = "avoid_ferries"
+        private const val KEY_TRAVEL_MODE = "travel_mode"
         private const val KEY_SPEED_ALERTS = "speed_alerts"
         private const val KEY_AVATAR_STYLE = "nav_avatar_style"
         private const val KEY_AVATAR_COLOR = "nav_avatar_color"

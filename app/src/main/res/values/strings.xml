@@ -236,4 +236,8 @@
     <string name="action_website">Website</string>
     <string name="action_copy_coords">Copy Coords</string>
     <string name="coords_copied_toast">Coordinates copied</string>
+    <string name="mode_car">Car</string>
+    <string name="mode_walk">Walk</string>
+    <string name="mode_bike">Bike</string>
+    <string name="settings_avoid_ferries">Avoid ferries</string>
 </resources>

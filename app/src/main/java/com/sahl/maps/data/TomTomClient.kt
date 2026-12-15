@@ -122,6 +122,8 @@ class TomTomClient {
         apiKey: String,
         avoidTolls: Boolean = false,
         avoidHighways: Boolean = false,
+        avoidFerries: Boolean = false,
+        travelMode: TravelMode = TravelMode.CAR,
         maxAlternatives: Int = 2,
         waypoints: List<GeoPoint> = emptyList(),
         vehicleHeadingDeg: Int? = null
@@ -136,6 +138,8 @@ class TomTomClient {
             apiKey = apiKey,
             avoidTolls = avoidTolls,
             avoidHighways = avoidHighways,
+            avoidFerries = avoidFerries,
+            travelMode = travelMode,
             maxAlternatives = if (waypoints.isNotEmpty()) 0 else maxAlternatives
         )
         runCatching { parseRoutesResponse(httpGet(url), destination) }
@@ -215,6 +219,8 @@ class TomTomClient {
             apiKey: String,
             avoidTolls: Boolean = false,
             avoidHighways: Boolean = false,
+            avoidFerries: Boolean = false,
+            travelMode: TravelMode = TravelMode.CAR,
             maxAlternatives: Int = 2,
             vehicleHeadingDeg: Int? = null
         ): String {
@@ -224,17 +230,30 @@ class TomTomClient {
                 add(destination)
             }
             val coords = allStops.joinToString(":") { "${it.lat},${it.lon}" }
-            val avoidParams = buildString {
-                if (avoidTolls) append("&avoid=tollRoads")
-                if (avoidHighways) append("&avoid=motorways")
-            }
+            val isCar = travelMode == TravelMode.CAR
+            val avoidParams = if (isCar) {
+                buildString {
+                    if (avoidTolls) append("&avoid=tollRoads")
+                    if (avoidHighways) append("&avoid=motorways")
+                    if (avoidFerries) append("&avoid=ferries")
+                }
+            } else ""
             val altParam = if (maxAlternatives > 0 && waypoints.isEmpty()) {
                 "&maxAlternatives=${maxAlternatives.coerceAtMost(2)}"
             } else ""
-            return "https://api.tomtom.com/routing/1/calculateRoute/$coords/json" +
-                "?key=$apiKey&traffic=true&routeType=fastest&instructionsType=text" +
-                "&sectionType=traffic&sectionType=speedLimit&language=$language$avoidParams$altParam" +
+            val trafficParam = if (isCar) "traffic=true" else "traffic=false"
+            val sectionParams = if (isCar) "&sectionType=traffic&sectionType=speedLimit" else ""
+            val modeParam = when (travelMode) {
+                TravelMode.CAR -> ""
+                TravelMode.WALK -> "&travelMode=pedestrian"
+                TravelMode.BICYCLE -> "&travelMode=bicycle"
+            }
+            val headingParam = if (isCar) {
                 vehicleHeadingDeg?.let { "&vehicleHeading=${((it % 360) + 360) % 360}" }.orEmpty()
+            } else ""
+            return "https://api.tomtom.com/routing/1/calculateRoute/$coords/json" +
+                "?key=$apiKey&$trafficParam&routeType=fastest&instructionsType=text" +
+                "$sectionParams&language=$language$avoidParams$altParam$modeParam$headingParam"
         }
 
         fun parseIncidentsResponse(json: String): List<TrafficIncident> {
