@@ -777,7 +777,11 @@ object MapRouteRenderer {
                 CircleLayer(LYR_USER_HALO, SRC_USER).withProperties(
                     circleRadius(Expression.coalesce(Expression.get("haloRadius"), Expression.literal(18.0))),
                     circleColor("#0D9488"),
-                    circleOpacity(0.08f)
+                    circleOpacity(0.11f),
+                    circleStrokeColor("#D4A359"),
+                    circleStrokeWidth(1.25f),
+                    circleStrokeOpacity(0.32f),
+                    circlePitchAlignment(Property.CIRCLE_PITCH_ALIGNMENT_MAP)
                 )
             )
             addLayerIfMissing(
@@ -843,7 +847,8 @@ object MapRouteRenderer {
         style: Style,
         point: GeoPoint,
         bearingDeg: Float = 0f,
-        accuracyMeters: Float = 15f
+        accuracyMeters: Float = 15f,
+        haloPulseScale: Float = 1f
     ) {
         if (!point.lat.isFinite() || !point.lon.isFinite()) return
         runOnMainIfLoaded(style) {
@@ -852,7 +857,8 @@ object MapRouteRenderer {
             val safeBearing = if (bearingDeg.isFinite()) bearingDeg else 0f
             val safeAcc = if (accuracyMeters.isFinite()) accuracyMeters else 15f
             val clampedAcc = safeAcc.coerceIn(6f, 45f)
-            val haloRadiusDp = 14f + ((clampedAcc - 6f) / 39f) * 22f
+            val pulse = if (haloPulseScale.isFinite()) haloPulseScale.coerceIn(0.85f, 1.15f) else 1f
+            val haloRadiusDp = (14f + ((clampedAcc - 6f) / 39f) * 22f) * pulse
             val feature = Feature.fromGeometry(Point.fromLngLat(point.lon, point.lat)).apply {
                 addNumberProperty("bearing", safeBearing)
                 addNumberProperty("haloRadius", haloRadiusDp)
@@ -1229,7 +1235,8 @@ class ChoreographerNavLoop(
         val cameraZoom: Double,
         val cameraPitch: Double,
         val isActiveNav: Boolean,
-        val hintSegmentIndex: Int
+        val hintSegmentIndex: Int,
+        val haloPulseScale: Float = 1f
     )
 
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -1528,6 +1535,8 @@ class ChoreographerNavLoop(
             puckPt
         }
 
+        val pulseScale = 1f + 0.06f * kotlin.math.sin((frameTimeNanos / 1_000_000_000.0) * 2.4).toFloat()
+
         onFrame(
             FrameState(
                 puckPoint = puckPt,
@@ -1538,7 +1547,8 @@ class ChoreographerNavLoop(
                 cameraZoom = cameraZoom,
                 cameraPitch = cameraPitch,
                 isActiveNav = isActiveNav,
-                hintSegmentIndex = hintSegmentIndex
+                hintSegmentIndex = hintSegmentIndex,
+                haloPulseScale = pulseScale
             )
         )
 

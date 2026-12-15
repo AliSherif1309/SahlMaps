@@ -100,18 +100,41 @@ object NavAvatarRenderer {
 
         val out = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(out)
+        val s = size / 256f
+        canvas.save()
+        canvas.scale(s, s)
+        drawMultiLayerGroundShadow(canvas, 128f, 134f, 68f, 84f)
+        canvas.restore()
+
         val dstRect = Rect(0, 0, size, size)
         val drawPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
         canvas.drawBitmap(src, null, dstRect, drawPaint)
 
         // Keep signature PEARL_WHITE untinted so 3D metallic shading & taillights stay photorealistic;
-        // apply a subtle SRC_ATOP glaze for non-default swatches.
+        // for other swatches apply a two-pass metallic multiply + subtle glaze so glossy highlights stay crisp.
         if (color != NavAvatarColor.PEARL_WHITE) {
+            val multMix = when (color) {
+                NavAvatarColor.MIDNIGHT_BLACK -> 0.58f
+                NavAvatarColor.METALLIC_SILVER -> 0.32f
+                NavAvatarColor.SAHL_EMERALD -> 0.50f
+                NavAvatarColor.WARM_GOLD -> 0.45f
+                NavAvatarColor.PEARL_WHITE -> 0f
+            }
+            if (multMix > 0f) {
+                val r = (255 + (Color.red(color.argb) - 255) * multMix).toInt().coerceIn(0, 255)
+                val g = (255 + (Color.green(color.argb) - 255) * multMix).toInt().coerceIn(0, 255)
+                val b = (255 + (Color.blue(color.argb) - 255) * multMix).toInt().coerceIn(0, 255)
+                val multPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    this.color = Color.rgb(r, g, b)
+                    xfermode = PorterDuffXfermode(PorterDuff.Mode.MULTIPLY)
+                }
+                canvas.drawRect(0f, 0f, size.toFloat(), size.toFloat(), multPaint)
+            }
             val glazeAlpha = when (color) {
-                NavAvatarColor.MIDNIGHT_BLACK -> 42
-                NavAvatarColor.METALLIC_SILVER -> 34
-                NavAvatarColor.SAHL_EMERALD -> 46
-                NavAvatarColor.WARM_GOLD -> 40
+                NavAvatarColor.MIDNIGHT_BLACK -> 28
+                NavAvatarColor.METALLIC_SILVER -> 22
+                NavAvatarColor.SAHL_EMERALD -> 32
+                NavAvatarColor.WARM_GOLD -> 30
                 NavAvatarColor.PEARL_WHITE -> 0
             }
             if (glazeAlpha > 0) {
