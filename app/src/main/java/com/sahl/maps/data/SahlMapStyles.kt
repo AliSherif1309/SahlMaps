@@ -13,7 +13,7 @@ import java.util.Locale
  *
  * Uses OpenFreeMap's free worldwide OpenMapTiles vector tiles with:
  * - Zoom-interpolated exponential road widths
- * - 3D fill-extrusion buildings at zoom >= 15
+ * - 3D fill-extrusion buildings at zoom >= 14 (height-graded colour + scene light)
  * - Locale-aware Arabic / English road & place labels
  * - TomTom real-time Traffic Flow tile overlay when enabled
  */
@@ -72,10 +72,17 @@ object SahlMapStyles {
         val park = if (isDark) "#142B24" else "#DAEBD9"
         val building = if (isDark) "#1C2634" else "#EAE5D8"
         val building3d = if (isDark) "#212D3D" else "#E0DACA"
-        val roadResidential = if (isDark) "#2A3749" else "#FFFFFF"
-        val roadSecondary = if (isDark) "#35465C" else "#FFFDF8"
-        val roadPrimary = if (isDark) "#425773" else "#FFF8E8"
-        val roadMotorway = if (isDark) "#526C8F" else "#F5DFB0"
+        // Height-graded extrusion colours: low buildings sit back, towers catch more light.
+        val bldLow = if (isDark) "#223045" else "#E8E2D2"
+        val bldMid = if (isDark) "#2F4260" else "#DDD5C1"
+        val bldHigh = if (isDark) "#41587D" else "#CCC2AB"
+        val landResidential = if (isDark) "#1A2535" else "#F0ECE0"
+        val landCommercial = if (isDark) "#1E2A3C" else "#EBE4D3"
+        val landCivic = if (isDark) "#1B2E36" else "#E6EBDF"
+        val roadResidential = if (isDark) "#34455B" else "#FFFFFF"
+        val roadSecondary = if (isDark) "#43587A" else "#FFFDF8"
+        val roadPrimary = if (isDark) "#566F96" else "#FFF8E8"
+        val roadMotorway = if (isDark) "#7088B0" else "#F5DFB0"
         val roadOutline = if (isDark) "#0C1219" else "#CFC6B2"
         val textColor = if (isDark) "#EDF2F7" else "#182622"
         val textHalo = if (isDark) "#101720" else "#F8F5EE"
@@ -114,6 +121,31 @@ object SahlMapStyles {
                 put("type", "background")
                 put("paint", JSONObject().put("background-color", bg))
             })
+            // Subtle land-use tones so the map has structure instead of one flat colour
+            put(JSONObject().apply {
+                put("id", "landuse-residential")
+                put("type", "fill")
+                put("source", "openmaptiles")
+                put("source-layer", "landuse")
+                put("filter", JSONArray().put("in").put("class").put("residential").put("suburb").put("neighbourhood"))
+                put("paint", JSONObject().put("fill-color", landResidential))
+            })
+            put(JSONObject().apply {
+                put("id", "landuse-commercial")
+                put("type", "fill")
+                put("source", "openmaptiles")
+                put("source-layer", "landuse")
+                put("filter", JSONArray().put("in").put("class").put("commercial").put("retail").put("industrial"))
+                put("paint", JSONObject().put("fill-color", landCommercial))
+            })
+            put(JSONObject().apply {
+                put("id", "landuse-civic")
+                put("type", "fill")
+                put("source", "openmaptiles")
+                put("source-layer", "landuse")
+                put("filter", JSONArray().put("in").put("class").put("hospital").put("school").put("university").put("college"))
+                put("paint", JSONObject().put("fill-color", landCivic))
+            })
             put(JSONObject().apply {
                 put("id", "park")
                 put("type", "fill")
@@ -143,7 +175,7 @@ object SahlMapStyles {
                 put("source", "openmaptiles")
                 put("source-layer", "building")
                 put("minzoom", 13)
-                put("maxzoom", 15)
+                put("maxzoom", 14)
                 put("paint", JSONObject().apply {
                     put("fill-color", building)
                     put("fill-opacity", if (isDark) 0.65 else 0.78)
@@ -155,9 +187,14 @@ object SahlMapStyles {
                 put("type", "fill-extrusion")
                 put("source", "openmaptiles")
                 put("source-layer", "building")
-                put("minzoom", 15)
+                put("minzoom", 14)
                 put("paint", JSONObject().apply {
-                    put("fill-extrusion-color", building3d)
+                    put("fill-extrusion-color", JSONArray()
+                        .put("interpolate").put(JSONArray().put("linear"))
+                        .put(JSONArray().put("coalesce").put(JSONArray().put("get").put("render_height")).put(12))
+                        .put(0).put(bldLow)
+                        .put(40).put(bldMid)
+                        .put(150).put(bldHigh))
                     put("fill-extrusion-height", JSONArray()
                         .put("coalesce")
                         .put(JSONArray().put("get").put("render_height"))
@@ -166,7 +203,7 @@ object SahlMapStyles {
                         .put("coalesce")
                         .put(JSONArray().put("get").put("render_min_height"))
                         .put(0))
-                    put("fill-extrusion-opacity", if (isDark) 0.50 else 0.58)
+                    put("fill-extrusion-opacity", if (isDark) 0.92 else 0.90)
                 })
             })
             // Road casing (zoom-interpolated exponential)
@@ -303,6 +340,12 @@ object SahlMapStyles {
             put("version", 8)
             put("name", if (isDark) "Sahl Doha Obsidian" else "Sahl Daylight Cream")
             put("glyphs", OPENFREEMAP_GLYPHS)
+            put("light", JSONObject().apply {
+                put("anchor", "viewport")
+                put("color", if (isDark) "#A8BEE0" else "#FFF1D0")
+                put("intensity", if (isDark) 0.42 else 0.36)
+                put("position", JSONArray().put(1.4).put(215).put(38))
+            })
             put("sources", sources)
             put("layers", layers)
         }.toString()

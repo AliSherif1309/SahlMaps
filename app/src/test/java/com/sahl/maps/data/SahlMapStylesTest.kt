@@ -26,9 +26,25 @@ class SahlMapStylesTest {
         assertTrue(json.contains("\"road-secondary\""))
         assertTrue(json.contains("\"road-primary\""))
         assertTrue(json.contains("\"symbol-spacing\""))
-        for (hex in listOf("#161E29", "#0D2438", "#142B24", "#212D3D", "#2A3749", "#35465C", "#425773", "#526C8F", "#0C1219")) {
+        for (hex in listOf("#161E29", "#0D2438", "#142B24", "#223045", "#41587D", "#34455B", "#43587A", "#566F96", "#7088B0", "#0C1219")) {
             assertTrue("Missing Doha Obsidian color $hex", json.contains(hex))
         }
+    }
+
+    @Test
+    fun style_hasSceneLightHeightGradedBuildingsAndLandTones() {
+        val obj = JSONObject(
+            SahlMapStyles.buildStyleJson(SahlMapStyles.MapTheme.DOHA_DUSK, false, "")
+        )
+        assertEquals("viewport", obj.getJSONObject("light").getString("anchor"))
+        val ids = (0 until obj.getJSONArray("layers").length())
+            .map { obj.getJSONArray("layers").getJSONObject(it).getString("id") }
+        assertTrue(ids.containsAll(listOf("landuse-residential", "landuse-commercial", "landuse-civic")))
+        val b3d = (0 until obj.getJSONArray("layers").length())
+            .map { obj.getJSONArray("layers").getJSONObject(it) }
+            .first { it.getString("id") == "buildings-3d" }
+        assertEquals(14, b3d.getInt("minzoom"))
+        assertEquals("interpolate", b3d.getJSONObject("paint").getJSONArray("fill-extrusion-color").getString(0))
     }
 
     @Test
