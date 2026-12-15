@@ -196,6 +196,9 @@ class MainActivity : AppCompatActivity(), LocationListener {
     private lateinit var bottomCard: MaterialCardView
     private lateinit var navBottomGroup: View
     private lateinit var previewOptionsScroll: View
+    private lateinit var chipModeCar: Chip
+    private lateinit var chipModeWalk: Chip
+    private lateinit var chipModeBike: Chip
     internal lateinit var chipPreviewAvoidTolls: Chip
     internal lateinit var chipPreviewAvoidHighways: Chip
     private lateinit var searchInput: EditText
@@ -414,6 +417,9 @@ class MainActivity : AppCompatActivity(), LocationListener {
         bottomCard = findViewById(R.id.bottomCard)
         navBottomGroup = findViewById(R.id.navBottomGroup)
         previewOptionsScroll = findViewById(R.id.previewOptionsScroll)
+        chipModeCar = findViewById(R.id.chipModeCar)
+        chipModeWalk = findViewById(R.id.chipModeWalk)
+        chipModeBike = findViewById(R.id.chipModeBike)
         chipPreviewAvoidTolls = findViewById(R.id.chipPreviewAvoidTolls)
         chipPreviewAvoidHighways = findViewById(R.id.chipPreviewAvoidHighways)
         searchInput = findViewById(R.id.searchInput)
@@ -636,16 +642,13 @@ class MainActivity : AppCompatActivity(), LocationListener {
             chip.chipStrokeColor = ColorStateList.valueOf(pal.hairline)
             chip.setTextColor(pal.textPrimary)
         }
-        chipPreviewAvoidTolls.chipBackgroundColor = ColorStateList.valueOf(pal.innerBg)
-        chipPreviewAvoidTolls.chipStrokeColor = ColorStateList.valueOf(
-            if (chipPreviewAvoidTolls.isChecked) pal.gold else pal.hairline
-        )
-        chipPreviewAvoidTolls.setTextColor(pal.textPrimary)
-        chipPreviewAvoidHighways.chipBackgroundColor = ColorStateList.valueOf(pal.innerBg)
-        chipPreviewAvoidHighways.chipStrokeColor = ColorStateList.valueOf(
-            if (chipPreviewAvoidHighways.isChecked) pal.gold else pal.hairline
-        )
-        chipPreviewAvoidHighways.setTextColor(pal.textPrimary)
+        listOf(chipModeCar, chipModeWalk, chipModeBike, chipPreviewAvoidTolls, chipPreviewAvoidHighways).forEach { chip ->
+            chip.chipBackgroundColor = ColorStateList.valueOf(pal.innerBg)
+            chip.chipStrokeColor = ColorStateList.valueOf(
+                if (chip.isChecked) pal.gold else pal.hairline
+            )
+            chip.setTextColor(pal.textPrimary)
+        }
 
         searchResultsCard.setCardBackgroundColor(pal.glassSurface)
         searchResultsCard.strokeColor = pal.hairline
@@ -991,6 +994,20 @@ class MainActivity : AppCompatActivity(), LocationListener {
                 app.navEngine.saveParkedCarHere()
                 refreshParkingChip()
                 Toast.makeText(this, R.string.parking_saved_toast, Toast.LENGTH_SHORT).show()
+            }
+        }
+
+        syncTravelModeChips(app.prefs.travelMode)
+        val modeChips = listOf(
+            chipModeCar to TravelMode.CAR,
+            chipModeWalk to TravelMode.WALK,
+            chipModeBike to TravelMode.BICYCLE
+        )
+        modeChips.forEach { (chip, mode) ->
+            chip.setOnClickListener {
+                syncTravelModeChips(mode)
+                app.navEngine.setTravelMode(mode)
+                app.navEngine.recalculatePreviewIfActive()
             }
         }
 
@@ -3029,6 +3046,22 @@ class MainActivity : AppCompatActivity(), LocationListener {
         }
     }
 
+    private fun syncTravelModeChips(mode: TravelMode) {
+        val pal = palette()
+        val pairs = listOf(
+            chipModeCar to (mode == TravelMode.CAR),
+            chipModeWalk to (mode == TravelMode.WALK),
+            chipModeBike to (mode == TravelMode.BICYCLE)
+        )
+        pairs.forEach { (chip, selected) ->
+            chip.isChecked = selected
+            chip.chipStrokeColor = ColorStateList.valueOf(if (selected) pal.gold else pal.hairline)
+        }
+        val avoidVis = if (mode == TravelMode.CAR) View.VISIBLE else View.GONE
+        chipPreviewAvoidTolls.visibility = avoidVis
+        chipPreviewAvoidHighways.visibility = avoidVis
+    }
+
     override fun onStart() {
         super.onStart()
         mapView.onStart()
@@ -3041,6 +3074,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
         compassProvider.start()
         chipPreviewAvoidTolls.isChecked = app.prefs.avoidTolls
         chipPreviewAvoidHighways.isChecked = app.prefs.avoidHighways
+        syncTravelModeChips(app.prefs.travelMode)
         applyMapStyle()
         val avStyle = app.prefs.navAvatarStyle
         val avColor = app.prefs.navAvatarColor

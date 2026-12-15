@@ -145,6 +145,12 @@ enum class NavMode {
     ARRIVED
 }
 
+enum class TravelMode {
+    CAR,
+    WALK,
+    BICYCLE
+}
+
 data class FasterRouteSuggestion(
     val route: RoutePlan,
     val savedSeconds: Int,
@@ -189,6 +195,7 @@ data class NavState(
     val isRerouting: Boolean = false,
     val voiceMuted: Boolean = false,
     val showTraffic: Boolean = true,
+    val travelMode: TravelMode = TravelMode.CAR,
     val errorMessage: String? = null
 ) {
     val displayLocation: GeoPoint

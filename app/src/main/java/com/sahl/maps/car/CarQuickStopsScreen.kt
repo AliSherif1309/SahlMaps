@@ -11,6 +11,7 @@ import androidx.car.app.model.Template
 import androidx.core.graphics.drawable.IconCompat
 import com.sahl.maps.R
 import com.sahl.maps.SahlMapsApp
+import com.sahl.maps.data.TravelMode
 
 /**
  * Quick 1-tap stops for Android Auto:
@@ -37,7 +38,7 @@ class CarQuickStopsScreen(
                             .apply { if (home.name.isNotBlank()) addText(home.name) }
                             .setImage(CarIcon.Builder(IconCompat.createWithResource(carContext, R.drawable.ic_home)).build())
                             .setOnClickListener {
-                                app.navEngine.previewRouteTo(home, autoStart = true)
+                                app.navEngine.previewRouteTo(home, autoStart = true, travelModeOverride = TravelMode.CAR)
                                 screenManager.pop()
                             }
                             .build()
@@ -53,7 +54,7 @@ class CarQuickStopsScreen(
                             .apply { if (work.name.isNotBlank()) addText(work.name) }
                             .setImage(CarIcon.Builder(IconCompat.createWithResource(carContext, R.drawable.ic_work)).build())
                             .setOnClickListener {
-                                app.navEngine.previewRouteTo(work, autoStart = true)
+                                app.navEngine.previewRouteTo(work, autoStart = true, travelModeOverride = TravelMode.CAR)
                                 screenManager.pop()
                             }
                             .build()

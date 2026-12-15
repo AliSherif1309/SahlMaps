@@ -47,6 +47,7 @@ class NavigationEngine(
         NavState(
             voiceMuted = !prefs.voiceEnabled,
             showTraffic = prefs.showTraffic,
+            travelMode = prefs.travelMode,
             roadReports = roadReports?.getActiveReports().orEmpty()
         )
     )
@@ -70,6 +71,11 @@ class NavigationEngine(
 
     fun apiLanguageTag(): String {
         return if (Locale.getDefault().language.equals("ar", ignoreCase = true)) "ar-SA" else "en-US"
+    }
+
+    fun setTravelMode(mode: TravelMode) {
+        prefs.travelMode = mode
+        _state.update { it.copy(travelMode = mode) }
     }
 
     fun toggleTraffic(): Boolean {
@@ -370,13 +376,15 @@ class NavigationEngine(
         destination: PlaceResult,
         autoStart: Boolean = false,
         waypoints: List<PlaceResult> = emptyList(),
-        vehicleHeadingDeg: Int? = null
+        vehicleHeadingDeg: Int? = null,
+        travelModeOverride: TravelMode? = null
     ) {
         val key = prefs.tomtomApiKey
         if (key.isBlank()) {
             _state.update { it.copy(errorMessage = appContext.getString(R.string.missing_api_key)) }
             return
         }
+        val mode = travelModeOverride ?: prefs.travelMode
         savedPlaces.addRecent(destination)
         scope.launch {
             val result = client.calculateRoutes(
@@ -386,13 +394,15 @@ class NavigationEngine(
                 apiKey = key,
                 avoidTolls = prefs.avoidTolls,
                 avoidHighways = prefs.avoidHighways,
+                avoidFerries = prefs.avoidFerries,
+                travelMode = mode,
                 maxAlternatives = if (autoStart || waypoints.isNotEmpty()) 0 else 2,
                 waypoints = waypoints.map { it.point },
                 vehicleHeadingDeg = vehicleHeadingDeg
             )
             result.onSuccess { plans ->
                 val withWp = plans.map { it.copy(waypoints = waypoints) }
-                applySelectedRoute(withWp, 0, autoStart, waypoints)
+                applySelectedRoute(withWp, 0, autoStart, waypoints, mode)
                 if (autoStart) {
                     runCatching { NavigationService.start(appContext) }
                     runCatching { announceTieredPromptIfNeeded() }
@@ -411,14 +421,15 @@ class NavigationEngine(
     fun selectAlternativeRoute(index: Int) {
         val cur = _state.value
         if (index !in cur.alternatives.indices) return
-        applySelectedRoute(cur.alternatives, index, autoStart = false, waypoints = cur.waypoints)
+        applySelectedRoute(cur.alternatives, index, autoStart = false, waypoints = cur.waypoints, travelMode = cur.travelMode)
     }
 
     private fun applySelectedRoute(
         plans: List<RoutePlan>,
         index: Int,
         autoStart: Boolean,
-        waypoints: List<PlaceResult>
+        waypoints: List<PlaceResult>,
+        travelMode: TravelMode = _state.value.travelMode
     ) {
         val plan = plans.getOrNull(index) ?: return
         resetPromptTracking()
@@ -453,7 +464,10 @@ class NavigationEngine(
                 remainingDistanceMeters = plan.lengthMeters,
                 remainingTimeSeconds = plan.travelTimeSeconds,
                 trafficDelaySeconds = plan.trafficDelaySeconds,
-                currentSpeedLimitKmh = plan.speedLimitSections.firstOrNull()?.maxSpeedKmh,
+                currentSpeedLimitKmh = if (travelMode == TravelMode.CAR) {
+                    plan.speedLimitSections.firstOrNull()?.maxSpeedKmh
+                } else null,
+                travelMode = travelMode,
                 upcomingIncident = upcoming,
                 roadReports = activeReports,
                 upcomingReport = upcomingRep?.first,
@@ -699,6 +713,7 @@ class NavigationEngine(
             snap.segmentIndex
         )
 
+        val isCarMode = cur.travelMode == TravelMode.CAR
         _state.update {
             it.copy(
                 currentLocation = point,
@@ -706,8 +721,8 @@ class NavigationEngine(
                 accuracyMeters = safeAccuracy,
                 bearingDegrees = effectiveBearing,
                 speedKmh = speedKmh,
-                currentSpeedLimitKmh = speedLimit,
-                isOverSpeedLimit = overLimit,
+                currentSpeedLimitKmh = if (isCarMode) speedLimit else null,
+                isOverSpeedLimit = if (isCarMode) overLimit else false,
                 traversedPointIndex = snap.segmentIndex,
                 waypoints = pendingStops,
                 currentStepIndex = stepIdx,
@@ -729,7 +744,8 @@ class NavigationEngine(
                 route.destination,
                 autoStart = true,
                 waypoints = pendingStops,
-                vehicleHeadingDeg = if (hasValidBearing) safeBearing.roundToInt() else null
+                vehicleHeadingDeg = if (hasValidBearing) safeBearing.roundToInt() else null,
+                travelModeOverride = cur.travelMode
             )
         } else {
             announceTieredPromptIfNeeded()
@@ -751,6 +767,7 @@ class NavigationEngine(
 
     private fun checkFasterRouteIfDue(nowMs: Long) {
         val cur = _state.value
+        if (cur.travelMode != TravelMode.CAR) return
         val route = cur.route ?: return
         if (cur.mode != NavMode.NAVIGATING || cur.isSimulating || cur.isRerouting || cur.fasterRoute != null) return
         if (cur.remainingTimeSeconds < FASTER_ROUTE_MIN_REMAINING_SEC) return
@@ -768,6 +785,8 @@ class NavigationEngine(
                 apiKey = prefs.tomtomApiKey,
                 avoidTolls = prefs.avoidTolls,
                 avoidHighways = prefs.avoidHighways,
+                avoidFerries = prefs.avoidFerries,
+                travelMode = TravelMode.CAR,
                 maxAlternatives = 0,
                 waypoints = cur.waypoints.map { it.point }
             ).onSuccess { plans ->
@@ -789,6 +808,7 @@ class NavigationEngine(
 
     private fun announceUpcomingIncidentIfNeeded() {
         val st = _state.value
+        if (st.travelMode != TravelMode.CAR) return
         if (st.voiceMuted || st.mode != NavMode.NAVIGATING) return
         val inc = st.upcomingIncident ?: return
         if (announcedIncidentIds.add(inc.id)) {

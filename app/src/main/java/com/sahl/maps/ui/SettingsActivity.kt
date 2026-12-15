@@ -330,7 +330,8 @@ class SettingsActivity : AppCompatActivity() {
                 toggle(getString(R.string.settings_prayer_eta_label), prefs.prayerEtaEnabled) { prefs.prayerEtaEnabled = it },
                 toggle(getString(R.string.settings_speed_alerts), prefs.speedAlertsEnabled) { prefs.speedAlertsEnabled = it },
                 toggle(getString(R.string.settings_avoid_tolls), prefs.avoidTolls) { prefs.avoidTolls = it },
-                toggle(getString(R.string.settings_avoid_highways), prefs.avoidHighways) { prefs.avoidHighways = it }
+                toggle(getString(R.string.settings_avoid_highways), prefs.avoidHighways) { prefs.avoidHighways = it },
+                toggle(getString(R.string.settings_avoid_ferries), prefs.avoidFerries) { prefs.avoidFerries = it }
             )
             navToggles.forEachIndexed { idx, sw ->
                 addView(sw)

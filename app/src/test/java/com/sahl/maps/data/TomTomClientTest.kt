@@ -275,4 +275,49 @@ class TomTomClientTest {
         assertTrue(p.openingHours[0].endMillis > p.openingHours[0].startMillis)
     }
 
+    @Test
+    fun buildRouteUrl_carWithAvoidFerries_keepsCarParamsAndOmitsTravelMode() {
+        val url = TomTomClient.buildRouteUrl(
+            origin = GeoPoint(25.28, 51.53),
+            destination = GeoPoint(25.32, 51.50),
+            language = "en-US",
+            apiKey = "k",
+            avoidFerries = true,
+            travelMode = TravelMode.CAR
+        )
+        assertTrue(url.contains("avoid=ferries"))
+        assertTrue(url.contains("traffic=true"))
+        assertFalse(url.contains("travelMode="))
+    }
+
+    @Test
+    fun buildRouteUrl_walkAndBicycle_disableTrafficAvoidsAndHeading() {
+        val walkUrl = TomTomClient.buildRouteUrl(
+            origin = GeoPoint(25.28, 51.53),
+            destination = GeoPoint(25.32, 51.50),
+            language = "en-US",
+            apiKey = "k",
+            avoidTolls = true,
+            avoidHighways = true,
+            avoidFerries = true,
+            travelMode = TravelMode.WALK,
+            vehicleHeadingDeg = 90
+        )
+        assertTrue(walkUrl.contains("travelMode=pedestrian"))
+        assertTrue(walkUrl.contains("traffic=false"))
+        assertFalse(walkUrl.contains("sectionType=traffic"))
+        assertFalse(walkUrl.contains("avoid="))
+        assertFalse(walkUrl.contains("vehicleHeading"))
+
+        val bikeUrl = TomTomClient.buildRouteUrl(
+            origin = GeoPoint(25.28, 51.53),
+            destination = GeoPoint(25.32, 51.50),
+            language = "en-US",
+            apiKey = "k",
+            travelMode = TravelMode.BICYCLE
+        )
+        assertTrue(bikeUrl.contains("travelMode=bicycle"))
+        assertTrue(bikeUrl.contains("traffic=false"))
+    }
+
 }

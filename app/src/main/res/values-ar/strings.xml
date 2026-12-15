@@ -236,4 +236,8 @@
     <string name="action_website">الموقع</string>
     <string name="action_copy_coords">نسخ الإحداثيات</string>
     <string name="coords_copied_toast">تم نسخ الإحداثيات</string>
+    <string name="mode_car">سيارة</string>
+    <string name="mode_walk">مشي</string>
+    <string name="mode_bike">دراجة</string>
+    <string name="settings_avoid_ferries">تجنّب العبّارات</string>
 </resources>
