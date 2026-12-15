@@ -2,6 +2,7 @@ package com.sahl.maps.car
 
 import androidx.car.app.CarContext
 import androidx.car.app.Screen
+import androidx.car.app.constraints.ConstraintManager
 import androidx.car.app.model.*
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
@@ -15,6 +16,8 @@ import com.sahl.maps.data.SearchContext
 import com.sahl.maps.data.SearchCoordinateHelper
 import com.sahl.maps.data.SearchLinkResolver
 import com.sahl.maps.data.TomTomClient
+import com.sahl.maps.nav.GeoMath
+import com.sahl.maps.ui.Formatters
 import java.util.Locale
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -61,12 +64,23 @@ class CarSearchScreen(
                     app.navEngine.searchCategory(initialCategory)
                 }
                 res.onSuccess { found ->
-                    results = found.map { ShortcutItem(it.name, it.address, it) }
+                    results = found.map {
+                        ShortcutItem(
+                            title = it.name,
+                            subtitle = formatShortcutSubtitle(distanceTextFor(it), it.address),
+                            place = it
+                        )
+                    }
                 }
                 isLoading = false
                 invalidate()
             }
         }
+    }
+
+    private fun distanceTextFor(place: PlaceResult): String {
+        val meters = GeoMath.distanceMeters(app.navEngine.state.value.displayLocation, place.point).toInt()
+        return Formatters.formatDistance(carContext, meters)
     }
 
     private fun buildInitialShortcuts(): List<ShortcutItem> {
@@ -76,7 +90,7 @@ class CarSearchScreen(
                 if (seen.add(home.id)) {
                     add(ShortcutItem(
                         title = "${carContext.getString(R.string.chip_home)} · ${home.name}",
-                        subtitle = home.address,
+                        subtitle = formatShortcutSubtitle(distanceTextFor(home), home.address),
                         place = home
                     ))
                 }
@@ -85,35 +99,46 @@ class CarSearchScreen(
                 if (seen.add(work.id)) {
                     add(ShortcutItem(
                         title = "${carContext.getString(R.string.chip_work)} · ${work.name}",
-                        subtitle = work.address,
+                        subtitle = formatShortcutSubtitle(distanceTextFor(work), work.address),
                         place = work
                     ))
                 }
             }
             app.savedPlaces.getFavorites().forEach { fav ->
                 if (seen.add(fav.id)) {
+                    val addr = fav.address.ifBlank { carContext.getString(R.string.favorites_section) }
                     add(ShortcutItem(
                         title = fav.name,
-                        subtitle = fav.address.ifBlank { carContext.getString(R.string.favorites_section) },
+                        subtitle = formatShortcutSubtitle(distanceTextFor(fav), addr),
                         place = fav
                     ))
                 }
             }
             app.savedPlaces.getRecents().forEach { rec ->
                 if (seen.add(rec.id)) {
-                    add(ShortcutItem(rec.name, rec.address, rec))
+                    add(ShortcutItem(
+                        title = rec.name,
+                        subtitle = formatShortcutSubtitle(distanceTextFor(rec), rec.address),
+                        place = rec
+                    ))
                 }
             }
         }
     }
 
     override fun onGetTemplate(): Template {
+        val listLimit = runCatching {
+            carContext.getCarService(ConstraintManager::class.java)
+                .getContentLimit(ConstraintManager.CONTENT_LIMIT_TYPE_LIST)
+        }.getOrDefault(MAX_ITEMS).coerceIn(1, MAX_ITEMS)
+
         return buildSearchTemplate(
             results = results,
             isLoading = isLoading,
             searchHint = carContext.getString(R.string.search_hint),
             noItemsMessage = carContext.getString(R.string.no_results),
             fallbackTitle = carContext.getString(R.string.car_search_action),
+            maxItems = listLimit,
             searchCallback = object : SearchTemplate.SearchCallback {
                 override fun onSearchTextChanged(searchText: String) {
                     searchJob?.cancel()
@@ -194,11 +219,26 @@ class CarSearchScreen(
         } else {
             SearchCoordinateHelper.sanitizeSubtitle(place)
         }
-        return ShortcutItem(sanitized.name, sanitized.address, sanitized)
+        return ShortcutItem(
+            title = sanitized.name,
+            subtitle = formatShortcutSubtitle(distanceTextFor(sanitized), sanitized.address),
+            place = sanitized
+        )
     }
 
     internal companion object {
         internal const val MAX_ITEMS = 6
+
+        internal fun formatShortcutSubtitle(distanceText: String?, address: String): String {
+            val dist = distanceText?.trim().orEmpty()
+            val addr = address.trim()
+            return when {
+                dist.isNotEmpty() && addr.isNotEmpty() -> "$dist \u00b7 $addr"
+                dist.isNotEmpty() -> dist
+                addr.isNotEmpty() -> addr
+                else -> ""
+            }
+        }
 
         internal fun buildSearchTemplate(
             results: List<ShortcutItem>,
@@ -207,7 +247,8 @@ class CarSearchScreen(
             noItemsMessage: String,
             fallbackTitle: String,
             searchCallback: SearchTemplate.SearchCallback,
-            onItemClick: (PlaceResult) -> Unit
+            onItemClick: (PlaceResult) -> Unit,
+            maxItems: Int = MAX_ITEMS
         ): SearchTemplate {
             val builder = SearchTemplate.Builder(searchCallback)
                 .setHeaderAction(Action.BACK)
@@ -221,7 +262,7 @@ class CarSearchScreen(
                 val listBuilder = ItemList.Builder()
                     .setNoItemsMessage(noItemsMessage)
 
-                results.take(MAX_ITEMS).forEach { item ->
+                results.take(maxItems.coerceIn(1, MAX_ITEMS)).forEach { item ->
                     val safeTitle = item.title.ifBlank { item.subtitle.ifBlank { fallbackTitle } }
                     val rowBuilder = Row.Builder()
                         .setTitle(safeTitle)

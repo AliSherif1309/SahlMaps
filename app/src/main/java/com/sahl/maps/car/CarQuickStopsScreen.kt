@@ -2,6 +2,7 @@ package com.sahl.maps.car
 
 import androidx.car.app.CarContext
 import androidx.car.app.Screen
+import androidx.car.app.constraints.ConstraintManager
 import androidx.car.app.model.Action
 import androidx.car.app.model.CarIcon
 import androidx.car.app.model.ItemList
@@ -25,12 +26,16 @@ class CarQuickStopsScreen(
 ) : Screen(carContext) {
 
     override fun onGetTemplate(): Template {
+        val limit = runCatching {
+            carContext.getCarService(ConstraintManager::class.java)
+                .getContentLimit(ConstraintManager.CONTENT_LIMIT_TYPE_LIST)
+        }.getOrDefault(6).coerceIn(1, 6)
         val listBuilder = ItemList.Builder()
         var count = 0
 
         if (!asWaypoint) {
             app.savedPlaces.home?.let { home ->
-                if (count < 6) {
+                if (count < limit) {
                     count++
                     listBuilder.addItem(
                         Row.Builder()
@@ -46,7 +51,7 @@ class CarQuickStopsScreen(
                 }
             }
             app.savedPlaces.work?.let { work ->
-                if (count < 6) {
+                if (count < limit) {
                     count++
                     listBuilder.addItem(
                         Row.Builder()
@@ -71,7 +76,7 @@ class CarQuickStopsScreen(
         )
 
         for ((titleRes, query, iconRes) in categories) {
-            if (count >= 5) break // Reserve 1 slot for Search
+            if (count >= (limit - 1).coerceAtLeast(0)) break // Reserve 1 slot for Search
             count++
             listBuilder.addItem(
                 Row.Builder()
@@ -86,7 +91,7 @@ class CarQuickStopsScreen(
             )
         }
 
-        if (count < 6) {
+        if (count < limit) {
             listBuilder.addItem(
                 Row.Builder()
                     .setTitle(carContext.getString(R.string.car_search_action))
