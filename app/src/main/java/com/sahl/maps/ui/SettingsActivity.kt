@@ -24,6 +24,7 @@ import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
@@ -38,6 +39,8 @@ import com.google.android.material.materialswitch.MaterialSwitch
 import com.sahl.maps.BuildConfig
 import com.sahl.maps.R
 import com.sahl.maps.SahlMapsApp
+import com.sahl.maps.data.CameraPin
+import com.sahl.maps.data.CameraType
 import com.sahl.maps.data.CrashLogStore
 import com.sahl.maps.data.MapsPrefs
 import com.sahl.maps.data.OfflineRegionManager
@@ -57,8 +60,45 @@ class SettingsActivity : AppCompatActivity() {
     private lateinit var offlineProgressBar: ProgressBar
     private lateinit var btnCancelOffline: MaterialButton
     private lateinit var btnDownloadOffline: MaterialButton
+    private lateinit var tvCameraStatus: TextView
     private lateinit var uiPalette: SahlUiPalette
     private var activeDownloadHandle: OfflineRegionManager.DownloadHandle? = null
+
+    private val exportCamerasLauncher =
+        registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+            if (uri == null) return@registerForActivityResult
+            val app = application as SahlMapsApp
+            val json = app.cameraStore.exportCustomJson()
+            runCatching {
+                contentResolver.openOutputStream(uri)?.use { out ->
+                    out.write(json.toByteArray(Charsets.UTF_8))
+                }
+            }.onSuccess {
+                Toast.makeText(this, R.string.settings_cameras_exported, Toast.LENGTH_SHORT).show()
+            }
+        }
+
+    private val importCamerasLauncher =
+        registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+            if (uri == null) return@registerForActivityResult
+            val app = application as SahlMapsApp
+            runCatching {
+                contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+            }.onSuccess { json ->
+                app.cameraStore.importCustomJson(json)
+                    .onSuccess { count ->
+                        refreshCameraStatus(app)
+                        Toast.makeText(
+                            this,
+                            getString(R.string.settings_cameras_imported_fmt, count),
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                    .onFailure {
+                        Toast.makeText(this, R.string.settings_cameras_refresh_failed, Toast.LENGTH_SHORT).show()
+                    }
+            }
+        }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -517,6 +557,102 @@ class SettingsActivity : AppCompatActivity() {
         }
         addCard(offlineCard)
 
+        // Speed & Enforcement Cameras Card (Offline Overpass DB + Personal Pins + JSON Export/Import)
+        val camerasCard = card(getString(R.string.settings_cameras_section)) {
+            tvCameraStatus = TextView(this@SettingsActivity).apply {
+                text = ""
+                setTextColor(pal.textSecondary)
+                textSize = 12f
+                textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+                setPadding(0, 0, 0, dp(this@SettingsActivity, 10f))
+            }
+            addView(tvCameraStatus)
+
+            val btnRefreshCameras = MaterialButton(this@SettingsActivity).apply {
+                text = getString(R.string.settings_cameras_refresh)
+                setIconResource(R.drawable.ic_speed_camera)
+                iconTint = ColorStateList.valueOf(pal.gold)
+                backgroundTintList = null
+                background = emeraldGradientDrawable(14f, this@SettingsActivity, 0x55D8B46A, 1f)
+                setTextColor(textDark)
+                cornerRadius = dp(this@SettingsActivity, 14f)
+            }
+            btnRefreshCameras.setOnClickListener {
+                btnRefreshCameras.isEnabled = false
+                tvCameraStatus.text = getString(R.string.settings_cameras_refreshing)
+                val center = app.navEngine.state.value.displayLocation
+                lifecycleScope.launch {
+                    app.cameraStore.refreshRegionalOsmCameras(center)
+                        .onSuccess { count ->
+                            refreshCameraStatus(app)
+                            Toast.makeText(
+                                this@SettingsActivity,
+                                getString(R.string.settings_cameras_refreshed_fmt, count),
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        }
+                        .onFailure {
+                            refreshCameraStatus(app)
+                            Toast.makeText(
+                                this@SettingsActivity,
+                                R.string.settings_cameras_refresh_failed,
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        }
+                    btnRefreshCameras.isEnabled = true
+                }
+            }
+            addView(btnRefreshCameras)
+
+            val btnManageCameras = MaterialButton(this@SettingsActivity, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply {
+                text = getString(R.string.settings_cameras_manage)
+                setTextColor(accentTitle)
+                strokeColor = ColorStateList.valueOf(pal.stroke)
+                cornerRadius = dp(this@SettingsActivity, 14f)
+                setOnClickListener { showManageCamerasDialog(app, pal) }
+            }
+            addView(btnManageCameras, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(this@SettingsActivity, 8f) })
+
+            val ioRow = LinearLayout(this@SettingsActivity).apply {
+                orientation = LinearLayout.HORIZONTAL
+            }
+            val btnExport = MaterialButton(this@SettingsActivity, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply {
+                text = getString(R.string.settings_cameras_export)
+                setTextColor(pal.textPrimary)
+                strokeColor = ColorStateList.valueOf(pal.stroke)
+                cornerRadius = dp(this@SettingsActivity, 14f)
+                textSize = 12f
+                setOnClickListener {
+                    exportCamerasLauncher.launch("sahl_cameras_backup.json")
+                }
+            }
+            val btnImport = MaterialButton(this@SettingsActivity, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply {
+                text = getString(R.string.settings_cameras_import)
+                setTextColor(pal.textPrimary)
+                strokeColor = ColorStateList.valueOf(pal.stroke)
+                cornerRadius = dp(this@SettingsActivity, 14f)
+                textSize = 12f
+                setOnClickListener {
+                    importCamerasLauncher.launch(arrayOf("application/json", "*/*"))
+                }
+            }
+            ioRow.addView(btnExport, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginEnd = dp(this@SettingsActivity, 4f)
+            })
+            ioRow.addView(btnImport, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginStart = dp(this@SettingsActivity, 4f)
+            })
+            addView(ioRow, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(this@SettingsActivity, 6f) })
+        }
+        addCard(camerasCard)
+        refreshCameraStatus(app)
+
         // In-App Auto-Updater Card
         val updateStatus = TextView(this).apply {
             text = getString(R.string.update_up_to_date_fmt, BuildConfig.VERSION_NAME)
@@ -746,6 +882,72 @@ class SettingsActivity : AppCompatActivity() {
 
         setContentView(root)
         refreshOfflineList(pal.textPrimary, pal.textSecondary)
+    }
+
+    private fun refreshCameraStatus(app: SahlMapsApp) {
+        if (!::tvCameraStatus.isInitialized) return
+        val osmCount = app.cameraStore.getOsmCameras().size
+        val customCount = app.cameraStore.getCustomCameras().size
+        val lastMs = app.cameraStore.lastOsmRefreshMs()
+        val updatedLabel = if (lastMs > 0L) {
+            SimpleDateFormat("dd MMM yyyy", Locale.getDefault()).format(Date(lastMs))
+        } else {
+            getString(R.string.settings_cameras_never)
+        }
+        tvCameraStatus.text = getString(
+            R.string.settings_cameras_last_updated_fmt,
+            osmCount,
+            customCount,
+            updatedLabel
+        )
+    }
+
+    private fun showManageCamerasDialog(app: SahlMapsApp, pal: SahlUiPalette) {
+        val list = app.cameraStore.getCustomCameras()
+        if (list.isEmpty()) {
+            Toast.makeText(this, R.string.settings_cameras_empty, Toast.LENGTH_SHORT).show()
+            return
+        }
+        val labels = list.map { cam: CameraPin ->
+            val typeName = when (cam.type) {
+                CameraType.SPEED -> getString(R.string.camera_speed)
+                CameraType.SEATBELT_PHONE -> getString(R.string.camera_seatbelt_phone)
+                CameraType.RED_LIGHT -> getString(R.string.camera_red_light)
+            }
+            val coords = String.format(Locale.US, "%.4f, %.4f", cam.lat, cam.lon)
+            if (cam.label.isNotBlank()) "$typeName · ${cam.label} ($coords)" else "$typeName ($coords)"
+        }.toTypedArray()
+
+        val dialog = ArabicDialogBuilder(this)
+            .setTitle(R.string.settings_cameras_manage)
+            .setItems(labels) { _, which ->
+                val selected = list[which]
+                val confirm = ArabicDialogBuilder(this)
+                    .setTitle(R.string.settings_cameras_delete_title)
+                    .setMessage(labels[which])
+                    .setPositiveButton(R.string.offline_delete) { _, _ ->
+                        app.cameraStore.deleteCustomCamera(selected.id)
+                        refreshCameraStatus(app)
+                    }
+                    .setNegativeButton(R.string.cancel, null)
+                    .create()
+                confirm.setOnShowListener {
+                    confirm.window?.setBackgroundDrawable(roundedDrawable(pal.cardSurface, 20f, this, pal.stroke, 1f))
+                    val accent = if (pal.isDark) pal.gold else pal.emerald
+                    confirm.getButton(android.app.AlertDialog.BUTTON_POSITIVE)?.setTextColor(accent)
+                    confirm.getButton(android.app.AlertDialog.BUTTON_NEGATIVE)?.setTextColor(pal.textSecondary)
+                }
+                confirm.show()
+            }
+            .setNegativeButton(R.string.cancel, null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.window?.setBackgroundDrawable(roundedDrawable(pal.cardSurface, 20f, this, pal.stroke, 1f))
+            val accent = if (pal.isDark) pal.gold else pal.emerald
+            dialog.getButton(android.app.AlertDialog.BUTTON_NEGATIVE)?.setTextColor(pal.textSecondary)
+            dialog.findViewById<TextView>(android.R.id.title)?.setTextColor(accent)
+        }
+        dialog.show()
     }
 
     private fun promptOfflineName(

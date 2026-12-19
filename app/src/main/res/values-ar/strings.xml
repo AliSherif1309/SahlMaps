@@ -249,4 +249,27 @@
     <string name="eta_pill_delta_fmt">+%1$d د</string>
     <string name="notif_car_active_title">متصل بـ Android Auto</string>
     <string name="notif_car_active_subtitle">تحديد الموقع والسرعة نشط</string>
+    <string name="camera_speed">كاميرا سرعة</string>
+    <string name="camera_seatbelt_phone">كاميرا حزام وتليفون</string>
+    <string name="camera_red_light">كاميرا إشارة</string>
+    <string name="camera_save_section">حفظ كاميرا شخصية هنا</string>
+    <string name="camera_saved_toast">تم حفظ %1$s</string>
+    <string name="camera_ahead_spoken">%1$s بعد %2$d متر</string>
+    <string name="camera_ahead_banner_fmt">%1$s · بعد %2$d م</string>
+    <string name="settings_cameras_section">كاميرات السرعة والمخالفات</string>
+    <string name="settings_cameras_refresh">تحديث الكاميرات المحلية</string>
+    <string name="settings_cameras_refreshing">جارٍ تنزيل الكاميرات المحلية…</string>
+    <string name="settings_cameras_last_updated_fmt">القاعدة المحلية: %1$d من الخريطة · %2$d محفوظة · التحديث %3$s</string>
+    <string name="settings_cameras_never">لم يتم بعد</string>
+    <string name="settings_cameras_count_fmt">%1$d كاميرا شخصية محفوظة</string>
+    <string name="settings_cameras_manage">إدارة المحفوظة</string>
+    <string name="settings_cameras_export">تصدير JSON</string>
+    <string name="settings_cameras_import">استيراد JSON</string>
+    <string name="settings_cameras_empty">لا توجد كاميرات شخصية محفوظة بعد.</string>
+    <string name="settings_cameras_refreshed_fmt">تم تحديث %1$d كاميرا محلية</string>
+    <string name="settings_cameras_refresh_failed">تعذّر تحديث الكاميرات. تحقّق من الاتصال.</string>
+    <string name="settings_cameras_imported_fmt">تم استيراد %1$d كاميرا</string>
+    <string name="settings_cameras_exported">تم تصدير الكاميرات إلى ملف JSON</string>
+    <string name="settings_cameras_delete_title">حذف الكاميرا</string>
+    <string name="car_save_camera_action">الكاميرات</string>
 </resources>
