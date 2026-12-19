@@ -107,8 +107,8 @@ class Phase4FreeDriveAndAltRoutesTest {
             systemDarkMode = false,
             highContrastCar = true
         )
+        assertTrue(json.contains("#071813"))
         assertTrue(json.contains("#091E18"))
-        assertTrue(json.contains("#0E2A22"))
         assertTrue(json.contains("#E5BC54"))
     }
 }

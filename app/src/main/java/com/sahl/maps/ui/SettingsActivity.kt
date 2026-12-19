@@ -85,7 +85,7 @@ class SettingsActivity : AppCompatActivity() {
             runCatching {
                 contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
             }.onSuccess { json ->
-                app.cameraStore.importCustomJson(json)
+                app.cameraStore.importCustomFile(json)
                     .onSuccess { count ->
                         refreshCameraStatus(app)
                         Toast.makeText(
@@ -558,7 +558,46 @@ class SettingsActivity : AppCompatActivity() {
         }
         addCard(offlineCard)
 
-        // Speed & Enforcement Cameras Card (Offline Overpass DB + Personal Pins + JSON Export/Import)
+        // Luxury Vehicle Puck Preset Selector (Phone & Android Auto)
+        addCard(card(getString(R.string.puck_style_label)) {
+            val puckRow = LinearLayout(this@SettingsActivity).apply {
+                orientation = LinearLayout.HORIZONTAL
+            }
+            val puckButtons = mutableListOf<Pair<com.sahl.maps.data.VehiclePuckStyle, MaterialButton>>()
+            fun refreshPuckButtons(active: com.sahl.maps.data.VehiclePuckStyle) {
+                puckButtons.forEach { (st, btn) ->
+                    val sel = st == active
+                    btn.backgroundTintList = ColorStateList.valueOf(if (sel) pal.emerald else pal.innerBg)
+                    btn.setTextColor(if (sel) Color.parseColor("#071813") else pal.textPrimary)
+                    btn.strokeColor = ColorStateList.valueOf(if (sel) pal.gold else pal.hairline)
+                    btn.strokeWidth = dp(this@SettingsActivity, if (sel) 2f else 1f)
+                }
+            }
+            com.sahl.maps.data.VehiclePuckStyle.entries.forEachIndexed { idx, style ->
+                val btn = MaterialButton(this@SettingsActivity, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply {
+                    text = getString(style.labelRes)
+                    textSize = 11.5f
+                    cornerRadius = dp(this@SettingsActivity, 14f)
+                    insetTop = 0
+                    insetBottom = 0
+                    setOnClickListener {
+                        it.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+                        prefs.vehiclePuckStyle = style
+                        prefs.navAvatarStyle = style.toNavAvatarStyle()
+                        prefs.navAvatarColor = style.toNavAvatarColor()
+                        refreshPuckButtons(style)
+                    }
+                }
+                puckButtons.add(style to btn)
+                puckRow.addView(btn, LinearLayout.LayoutParams(0, dp(this@SettingsActivity, 44f), 1f).apply {
+                    if (idx < com.sahl.maps.data.VehiclePuckStyle.entries.lastIndex) marginEnd = dp(this@SettingsActivity, 6f)
+                })
+            }
+            refreshPuckButtons(prefs.vehiclePuckStyle)
+            addView(puckRow)
+        })
+
+        // Speed & Enforcement Cameras Card (Offline Overpass DB + Personal Pins + CSV/JSON Export/Import)
         val camerasCard = card(getString(R.string.settings_cameras_section)) {
             tvCameraStatus = TextView(this@SettingsActivity).apply {
                 text = ""
@@ -631,13 +670,13 @@ class SettingsActivity : AppCompatActivity() {
                 }
             }
             val btnImport = MaterialButton(this@SettingsActivity, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply {
-                text = getString(R.string.settings_cameras_import)
+                text = getString(R.string.settings_cameras_import_csv_json)
                 setTextColor(pal.textPrimary)
                 strokeColor = ColorStateList.valueOf(pal.stroke)
                 cornerRadius = dp(this@SettingsActivity, 14f)
                 textSize = 12f
                 setOnClickListener {
-                    importCamerasLauncher.launch(arrayOf("application/json", "*/*"))
+                    importCamerasLauncher.launch(arrayOf("application/json", "text/csv", "text/plain", "*/*"))
                 }
             }
             ioRow.addView(btnExport, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
@@ -914,6 +953,7 @@ class SettingsActivity : AppCompatActivity() {
                 CameraType.SPEED -> getString(R.string.camera_speed)
                 CameraType.SEATBELT_PHONE -> getString(R.string.camera_seatbelt_phone)
                 CameraType.RED_LIGHT -> getString(R.string.camera_red_light)
+                CameraType.SURVEILLANCE -> getString(R.string.camera_surveillance)
             }
             val coords = String.format(Locale.US, "%.4f, %.4f", cam.lat, cam.lon)
             if (cam.label.isNotBlank()) "$typeName · ${cam.label} ($coords)" else "$typeName ($coords)"

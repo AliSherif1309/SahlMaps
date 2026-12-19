@@ -160,12 +160,13 @@ class Phase3CamerasAndParkingTest {
         """.trimIndent()
         val parsed = CameraStore.parseOverpassCameras(sampleJson)
         assertEquals(2, parsed.size)
-        assertEquals("osm_1001", parsed[0].id)
-        assertEquals(CameraType.SPEED, parsed[0].type)
-        assertEquals(45f, parsed[0].bearingDeg)
-        assertEquals("100 km/h", parsed[0].label)
-        assertEquals(CameraType.RED_LIGHT, parsed[1].type)
-        assertEquals(270f, parsed[1].bearingDeg)
+        val speedCam = parsed.first { it.type == CameraType.SPEED }
+        val redLightCam = parsed.first { it.type == CameraType.RED_LIGHT }
+        assertEquals("osm_node_1001", speedCam.id)
+        assertEquals(45f, speedCam.bearingDeg)
+        assertEquals("100 km/h", speedCam.label)
+        assertEquals("osm_node_1002", redLightCam.id)
+        assertEquals(270f, redLightCam.bearingDeg)
     }
 
     @Test

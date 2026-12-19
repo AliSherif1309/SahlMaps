@@ -17,6 +17,34 @@ enum class NavAvatarStyle(val labelRes: Int, val drawableRes3d: Int? = null) {
 }
 
 /**
+ * High-resolution luxury cockpit vehicle / arrow puck presets shared across Phone and Android Auto.
+ */
+enum class VehiclePuckStyle(val labelRes: Int) {
+    SUV_3D(R.string.puck_style_suv_3d),
+    GOLD_CHEVRON(R.string.puck_style_gold_chevron),
+    STEALTH(R.string.puck_style_stealth);
+
+    fun toNavAvatarStyle(): NavAvatarStyle = when (this) {
+        SUV_3D -> NavAvatarStyle.SUV_4X4
+        GOLD_CHEVRON -> NavAvatarStyle.SHARP_GOLD_ARROW
+        STEALTH -> NavAvatarStyle.FLOATING_ARROW_3D
+    }
+
+    fun toNavAvatarColor(): NavAvatarColor = when (this) {
+        SUV_3D -> NavAvatarColor.SAHL_EMERALD
+        GOLD_CHEVRON -> NavAvatarColor.WARM_GOLD
+        STEALTH -> NavAvatarColor.SAHL_EMERALD
+    }
+
+    companion object {
+        fun fromStorage(raw: String?): VehiclePuckStyle {
+            if (raw.isNullOrBlank()) return SUV_3D
+            return entries.firstOrNull { it.name.equals(raw.trim(), ignoreCase = true) } ?: SUV_3D
+        }
+    }
+}
+
+/**
  * Selectable primary body/fill color swatches for the navigation avatar.
  */
 enum class NavAvatarColor(

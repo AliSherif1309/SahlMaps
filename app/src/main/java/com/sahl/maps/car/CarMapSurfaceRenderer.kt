@@ -241,10 +241,9 @@ class CarMapSurfaceRenderer(
         val showAlts = st.mode == NavMode.PREVIEW || st.mode == NavMode.NAVIGATING
         val activeAlts = if (showAlts) st.alternatives else emptyList()
         mlMap.setStyle(Style.Builder().fromJson(styleJson)) { style ->
-            MapRouteRenderer.updateAvatarAppearance(
+            MapRouteRenderer.updateVehiclePuck(
                 style,
-                app.prefs.navAvatarStyle,
-                app.prefs.navAvatarColor
+                app.prefs.vehiclePuckStyle
             )
             MapRouteRenderer.updateIncidents(style, st.incidents)
             MapRouteRenderer.updateRoadReports(style, st.roadReports)

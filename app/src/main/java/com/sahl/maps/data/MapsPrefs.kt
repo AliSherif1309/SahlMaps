@@ -107,6 +107,12 @@ class MapsPrefs(context: Context) {
             prefs.edit().putString(KEY_AVATAR_COLOR, value.name).apply()
         }
 
+    var vehiclePuckStyle: VehiclePuckStyle
+        get() = VehiclePuckStyle.fromStorage(prefs.getString(KEY_VEHICLE_PUCK_STYLE, VehiclePuckStyle.SUV_3D.name))
+        set(value) {
+            prefs.edit().putString(KEY_VEHICLE_PUCK_STYLE, value.name).apply()
+        }
+
     companion object {
         private const val KEY_TOMTOM_API = "tomtom_api_key"
         private const val KEY_GOOGLE_PLACES_API = "google_places_api_key"
@@ -123,5 +129,6 @@ class MapsPrefs(context: Context) {
         private const val KEY_ALWAYS_DARK_ON_CAR = "always_dark_on_car"
         private const val KEY_AVATAR_STYLE = "nav_avatar_style"
         private const val KEY_AVATAR_COLOR = "nav_avatar_color"
+        private const val KEY_VEHICLE_PUCK_STYLE = "vehicle_puck_style"
     }
 }

@@ -278,4 +278,10 @@
     <string name="alt_eta_save_fmt">وفّر %1$d د</string>
     <string name="alt_eta_slower_fmt">+%1$d د</string>
     <string name="car_alt_route_action">بديل</string>
+    <string name="puck_style_label">مؤشر المركبة (الهاتف وAndroid Auto)</string>
+    <string name="puck_style_suv_3d">دفع رباعي 3D</string>
+    <string name="puck_style_gold_chevron">سهم ذهبي</string>
+    <string name="puck_style_stealth">ستيلث</string>
+    <string name="camera_surveillance">كاميرا مراقبة</string>
+    <string name="settings_cameras_import_csv_json">استيراد CSV/JSON</string>
 </resources>

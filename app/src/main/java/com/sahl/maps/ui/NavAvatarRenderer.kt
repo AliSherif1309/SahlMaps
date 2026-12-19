@@ -36,6 +36,143 @@ object NavAvatarRenderer {
         cache.clear()
     }
 
+    private val puckCache = ConcurrentHashMap<com.sahl.maps.data.VehiclePuckStyle, Bitmap>()
+
+    fun renderVehiclePuck(style: com.sahl.maps.data.VehiclePuckStyle): Bitmap {
+        val cached = puckCache[style]
+        if (cached != null && !cached.isRecycled) return cached
+        val bmp = Bitmap.createBitmap(BITMAP_SIZE, BITMAP_SIZE, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+        when (style) {
+            com.sahl.maps.data.VehiclePuckStyle.SUV_3D -> drawLuxurySuv3D(canvas)
+            com.sahl.maps.data.VehiclePuckStyle.GOLD_CHEVRON -> drawGoldChevronPuck(canvas)
+            com.sahl.maps.data.VehiclePuckStyle.STEALTH -> drawStealthDeltaPuck(canvas)
+        }
+        puckCache[style] = bmp
+        return bmp
+    }
+
+    private fun drawGoldHaloRing(canvas: Canvas, cx: Float, cy: Float, radius: Float) {
+        canvas.drawCircle(cx, cy, radius, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = RadialGradient(
+                cx, cy, radius,
+                intArrayOf(0x00E5BC54, 0x30E5BC54, 0x00E5BC54),
+                floatArrayOf(0.55f, 0.86f, 1f),
+                Shader.TileMode.CLAMP
+            )
+        })
+        canvas.drawCircle(cx, cy, radius * 0.88f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 3f
+            color = 0x99E5BC54.toInt()
+        })
+    }
+
+    private fun drawLuxurySuv3D(canvas: Canvas) {
+        val cx = 128f
+        val cy = 128f
+        drawGoldHaloRing(canvas, cx, cy, 108f)
+        drawMultiLayerGroundShadow(canvas, cx, 136f, 58f, 88f)
+        // Warm golden headlight cone ahead
+        val conePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = LinearGradient(
+                cx, 48f, cx, 6f,
+                0xA8F7D774.toInt(), 0x00F7D774,
+                Shader.TileMode.CLAMP
+            )
+        }
+        val cone = Path().apply {
+            moveTo(92f, 50f)
+            lineTo(64f, 6f)
+            lineTo(192f, 6f)
+            lineTo(164f, 50f)
+            close()
+        }
+        canvas.drawPath(cone, conePaint)
+        drawHeadlightsAndTaillights(canvas, 96f, 160f, 44f, 212f)
+
+        val bodyPath = Path().apply {
+            moveTo(128f, 40f)
+            cubicTo(162f, 40f, 176f, 49f, 178f, 68f)
+            cubicTo(182f, 76f, 182f, 92f, 178f, 102f)
+            lineTo(178f, 166f)
+            cubicTo(182f, 176f, 182f, 194f, 177f, 204f)
+            cubicTo(174f, 214f, 158f, 216f, 128f, 216f)
+            cubicTo(98f, 216f, 82f, 214f, 79f, 204f)
+            cubicTo(74f, 194f, 74f, 176f, 78f, 166f)
+            lineTo(78f, 102f)
+            cubicTo(74f, 92f, 74f, 76f, 78f, 68f)
+            cubicTo(80f, 49f, 94f, 40f, 128f, 40f)
+            close()
+        }
+        // Sculpted dark-emerald #0F4C3C body with #E5BC54 gold outline
+        canvas.drawPath(bodyPath, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = LinearGradient(
+                74f, 40f, 182f, 216f,
+                intArrayOf(Color.parseColor("#18735B"), Color.parseColor("#0F4C3C"), Color.parseColor("#092E24")),
+                floatArrayOf(0f, 0.55f, 1f),
+                Shader.TileMode.CLAMP
+            )
+        })
+        canvas.drawPath(bodyPath, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 4.2f
+            strokeJoin = Paint.Join.ROUND
+            color = Color.parseColor("#E5BC54")
+        })
+        // Dark glass windshield, rear glass, and reflection sheen
+        val windshield = Path().apply {
+            moveTo(90f, 80f)
+            lineTo(166f, 80f)
+            lineTo(160f, 108f)
+            lineTo(96f, 108f)
+            close()
+        }
+        drawGlassWithReflection(canvas, windshield, RectF(90f, 80f, 166f, 108f))
+        val rearGlass = Path().apply {
+            moveTo(94f, 177f)
+            lineTo(162f, 177f)
+            lineTo(166f, 198f)
+            lineTo(90f, 198f)
+            close()
+        }
+        drawGlassWithReflection(canvas, rearGlass, RectF(90f, 177f, 166f, 198f))
+        drawSculptedRoof(canvas, RectF(92f, 110f, 164f, 174f), 10f, NavAvatarColor.SAHL_EMERALD)
+    }
+
+    private fun drawGoldChevronPuck(canvas: Canvas) {
+        val cx = 128f
+        drawGoldHaloRing(canvas, cx, 128f, 106f)
+        drawSharpGoldArrow(canvas, NavAvatarColor.WARM_GOLD)
+    }
+
+    private fun drawStealthDeltaPuck(canvas: Canvas) {
+        val cx = 128f
+        drawGoldHaloRing(canvas, cx, 128f, 104f)
+        val delta = Path().apply {
+            moveTo(cx, 32f)
+            lineTo(206f, 200f)
+            lineTo(cx, 164f)
+            lineTo(50f, 200f)
+            close()
+        }
+        drawElevationShadowPath(canvas, delta, 0f, 10f)
+        canvas.drawPath(delta, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = LinearGradient(
+                50f, 32f, 206f, 200f,
+                intArrayOf(Color.parseColor("#34D399"), Color.parseColor("#10B981"), Color.parseColor("#047857")),
+                floatArrayOf(0f, 0.5f, 1f),
+                Shader.TileMode.CLAMP
+            )
+        })
+        canvas.drawPath(delta, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 5f
+            strokeJoin = Paint.Join.ROUND
+            color = Color.parseColor("#E5BC54")
+        })
+    }
+
     fun renderPuckBitmap(style: NavAvatarStyle, color: NavAvatarColor): Bitmap {
         val key = style to color
         val cached = cache[key]
