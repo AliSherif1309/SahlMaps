@@ -124,7 +124,8 @@ class CarNavigationScreen(
     private fun syncActiveAlert(st: NavState) {
         if (carContext.carAppApiLevel < 5) return
         val appMgr = carContext.getCarService(AppManager::class.java)
-        if (st.mode != NavMode.NAVIGATING) {
+        val allowAlert = st.mode == NavMode.NAVIGATING || (st.mode == NavMode.EXPLORE && st.upcomingCamera != null)
+        if (!allowAlert) {
             lastShownAlertId?.let { id -> runCatching { appMgr.dismissAlert(id) } }
             lastShownAlertId = null
             lastShownAlertSig = null
@@ -132,9 +133,14 @@ class CarNavigationScreen(
         }
 
         val (sig, alert) = when {
-            st.fasterRoute != null -> "faster:${st.routeId}:${st.fasterRoute.savedSeconds}" to buildActiveAlert(st)
-            st.upcomingReport != null -> "rep:${st.upcomingReport.id}" to buildActiveAlert(st)
-            st.upcomingIncident != null -> "inc:${st.upcomingIncident.id}" to buildActiveAlert(st)
+            st.fasterRoute != null && st.mode == NavMode.NAVIGATING ->
+                "faster:${st.routeId}:${st.fasterRoute.savedSeconds}" to buildActiveAlert(st)
+            st.upcomingCamera != null ->
+                "cam:${st.upcomingCamera.id}" to buildActiveAlert(st)
+            st.upcomingReport != null && st.mode == NavMode.NAVIGATING ->
+                "rep:${st.upcomingReport.id}" to buildActiveAlert(st)
+            st.upcomingIncident != null && st.mode == NavMode.NAVIGATING ->
+                "inc:${st.upcomingIncident.id}" to buildActiveAlert(st)
             else -> null to null
         }
 
@@ -297,6 +303,22 @@ class CarNavigationScreen(
                 .build()
         }
 
+        st.upcomingCamera?.let { cam ->
+            val dist = st.distanceToUpcomingCameraMeters ?: 0
+            val title = carContext.getString(
+                R.string.camera_ahead_banner_fmt,
+                app.navEngine.cameraTypeLabel(cam.type),
+                dist
+            )
+            return Alert.Builder(
+                ALERT_ID_CAMERA,
+                CarText.create(title),
+                10_000L
+            )
+                .setIcon(CarIconCache.get(carContext, R.drawable.ic_speed_camera))
+                .build()
+        }
+
         st.upcomingReport?.let { rep ->
             val dist = st.distanceToUpcomingReportMeters ?: 0
             val title = carContext.getString(R.string.report_banner_fmt, app.navEngine.hazardLabel(rep.kind), dist)
@@ -338,6 +360,7 @@ class CarNavigationScreen(
         private const val ALERT_ID_FASTER_ROUTE = 101
         private const val ALERT_ID_REPORT = 102
         private const val ALERT_ID_INCIDENT = 103
+        private const val ALERT_ID_CAMERA = 104
 
         internal fun buildRoutingInfo(st: NavState, fallbackTitle: String): RoutingInfo {
             if (st.isRerouting) {

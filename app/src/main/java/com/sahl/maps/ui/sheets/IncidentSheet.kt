@@ -13,6 +13,7 @@ import androidx.core.content.ContextCompat
 import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.google.android.material.card.MaterialCardView
 import com.sahl.maps.R
+import com.sahl.maps.data.CameraType
 import com.sahl.maps.data.HazardKind
 import com.sahl.maps.data.TrafficIncident
 import com.sahl.maps.ui.MainActivity
@@ -126,6 +127,65 @@ internal fun MainActivity.showReportHazardSheet() {
         grid.addView(tileCard, lp)
     }
     root.addView(grid)
+
+    root.addView(TextView(this@showReportHazardSheet).apply {
+        text = getString(R.string.camera_save_section)
+        setTextColor(if (pal.isDark) pal.gold else pal.emerald)
+        textSize = 15f
+        setTypeface(typeface, Typeface.BOLD)
+        textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+        setPadding(0, dp(this@showReportHazardSheet, 14f), 0, dp(this@showReportHazardSheet, 8f))
+    })
+
+    val camRow = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL
+    }
+    val camTypes = listOf(
+        CameraType.SPEED to R.string.camera_speed,
+        CameraType.SEATBELT_PHONE to R.string.camera_seatbelt_phone,
+        CameraType.RED_LIGHT to R.string.camera_red_light
+    )
+    camTypes.forEach { (type, labelRes) ->
+        val camCard = MaterialCardView(this).apply {
+            radius = dp(this@showReportHazardSheet, 14f).toFloat()
+            setCardBackgroundColor(pal.innerBg)
+            strokeColor = pal.stroke
+            strokeWidth = dp(this@showReportHazardSheet, 1f)
+            cardElevation = 0f
+            setOnClickListener {
+                it.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+                app.navEngine.saveCustomCameraHere(type)
+                val msg = getString(R.string.camera_saved_toast, getString(labelRes))
+                Toast.makeText(this@showReportHazardSheet, msg, Toast.LENGTH_SHORT).show()
+                sheet.dismiss()
+            }
+        }
+        val inner = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(dp(this@showReportHazardSheet, 8f), dp(this@showReportHazardSheet, 10f), dp(this@showReportHazardSheet, 8f), dp(this@showReportHazardSheet, 10f))
+            addView(ImageView(this@showReportHazardSheet).apply {
+                setImageResource(R.drawable.ic_speed_camera)
+                setColorFilter(pal.gold)
+            }, LinearLayout.LayoutParams(dp(this@showReportHazardSheet, 22f), dp(this@showReportHazardSheet, 22f)))
+            addView(TextView(this@showReportHazardSheet).apply {
+                text = getString(labelRes)
+                setTextColor(pal.textPrimary)
+                textSize = 11f
+                setTypeface(typeface, Typeface.BOLD)
+                gravity = Gravity.CENTER
+                maxLines = 2
+                setPadding(0, dp(this@showReportHazardSheet, 6f), 0, 0)
+            })
+        }
+        camCard.addView(inner)
+        camRow.addView(camCard, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+            val m = dp(this@showReportHazardSheet, 4f)
+            setMargins(m, 0, m, 0)
+        })
+    }
+    root.addView(camRow)
+
     sheet.setContentView(root)
     sheet.show()
 }

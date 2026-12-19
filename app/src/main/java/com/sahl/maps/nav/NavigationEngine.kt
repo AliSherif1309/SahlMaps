@@ -36,7 +36,8 @@ class NavigationEngine(
     private val savedPlaces: SavedPlacesStore,
     private val client: TomTomClient = TomTomClient(),
     private val enableVoice: Boolean = true,
-    private val roadReports: RoadReportsStore? = null
+    private val roadReports: RoadReportsStore? = null,
+    private val cameraStore: CameraStore? = null
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val computeScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -63,6 +64,7 @@ class NavigationEngine(
     private val announcedIncidentIds = HashSet<String>()
     private val announcedReportIds = HashSet<String>()
     private val dismissedReportIds = HashSet<String>()
+    private val cameraAlertCooldowns = HashMap<String, Long>()
     private var lastIncidentsFetchMs: Long = 0L
     private var lastRerouteTimeMs: Long = 0L
     private var lastSpeedAlertTimeMs: Long = 0L
@@ -151,6 +153,22 @@ class NavigationEngine(
     fun saveParkedCarHere(address: String = "") {
         val pos = _state.value.displayLocation
         savedPlaces.parkedCar = ParkedCar(pos, System.currentTimeMillis(), address)
+    }
+
+    fun cameraTypeLabel(type: CameraType): String = when (type) {
+        CameraType.SPEED -> appContext.getString(R.string.camera_speed)
+        CameraType.SEATBELT_PHONE -> appContext.getString(R.string.camera_seatbelt_phone)
+        CameraType.RED_LIGHT -> appContext.getString(R.string.camera_red_light)
+    }
+
+    fun saveCustomCameraHere(type: CameraType, label: String = ""): CameraPin? {
+        val store = cameraStore ?: return null
+        val cur = _state.value
+        val bearing = cur.bearingDegrees.takeIf { it.isFinite() && it != 0f }
+        val pin = store.saveCustomCamera(type, cur.displayLocation, bearing, label)
+        // Avoid immediately alerting for the camera we just pinned
+        cameraAlertCooldowns[pin.id] = System.currentTimeMillis()
+        return pin
     }
 
     fun reportHazard(kind: HazardKind): RoadReport {
@@ -596,6 +614,8 @@ class NavigationEngine(
                 upcomingIncident = null,
                 upcomingReport = null,
                 distanceToUpcomingReportMeters = null,
+                upcomingCamera = null,
+                distanceToUpcomingCameraMeters = null,
                 fasterRoute = null,
                 isSimulating = false,
                 tripSummary = null,
@@ -647,18 +667,25 @@ class NavigationEngine(
             val isCarMode = cur.travelMode == TravelMode.CAR
             val freeLimit = if (isCarMode) cur.currentSpeedLimitKmh else null
             val freeOverLimit = if (isCarMode) SpeedHudPolicy.isOverSpeedLimit(speedKmh, freeLimit) else false
+            val effectiveFreeBearing = if (hasValidBearing) safeBearing else cur.bearingDegrees
+            val nowMs = System.currentTimeMillis()
+            val camAlert = if (isCarMode && !fromSimulation && prefs.speedAlertsEnabled) {
+                evaluateApproachingCamera(point, effectiveFreeBearing, hasValidBearing, nowMs, cur.voiceMuted)
+            } else null
             _state.update {
                 it.copy(
                     currentLocation = point,
                     snappedLocation = null,
                     accuracyMeters = safeAccuracy,
-                    bearingDegrees = if (hasValidBearing) safeBearing else it.bearingDegrees,
+                    bearingDegrees = effectiveFreeBearing,
                     speedKmh = speedKmh,
-                    isOverSpeedLimit = freeOverLimit
+                    isOverSpeedLimit = freeOverLimit,
+                    upcomingCamera = camAlert?.camera,
+                    distanceToUpcomingCameraMeters = camAlert?.distanceMeters
                 )
             }
             if (isCarMode && !fromSimulation) {
-                refreshFreeDriveSpeedLimitIfDue(point, System.currentTimeMillis())
+                refreshFreeDriveSpeedLimitIfDue(point, nowMs)
             }
             return
         }
@@ -696,6 +723,8 @@ class NavigationEngine(
                     upcomingIncident = null,
                     upcomingReport = null,
                     distanceToUpcomingReportMeters = null,
+                    upcomingCamera = null,
+                    distanceToUpcomingCameraMeters = null,
                     fasterRoute = null,
                     isSimulating = false,
                     tripSummary = TripSummary(
@@ -787,6 +816,9 @@ class NavigationEngine(
         )
 
         val isCarMode = cur.travelMode == TravelMode.CAR
+        val camAlert = if (isCarMode && !fromSimulation && prefs.speedAlertsEnabled) {
+            evaluateApproachingCamera(snappedPos, effectiveBearing, hasValidBearing, now, cur.voiceMuted)
+        } else null
         _state.update {
             it.copy(
                 currentLocation = point,
@@ -806,6 +838,8 @@ class NavigationEngine(
                 roadReports = activeReports,
                 upcomingReport = upcomingReportPair?.first,
                 distanceToUpcomingReportMeters = upcomingReportPair?.second,
+                upcomingCamera = camAlert?.camera,
+                distanceToUpcomingCameraMeters = camAlert?.distanceMeters,
                 isRerouting = it.isRerouting || shouldReroute
             )
         }
@@ -830,6 +864,37 @@ class NavigationEngine(
             announceUpcomingReportIfNeeded()
             checkFasterRouteIfDue(now)
         }
+    }
+
+    private fun evaluateApproachingCamera(
+        point: GeoPoint,
+        bearingDeg: Float,
+        hasReliableBearing: Boolean,
+        nowMs: Long,
+        voiceMuted: Boolean
+    ): CameraAlertState? {
+        val store = cameraStore ?: return null
+        val allCameras = store.getAllCameras()
+        if (allCameras.isEmpty()) return null
+        val alert = CameraAlertEngine.findApproachingCamera(
+            cameras = allCameras,
+            currentPos = point,
+            currentBearingDeg = bearingDeg,
+            hasReliableBearing = hasReliableBearing,
+            cooldownMap = cameraAlertCooldowns,
+            nowMs = nowMs
+        ) ?: return null
+        cameraAlertCooldowns[alert.camera.id] = nowMs
+        if (!voiceMuted) {
+            speakSafely(
+                appContext.getString(
+                    R.string.camera_ahead_spoken,
+                    cameraTypeLabel(alert.camera.type),
+                    alert.distanceMeters
+                )
+            )
+        }
+        return alert
     }
 
     private fun detectCountryCodeIfNeeded(point: GeoPoint) {

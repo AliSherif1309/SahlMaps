@@ -3,6 +3,7 @@ package com.sahl.maps
 import android.app.Application
 import android.os.StrictMode
 import com.aly.typography.ArabicFonts
+import com.sahl.maps.data.CameraStore
 import com.sahl.maps.data.CrashLogStore
 import com.sahl.maps.data.MapsPrefs
 import com.sahl.maps.data.RoadReportsStore
@@ -20,6 +21,9 @@ class SahlMapsApp : Application() {
         private set
 
     lateinit var roadReports: RoadReportsStore
+        private set
+
+    lateinit var cameraStore: CameraStore
         private set
 
     lateinit var navEngine: NavigationEngine
@@ -48,6 +52,13 @@ class SahlMapsApp : Application() {
         prefs = MapsPrefs(this)
         savedPlaces = SavedPlacesStore(this)
         roadReports = RoadReportsStore(this)
-        navEngine = NavigationEngine(this, prefs, savedPlaces, roadReports = roadReports)
+        cameraStore = CameraStore(this)
+        navEngine = NavigationEngine(
+            this,
+            prefs,
+            savedPlaces,
+            roadReports = roadReports,
+            cameraStore = cameraStore
+        )
     }
 }

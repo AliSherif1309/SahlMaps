@@ -190,6 +190,8 @@ data class NavState(
     val roadReports: List<RoadReport> = emptyList(),
     val upcomingReport: RoadReport? = null,
     val distanceToUpcomingReportMeters: Int? = null,
+    val upcomingCamera: CameraPin? = null,
+    val distanceToUpcomingCameraMeters: Int? = null,
     val fasterRoute: FasterRouteSuggestion? = null,
     val isSimulating: Boolean = false,
     val tripSummary: TripSummary? = null,
