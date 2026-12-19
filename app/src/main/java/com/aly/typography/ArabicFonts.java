@@ -84,6 +84,14 @@ public final class ArabicFonts {
         }
     }
 
+    public static Typeface boldTypeface() {
+        return bold != null ? bold : Typeface.DEFAULT_BOLD;
+    }
+
+    public static Typeface mediumTypeface() {
+        return medium != null ? medium : (regular != null ? regular : Typeface.SANS_SERIF);
+    }
+
     public static void watch(Window window) {
         if (window != null) watchRoot(window.getDecorView());
     }

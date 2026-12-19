@@ -247,4 +247,6 @@
     <string name="preview_step_fmt">الخطوة %1$d/%2$d · اضغط للعودة</string>
     <string name="eta_pill_fastest_fmt">الأسرع · %1$s</string>
     <string name="eta_pill_delta_fmt">+%1$d د</string>
+    <string name="notif_car_active_title">متصل بـ Android Auto</string>
+    <string name="notif_car_active_subtitle">تحديد الموقع والسرعة نشط</string>
 </resources>

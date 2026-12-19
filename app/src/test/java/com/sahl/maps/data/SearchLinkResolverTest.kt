@@ -125,4 +125,19 @@ class SearchLinkResolverTest {
         assertEquals(51.526145, exact.point.lon, 1e-6)
         assertEquals("Katara Mosque", exact.label)
     }
+
+    @Test
+    fun resolve_parsesGeoUriAndEmbeddedRawLatLonText() = runBlocking {
+        val geo = SearchLinkResolver.resolve("geo:25.2854,51.5310?q=25.2854,51.5310(Souq+Waqif)")
+        assertTrue(geo is LinkResolution.ExactCoordinate)
+        val geoExact = geo as LinkResolution.ExactCoordinate
+        assertEquals(25.2854, geoExact.point.lat, 1e-5)
+        assertEquals(51.5310, geoExact.point.lon, 1e-5)
+
+        val rawEmbedded = SearchLinkResolver.resolve("Meet me at 25.36920, 51.55130 near the marina")
+        assertTrue(rawEmbedded is LinkResolution.ExactCoordinate)
+        val rawExact = rawEmbedded as LinkResolution.ExactCoordinate
+        assertEquals(25.3692, rawExact.point.lat, 1e-5)
+        assertEquals(51.5513, rawExact.point.lon, 1e-5)
+    }
 }

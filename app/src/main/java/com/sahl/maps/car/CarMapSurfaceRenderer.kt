@@ -5,6 +5,9 @@ import android.content.Context
 import android.graphics.Rect
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
+import android.view.Gravity
+import android.view.ViewGroup
+import android.widget.FrameLayout
 import androidx.car.app.AppManager
 import androidx.car.app.CarContext
 import androidx.car.app.SurfaceCallback
@@ -36,7 +39,8 @@ import org.maplibre.android.maps.Style
 /**
  * Renders Sahl Maps' live MapLibre Native vector map + TomTom live traffic overlay
  * directly onto Android Auto's car display Surface via a VirtualDisplay Presentation,
- * with 60fps smooth puck interpolation and speed-adaptive navigation camera.
+ * with 60fps smooth puck interpolation, zero-tail route slicing, speed-adaptive camera,
+ * and a Sahl-styled Speed + Speed Limit HUD positioned strictly inside `stableArea`.
  */
 class CarMapSurfaceRenderer(
     private val carContext: CarContext,
@@ -46,8 +50,12 @@ class CarMapSurfaceRenderer(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var virtualDisplay: VirtualDisplay? = null
     private var presentation: Presentation? = null
+    private var rootFrame: FrameLayout? = null
     private var mapView: MapView? = null
+    private var speedHudView: CarSpeedHudView? = null
     private var map: MapLibreMap? = null
+    private var lastStableArea: Rect? = null
+    private var lastVisibleArea: Rect? = null
     private var followUser = true
     private var lastFramedPreviewRouteId: Long = -1L
 
@@ -111,15 +119,37 @@ class CarMapSurfaceRenderer(
         virtualDisplay = vd
 
         val pres = Presentation(carContext, vd.display)
+        val container = FrameLayout(carContext)
         val mv = MapView(carContext)
         mv.onCreate(null)
         mv.onStart()
         mv.onResume()
-        pres.setContentView(mv)
+        container.addView(
+            mv,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+        )
+
+        val hud = CarSpeedHudView(carContext)
+        val hudLp = FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+            Gravity.BOTTOM or Gravity.END
+        )
+        container.addView(hud, hudLp)
+        pres.setContentView(container)
         pres.show()
 
         presentation = pres
+        rootFrame = container
         mapView = mv
+        speedHudView = hud
+
+        val curState = app.navEngine.state.value
+        hud.update(curState.speedKmh, curState.currentSpeedLimitKmh)
+        positionSpeedHudInsideSafeArea(width, height)
 
         mv.getMapAsync { mlMap ->
             map = mlMap
@@ -131,6 +161,7 @@ class CarMapSurfaceRenderer(
     }
 
     override fun onVisibleAreaChanged(visibleArea: Rect) {
+        lastVisibleArea = Rect(visibleArea)
         val mv = mapView ?: return
         val mlMap = map ?: return
         val left = visibleArea.left
@@ -138,6 +169,34 @@ class CarMapSurfaceRenderer(
         val right = (mv.width - visibleArea.right).coerceAtLeast(0)
         val bottom = (mv.height - visibleArea.bottom).coerceAtLeast(0)
         mlMap.setPadding(left, top, right, bottom)
+        positionSpeedHudInsideSafeArea(mv.width, mv.height)
+    }
+
+    override fun onStableAreaChanged(stableArea: Rect) {
+        lastStableArea = Rect(stableArea)
+        val container = rootFrame
+        positionSpeedHudInsideSafeArea(container?.width ?: 0, container?.height ?: 0)
+    }
+
+    private fun positionSpeedHudInsideSafeArea(surfaceWidth: Int, surfaceHeight: Int) {
+        val hud = speedHudView ?: return
+        val safe = lastStableArea ?: lastVisibleArea ?: return
+        val lp = (hud.layoutParams as? FrameLayout.LayoutParams) ?: return
+        val w = surfaceWidth.takeIf { it > 0 } ?: rootFrame?.width ?: return
+        val h = surfaceHeight.takeIf { it > 0 } ?: rootFrame?.height ?: return
+        if (w <= 0 || h <= 0) return
+
+        val marginPx = (12f * carContext.resources.displayMetrics.density).toInt()
+        val rightInset = (w - safe.right).coerceAtLeast(0)
+        val bottomInset = (h - safe.bottom).coerceAtLeast(0)
+        val nextRight = rightInset + marginPx
+        val nextBottom = bottomInset + marginPx
+        if (lp.rightMargin != nextRight || lp.bottomMargin != nextBottom) {
+            lp.gravity = Gravity.BOTTOM or Gravity.END
+            lp.rightMargin = nextRight
+            lp.bottomMargin = nextBottom
+            hud.layoutParams = lp
+        }
     }
 
     override fun onScroll(distanceX: Float, distanceY: Float) {
@@ -182,7 +241,8 @@ class CarMapSurfaceRenderer(
                 route = st.route,
                 alternatives = if (st.mode == NavMode.PREVIEW) st.alternatives else emptyList(),
                 selectedIndex = st.selectedRouteIndex,
-                traversedPointIndex = st.traversedPointIndex
+                traversedPointIndex = st.traversedPointIndex,
+                snappedPoint = if (st.mode == NavMode.NAVIGATING) st.displayLocation else null
             )
             MapRouteRenderer.updateAlternativeEtaPills(
                 style = style,
@@ -209,6 +269,7 @@ class CarMapSurfaceRenderer(
     }
 
     private fun renderNavState(st: NavState) {
+        speedHudView?.update(st.speedKmh, st.currentSpeedLimitKmh)
         val mlMap = map ?: return
         val isNav = st.mode == NavMode.NAVIGATING
         val isPreview = st.mode == NavMode.PREVIEW
@@ -236,7 +297,8 @@ class CarMapSurfaceRenderer(
                 route = st.route,
                 alternatives = if (isPreview) st.alternatives else emptyList(),
                 selectedIndex = st.selectedRouteIndex,
-                traversedPointIndex = st.traversedPointIndex
+                traversedPointIndex = st.traversedPointIndex,
+                snappedPoint = if (isNav) st.displayLocation else null
             )
             MapRouteRenderer.updateAlternativeEtaPills(
                 style = style,
@@ -322,7 +384,11 @@ class CarMapSurfaceRenderer(
             mv.onDestroy()
         }
         mapView = null
+        speedHudView = null
+        rootFrame = null
         map = null
+        lastStableArea = null
+        lastVisibleArea = null
         presentation?.dismiss()
         presentation = null
         virtualDisplay?.release()

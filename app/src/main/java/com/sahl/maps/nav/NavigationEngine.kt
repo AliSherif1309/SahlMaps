@@ -1,6 +1,7 @@
 package com.sahl.maps.nav
 
 import android.content.Context
+import android.location.Geocoder
 import android.net.Uri
 import com.sahl.maps.R
 import com.sahl.maps.data.*
@@ -8,6 +9,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -23,9 +25,10 @@ import kotlin.math.roundToInt
 
 /**
  * Shared navigation state machine powering both Phone UI and Android Auto simultaneously.
- * Features polyline snapping, true along-route remaining distance/ETA, distance-tiered
- * voice prompts (500m, 150m, maneuver), Waze-style road reports, dynamic faster-route
- * checking, interactive drive simulation, and automatic off-route rerouting.
+ * Features off-main-thread coalesced polyline snapping, true along-route remaining distance/ETA,
+ * distance-tiered voice prompts (500m, 150m, maneuver), Waze-style road reports, dynamic
+ * faster-route checking, interactive drive simulation, throttled free-drive speed-limit & country
+ * detection, and automatic off-route rerouting.
  */
 class NavigationEngine(
     private val appContext: Context,
@@ -36,6 +39,7 @@ class NavigationEngine(
     private val roadReports: RoadReportsStore? = null
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val computeScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val voice: VoiceGuidance? = if (enableVoice) runCatching { VoiceGuidance(appContext) }.getOrNull() else null
     private val routeIdCounter = AtomicLong(1L)
 
@@ -67,7 +71,55 @@ class NavigationEngine(
     private var simulationJob: Job? = null
 
     private data class RealFix(val point: GeoPoint, val bearingDeg: Float, val accuracyMeters: Float)
+    private data class PendingLocationFix(
+        val point: GeoPoint,
+        val bearingDeg: Float,
+        val speedMps: Float,
+        val accuracyMeters: Float,
+        val fromSimulation: Boolean
+    )
+
     private var lastRealFix: RealFix? = null
+    private var smoothedSpeedKmh: Float? = null
+    private var lastFreeDriveSpeedLookupMs: Long = 0L
+    private var lastFreeDriveSpeedLookupPoint: GeoPoint? = null
+    private var lastCountryDetectPoint: GeoPoint? = null
+
+    @Volatile
+    var currentCountryCode: String? = null
+        private set
+
+    private val locationChannel = Channel<PendingLocationFix>(Channel.CONFLATED)
+
+    init {
+        computeScope.launch {
+            for (fix in locationChannel) {
+                onLocationUpdate(
+                    point = fix.point,
+                    bearingDeg = fix.bearingDeg,
+                    speedMps = fix.speedMps,
+                    accuracyMeters = fix.accuracyMeters,
+                    fromSimulation = fix.fromSimulation
+                )
+            }
+        }
+    }
+
+    /**
+     * Coalesces rapid GPS updates and runs snapping/corridor calculations off the main thread
+     * on [Dispatchers.Default].
+     */
+    fun submitLocationUpdate(
+        point: GeoPoint,
+        bearingDeg: Float,
+        speedMps: Float,
+        accuracyMeters: Float = 15f,
+        fromSimulation: Boolean = false
+    ) {
+        locationChannel.trySend(
+            PendingLocationFix(point, bearingDeg, speedMps, accuracyMeters, fromSimulation)
+        )
+    }
 
     fun apiLanguageTag(): String {
         return if (Locale.getDefault().language.equals("ar", ignoreCase = true)) "ar-SA" else "en-US"
@@ -332,8 +384,13 @@ class NavigationEngine(
     }
 
     suspend fun searchPlaces(query: String): Result<List<PlaceResult>> {
-        return client.search(query, _state.value.currentLocation, apiLanguageTag(), prefs.tomtomApiKey)
-            .map { SearchCoordinateHelper.deduplicatePlaces(it) }
+        return client.search(
+            query = query,
+            near = _state.value.currentLocation,
+            language = apiLanguageTag(),
+            apiKey = prefs.tomtomApiKey,
+            countrySet = currentCountryCode
+        ).map { SearchCoordinateHelper.deduplicatePlaces(it) }
     }
 
     suspend fun searchCategory(category: String): Result<List<PlaceResult>> {
@@ -518,7 +575,6 @@ class NavigationEngine(
 
     fun stopNavigation() {
         stopSimulation()
-        NavigationService.stop(appContext)
         resetPromptTracking()
         announcedIncidentIds.clear()
         announcedReportIds.clear()
@@ -548,6 +604,8 @@ class NavigationEngine(
                 errorMessage = null
             )
         }
+        // Only stop Foreground Service when BOTH Car Session is disconnected AND navigation is idle.
+        NavigationService.stopIfIdle(appContext, NavMode.EXPLORE)
     }
 
     fun onLocationUpdate(
@@ -566,6 +624,7 @@ class NavigationEngine(
                 bearingDeg = if (bearingDeg.isFinite()) bearingDeg else 0f,
                 accuracyMeters = if (accuracyMeters.isFinite()) accuracyMeters else 15f
             )
+            detectCountryCodeIfNeeded(point)
         }
         // While a simulated drive runs, real GPS fixes (phone, car, foreground service) must not
         // mix with simulated ones: they made the car jump, read 0 km/h and trigger false reroutes.
@@ -574,19 +633,32 @@ class NavigationEngine(
         val safeSpeedMps = if (speedMps.isFinite() && speedMps >= 0f) speedMps else 0f
         val safeAccuracy = if (accuracyMeters.isFinite()) accuracyMeters else 15f
 
-        val speedKmh = max(0, (safeSpeedMps * 3.6f).roundToInt())
+        val speedKmh = if (fromSimulation) {
+            max(0, (safeSpeedMps * 3.6f).roundToInt())
+        } else {
+            val smoothed = SpeedHudPolicy.smoothSpeedKmh(smoothedSpeedKmh, safeSpeedMps)
+            smoothedSpeedKmh = smoothed
+            smoothed.roundToInt().coerceAtLeast(0)
+        }
         val cur = _state.value
         val hasValidBearing = speedKmh >= MIN_BEARING_SPEED_KMH && safeBearing > 0f
 
         if (cur.mode != NavMode.NAVIGATING || cur.route == null) {
+            val isCarMode = cur.travelMode == TravelMode.CAR
+            val freeLimit = if (isCarMode) cur.currentSpeedLimitKmh else null
+            val freeOverLimit = if (isCarMode) SpeedHudPolicy.isOverSpeedLimit(speedKmh, freeLimit) else false
             _state.update {
                 it.copy(
                     currentLocation = point,
                     snappedLocation = null,
                     accuracyMeters = safeAccuracy,
                     bearingDegrees = if (hasValidBearing) safeBearing else it.bearingDegrees,
-                    speedKmh = speedKmh
+                    speedKmh = speedKmh,
+                    isOverSpeedLimit = freeOverLimit
                 )
+            }
+            if (isCarMode && !fromSimulation) {
+                refreshFreeDriveSpeedLimitIfDue(point, System.currentTimeMillis())
             }
             return
         }
@@ -638,7 +710,7 @@ class NavigationEngine(
                 )
             }
             if (!cur.voiceMuted) speakSafely(appContext.getString(R.string.arrived))
-            NavigationService.stop(appContext)
+            NavigationService.stopIfIdle(appContext, NavMode.ARRIVED)
             return
         }
 
@@ -688,13 +760,14 @@ class NavigationEngine(
         }
 
         // Live speed limit lookup from snapped segment index
-        val speedLimit = route.speedLimitSections
+        val routeSpeedLimit = route.speedLimitSections
             .firstOrNull { snap.segmentIndex in it.startPointIndex..it.endPointIndex }
             ?.maxSpeedKmh
-        val overLimit = speedLimit != null && speedKmh > speedLimit + SPEED_ALERT_TOLERANCE_KMH
+        val speedLimit = routeSpeedLimit ?: cur.currentSpeedLimitKmh
+        val overLimit = SpeedHudPolicy.isOverSpeedLimit(speedKmh, speedLimit, SPEED_ALERT_TOLERANCE_KMH)
 
         val now = System.currentTimeMillis()
-        if (overLimit && prefs.speedAlertsEnabled && !cur.voiceMuted &&
+        if (overLimit && speedLimit != null && prefs.speedAlertsEnabled && !cur.voiceMuted &&
             (now - lastSpeedAlertTimeMs) > SPEED_ALERT_COOLDOWN_MS
         ) {
             lastSpeedAlertTimeMs = now
@@ -737,6 +810,10 @@ class NavigationEngine(
             )
         }
 
+        if (isCarMode && routeSpeedLimit == null && !fromSimulation) {
+            refreshFreeDriveSpeedLimitIfDue(point, now)
+        }
+
         if (shouldReroute) {
             lastRerouteTimeMs = now
             if (!cur.voiceMuted) speakSafely(appContext.getString(R.string.rerouting))
@@ -752,6 +829,66 @@ class NavigationEngine(
             announceUpcomingIncidentIfNeeded()
             announceUpcomingReportIfNeeded()
             checkFasterRouteIfDue(now)
+        }
+    }
+
+    private fun detectCountryCodeIfNeeded(point: GeoPoint) {
+        val prev = lastCountryDetectPoint
+        if (prev != null && currentCountryCode != null && GeoMath.distanceMeters(prev, point) < COUNTRY_DETECT_MIN_MOVE_M) {
+            return
+        }
+        lastCountryDetectPoint = point
+        computeScope.launch(Dispatchers.IO) {
+            val code = runCatching {
+                if (!Geocoder.isPresent()) return@runCatching null
+                @Suppress("DEPRECATION")
+                val list = Geocoder(appContext, Locale.US).getFromLocation(point.lat, point.lon, 1)
+                list?.firstOrNull()?.countryCode?.trim()?.uppercase(Locale.ROOT)
+                    ?.takeIf { it.length == 2 && it.all(Char::isLetter) }
+            }.getOrNull()
+            if (code != null) {
+                currentCountryCode = code
+            }
+        }
+    }
+
+    private fun refreshFreeDriveSpeedLimitIfDue(point: GeoPoint, nowMs: Long) {
+        val apiKey = prefs.tomtomApiKey
+        if (apiKey.isBlank()) return
+        val elapsed = nowMs - lastFreeDriveSpeedLookupMs
+        val prevPt = lastFreeDriveSpeedLookupPoint
+        val movedM = if (prevPt != null) GeoMath.distanceMeters(prevPt, point) else Double.MAX_VALUE
+        if (elapsed < FREE_DRIVE_SPEED_LIMIT_MIN_INTERVAL_MS) return
+        if (prevPt != null && movedM < FREE_DRIVE_SPEED_LIMIT_MIN_MOVE_M && elapsed < FREE_DRIVE_SPEED_LIMIT_MAX_AGE_MS) {
+            return
+        }
+        lastFreeDriveSpeedLookupMs = nowMs
+        lastFreeDriveSpeedLookupPoint = point
+        computeScope.launch(Dispatchers.IO) {
+            client.reverseGeocodeDetails(point.lat, point.lon, apiLanguageTag(), apiKey)
+                .onSuccess { details ->
+                    details.countryCode?.let { currentCountryCode = it }
+                    val limit = details.speedLimitKmh
+                    if (limit != null) {
+                        _state.update { st ->
+                            if (st.travelMode != TravelMode.CAR) return@update st
+                            val activeRouteLimit = if (st.mode == NavMode.NAVIGATING) {
+                                st.route?.speedLimitSections
+                                    ?.firstOrNull { st.traversedPointIndex in it.startPointIndex..it.endPointIndex }
+                                    ?.maxSpeedKmh
+                            } else null
+                            val effectiveLimit = activeRouteLimit ?: limit
+                            st.copy(
+                                currentSpeedLimitKmh = effectiveLimit,
+                                isOverSpeedLimit = SpeedHudPolicy.isOverSpeedLimit(
+                                    st.speedKmh,
+                                    effectiveLimit,
+                                    SPEED_ALERT_TOLERANCE_KMH
+                                )
+                            )
+                        }
+                    }
+                }
         }
     }
 
@@ -861,6 +998,10 @@ class NavigationEngine(
         const val FASTER_ROUTE_CHECK_INTERVAL_MS = 240_000L
         const val FASTER_ROUTE_MIN_SAVINGS_SEC = 180
         const val FASTER_ROUTE_MIN_REMAINING_SEC = 480
+        const val FREE_DRIVE_SPEED_LIMIT_MIN_INTERVAL_MS = 15_000L
+        const val FREE_DRIVE_SPEED_LIMIT_MAX_AGE_MS = 35_000L
+        const val FREE_DRIVE_SPEED_LIMIT_MIN_MOVE_M = 150.0
+        const val COUNTRY_DETECT_MIN_MOVE_M = 5_000.0
 
         private const val TIER_INITIAL = 1000
         private const val TIER_500_M = 500

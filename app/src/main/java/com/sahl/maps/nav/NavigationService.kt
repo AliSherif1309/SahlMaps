@@ -51,40 +51,55 @@ class NavigationService : Service(), LocationListener {
             stopSelf()
             return
         }
-        val initialTitle = getString(R.string.notif_nav_title)
+        val initialIsNav = (application as? SahlMapsApp)?.navEngine?.state?.value?.mode == com.sahl.maps.data.NavMode.NAVIGATING
+        val initialTitle = getString(if (initialIsNav) R.string.notif_nav_title else R.string.notif_car_active_title)
+        val initialSub = if (initialIsNav) "" else getString(R.string.notif_car_active_subtitle)
         val initialNotif = buildNotification(
             initialTitle,
-            "",
+            initialSub,
             ManeuverKind.STRAIGHT,
-            muted = false
+            muted = false,
+            includeNavActions = initialIsNav
         )
-        val initialFallback = buildPlainNotification(initialTitle, "", muted = false)
+        val initialFallback = buildPlainNotification(initialTitle, initialSub, muted = false, includeNavActions = initialIsNav)
         if (!promoteToForeground(initialNotif, initialFallback)) {
             postLocationErrorNotification(this)
             stopSelf()
             return
         }
+        serviceRunning = true
         startLocationUpdates(gpsThrottle.current)
 
         val engine = (application as? SahlMapsApp)?.navEngine ?: return
         scope.launch {
             engine.state.collectLatest { st ->
                 runCatching {
-                    val step = st.currentStep
-                    val stepText = Formatters.formatStepInstruction(this@NavigationService, step)
-                        .ifBlank { getString(R.string.notif_nav_title) }
-                    val distText = if (st.distanceToNextStepMeters > 0) {
-                        "${Formatters.formatDistance(this@NavigationService, st.distanceToNextStepMeters)} · $stepText"
-                    } else stepText
-                    val eta = Formatters.formatDuration(this@NavigationService, st.remainingTimeSeconds)
-                    val sub = st.route?.destination?.name?.let { "$it · $eta" }.orEmpty()
+                    val isNav = st.mode == com.sahl.maps.data.NavMode.NAVIGATING && st.route != null
+                    val title: String
+                    val sub: String
+                    val maneuver: ManeuverKind?
+                    if (isNav) {
+                        val step = st.currentStep
+                        val stepText = Formatters.formatStepInstruction(this@NavigationService, step)
+                            .ifBlank { getString(R.string.notif_nav_title) }
+                        title = if (st.distanceToNextStepMeters > 0) {
+                            "${Formatters.formatDistance(this@NavigationService, st.distanceToNextStepMeters)} · $stepText"
+                        } else stepText
+                        val eta = Formatters.formatDuration(this@NavigationService, st.remainingTimeSeconds)
+                        sub = st.route?.destination?.name?.let { "$it · $eta" }.orEmpty()
+                        maneuver = step?.maneuver
+                    } else {
+                        title = getString(R.string.notif_car_active_title)
+                        sub = getString(R.string.notif_car_active_subtitle)
+                        maneuver = ManeuverKind.STRAIGHT
+                    }
                     val nm = getSystemService(NotificationManager::class.java) ?: return@runCatching
-                    val notif = buildNotification(distText, sub, step?.maneuver, muted = st.voiceMuted)
+                    val notif = buildNotification(title, sub, maneuver, muted = st.voiceMuted, includeNavActions = isNav)
                     runCatching {
                         nm.notify(NOTIF_ID, notif)
                     }.onFailure {
                         runCatching {
-                            nm.notify(NOTIF_ID, buildPlainNotification(distText, sub, muted = st.voiceMuted))
+                            nm.notify(NOTIF_ID, buildPlainNotification(title, sub, muted = st.voiceMuted, includeNavActions = isNav))
                         }
                     }
                 }
@@ -95,10 +110,22 @@ class NavigationService : Service(), LocationListener {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val engine = (application as? SahlMapsApp)?.navEngine
         when (intent?.action) {
+            ACTION_CAR_CONNECTED -> {
+                carSessionActive = true
+            }
+            ACTION_CAR_DISCONNECTED -> {
+                carSessionActive = false
+                if (!shouldStayRunning(carSessionActive, engine?.state?.value?.mode)) {
+                    stopSelf()
+                    return START_NOT_STICKY
+                }
+            }
             ACTION_STOP, ACTION_END_NAV -> {
                 engine?.stopNavigation()
-                stopSelf()
-                return START_NOT_STICKY
+                if (!shouldStayRunning(carSessionActive, engine?.state?.value?.mode)) {
+                    stopSelf()
+                    return START_NOT_STICKY
+                }
             }
             ACTION_TOGGLE_MUTE -> {
                 engine?.toggleVoiceMute()
@@ -109,20 +136,23 @@ class NavigationService : Service(), LocationListener {
                 stopSelf()
                 return START_NOT_STICKY
             }
-            val title = getString(R.string.notif_nav_title)
+            val isNav = engine?.state?.value?.mode == com.sahl.maps.data.NavMode.NAVIGATING
+            val title = getString(if (isNav) R.string.notif_nav_title else R.string.notif_car_active_title)
+            val sub = if (isNav) "" else getString(R.string.notif_car_active_subtitle)
             val muted = engine?.state?.value?.voiceMuted ?: false
-            val notif = buildNotification(title, "", ManeuverKind.STRAIGHT, muted = muted)
-            val fallback = buildPlainNotification(title, "", muted = muted)
+            val notif = buildNotification(title, sub, ManeuverKind.STRAIGHT, muted = muted, includeNavActions = isNav)
+            val fallback = buildPlainNotification(title, sub, muted = muted, includeNavActions = isNav)
             if (!promoteToForeground(notif, fallback)) {
                 stopSelf()
                 return START_NOT_STICKY
             }
         }
-        return START_NOT_STICKY
+        return START_STICKY
     }
 
     override fun onDestroy() {
         isForegroundStarted = false
+        serviceRunning = false
         runCatching { locationManager?.removeUpdates(this) }
         scope.cancel()
         super.onDestroy()
@@ -215,7 +245,7 @@ class NavigationService : Service(), LocationListener {
         gpsThrottle.onSpeedSample(speedKmh, now)?.let { startLocationUpdates(it) }
 
         val engine = (application as? SahlMapsApp)?.navEngine ?: return
-        engine.onLocationUpdate(
+        engine.submitLocationUpdate(
             point = GeoPoint(location.latitude, location.longitude),
             bearingDeg = if (location.hasBearing() && location.bearing.isFinite()) location.bearing else 0f,
             speedMps = if (location.hasSpeed() && location.speed.isFinite()) location.speed else 0f,
@@ -236,7 +266,8 @@ class NavigationService : Service(), LocationListener {
     private fun buildBaseNotificationBuilder(
         title: String,
         text: String,
-        muted: Boolean
+        muted: Boolean,
+        includeNavActions: Boolean = true
     ): NotificationCompat.Builder {
         val openIntent = runCatching {
             PendingIntent.getActivity(
@@ -245,20 +276,20 @@ class NavigationService : Service(), LocationListener {
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
             )
         }.getOrNull()
-        val muteIntent = runCatching {
+        val muteIntent = if (includeNavActions) runCatching {
             PendingIntent.getService(
                 this, 1,
                 Intent(this, NavigationService::class.java).setAction(ACTION_TOGGLE_MUTE),
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
             )
-        }.getOrNull()
-        val endIntent = runCatching {
+        }.getOrNull() else null
+        val endIntent = if (includeNavActions) runCatching {
             PendingIntent.getService(
                 this, 2,
                 Intent(this, NavigationService::class.java).setAction(ACTION_END_NAV),
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
             )
-        }.getOrNull()
+        }.getOrNull() else null
 
         val muteLabel = getString(if (muted) R.string.notif_unmute else R.string.notif_mute)
         val muteIcon = if (muted) R.drawable.ic_voice_off else R.drawable.ic_voice
@@ -280,24 +311,26 @@ class NavigationService : Service(), LocationListener {
     internal fun buildPlainNotification(
         title: String,
         text: String,
-        muted: Boolean
-    ): Notification = buildBaseNotificationBuilder(title, text, muted).build()
+        muted: Boolean,
+        includeNavActions: Boolean = true
+    ): Notification = buildBaseNotificationBuilder(title, text, muted, includeNavActions).build()
 
     internal fun buildNotification(
         title: String,
         text: String,
         maneuver: ManeuverKind?,
-        muted: Boolean
+        muted: Boolean,
+        includeNavActions: Boolean = true
     ): Notification = runCatching {
         val compactViews = createNavRemoteViews(title, text, maneuver)
         val expandedViews = createNavRemoteViews(title, text, maneuver)
-        buildBaseNotificationBuilder(title, text, muted)
+        buildBaseNotificationBuilder(title, text, muted, includeNavActions)
             .setStyle(NotificationCompat.DecoratedCustomViewStyle())
             .setCustomContentView(compactViews)
             .setCustomBigContentView(expandedViews)
             .build()
     }.getOrElse {
-        buildPlainNotification(title, text, muted)
+        buildPlainNotification(title, text, muted, includeNavActions)
     }
 
     companion object {
@@ -308,6 +341,53 @@ class NavigationService : Service(), LocationListener {
         private const val ACTION_STOP = "com.sahl.maps.STOP_NAV"
         private const val ACTION_TOGGLE_MUTE = "com.sahl.maps.TOGGLE_MUTE"
         private const val ACTION_END_NAV = "com.sahl.maps.END_NAV"
+        private const val ACTION_CAR_CONNECTED = "com.sahl.maps.CAR_CONNECTED"
+        private const val ACTION_CAR_DISCONNECTED = "com.sahl.maps.CAR_DISCONNECTED"
+
+        @Volatile
+        var carSessionActive: Boolean = false
+            private set
+
+        @Volatile
+        var serviceRunning: Boolean = false
+            private set
+
+        /**
+         * Service stays alive whenever Android Auto is connected (even in free-drive/cruising)
+         * OR active turn-by-turn navigation is running.
+         */
+        fun shouldStayRunning(isCarSessionActive: Boolean, mode: com.sahl.maps.data.NavMode?): Boolean {
+            return isCarSessionActive || mode == com.sahl.maps.data.NavMode.NAVIGATING
+        }
+
+        fun onCarSessionConnected(context: Context): Boolean {
+            carSessionActive = true
+            if (!canStartForegroundLocation(context)) {
+                postLocationErrorNotification(context)
+                return false
+            }
+            return runCatching {
+                val intent = Intent(context, NavigationService::class.java).setAction(ACTION_CAR_CONNECTED)
+                ContextCompat.startForegroundService(context, intent)
+                true
+            }.getOrElse {
+                postLocationErrorNotification(context)
+                false
+            }
+        }
+
+        fun onCarSessionDisconnected(context: Context, currentMode: com.sahl.maps.data.NavMode? = null) {
+            carSessionActive = false
+            if (!shouldStayRunning(false, currentMode)) {
+                stop(context)
+            }
+        }
+
+        fun stopIfIdle(context: Context, currentMode: com.sahl.maps.data.NavMode? = null) {
+            if (!shouldStayRunning(carSessionActive, currentMode)) {
+                stop(context)
+            }
+        }
 
         fun hasLocationPermission(context: Context): Boolean {
             val hasFine = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) ==
@@ -382,6 +462,7 @@ class NavigationService : Service(), LocationListener {
         }
 
         fun stop(context: Context) {
+            serviceRunning = false
             runCatching {
                 context.stopService(Intent(context, NavigationService::class.java))
             }

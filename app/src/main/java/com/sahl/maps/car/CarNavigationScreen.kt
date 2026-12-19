@@ -78,35 +78,36 @@ class CarNavigationScreen(
         })
     }
 
-    override fun onGetTemplate(): Template {
-        val st = currentState
-        val emeraldBg = CarColor.createCustom(Color.parseColor("#0E4D3B"), Color.parseColor("#0E4D3B"))
-
-        val actionStrip = buildMainActionStrip(st)
-        val mapActionStrip = ActionStrip.Builder()
+    private val mapActionStrip: ActionStrip by lazy {
+        ActionStrip.Builder()
             .addAction(Action.PAN)
             .addAction(
                 Action.Builder()
-                    .setIcon(CarIcon.Builder(IconCompat.createWithResource(carContext, R.drawable.ic_zoom_in)).build())
+                    .setIcon(CarIconCache.get(carContext, R.drawable.ic_zoom_in))
                     .setOnClickListener { mapRenderer.zoomBy(1.0) }
                     .build()
             )
             .addAction(
                 Action.Builder()
-                    .setIcon(CarIcon.Builder(IconCompat.createWithResource(carContext, R.drawable.ic_zoom_out)).build())
+                    .setIcon(CarIconCache.get(carContext, R.drawable.ic_zoom_out))
                     .setOnClickListener { mapRenderer.zoomBy(-1.0) }
                     .build()
             )
             .addAction(
                 Action.Builder()
-                    .setIcon(CarIcon.Builder(IconCompat.createWithResource(carContext, R.drawable.ic_recenter)).build())
+                    .setIcon(CarIconCache.get(carContext, R.drawable.ic_recenter))
                     .setOnClickListener { mapRenderer.recenter() }
                     .build()
             )
             .build()
+    }
+
+    override fun onGetTemplate(): Template {
+        val st = currentState
+        val actionStrip = buildMainActionStrip(st)
 
         val builder = NavigationTemplate.Builder()
-            .setBackgroundColor(emeraldBg)
+            .setBackgroundColor(CarIconCache.EMERALD_BG)
             .setActionStrip(actionStrip)
             .setMapActionStrip(mapActionStrip)
 
@@ -155,19 +156,19 @@ class CarNavigationScreen(
                 val voiceIconRes = if (st.voiceMuted) R.drawable.ic_voice_off else R.drawable.ic_voice
                 builder.addAction(
                     Action.Builder()
-                        .setIcon(CarIcon.Builder(IconCompat.createWithResource(carContext, voiceIconRes)).build())
+                        .setIcon(CarIconCache.get(carContext, voiceIconRes))
                         .setOnClickListener { app.navEngine.toggleVoiceMute() }
                         .build()
                 )
                 builder.addAction(
                     Action.Builder()
-                        .setIcon(CarIcon.Builder(IconCompat.createWithResource(carContext, R.drawable.ic_report)).build())
+                        .setIcon(CarIconCache.get(carContext, R.drawable.ic_report))
                         .setOnClickListener { screenManager.push(CarReportScreen(carContext, app)) }
                         .build()
                 )
                 builder.addAction(
                     Action.Builder()
-                        .setIcon(CarIcon.Builder(IconCompat.createWithResource(carContext, R.drawable.ic_add_stop)).build())
+                        .setIcon(CarIconCache.get(carContext, R.drawable.ic_add_stop))
                         .setOnClickListener {
                             screenManager.push(CarQuickStopsScreen(carContext, app, asWaypoint = true))
                         }
@@ -175,7 +176,7 @@ class CarNavigationScreen(
                 )
                 builder.addAction(
                     Action.Builder()
-                        .setIcon(CarIcon.Builder(IconCompat.createWithResource(carContext, R.drawable.ic_close)).build())
+                        .setIcon(CarIconCache.get(carContext, R.drawable.ic_close))
                         .setOnClickListener { app.navEngine.stopNavigation() }
                         .build()
                 )
@@ -183,7 +184,7 @@ class CarNavigationScreen(
             NavMode.PREVIEW -> {
                 builder.addAction(
                     Action.Builder()
-                        .setIcon(CarIcon.Builder(IconCompat.createWithResource(carContext, R.drawable.ic_search)).build())
+                        .setIcon(CarIconCache.get(carContext, R.drawable.ic_search))
                         .setOnClickListener { screenManager.push(CarSearchScreen(carContext, app)) }
                         .build()
                 )
@@ -197,14 +198,14 @@ class CarNavigationScreen(
                 } else {
                     builder.addAction(
                         Action.Builder()
-                            .setIcon(CarIcon.Builder(IconCompat.createWithResource(carContext, R.drawable.ic_traffic)).build())
+                            .setIcon(CarIconCache.get(carContext, R.drawable.ic_traffic))
                             .setOnClickListener { toggleTrafficWithToast() }
                             .build()
                     )
                 }
                 builder.addAction(
                     Action.Builder()
-                        .setIcon(CarIcon.Builder(IconCompat.createWithResource(carContext, R.drawable.ic_play)).build())
+                        .setIcon(CarIconCache.get(carContext, R.drawable.ic_play))
                         .setOnClickListener { app.navEngine.startSimulatedDrive() }
                         .build()
                 )
@@ -219,13 +220,13 @@ class CarNavigationScreen(
                 builder.addAction(
                     Action.Builder()
                         .setTitle(carContext.getString(R.string.car_search_action))
-                        .setIcon(CarIcon.Builder(IconCompat.createWithResource(carContext, R.drawable.ic_search)).build())
+                        .setIcon(CarIconCache.get(carContext, R.drawable.ic_search))
                         .setOnClickListener { screenManager.push(CarSearchScreen(carContext, app)) }
                         .build()
                 )
                 builder.addAction(
                     Action.Builder()
-                        .setIcon(CarIcon.Builder(IconCompat.createWithResource(carContext, R.drawable.ic_close)).build())
+                        .setIcon(CarIconCache.get(carContext, R.drawable.ic_close))
                         .setOnClickListener { app.navEngine.stopNavigation() }
                         .build()
                 )
@@ -234,7 +235,7 @@ class CarNavigationScreen(
                 builder.addAction(
                     Action.Builder()
                         .setTitle(carContext.getString(R.string.car_search_action))
-                        .setIcon(CarIcon.Builder(IconCompat.createWithResource(carContext, R.drawable.ic_search)).build())
+                        .setIcon(CarIconCache.get(carContext, R.drawable.ic_search))
                         .setOnClickListener { screenManager.push(CarSearchScreen(carContext, app)) }
                         .build()
                 )
@@ -246,13 +247,13 @@ class CarNavigationScreen(
                 )
                 builder.addAction(
                     Action.Builder()
-                        .setIcon(CarIcon.Builder(IconCompat.createWithResource(carContext, R.drawable.ic_report)).build())
+                        .setIcon(CarIconCache.get(carContext, R.drawable.ic_report))
                         .setOnClickListener { screenManager.push(CarReportScreen(carContext, app)) }
                         .build()
                 )
                 builder.addAction(
                     Action.Builder()
-                        .setIcon(CarIcon.Builder(IconCompat.createWithResource(carContext, R.drawable.ic_traffic)).build())
+                        .setIcon(CarIconCache.get(carContext, R.drawable.ic_traffic))
                         .setOnClickListener { toggleTrafficWithToast() }
                         .build()
                 )
@@ -280,7 +281,7 @@ class CarNavigationScreen(
                 15_000L
             )
                 .setSubtitle(CarText.create(carContext.getString(R.string.faster_route_title)))
-                .setIcon(CarIcon.Builder(IconCompat.createWithResource(carContext, R.drawable.ic_traffic)).build())
+                .setIcon(CarIconCache.get(carContext, R.drawable.ic_traffic))
                 .addAction(
                     Action.Builder()
                         .setTitle(carContext.getString(R.string.faster_route_switch))
@@ -304,7 +305,7 @@ class CarNavigationScreen(
                 CarText.create(title),
                 12_000L
             )
-                .setIcon(CarIcon.Builder(IconCompat.createWithResource(carContext, R.drawable.ic_report)).build())
+                .setIcon(CarIconCache.get(carContext, R.drawable.ic_report))
                 .addAction(
                     Action.Builder()
                         .setTitle(carContext.getString(R.string.report_still_there))
@@ -326,7 +327,7 @@ class CarNavigationScreen(
                 CarText.create(inc.description.ifBlank { carContext.getString(R.string.hazard_road) }),
                 10_000L
             )
-                .setIcon(CarIcon.Builder(IconCompat.createWithResource(carContext, R.drawable.ic_warning)).build())
+                .setIcon(CarIconCache.get(carContext, R.drawable.ic_warning))
                 .build()
         }
 
