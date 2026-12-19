@@ -26,7 +26,8 @@ data class SearchContext(
     val googlePlacesApiKey: String = "",
     val exactCoordTitle: String = "Pinned Location",
     val isOnline: Boolean = true,
-    val isArabicUi: Boolean = false
+    val isArabicUi: Boolean = false,
+    val countryCode: String? = null
 ) {
     val biasPoint: GeoPoint? get() = userLocation ?: mapCenter
 }
@@ -42,7 +43,7 @@ data class FederatedSearchUpdate(
  * 1. Offline exact coordinate / DMS / geo: / Plus Code / Map Link resolution (#1 pinned)
  * 2. Instant Saved & Recent places matching (directly below #1)
  * 3. Parallel network engines on Dispatchers.IO:
- *    - TomTom Fuzzy Search (typeahead=true, bias, script-aware lang, auto-widen <3 hits)
+ *    - TomTom Fuzzy Search (typeahead=true, bias, local countrySet first with 0-hit global fallback)
  *    - Photon by Komoot (free, no key, lat/lon bias, limit=10, 4s timeout)
  *    - Optional BYO Google Places API (New) (strictly OFF when key is blank)
  *    - Nominatim fallback (only if TomTom + Photon <3 hits or query looks address-like)
@@ -61,7 +62,8 @@ class FederatedSearchEngine(
     },
     private val bluePlateProvider: suspend (query: QatarBluePlateQuery, isArabic: Boolean) -> PlaceResult? = { q, isAr ->
         QatarInwaniClient.lookup(q)?.let { QatarInwaniClient.formatBluePlatePlace(it, isAr) }
-    }
+    },
+    private val tomTomLocalProvider: (suspend (query: String, near: GeoPoint?, language: String, apiKey: String, countrySet: String?) -> List<PlaceResult>)? = null
 ) {
 
     suspend fun search(
@@ -207,7 +209,10 @@ class FederatedSearchEngine(
 
         val tomTomDeferred = async(Dispatchers.IO) {
             if (context.tomtomApiKey.isBlank()) emptyList()
-            else runCatching { tomTomProvider(query, biasPoint, lang, context.tomtomApiKey) }.getOrDefault(emptyList())
+            else runCatching {
+                tomTomLocalProvider?.invoke(query, biasPoint, lang, context.tomtomApiKey, context.countryCode)
+                    ?: tomTomProvider(query, biasPoint, lang, context.tomtomApiKey)
+            }.getOrDefault(emptyList())
         }
         val photonDeferred = async(Dispatchers.IO) {
             runCatching { photonProvider(query, biasPoint) }.getOrDefault(emptyList())
@@ -433,6 +438,9 @@ class FederatedSearchEngine(
                 },
                 reverseGeocodeProvider = { lat, lon, lang, apiKey ->
                     tomTomClient.reverseGeocode(lat, lon, lang, apiKey).getOrNull()
+                },
+                tomTomLocalProvider = { query, near, lang, apiKey, countrySet ->
+                    tomTomClient.search(query, near, lang, apiKey, countrySet = countrySet).getOrDefault(emptyList())
                 }
             )
         }

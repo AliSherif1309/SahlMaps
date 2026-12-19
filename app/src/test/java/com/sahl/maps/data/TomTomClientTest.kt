@@ -320,4 +320,131 @@ class TomTomClientTest {
         assertTrue(bikeUrl.contains("traffic=false"))
     }
 
+    @Test
+    fun buildSearchUrl_alwaysIncludesLatLonAndCountrySetWhenPresent() {
+        val doha = GeoPoint(25.2854, 51.5310)
+        val localUrl = TomTomClient.buildSearchUrl(
+            query = "Souq Waqif",
+            near = doha,
+            language = "en-US",
+            apiKey = "testKey",
+            countrySet = "qa",
+            limit = 8
+        )
+        assertTrue(localUrl.contains("lat=25.2854"))
+        assertTrue(localUrl.contains("lon=51.531"))
+        assertTrue(localUrl.contains("countrySet=QA"))
+
+        val globalUrl = TomTomClient.buildSearchUrl(
+            query = "Eiffel Tower",
+            near = doha,
+            language = "en-US",
+            apiKey = "testKey",
+            countrySet = null,
+            limit = 8
+        )
+        assertTrue(globalUrl.contains("lat=25.2854"))
+        assertFalse(globalUrl.contains("countrySet="))
+    }
+
+    @Test
+    fun executeLocalFirstSearch_skipsGlobalWhenLocalHasResults_andFallsBackWhenEmpty() = kotlinx.coroutines.runBlocking {
+        val doha = GeoPoint(25.2854, 51.5310)
+        val dohaPlace = PlaceResult(
+            id = "qa-1",
+            name = "Villaggio Mall",
+            address = "Doha, QA",
+            point = GeoPoint(25.2606, 51.4430),
+            distanceMeters = 5000.0
+        )
+        val parisPlace = PlaceResult(
+            id = "fr-1",
+            name = "Eiffel Tower",
+            address = "Paris, FR",
+            point = GeoPoint(48.8584, 2.2945),
+            distanceMeters = 4900000.0
+        )
+
+        val urlsWithHit = mutableListOf<String>()
+        val localHit = TomTomClient.executeLocalFirstSearch(
+            query = "Villaggio",
+            near = doha,
+            language = "en-US",
+            apiKey = "k",
+            countrySet = "QA"
+        ) { url ->
+            urlsWithHit.add(url)
+            if (url.contains("countrySet=QA")) listOf(dohaPlace) else listOf(parisPlace)
+        }.getOrThrow()
+        assertEquals(1, urlsWithHit.size)
+        assertTrue(urlsWithHit[0].contains("countrySet=QA"))
+        assertEquals(1, localHit.size)
+        assertEquals("qa-1", localHit[0].id)
+
+        val urlsWithFallback = mutableListOf<String>()
+        val fallback = TomTomClient.executeLocalFirstSearch(
+            query = "Eiffel Tower",
+            near = doha,
+            language = "en-US",
+            apiKey = "k",
+            countrySet = "QA"
+        ) { url ->
+            urlsWithFallback.add(url)
+            if (url.contains("countrySet=QA")) emptyList() else listOf(parisPlace)
+        }.getOrThrow()
+        assertEquals(2, urlsWithFallback.size)
+        assertTrue(urlsWithFallback[0].contains("countrySet=QA"))
+        assertFalse(urlsWithFallback[1].contains("countrySet="))
+        assertEquals(1, fallback.size)
+        assertEquals("fr-1", fallback[0].id)
+    }
+
+    @Test
+    fun rankNearbyFirst_ordersCloserResultsFirst() {
+        val doha = GeoPoint(25.2854, 51.5310)
+        val far = PlaceResult("far", "Far Place", "Al Khor", GeoPoint(25.6804, 51.4969), distanceMeters = null)
+        val near = PlaceResult("near", "Near Place", "Doha", GeoPoint(25.2870, 51.5320), distanceMeters = null)
+        val ranked = TomTomClient.rankNearbyFirst(listOf(far, near), doha)
+        assertEquals("near", ranked[0].id)
+        assertEquals("far", ranked[1].id)
+    }
+
+    @Test
+    fun parseReverseGeocodeDetails_extractsSpeedLimitAndCountryCode() {
+        val sampleKph = """
+            {
+              "addresses": [
+                {
+                  "address": {
+                    "freeformAddress": "Salwa Road, Doha",
+                    "countryCode": "QA",
+                    "speedLimit": "80.00KPH"
+                  }
+                }
+              ]
+            }
+        """.trimIndent()
+        val detailsKph = TomTomClient.parseReverseGeocodeDetails(sampleKph, 25.2854, 51.5310)
+        assertEquals("Salwa Road, Doha", detailsKph.place.name)
+        assertEquals("QA", detailsKph.countryCode)
+        assertEquals(80, detailsKph.speedLimitKmh)
+
+        val sampleMph = """
+            {
+              "addresses": [
+                {
+                  "address": {
+                    "freeformAddress": "I-95",
+                    "countryCode": "US",
+                    "speedLimit": "50MPH"
+                  }
+                }
+              ]
+            }
+        """.trimIndent()
+        val detailsMph = TomTomClient.parseReverseGeocodeDetails(sampleMph, 40.7128, -74.0060)
+        assertEquals("US", detailsMph.countryCode)
+        assertEquals(80, detailsMph.speedLimitKmh)
+    }
+
 }

@@ -198,7 +198,8 @@ class CarSearchScreen(
                 googlePlacesApiKey = app.prefs.googlePlacesApiKey,
                 exactCoordTitle = exactTitle,
                 isOnline = true,
-                isArabicUi = Locale.getDefault().language == "ar"
+                isArabicUi = Locale.getDefault().language == "ar",
+                countryCode = app.navEngine.currentCountryCode
             )
             val update = federatedSearch.search(query, ctx) { partial ->
                 if (partial.results.isNotEmpty()) {

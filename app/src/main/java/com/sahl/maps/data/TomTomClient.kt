@@ -24,35 +24,31 @@ import java.time.ZonedDateTime
  */
 class TomTomClient {
 
+    data class ReverseGeocodeDetails(
+        val place: PlaceResult,
+        val speedLimitKmh: Int? = null,
+        val countryCode: String? = null
+    )
+
     suspend fun search(
         query: String,
         near: GeoPoint?,
         language: String,
         apiKey: String,
-        autoWiden: Boolean = true
+        autoWiden: Boolean = true,
+        countrySet: String? = null
     ): Result<List<PlaceResult>> = withContext(Dispatchers.IO) {
         if (apiKey.isBlank()) return@withContext Result.failure(IllegalStateException("Missing TomTom API key"))
-        val encoded = URLEncoder.encode(query.trim(), "UTF-8")
-        val nearParams = near?.let { "&lat=${it.lat}&lon=${it.lon}" }.orEmpty()
-        val biasedUrl = "https://api.tomtom.com/search/2/search/$encoded.json" +
-            "?key=$apiKey&limit=10&typeahead=true&openingHours=nextSevenDays&language=$language$nearParams"
-        val primary = runCatching { parseSearchResponse(httpGet(biasedUrl, connectTimeoutMs = 4_000, readTimeoutMs = 4_000)) }
-        if (autoWiden && near != null) {
-            val primaryList = primary.getOrNull()
-            if (primaryList != null && primaryList.size < 3) {
-                val wideUrl = "https://api.tomtom.com/search/2/search/$encoded.json" +
-                    "?key=$apiKey&limit=10&typeahead=true&openingHours=nextSevenDays&language=$language"
-                val wideList = runCatching {
-                    parseSearchResponse(httpGet(wideUrl, connectTimeoutMs = 4_000, readTimeoutMs = 4_000))
-                }.getOrNull()
-                if (!wideList.isNullOrEmpty()) {
-                    return@withContext Result.success(
-                        SearchCoordinateHelper.deduplicatePlaces(primaryList + wideList)
-                    )
-                }
-            }
+        executeLocalFirstSearch(
+            query = query,
+            near = near,
+            language = language,
+            apiKey = apiKey,
+            countrySet = countrySet,
+            allowGlobalFallback = autoWiden
+        ) { url ->
+            parseSearchResponse(httpGet(url, connectTimeoutMs = 4_000, readTimeoutMs = 4_000))
         }
-        primary
     }
 
     suspend fun searchCategory(
@@ -169,20 +165,29 @@ class TomTomClient {
         lon: Double,
         language: String,
         apiKey: String
-    ): Result<PlaceResult> = withContext(Dispatchers.IO) {
+    ): Result<PlaceResult> = reverseGeocodeDetails(lat, lon, language, apiKey).map { it.place }
+
+    suspend fun reverseGeocodeDetails(
+        lat: Double,
+        lon: Double,
+        language: String,
+        apiKey: String
+    ): Result<ReverseGeocodeDetails> = withContext(Dispatchers.IO) {
         if (apiKey.isBlank()) {
             return@withContext Result.success(
-                PlaceResult(
-                    id = "pin:$lat,$lon",
-                    name = "${"%.5f".format(lat)}, ${"%.5f".format(lon)}",
-                    address = "",
-                    point = GeoPoint(lat, lon)
+                ReverseGeocodeDetails(
+                    place = PlaceResult(
+                        id = "pin:$lat,$lon",
+                        name = "${"%.5f".format(lat)}, ${"%.5f".format(lon)}",
+                        address = "",
+                        point = GeoPoint(lat, lon)
+                    )
                 )
             )
         }
         val url = "https://api.tomtom.com/search/2/reverseGeocode/$lat,$lon.json" +
-            "?key=$apiKey&language=$language"
-        runCatching { parseReverseGeocodeResponse(httpGet(url), lat, lon) }
+            "?key=$apiKey&language=$language&returnSpeedLimit=true"
+        runCatching { parseReverseGeocodeDetails(httpGet(url, connectTimeoutMs = 4_000, readTimeoutMs = 5_000), lat, lon) }
     }
 
     private fun httpGet(
@@ -314,7 +319,78 @@ class TomTomClient {
             }
         }
 
-        fun parseReverseGeocodeResponse(json: String, lat: Double, lon: Double): PlaceResult {
+        fun buildSearchUrl(
+            query: String,
+            near: GeoPoint?,
+            language: String,
+            apiKey: String,
+            countrySet: String? = null,
+            limit: Int = 10
+        ): String {
+            val encoded = URLEncoder.encode(query.trim(), "UTF-8")
+            val nearParams = near?.let { "&lat=${it.lat}&lon=${it.lon}" }.orEmpty()
+            val cleanCountry = countrySet?.trim()?.uppercase(java.util.Locale.ROOT)
+                ?.takeIf { it.length == 2 && it.all(Char::isLetter) }
+            val countryParam = cleanCountry?.let { "&countrySet=$it" }.orEmpty()
+            return "https://api.tomtom.com/search/2/search/$encoded.json" +
+                "?key=$apiKey&limit=$limit&typeahead=true&openingHours=nextSevenDays&language=$language$nearParams$countryParam"
+        }
+
+        /**
+         * Executes local-country-biased TomTom Fuzzy Search first (passing both `lat`/`lon`
+         * and `countrySet=<ISO>`). Falls back to global search (still passing `lat`/`lon`)
+         * ONLY if the local search returns 0 results. Ranks nearby results first.
+         */
+        suspend fun executeLocalFirstSearch(
+            query: String,
+            near: GeoPoint?,
+            language: String,
+            apiKey: String,
+            countrySet: String?,
+            allowGlobalFallback: Boolean = true,
+            fetcher: suspend (url: String) -> List<PlaceResult>
+        ): Result<List<PlaceResult>> {
+            val cleanCountry = countrySet?.trim()?.uppercase(java.util.Locale.ROOT)
+                ?.takeIf { it.length == 2 && it.all(Char::isLetter) }
+            val localUrl = buildSearchUrl(query, near, language, apiKey, countrySet = cleanCountry)
+            val localRes = runCatching { fetcher(localUrl) }
+            val localList = localRes.getOrNull()
+            if (localList != null && localList.isNotEmpty()) {
+                return Result.success(rankNearbyFirst(localList, near))
+            }
+            if (allowGlobalFallback && cleanCountry != null) {
+                val globalUrl = buildSearchUrl(query, near, language, apiKey, countrySet = null)
+                val globalRes = runCatching { fetcher(globalUrl) }
+                val globalList = globalRes.getOrNull()
+                if (globalList != null) {
+                    return Result.success(rankNearbyFirst(globalList, near))
+                }
+            }
+            return localRes.map { rankNearbyFirst(it, near) }
+        }
+
+        fun rankNearbyFirst(places: List<PlaceResult>, near: GeoPoint?): List<PlaceResult> {
+            val deduped = SearchCoordinateHelper.deduplicatePlaces(places)
+            if (near == null || deduped.size <= 1) return deduped
+            return deduped
+                .map { p ->
+                    val d = p.distanceMeters ?: GeoMath.distanceMeters(near, p.point)
+                    p.copy(distanceMeters = d)
+                }
+                .sortedBy { it.distanceMeters ?: Double.MAX_VALUE }
+        }
+
+        fun parseSpeedLimitKmh(raw: String?): Int? {
+            if (raw.isNullOrBlank()) return null
+            val cleaned = raw.trim().uppercase(java.util.Locale.ROOT)
+            val numMatch = Regex("""(\d+(?:\.\d+)?)""").find(cleaned) ?: return null
+            val value = numMatch.groupValues[1].toDoubleOrNull() ?: return null
+            if (!value.isFinite() || value <= 0.0) return null
+            val kmh = if (cleaned.contains("MPH")) value * 1.60934 else value
+            return kotlin.math.round(kmh).toInt().takeIf { it in 5..200 }
+        }
+
+        fun parseReverseGeocodeDetails(json: String, lat: Double, lon: Double): ReverseGeocodeDetails {
             val root = JSONObject(json)
             val addresses = root.optJSONArray("addresses")
             val first = if (addresses != null && addresses.length() > 0) addresses.getJSONObject(0) else null
@@ -324,13 +400,24 @@ class TomTomClient {
                 ?: addr?.optString("streetName")?.takeIf { it.isNotBlank() }
                 ?: addr?.optString("municipalitySubdivision")?.takeIf { it.isNotBlank() }
             val name = street ?: freeform.ifBlank { "${"%.5f".format(lat)}, ${"%.5f".format(lon)}" }
-            return PlaceResult(
-                id = "pin:$lat,$lon",
-                name = name,
-                address = freeform,
-                point = GeoPoint(lat, lon)
+            val speedLimitKmh = parseSpeedLimitKmh(addr?.optString("speedLimit"))
+                ?: parseSpeedLimitKmh(first?.optString("speedLimit"))
+            val countryCode = addr?.optString("countryCode")?.trim()?.uppercase(java.util.Locale.ROOT)
+                ?.takeIf { it.length == 2 && it.all(Char::isLetter) }
+            return ReverseGeocodeDetails(
+                place = PlaceResult(
+                    id = "pin:$lat,$lon",
+                    name = name,
+                    address = freeform,
+                    point = GeoPoint(lat, lon)
+                ),
+                speedLimitKmh = speedLimitKmh,
+                countryCode = countryCode
             )
         }
+
+        fun parseReverseGeocodeResponse(json: String, lat: Double, lon: Double): PlaceResult =
+            parseReverseGeocodeDetails(json, lat, lon).place
 
         fun parseSearchResponse(json: String): List<PlaceResult> {
             val root = JSONObject(json)

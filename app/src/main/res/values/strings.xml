@@ -247,4 +247,6 @@
     <string name="preview_step_fmt">Step %1$d/%2$d · Tap to return</string>
     <string name="eta_pill_fastest_fmt">Fastest · %1$s</string>
     <string name="eta_pill_delta_fmt">+%1$d min</string>
+    <string name="notif_car_active_title">Android Auto Connected</string>
+    <string name="notif_car_active_subtitle">Live GPS and speed active</string>
 </resources>

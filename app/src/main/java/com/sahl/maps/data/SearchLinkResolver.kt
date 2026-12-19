@@ -39,6 +39,7 @@ object SearchLinkResolver {
     private val BANG_3D4D_REGEX = Regex("""!3d([+-]?\d+(?:\.\d+)?)!4d([+-]?\d+(?:\.\d+)?)""")
     private val AT_COORDS_REGEX = Regex("""@([+-]?\d+(?:\.\d+)?),([+-]?\d+(?:\.\d+)?)""")
     private val QUERY_COORD_REGEX = Regex("""^([+-]?\d+(?:\.\d+)?)\s*,\s*([+-]?\d+(?:\.\d+)?)(?:\s*\((.+)\))?$""")
+    private val EMBEDDED_LAT_LON_REGEX = Regex("""(?<![\d.])([+-]?\d{1,2}\.\d{3,})\s*,\s*([+-]?\d{1,3}\.\d{3,})(?![\d.])""")
     private val PLACE_PATH_REGEX = Regex("""/maps/(?:place|search)/([^/?#]+)""", RegexOption.IGNORE_CASE)
 
     private val SUPPORTED_HOST_PATTERNS = listOf(
@@ -185,6 +186,13 @@ object SearchLinkResolver {
         // Check direct coordinates (decimal / DMS / Plus Code)
         SearchCoordinateHelper.parseCoordinates(trimmed, referencePoint)?.let { pt ->
             return LinkResolution.ExactCoordinate(point = pt)
+        }
+
+        // Check embedded raw lat,lon inside shared messages (e.g. WhatsApp text)
+        EMBEDDED_LAT_LON_REGEX.find(trimmed)?.let { match ->
+            validPoint(match.groupValues[1], match.groupValues[2])?.let { pt ->
+                return LinkResolution.ExactCoordinate(point = pt)
+            }
         }
 
         val mapUrl = extractMapUrl(trimmed) ?: return null

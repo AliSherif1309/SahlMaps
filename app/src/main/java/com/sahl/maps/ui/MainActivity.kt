@@ -1482,7 +1482,8 @@ class MainActivity : AppCompatActivity(), LocationListener {
             googlePlacesApiKey = app.prefs.googlePlacesApiKey,
             exactCoordTitle = getString(R.string.exact_coords_title),
             isOnline = isNetworkOnline,
-            isArabicUi = Locale.getDefault().language == "ar"
+            isArabicUi = Locale.getDefault().language == "ar",
+            countryCode = app.navEngine.currentCountryCode
         )
     }
 
@@ -2505,7 +2506,8 @@ class MainActivity : AppCompatActivity(), LocationListener {
         tripTrafficBar.visibility = if (st.mode == NavMode.NAVIGATING) View.VISIBLE else View.GONE
         btnSimulateRoute.visibility = if (isPreview) View.VISIBLE else View.GONE
         btnShareEta.visibility = if (st.mode == NavMode.NAVIGATING) View.VISIBLE else View.GONE
-        speedCard.visibility = if (isNav) View.VISIBLE else View.GONE
+        val showSpeedHud = isNav || (st.travelMode == TravelMode.CAR && (st.speedKmh >= 5 || st.currentSpeedLimitKmh != null))
+        speedCard.visibility = if (showSpeedHud) View.VISIBLE else View.GONE
         btnCancelPreview.visibility = if (isPreview) View.VISIBLE else View.GONE
         btnSimPill.visibility = if (st.isSimulating) View.VISIBLE else View.GONE
         updateRecenterPillVisibility()
@@ -2618,16 +2620,19 @@ class MainActivity : AppCompatActivity(), LocationListener {
             }
         }
 
-        if (isNav) {
-            tripTrafficBar.update(st.route, st.traversedPointIndex)
+        if (showSpeedHud) {
             tvSpeed.text = st.speedKmh.toString()
-            tvSpeed.setTextColor(
-                if (st.isOverSpeedLimit) ContextCompat.getColor(this, R.color.sahl_traffic_red) else pal.textPrimary
-            )
-            speedCard.strokeColor = if (st.isOverSpeedLimit) {
-                ContextCompat.getColor(this, R.color.sahl_traffic_red)
-            } else {
-                pal.hairline
+            val alert = com.sahl.maps.nav.SpeedHudPolicy.alertLevel(st.speedKmh, st.currentSpeedLimitKmh)
+            val speedColor = when (alert) {
+                com.sahl.maps.nav.SpeedAlertLevel.OVER_RED -> ContextCompat.getColor(this, R.color.sahl_traffic_red)
+                com.sahl.maps.nav.SpeedAlertLevel.WARNING_AMBER -> 0xFFF59E0B.toInt()
+                com.sahl.maps.nav.SpeedAlertLevel.NORMAL -> pal.textPrimary
+            }
+            tvSpeed.setTextColor(speedColor)
+            speedCard.strokeColor = when (alert) {
+                com.sahl.maps.nav.SpeedAlertLevel.OVER_RED -> ContextCompat.getColor(this, R.color.sahl_traffic_red)
+                com.sahl.maps.nav.SpeedAlertLevel.WARNING_AMBER -> 0xFFF59E0B.toInt()
+                com.sahl.maps.nav.SpeedAlertLevel.NORMAL -> pal.hairline
             }
             val limit = st.currentSpeedLimitKmh
             if (limit != null) {
@@ -2636,6 +2641,10 @@ class MainActivity : AppCompatActivity(), LocationListener {
             } else {
                 tvSpeedLimit.visibility = View.GONE
             }
+        }
+
+        if (isNav) {
+            tripTrafficBar.update(st.route, st.traversedPointIndex)
 
             if (!isNav || st.currentStepIndex != lastObservedStepIndex) {
                 previewStepOffset = 0
@@ -2793,7 +2802,8 @@ class MainActivity : AppCompatActivity(), LocationListener {
                     route = st.route,
                     alternatives = if (isPreview) st.alternatives else emptyList(),
                     selectedIndex = st.selectedRouteIndex,
-                    traversedPointIndex = st.traversedPointIndex
+                    traversedPointIndex = st.traversedPointIndex,
+                    snappedPoint = if (isNav) st.displayLocation else null
                 )
                 MapRouteRenderer.updateAlternativeEtaPills(
                     style = style,
@@ -2938,7 +2948,8 @@ class MainActivity : AppCompatActivity(), LocationListener {
                         route = st.route,
                         alternatives = if (st.mode == NavMode.PREVIEW) st.alternatives else emptyList(),
                         selectedIndex = st.selectedRouteIndex,
-                        traversedPointIndex = st.traversedPointIndex
+                        traversedPointIndex = st.traversedPointIndex,
+                        snappedPoint = if (st.mode == NavMode.NAVIGATING) st.displayLocation else null
                     )
                     MapRouteRenderer.updateAlternativeEtaPills(
                         style = style,
@@ -3052,7 +3063,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
                 return
             }
         }
-        if (action == Intent.ACTION_SEND && intent.type == "text/plain") {
+        if (action == Intent.ACTION_SEND && intent.type?.startsWith("text/") == true) {
             val sharedText = intent.getStringExtra(Intent.EXTRA_TEXT)
                 ?: intent.getStringExtra(Intent.EXTRA_SUBJECT)
                 ?: return
@@ -3061,12 +3072,23 @@ class MainActivity : AppCompatActivity(), LocationListener {
         }
     }
 
+    private fun openOrRouteSharedPlace(place: PlaceResult) {
+        if (app.prefs.tomtomApiKey.isNotBlank()) {
+            followUser = false
+            updateRecenterPillVisibility()
+            map?.getStyle { style -> MapRouteRenderer.animateDroppedPin(style, place.point) }
+            app.navEngine.previewRouteTo(place, autoStart = false)
+        } else {
+            openResolvedPlaceCard(place)
+        }
+    }
+
     private fun resolveAndOpenSharedLocation(rawText: String) {
         val ctx = buildSearchContext()
         val offlinePoint = SearchCoordinateHelper.parseCoordinates(rawText, ctx.biasPoint)
         if (offlinePoint != null) {
             val pinned = SearchCoordinateHelper.buildExactCoordPlace(offlinePoint, ctx.exactCoordTitle)
-            openResolvedPlaceCard(pinned)
+            openOrRouteSharedPlace(pinned)
             return
         }
         if (SearchLinkResolver.looksLikeMapLink(rawText) || rawText.trim().length >= 2) {
@@ -3088,7 +3110,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
                     }
                 }
                 if (targetPlace != null) {
-                    openResolvedPlaceCard(targetPlace)
+                    openOrRouteSharedPlace(targetPlace)
                 } else {
                     Toast.makeText(this@MainActivity, R.string.shared_link_unresolved, Toast.LENGTH_SHORT).show()
                 }
@@ -3121,6 +3143,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
 
     private fun startPassiveLocation() {
         if (isPassiveLocationRunning) return
+        if (NavigationService.carSessionActive) return
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION)
             != PackageManager.PERMISSION_GRANTED
         ) return
@@ -3131,7 +3154,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
                 ?: lm.getLastKnownLocation(LocationManager.NETWORK_PROVIDER)
         }.getOrNull()
         if (last != null && last.latitude.isFinite() && last.longitude.isFinite()) {
-            app.navEngine.onLocationUpdate(
+            app.navEngine.submitLocationUpdate(
                 point = GeoPoint(last.latitude, last.longitude),
                 bearingDeg = if (last.hasBearing() && last.bearing.isFinite()) last.bearing else 0f,
                 speedMps = if (last.hasSpeed() && last.speed.isFinite()) last.speed else 0f,
@@ -3189,9 +3212,9 @@ class MainActivity : AppCompatActivity(), LocationListener {
     }
 
     override fun onLocationChanged(location: Location) {
-        if (app.navEngine.state.value.mode == NavMode.NAVIGATING) return
+        if (app.navEngine.state.value.mode == NavMode.NAVIGATING || NavigationService.carSessionActive) return
         if (!location.latitude.isFinite() || !location.longitude.isFinite()) return
-        app.navEngine.onLocationUpdate(
+        app.navEngine.submitLocationUpdate(
             point = GeoPoint(location.latitude, location.longitude),
             bearingDeg = if (location.hasBearing() && location.bearing.isFinite()) location.bearing else 0f,
             speedMps = if (location.hasSpeed() && location.speed.isFinite()) location.speed else 0f,

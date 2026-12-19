@@ -170,4 +170,39 @@ class GeoMathTest {
         assertEquals("rep-1", found!!.first.id)
         assertTrue(found.second in 300..500)
     }
+
+    @Test
+    fun remainingRoutePoints_slicesStrictlyAtProjectedPointWithZeroTail() {
+        val poly = listOf(
+            GeoPoint(25.2800, 51.5300),
+            GeoPoint(25.2800, 51.5320),
+            GeoPoint(25.2800, 51.5340),
+            GeoPoint(25.2800, 51.5360)
+        )
+        // Vehicle midway along segment 1 (between 51.5320 and 51.5340), slightly off-axis
+        val vehicle = GeoPoint(25.2801, 51.5330)
+        val remaining = GeoMath.remainingRoutePoints(poly, vehicle, hintSegmentIndex = 1)
+        assertEquals(3, remaining.size)
+        // First point must be the forward-snapped projection on segment 1, NOT any point behind the vehicle
+        assertEquals(25.2800, remaining.first().lat, 1e-5)
+        assertEquals(51.5330, remaining.first().lon, 1e-5)
+        // Vertices 0 and 1 behind the vehicle must be completely absent
+        assertTrue(remaining.none { it.lon < 51.5329 })
+        assertEquals(poly[2], remaining[1])
+        assertEquals(poly[3], remaining[2])
+    }
+
+    @Test
+    fun remainingRoutePoints_explicitProjectedPointAndSegmentIndex_dropsEarlierVertices() {
+        val poly = listOf(
+            GeoPoint(25.2800, 51.5300),
+            GeoPoint(25.2800, 51.5320),
+            GeoPoint(25.2800, 51.5340)
+        )
+        val snapped = GeoPoint(25.2800, 51.5325)
+        val remaining = GeoMath.remainingRoutePoints(poly, snapped, segmentIndex = 1)
+        assertEquals(2, remaining.size)
+        assertEquals(snapped, remaining[0])
+        assertEquals(poly[2], remaining[1])
+    }
 }

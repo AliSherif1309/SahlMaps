@@ -172,6 +172,44 @@ object GeoMath {
     }
 
     /**
+     * Slices [polyline] strictly from the exact forward-snapped coordinate [snappedPoint]
+     * on [segmentIndex] to the end of the route, eliminating any stale tail behind the vehicle.
+     */
+    fun remainingRoutePoints(
+        polyline: List<GeoPoint>,
+        snappedPoint: GeoPoint,
+        segmentIndex: Int
+    ): List<GeoPoint> {
+        if (polyline.isEmpty()) return emptyList()
+        if (polyline.size == 1) return listOf(polyline[0])
+        val safeSeg = segmentIndex.coerceIn(0, polyline.lastIndex - 1)
+        val nextIdx = safeSeg + 1
+        val nextPt = polyline[nextIdx]
+        val skipNext = distanceMeters(snappedPoint, nextPt) < 0.5 && nextIdx < polyline.lastIndex
+        val startIdx = if (skipNext) nextIdx + 1 else nextIdx
+        val result = ArrayList<GeoPoint>(polyline.size - startIdx + 1)
+        result.add(snappedPoint)
+        for (i in startIdx..polyline.lastIndex) {
+            result.add(polyline[i])
+        }
+        return result
+    }
+
+    /**
+     * Convenience overload that snaps [point] onto [polyline] (forward-biased by [hintSegmentIndex])
+     * and returns the remaining polyline starting strictly at the projected coordinate.
+     */
+    fun remainingRoutePoints(
+        polyline: List<GeoPoint>,
+        point: GeoPoint,
+        hintSegmentIndex: Int? = null
+    ): List<GeoPoint> {
+        if (polyline.size < 2) return polyline
+        val snap = snapToPolyline(point, polyline, hintSegmentIndex)
+        return remainingRoutePoints(polyline, snap.snappedPoint, snap.segmentIndex)
+    }
+
+    /**
      * Minimum distance in meters from [point] to any segment in [polyline].
      */
     fun distanceToPolylineMeters(point: GeoPoint, polyline: List<GeoPoint>): Double =
