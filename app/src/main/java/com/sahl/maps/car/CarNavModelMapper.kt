@@ -107,6 +107,19 @@ internal object CarNavModelMapper {
         LaneArrow.UTURN -> LaneDirection.SHAPE_U_TURN_LEFT
     }
 
+    internal const val NEXT_STEP_LOOKAHEAD_M = 250
+
+    internal fun shouldIncludeNextStep(current: NavStep?, next: NavStep?): Boolean {
+        if (current == null || next == null) return false
+        if (next.maneuver == ManeuverKind.DEPART) return false
+        val gapMeters = if (current.routeOffsetMeters >= 0 && next.routeOffsetMeters > current.routeOffsetMeters) {
+            (next.routeOffsetMeters - current.routeOffsetMeters).toDouble()
+        } else {
+            com.sahl.maps.nav.GeoMath.distanceMeters(current.point, next.point)
+        }
+        return gapMeters in 1.0..NEXT_STEP_LOOKAHEAD_M.toDouble()
+    }
+
     internal fun toCarManeuverType(kind: ManeuverKind?): Int = when (kind) {
         ManeuverKind.TURN_LEFT -> Maneuver.TYPE_TURN_NORMAL_LEFT
         ManeuverKind.TURN_RIGHT -> Maneuver.TYPE_TURN_NORMAL_RIGHT

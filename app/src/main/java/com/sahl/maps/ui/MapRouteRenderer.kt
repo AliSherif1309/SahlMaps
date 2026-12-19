@@ -419,6 +419,8 @@ object MapRouteRenderer {
         return zoom to pitch
     }
 
+    internal const val TURN_ARROW_VISIBILITY_M = 350
+
     internal fun navAdaptiveCamera(
         speedKmh: Float,
         distanceToNextStepMeters: Int,
@@ -428,12 +430,12 @@ object MapRouteRenderer {
         val isTurn = upcomingManeuver != null &&
             upcomingManeuver != ManeuverKind.STRAIGHT &&
             upcomingManeuver != ManeuverKind.DEPART
-        if (!isTurn || distanceToNextStepMeters !in 1..260) {
+        if (!isTurn || distanceToNextStepMeters !in 1..TURN_ARROW_VISIBILITY_M) {
             return baseZoom to basePitch
         }
-        val t = (1.0 - distanceToNextStepMeters / 260.0).coerceIn(0.0, 1.0)
+        val t = (1.0 - distanceToNextStepMeters / TURN_ARROW_VISIBILITY_M.toDouble()).coerceIn(0.0, 1.0)
         val focus = t * t * (3.0 - 2.0 * t)
-        val zoom = (baseZoom + 1.05 * focus).coerceAtMost(18.6)
+        val zoom = (baseZoom + 1.05 * focus).coerceAtMost(18.4)
         val pitch = (basePitch - 7.5 * focus).coerceAtLeast(42.0)
         return zoom to pitch
     }
@@ -1561,7 +1563,7 @@ object MapRouteRenderer {
             val headSrc = style.getSourceAs<GeoJsonSource>(SRC_TURN_ARROW_HEAD) ?: return@runOnMainIfLoaded
             val cache = routeCache
             val smoothed = cache?.smoothedPoints.orEmpty()
-            if (maneuverPoint == null || distanceToStepMeters !in 1..450 || smoothed.size < 2) {
+            if (maneuverPoint == null || distanceToStepMeters !in 1..TURN_ARROW_VISIBILITY_M || smoothed.size < 2) {
                 lineSrc.setGeoJson(emptyFeatureCollection)
                 headSrc.setGeoJson(emptyFeatureCollection)
                 return@runOnMainIfLoaded

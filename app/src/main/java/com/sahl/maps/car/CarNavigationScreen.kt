@@ -380,8 +380,10 @@ class CarNavigationScreen(
             val infoBuilder = RoutingInfo.Builder()
                 .setCurrentStep(carStep, dist)
 
-            st.nextStep?.let { next ->
-                infoBuilder.setNextStep(CarNavModelMapper.buildCarStep(fallbackTitle, next))
+            if (CarNavModelMapper.shouldIncludeNextStep(st.currentStep, st.nextStep)) {
+                st.nextStep?.let { next ->
+                    infoBuilder.setNextStep(CarNavModelMapper.buildCarStep(fallbackTitle, next))
+                }
             }
             return infoBuilder.build()
         }

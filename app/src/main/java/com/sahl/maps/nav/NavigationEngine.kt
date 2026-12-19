@@ -1071,16 +1071,42 @@ class NavigationEngine(
             else -> return
         }
         if (spokenTiersForStep.add(tier)) {
+            val isArabic = Locale.getDefault().language.equals("ar", ignoreCase = true)
+            val spoken = formatSpokenStep(step, isArabic)
             val prompt = when (tier) {
-                TIER_500_M -> appContext.getString(R.string.voice_in_meters_fmt, 500, step.instruction)
-                TIER_150_M -> appContext.getString(R.string.voice_in_meters_fmt, 150, step.instruction)
-                else -> step.instruction
+                TIER_500_M -> appContext.getString(R.string.voice_in_meters_fmt, 500, spoken)
+                TIER_150_M -> appContext.getString(R.string.voice_in_meters_fmt, 150, spoken)
+                else -> spoken
             }
             speakSafely(prompt)
         }
     }
 
     companion object {
+        internal fun formatSpokenStep(step: NavStep, isArabic: Boolean): String {
+            val base = step.instruction.trim()
+            if (step.maneuver == ManeuverKind.ROUNDABOUT) {
+                val exit = step.roundaboutExitNumber
+                if (exit != null && exit > 0) {
+                    val hasExitWord = base.contains("exit", ignoreCase = true) ||
+                        base.contains("مخرج")
+                    if (!hasExitWord) {
+                        val suffix = if (isArabic) "خذ المخرج $exit" else "Take exit $exit"
+                        return if (base.isNotBlank()) "$base، $suffix" else suffix
+                    }
+                }
+            }
+            if (step.maneuver == ManeuverKind.SLIGHT_RIGHT) {
+                val hasCue = base.contains("right", ignoreCase = true) || base.contains("اليمين") || base.contains("يمين")
+                if (!hasCue) return if (isArabic) "الزم اليمين" else "Keep right"
+            }
+            if (step.maneuver == ManeuverKind.SLIGHT_LEFT) {
+                val hasCue = base.contains("left", ignoreCase = true) || base.contains("اليسار") || base.contains("يسار")
+                if (!hasCue) return if (isArabic) "الزم اليسار" else "Keep left"
+            }
+            return base
+        }
+
         const val ARRIVAL_THRESHOLD_M = 35.0
         const val STEP_ADVANCE_THRESHOLD_M = 28.0
         const val OFF_ROUTE_THRESHOLD_M = 70.0
