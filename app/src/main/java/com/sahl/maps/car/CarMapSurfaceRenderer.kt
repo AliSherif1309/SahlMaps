@@ -19,6 +19,8 @@ import com.sahl.maps.data.NavMode
 import com.sahl.maps.data.NavState
 import com.sahl.maps.data.RoutePlan
 import com.sahl.maps.data.SahlMapStyles
+import com.sahl.maps.nav.AlternativeRoutePolicy
+import com.sahl.maps.nav.FreeDriveCameraPolicy
 import com.sahl.maps.ui.ChoreographerNavLoop
 import com.sahl.maps.ui.Formatters
 import com.sahl.maps.ui.MapRouteRenderer
@@ -35,11 +37,13 @@ import org.maplibre.android.geometry.LatLngBounds
 import org.maplibre.android.maps.MapLibreMap
 import org.maplibre.android.maps.MapView
 import org.maplibre.android.maps.Style
+import java.util.Locale
 
 /**
  * Renders Sahl Maps' live MapLibre Native vector map + TomTom live traffic overlay
  * directly onto Android Auto's car display Surface via a VirtualDisplay Presentation,
- * with 60fps smooth puck interpolation, zero-tail route slicing, speed-adaptive camera,
+ * with 60fps smooth puck interpolation, zero-tail route slicing, free-drive 3D heading-up follow
+ * with 10s auto-recenter, high-contrast Dark Emerald car theme, live alternative routes,
  * and a Sahl-styled Speed + Speed Limit HUD positioned strictly inside `stableArea`.
  */
 class CarMapSurfaceRenderer(
@@ -56,11 +60,12 @@ class CarMapSurfaceRenderer(
     private var map: MapLibreMap? = null
     private var lastStableArea: Rect? = null
     private var lastVisibleArea: Rect? = null
-    private var followUser = true
+    private val followController = FreeDriveCameraPolicy.FollowController()
     private var lastFramedPreviewRouteId: Long = -1L
 
     private val navFrameLoop = ChoreographerNavLoop { frame ->
         val mlMap = map ?: return@ChoreographerNavLoop
+        followController.checkAutoRecenter(System.currentTimeMillis())
         runCatching {
             mlMap.getStyle { style ->
                 if (!style.isFullyLoaded) return@getStyle
@@ -79,7 +84,7 @@ class CarMapSurfaceRenderer(
                     )
                 }
             }
-            if (frame.isActiveNav && followUser) {
+            if (followController.isFollowing) {
                 val pos = CameraPosition.Builder()
                     .target(LatLng(frame.cameraTarget.lat, frame.cameraTarget.lon))
                     .zoom(frame.cameraZoom)
@@ -200,12 +205,13 @@ class CarMapSurfaceRenderer(
     }
 
     override fun onScroll(distanceX: Float, distanceY: Float) {
-        followUser = false
+        followController.onManualPan(System.currentTimeMillis())
         map?.scrollBy(-distanceX, -distanceY)
     }
 
     override fun onScale(focusX: Float, focusY: Float, scaleFactor: Float) {
         val mlMap = map ?: return
+        followController.onManualPan(System.currentTimeMillis())
         val curZoom = mlMap.cameraPosition.zoom
         val delta = kotlin.math.ln(scaleFactor.toDouble()) / kotlin.math.ln(2.0)
         mlMap.moveCamera(CameraUpdateFactory.zoomTo((curZoom + delta).coerceIn(3.0, 19.0)))
@@ -215,9 +221,13 @@ class CarMapSurfaceRenderer(
         releaseSurface()
     }
 
+    private fun useDarkEmeraldOnCar(): Boolean =
+        app.prefs.alwaysDarkOnCar || carContext.isDarkMode
+
     fun refreshStyle() {
         val mlMap = map ?: return
-        val theme = if (carContext.isDarkMode) SahlMapStyles.MapTheme.DOHA_DUSK
+        val useDark = useDarkEmeraldOnCar()
+        val theme = if (useDark) SahlMapStyles.MapTheme.DOHA_DUSK
             else SahlMapStyles.MapTheme.DAYLIGHT_CREAM
         val st = app.navEngine.state.value
         val styleJson = SahlMapStyles.buildStyleJson(
@@ -225,8 +235,11 @@ class CarMapSurfaceRenderer(
             showTraffic = st.showTraffic,
             tomtomApiKey = app.prefs.tomtomApiKey,
             labelLanguage = app.prefs.labelLanguage,
-            systemDarkMode = carContext.isDarkMode
+            systemDarkMode = useDark,
+            highContrastCar = true
         )
+        val showAlts = st.mode == NavMode.PREVIEW || st.mode == NavMode.NAVIGATING
+        val activeAlts = if (showAlts) st.alternatives else emptyList()
         mlMap.setStyle(Style.Builder().fromJson(styleJson)) { style ->
             MapRouteRenderer.updateAvatarAppearance(
                 style,
@@ -239,31 +252,31 @@ class CarMapSurfaceRenderer(
             MapRouteRenderer.updateRoute(
                 style = style,
                 route = st.route,
-                alternatives = if (st.mode == NavMode.PREVIEW) st.alternatives else emptyList(),
+                alternatives = activeAlts,
                 selectedIndex = st.selectedRouteIndex,
                 traversedPointIndex = st.traversedPointIndex,
                 snappedPoint = if (st.mode == NavMode.NAVIGATING) st.displayLocation else null
             )
             MapRouteRenderer.updateAlternativeEtaPills(
                 style = style,
-                alternatives = if (st.mode == NavMode.PREVIEW) st.alternatives else emptyList(),
+                alternatives = activeAlts,
                 selectedIndex = st.selectedRouteIndex,
-                isDark = carContext.isDarkMode
+                isDark = useDark
             ) { alt, _, isSelected ->
-                formatCarEtaPill(st.alternatives, alt, isSelected)
+                formatCarEtaPill(st.alternatives, st.selectedRouteIndex, alt, isSelected)
             }
         }
     }
 
     fun recenter() {
-        followUser = true
+        followController.onRecenter()
         val st = app.navEngine.state.value
         animateCarCamera(st)
     }
 
     fun zoomBy(delta: Double) {
         val mlMap = map ?: return
-        followUser = false
+        followController.onManualPan(System.currentTimeMillis())
         val targetZoom = (mlMap.cameraPosition.zoom + delta).coerceIn(3.0, 19.0)
         mlMap.animateCamera(CameraUpdateFactory.zoomTo(targetZoom), 250)
     }
@@ -273,11 +286,15 @@ class CarMapSurfaceRenderer(
         val mlMap = map ?: return
         val isNav = st.mode == NavMode.NAVIGATING
         val isPreview = st.mode == NavMode.PREVIEW
+        val showAlts = isPreview || isNav
+        val activeAlts = if (showAlts) st.alternatives else emptyList()
+        val useDark = useDarkEmeraldOnCar()
         val upcomingManeuverPoint = if (isNav) {
             st.currentStep?.takeIf {
                 it.maneuver != ManeuverKind.ARRIVE && it.maneuver != ManeuverKind.DEPART
             }?.point
         } else null
+        followController.checkAutoRecenter(System.currentTimeMillis())
         navFrameLoop.onLocationFix(
             target = st.displayLocation,
             targetBearing = st.bearingDegrees,
@@ -295,18 +312,18 @@ class CarMapSurfaceRenderer(
             MapRouteRenderer.updateRoute(
                 style = style,
                 route = st.route,
-                alternatives = if (isPreview) st.alternatives else emptyList(),
+                alternatives = activeAlts,
                 selectedIndex = st.selectedRouteIndex,
                 traversedPointIndex = st.traversedPointIndex,
                 snappedPoint = if (isNav) st.displayLocation else null
             )
             MapRouteRenderer.updateAlternativeEtaPills(
                 style = style,
-                alternatives = if (isPreview) st.alternatives else emptyList(),
+                alternatives = activeAlts,
                 selectedIndex = st.selectedRouteIndex,
-                isDark = carContext.isDarkMode
+                isDark = useDark
             ) { alt, _, isSelected ->
-                formatCarEtaPill(st.alternatives, alt, isSelected)
+                formatCarEtaPill(st.alternatives, st.selectedRouteIndex, alt, isSelected)
             }
             MapRouteRenderer.updateTurnArrow(
                 style = style,
@@ -318,13 +335,14 @@ class CarMapSurfaceRenderer(
         if (isPreview && st.route != null && st.routeId != lastFramedPreviewRouteId) {
             lastFramedPreviewRouteId = st.routeId
             fitPreviewBounds(mlMap, st.route.points)
-        } else if (followUser && !isPreview && !isNav) {
+        } else if (followController.isFollowing && !isPreview && !isNav) {
             animateCarCamera(st)
         }
     }
 
     private fun formatCarEtaPill(
         alternatives: List<RoutePlan>,
+        selectedIndex: Int,
         alt: RoutePlan,
         isSelected: Boolean
     ): String {
@@ -332,13 +350,15 @@ class CarMapSurfaceRenderer(
         if (isSelected) {
             return carContext.getString(R.string.eta_pill_fastest_fmt, dur)
         }
-        val baseSec = alternatives.firstOrNull()?.travelTimeSeconds ?: alt.travelTimeSeconds
-        val deltaMin = ((alt.travelTimeSeconds - baseSec) / 60.0).let { kotlin.math.round(it).toInt() }
-        return if (deltaMin > 0) {
-            carContext.getString(R.string.eta_pill_delta_fmt, deltaMin)
-        } else {
-            dur
-        }
+        val activeSec = alternatives.getOrNull(selectedIndex)?.travelTimeSeconds
+            ?: alternatives.firstOrNull()?.travelTimeSeconds
+            ?: alt.travelTimeSeconds
+        val isArabic = Locale.getDefault().language.equals("ar", ignoreCase = true)
+        return AlternativeRoutePolicy.formatDeltaLabel(
+            altTravelSeconds = alt.travelTimeSeconds,
+            activeTravelSeconds = activeSec,
+            isArabic = isArabic
+        )
     }
 
     private fun fitPreviewBounds(mlMap: MapLibreMap, points: List<com.sahl.maps.data.GeoPoint>) {
@@ -367,11 +387,13 @@ class CarMapSurfaceRenderer(
             )
             return
         }
+        // Free-drive 3D heading-up follow with speed-adaptive zoom & mild tilt
+        val profile = FreeDriveCameraPolicy.cameraForSpeed(st.speedKmh.toFloat())
         val pos = CameraPosition.Builder()
             .target(LatLng(st.displayLocation.lat, st.displayLocation.lon))
-            .zoom(14.2)
-            .bearing(0.0)
-            .tilt(0.0)
+            .zoom(profile.zoom)
+            .bearing(st.bearingDegrees.toDouble())
+            .tilt(profile.tilt)
             .build()
         map?.animateCamera(CameraUpdateFactory.newCameraPosition(pos), 450)
     }

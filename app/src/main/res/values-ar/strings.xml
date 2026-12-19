@@ -272,4 +272,10 @@
     <string name="settings_cameras_exported">تم تصدير الكاميرات إلى ملف JSON</string>
     <string name="settings_cameras_delete_title">حذف الكاميرا</string>
     <string name="car_save_camera_action">الكاميرات</string>
+    <string name="settings_aa_always_dark">الزمردي الداكن دائمًا على Android Auto</string>
+    <string name="settings_aa_always_dark_sub">ألوان عالية التباين لوضوح أفضل على شاشات السيارات</string>
+    <string name="alt_eta_similar">نفس الوقت</string>
+    <string name="alt_eta_save_fmt">وفّر %1$d د</string>
+    <string name="alt_eta_slower_fmt">+%1$d د</string>
+    <string name="car_alt_route_action">بديل</string>
 </resources>

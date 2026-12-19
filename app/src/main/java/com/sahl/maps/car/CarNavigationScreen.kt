@@ -172,14 +172,23 @@ class CarNavigationScreen(
                         .setOnClickListener { screenManager.push(CarReportScreen(carContext, app)) }
                         .build()
                 )
-                builder.addAction(
-                    Action.Builder()
-                        .setIcon(CarIconCache.get(carContext, R.drawable.ic_add_stop))
-                        .setOnClickListener {
-                            screenManager.push(CarQuickStopsScreen(carContext, app, asWaypoint = true))
-                        }
-                        .build()
-                )
+                if (st.alternatives.size > 1) {
+                    builder.addAction(
+                        Action.Builder()
+                            .setTitle(carContext.getString(R.string.car_alt_route_action))
+                            .setOnClickListener { app.navEngine.cycleAlternativeRoute() }
+                            .build()
+                    )
+                } else {
+                    builder.addAction(
+                        Action.Builder()
+                            .setIcon(CarIconCache.get(carContext, R.drawable.ic_add_stop))
+                            .setOnClickListener {
+                                screenManager.push(CarQuickStopsScreen(carContext, app, asWaypoint = true))
+                            }
+                            .build()
+                    )
+                }
                 builder.addAction(
                     Action.Builder()
                         .setIcon(CarIconCache.get(carContext, R.drawable.ic_close))

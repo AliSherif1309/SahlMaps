@@ -272,4 +272,10 @@
     <string name="settings_cameras_exported">Cameras exported to JSON</string>
     <string name="settings_cameras_delete_title">Delete Camera</string>
     <string name="car_save_camera_action">Cameras</string>
+    <string name="settings_aa_always_dark">Always Dark Emerald on Android Auto</string>
+    <string name="settings_aa_always_dark_sub">High-contrast map colors for bright car screens</string>
+    <string name="alt_eta_similar">Similar ETA</string>
+    <string name="alt_eta_save_fmt">-%1$d min</string>
+    <string name="alt_eta_slower_fmt">+%1$d min</string>
+    <string name="car_alt_route_action">Alt Route</string>
 </resources>

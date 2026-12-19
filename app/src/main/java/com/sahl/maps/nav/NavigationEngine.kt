@@ -65,6 +65,7 @@ class NavigationEngine(
     private val announcedReportIds = HashSet<String>()
     private val dismissedReportIds = HashSet<String>()
     private val cameraAlertCooldowns = HashMap<String, Long>()
+    private val altRouteTracker = AlternativeRoutePolicy.AutoAdoptTracker()
     private var lastIncidentsFetchMs: Long = 0L
     private var lastRerouteTimeMs: Long = 0L
     private var lastSpeedAlertTimeMs: Long = 0L
@@ -471,7 +472,7 @@ class NavigationEngine(
                 avoidHighways = prefs.avoidHighways,
                 avoidFerries = prefs.avoidFerries,
                 travelMode = mode,
-                maxAlternatives = if (autoStart || waypoints.isNotEmpty()) 0 else 2,
+                maxAlternatives = if (waypoints.isNotEmpty()) 0 else 2,
                 waypoints = waypoints.map { it.point },
                 vehicleHeadingDeg = vehicleHeadingDeg
             )
@@ -496,7 +497,22 @@ class NavigationEngine(
     fun selectAlternativeRoute(index: Int) {
         val cur = _state.value
         if (index !in cur.alternatives.indices) return
-        applySelectedRoute(cur.alternatives, index, autoStart = false, waypoints = cur.waypoints, travelMode = cur.travelMode)
+        val keepNavigating = cur.mode == NavMode.NAVIGATING
+        altRouteTracker.reset()
+        applySelectedRoute(
+            cur.alternatives,
+            index,
+            autoStart = keepNavigating,
+            waypoints = cur.waypoints,
+            travelMode = cur.travelMode
+        )
+    }
+
+    fun cycleAlternativeRoute() {
+        val cur = _state.value
+        if (cur.alternatives.size < 2) return
+        val nextIdx = (cur.selectedRouteIndex + 1) % cur.alternatives.size
+        selectAlternativeRoute(nextIdx)
     }
 
     private fun applySelectedRoute(
@@ -596,6 +612,7 @@ class NavigationEngine(
         resetPromptTracking()
         announcedIncidentIds.clear()
         announcedReportIds.clear()
+        altRouteTracker.reset()
         _state.update {
             it.copy(
                 mode = NavMode.EXPLORE,
@@ -801,6 +818,20 @@ class NavigationEngine(
         ) {
             lastSpeedAlertTimeMs = now
             speakSafely(appContext.getString(R.string.speed_alert_spoken, speedLimit))
+        }
+
+        // Auto-adopt a displayed alternative route when the driver physically turns onto it (~45m)
+        if (!fromSimulation && cur.alternatives.size > 1) {
+            val adoptedIdx = altRouteTracker.update(
+                currentPos = point,
+                activeRouteDistMeters = snap.distanceOffRouteMeters,
+                alternatives = cur.alternatives,
+                activeRouteIndex = cur.selectedRouteIndex
+            )
+            if (adoptedIdx != null) {
+                selectAlternativeRoute(adoptedIdx)
+                return
+            }
         }
 
         val shouldReroute = !isOnRoute &&
