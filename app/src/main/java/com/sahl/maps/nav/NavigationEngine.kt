@@ -924,12 +924,12 @@ class NavigationEngine(
                 avoidHighways = prefs.avoidHighways,
                 avoidFerries = prefs.avoidFerries,
                 travelMode = TravelMode.CAR,
-                maxAlternatives = 0,
+                maxAlternatives = 2,
                 waypoints = cur.waypoints.map { it.point }
             ).onSuccess { plans ->
-                val candidate = plans.firstOrNull() ?: return@onSuccess
-                val savedSec = currentRemainingSec - candidate.travelTimeSeconds
-                if (savedSec >= FASTER_ROUTE_MIN_SAVINGS_SEC && _state.value.mode == NavMode.NAVIGATING) {
+                val best = pickFasterRouteCandidate(currentRemainingSec, plans) ?: return@onSuccess
+                val (candidate, savedSec) = best
+                if (_state.value.mode == NavMode.NAVIGATING) {
                     val savedMin = (savedSec / 60).coerceAtLeast(1)
                     val label = appContext.getString(R.string.faster_route_saved_fmt, savedMin)
                     _state.update {
@@ -995,9 +995,22 @@ class NavigationEngine(
         const val SPEED_ALERT_COOLDOWN_MS = 25_000L
         const val MIN_BEARING_SPEED_KMH = 3
         const val INCIDENTS_REFRESH_MS = 90_000L
-        const val FASTER_ROUTE_CHECK_INTERVAL_MS = 240_000L
+        const val FASTER_ROUTE_CHECK_INTERVAL_MS = 210_000L // ~3.5 minutes
         const val FASTER_ROUTE_MIN_SAVINGS_SEC = 180
         const val FASTER_ROUTE_MIN_REMAINING_SEC = 480
+
+        internal fun pickFasterRouteCandidate(
+            currentRemainingSec: Int,
+            candidates: List<RoutePlan>,
+            minSavingsSec: Int = FASTER_ROUTE_MIN_SAVINGS_SEC
+        ): Pair<RoutePlan, Int>? {
+            val best = candidates
+                .filter { it.points.size >= 2 && it.travelTimeSeconds > 0 }
+                .minByOrNull { it.travelTimeSeconds }
+                ?: return null
+            val savedSec = currentRemainingSec - best.travelTimeSeconds
+            return if (savedSec >= minSavingsSec) best to savedSec else null
+        }
         const val FREE_DRIVE_SPEED_LIMIT_MIN_INTERVAL_MS = 15_000L
         const val FREE_DRIVE_SPEED_LIMIT_MAX_AGE_MS = 35_000L
         const val FREE_DRIVE_SPEED_LIMIT_MIN_MOVE_M = 150.0
