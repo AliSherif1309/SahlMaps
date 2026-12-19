@@ -62,31 +62,109 @@ object SahlMapStyles {
         showTraffic: Boolean,
         tomtomApiKey: String,
         labelLanguage: MapsPrefs.LabelLanguage = MapsPrefs.LabelLanguage.AUTO,
-        systemDarkMode: Boolean = true
+        systemDarkMode: Boolean = true,
+        highContrastCar: Boolean = false
     ): String {
         val resolved = resolveTheme(theme, systemDarkMode)
         val isDark = resolved == MapTheme.DOHA_DUSK
+        val vividCar = isDark && highContrastCar
 
-        val bg = if (isDark) "#161E29" else "#F4F1E8"
-        val water = if (isDark) "#0D2438" else "#C5DFDF"
-        val park = if (isDark) "#142B24" else "#DAEBD9"
-        val building = if (isDark) "#1C2634" else "#EAE5D8"
-        val building3d = if (isDark) "#212D3D" else "#E0DACA"
+        val bg = when {
+            vividCar -> "#091E18"
+            isDark -> "#161E29"
+            else -> "#F4F1E8"
+        }
+        val water = when {
+            vividCar -> "#051A26"
+            isDark -> "#0D2438"
+            else -> "#C5DFDF"
+        }
+        val park = when {
+            vividCar -> "#0B2B20"
+            isDark -> "#142B24"
+            else -> "#DAEBD9"
+        }
+        val building = when {
+            vividCar -> "#0F2C24"
+            isDark -> "#1C2634"
+            else -> "#EAE5D8"
+        }
+        val building3d = when {
+            vividCar -> "#12342A"
+            isDark -> "#212D3D"
+            else -> "#E0DACA"
+        }
         // Height-graded extrusion colours: low buildings sit back, towers catch more light.
-        val bldLow = if (isDark) "#223045" else "#E8E2D2"
-        val bldMid = if (isDark) "#2F4260" else "#DDD5C1"
-        val bldHigh = if (isDark) "#41587D" else "#CCC2AB"
-        val landResidential = if (isDark) "#1A2535" else "#F0ECE0"
-        val landCommercial = if (isDark) "#1E2A3C" else "#EBE4D3"
-        val landCivic = if (isDark) "#1B2E36" else "#E6EBDF"
-        val roadResidential = if (isDark) "#34455B" else "#FFFFFF"
-        val roadSecondary = if (isDark) "#43587A" else "#FFFDF8"
-        val roadPrimary = if (isDark) "#566F96" else "#FFF8E8"
-        val roadMotorway = if (isDark) "#7088B0" else "#F5DFB0"
-        val roadOutline = if (isDark) "#0C1219" else "#CFC6B2"
-        val textColor = if (isDark) "#EDF2F7" else "#182622"
-        val textHalo = if (isDark) "#0B1117" else "#F8F5EE"
-        val placeColor = if (isDark) "#E5C67D" else "#0E4D3B"
+        val bldLow = when {
+            vividCar -> "#13362C"
+            isDark -> "#223045"
+            else -> "#E8E2D2"
+        }
+        val bldMid = when {
+            vividCar -> "#1A473A"
+            isDark -> "#2F4260"
+            else -> "#DDD5C1"
+        }
+        val bldHigh = when {
+            vividCar -> "#245E4E"
+            isDark -> "#41587D"
+            else -> "#CCC2AB"
+        }
+        val landResidential = when {
+            vividCar -> "#0E2A22"
+            isDark -> "#1A2535"
+            else -> "#F0ECE0"
+        }
+        val landCommercial = when {
+            vividCar -> "#113128"
+            isDark -> "#1E2A3C"
+            else -> "#EBE4D3"
+        }
+        val landCivic = when {
+            vividCar -> "#10352B"
+            isDark -> "#1B2E36"
+            else -> "#E6EBDF"
+        }
+        val roadResidential = when {
+            vividCar -> "#2B4F45"
+            isDark -> "#34455B"
+            else -> "#FFFFFF"
+        }
+        val roadSecondary = when {
+            vividCar -> "#3C6E60"
+            isDark -> "#43587A"
+            else -> "#FFFDF8"
+        }
+        val roadPrimary = when {
+            vividCar -> "#518F7C"
+            isDark -> "#566F96"
+            else -> "#FFF8E8"
+        }
+        val roadMotorway = when {
+            vividCar -> "#75B09E"
+            isDark -> "#7088B0"
+            else -> "#F5DFB0"
+        }
+        val roadOutline = when {
+            vividCar -> "#04120E"
+            isDark -> "#0C1219"
+            else -> "#CFC6B2"
+        }
+        val textColor = when {
+            vividCar -> "#F4F7F5"
+            isDark -> "#EDF2F7"
+            else -> "#182622"
+        }
+        val textHalo = when {
+            vividCar -> "#04120E"
+            isDark -> "#0B1117"
+            else -> "#F8F5EE"
+        }
+        val placeColor = when {
+            vividCar -> "#E5BC54"
+            isDark -> "#E5C67D"
+            else -> "#0E4D3B"
+        }
 
         val preferArabic = when (labelLanguage) {
             MapsPrefs.LabelLanguage.ARABIC -> true

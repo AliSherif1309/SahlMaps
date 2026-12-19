@@ -434,6 +434,7 @@ class SettingsActivity : AppCompatActivity() {
                 navToggleRow(R.drawable.ic_voice, getString(R.string.settings_voice_label), null, prefs.voiceEnabled) { prefs.voiceEnabled = it },
                 navToggleRow(R.drawable.ic_mosque, getString(R.string.settings_prayer_eta_label), getString(R.string.settings_prayer_eta_sub), prefs.prayerEtaEnabled) { prefs.prayerEtaEnabled = it },
                 navToggleRow(R.drawable.ic_speed_camera, getString(R.string.settings_speed_alerts), null, prefs.speedAlertsEnabled) { prefs.speedAlertsEnabled = it },
+                navToggleRow(R.drawable.ic_overview, getString(R.string.settings_aa_always_dark), getString(R.string.settings_aa_always_dark_sub), prefs.alwaysDarkOnCar) { prefs.alwaysDarkOnCar = it },
                 navToggleRow(R.drawable.ic_roadwork, getString(R.string.settings_avoid_tolls), null, prefs.avoidTolls) { prefs.avoidTolls = it },
                 navToggleRow(R.drawable.ic_overview, getString(R.string.settings_avoid_highways), null, prefs.avoidHighways) { prefs.avoidHighways = it },
                 navToggleRow(R.drawable.ic_warning, getString(R.string.settings_avoid_ferries), null, prefs.avoidFerries) { prefs.avoidFerries = it }

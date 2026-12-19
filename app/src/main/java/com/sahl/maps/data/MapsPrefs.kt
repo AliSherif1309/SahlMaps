@@ -83,6 +83,10 @@ class MapsPrefs(context: Context) {
         get() = prefs.getBoolean(KEY_SPEED_ALERTS, true)
         set(value) = prefs.edit().putBoolean(KEY_SPEED_ALERTS, value).apply()
 
+    var alwaysDarkOnCar: Boolean
+        get() = prefs.getBoolean(KEY_ALWAYS_DARK_ON_CAR, true)
+        set(value) = prefs.edit().putBoolean(KEY_ALWAYS_DARK_ON_CAR, value).apply()
+
     var navAvatarStyle: NavAvatarStyle
         get() {
             val raw = prefs.getString(KEY_AVATAR_STYLE, NavAvatarStyle.FLOATING_ARROW_3D.name)
@@ -116,6 +120,7 @@ class MapsPrefs(context: Context) {
         private const val KEY_AVOID_FERRIES = "avoid_ferries"
         private const val KEY_TRAVEL_MODE = "travel_mode"
         private const val KEY_SPEED_ALERTS = "speed_alerts"
+        private const val KEY_ALWAYS_DARK_ON_CAR = "always_dark_on_car"
         private const val KEY_AVATAR_STYLE = "nav_avatar_style"
         private const val KEY_AVATAR_COLOR = "nav_avatar_color"
     }
