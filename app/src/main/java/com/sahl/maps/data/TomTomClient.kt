@@ -576,11 +576,7 @@ class TomTomClient {
                     val type = sec.optString("sectionType")
                     if (type.equals("TRAFFIC", ignoreCase = true)) {
                         val mag = sec.optInt("magnitudeOfDelay", 0)
-                        val level = when {
-                            mag >= 3 -> CongestionLevel.HEAVY
-                            mag >= 1 -> CongestionLevel.MODERATE
-                            else -> CongestionLevel.CLEAR
-                        }
+                        val level = mapTrafficLevel(mag)
                         trafficSections.add(
                             TrafficSection(
                                 startPointIndex = sec.optInt("startPointIndex", 0),
@@ -614,6 +610,13 @@ class TomTomClient {
                 trafficDelaySeconds = trafficDelaySeconds,
                 speedLimitSections = speedLimitSections
             )
+        }
+
+        fun mapTrafficLevel(magnitudeOfDelay: Int): CongestionLevel = when {
+            magnitudeOfDelay >= 3 -> CongestionLevel.HEAVY
+            magnitudeOfDelay == 2 -> CongestionLevel.SLOW
+            magnitudeOfDelay == 1 -> CongestionLevel.MODERATE
+            else -> CongestionLevel.CLEAR
         }
 
         fun mapManeuver(raw: String): ManeuverKind = when (raw.uppercase()) {

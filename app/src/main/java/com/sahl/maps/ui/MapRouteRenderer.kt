@@ -75,6 +75,7 @@ object MapRouteRenderer {
     private const val SRC_ROUTE_TRAVERSED = "sahl-route-traversed-src"
     private const val SRC_ROUTE_BASE = "sahl-route-base-src"
     private const val SRC_ROUTE_TRAFFIC_MOD = "sahl-route-mod-src"
+    private const val SRC_ROUTE_TRAFFIC_SLOW = "sahl-route-slow-src"
     private const val SRC_ROUTE_TRAFFIC_HEAVY = "sahl-route-heavy-src"
     private const val SRC_TURN_ARROW_LINE = "sahl-turn-arrow-line-src"
     private const val SRC_TURN_ARROW_HEAD = "sahl-turn-arrow-head-src"
@@ -91,6 +92,7 @@ object MapRouteRenderer {
     private const val LYR_ROUTE_CASING = "sahl-route-casing"
     private const val LYR_ROUTE_CLEAR = "sahl-route-clear"
     private const val LYR_ROUTE_MOD = "sahl-route-mod"
+    private const val LYR_ROUTE_SLOW = "sahl-route-slow"
     private const val LYR_ROUTE_HEAVY = "sahl-route-heavy"
     private const val LYR_ROUTE_SHEEN = "sahl-route-sheen"
     private const val LYR_ROUTE_CHEVRONS = "sahl-route-chevrons"
@@ -930,6 +932,7 @@ object MapRouteRenderer {
             addSourceIfMissing(style, GeoJsonSource(SRC_ROUTE_TRAVERSED))
             addSourceIfMissing(style, GeoJsonSource(SRC_ROUTE_BASE))
             addSourceIfMissing(style, GeoJsonSource(SRC_ROUTE_TRAFFIC_MOD))
+            addSourceIfMissing(style, GeoJsonSource(SRC_ROUTE_TRAFFIC_SLOW))
             addSourceIfMissing(style, GeoJsonSource(SRC_ROUTE_TRAFFIC_HEAVY))
             addSourceIfMissing(style, GeoJsonSource(SRC_TURN_ARROW_LINE))
             addSourceIfMissing(style, GeoJsonSource(SRC_TURN_ARROW_HEAD))
@@ -996,6 +999,16 @@ object MapRouteRenderer {
                 style,
                 LineLayer(LYR_ROUTE_CLEAR, SRC_ROUTE_BASE).withProperties(
                     lineColor("#00D69E"),
+                    lineWidth(zoomWidthExpr(1.4f, 8 to 5.0f, 13 to 9.8f, 17 to 15.0f)),
+                    lineCap(Property.LINE_CAP_ROUND),
+                    lineJoin(Property.LINE_JOIN_ROUND)
+                ),
+                labelAnchor
+            )
+            addLayerBelowIfMissing(
+                style,
+                LineLayer(LYR_ROUTE_SLOW, SRC_ROUTE_TRAFFIC_SLOW).withProperties(
+                    lineColor("#F97316"),
                     lineWidth(zoomWidthExpr(1.4f, 8 to 5.0f, 13 to 9.8f, 17 to 15.0f)),
                     lineCap(Property.LINE_CAP_ROUND),
                     lineJoin(Property.LINE_JOIN_ROUND)
@@ -1367,6 +1380,7 @@ object MapRouteRenderer {
                 style.getSourceAs<GeoJsonSource>(SRC_ROUTE_TRAVERSED)?.setGeoJson(emptyFeatureCollection)
                 style.getSourceAs<GeoJsonSource>(SRC_ROUTE_BASE)?.setGeoJson(emptyFeatureCollection)
                 style.getSourceAs<GeoJsonSource>(SRC_ROUTE_TRAFFIC_MOD)?.setGeoJson(emptyFeatureCollection)
+                style.getSourceAs<GeoJsonSource>(SRC_ROUTE_TRAFFIC_SLOW)?.setGeoJson(emptyFeatureCollection)
                 style.getSourceAs<GeoJsonSource>(SRC_ROUTE_TRAFFIC_HEAVY)?.setGeoJson(emptyFeatureCollection)
                 style.getSourceAs<GeoJsonSource>(SRC_DEST)?.setGeoJson(emptyFeatureCollection)
                 style.getSourceAs<GeoJsonSource>(SRC_TURN_ARROW_LINE)?.setGeoJson(emptyFeatureCollection)
@@ -1410,6 +1424,7 @@ object MapRouteRenderer {
             } else null
 
             val modFeatures = ArrayList<Feature>(cache.trafficSections.size)
+            val slowFeatures = ArrayList<Feature>(cache.trafficSections.size)
             val heavyFeatures = ArrayList<Feature>(cache.trafficSections.size)
             val splitSeg = proj?.segmentIndex ?: mappedIdx
             val splitGeo = proj?.projected
@@ -1425,6 +1440,7 @@ object MapRouteRenderer {
                     val feat = Feature.fromGeometry(LineString.fromLngLats(segGeo.map { Point.fromLngLat(it.lon, it.lat) }))
                     when (sec.level) {
                         CongestionLevel.MODERATE -> modFeatures.add(feat)
+                        CongestionLevel.SLOW -> slowFeatures.add(feat)
                         CongestionLevel.HEAVY -> heavyFeatures.add(feat)
                         CongestionLevel.CLEAR -> Unit
                     }
@@ -1433,6 +1449,7 @@ object MapRouteRenderer {
 
             val altCollection = FeatureCollection.fromFeatures(altFeatures)
             val modCollection = FeatureCollection.fromFeatures(modFeatures)
+            val slowCollection = FeatureCollection.fromFeatures(slowFeatures)
             val heavyCollection = FeatureCollection.fromFeatures(heavyFeatures)
             val destFeature = Feature.fromGeometry(Point.fromLngLat(destPt!!.lon, destPt.lat))
 
@@ -1448,6 +1465,7 @@ object MapRouteRenderer {
                     baseSrc?.setGeoJson(emptyFeatureCollection)
                 }
                 style.getSourceAs<GeoJsonSource>(SRC_ROUTE_TRAFFIC_MOD)?.setGeoJson(modCollection)
+                style.getSourceAs<GeoJsonSource>(SRC_ROUTE_TRAFFIC_SLOW)?.setGeoJson(slowCollection)
                 style.getSourceAs<GeoJsonSource>(SRC_ROUTE_TRAFFIC_HEAVY)?.setGeoJson(heavyCollection)
                 style.getSourceAs<GeoJsonSource>(SRC_DEST)?.setGeoJson(destFeature)
             }
@@ -1492,9 +1510,11 @@ object MapRouteRenderer {
             )
 
             val modCollection: FeatureCollection?
+            val slowCollection: FeatureCollection?
             val heavyCollection: FeatureCollection?
             if (cache.trafficSections.isNotEmpty()) {
                 val modFeatures = ArrayList<Feature>(cache.trafficSections.size)
+                val slowFeatures = ArrayList<Feature>(cache.trafficSections.size)
                 val heavyFeatures = ArrayList<Feature>(cache.trafficSections.size)
                 for (sec in cache.trafficSections) {
                     val segGeo = sliceTrafficSegment(cache.smoothedPoints, sec.startIdx, sec.endIdx, segIdx, splitGeo)
@@ -1502,23 +1522,27 @@ object MapRouteRenderer {
                         val feat = Feature.fromGeometry(LineString.fromLngLats(segGeo.map { Point.fromLngLat(it.lon, it.lat) }))
                         when (sec.level) {
                             CongestionLevel.MODERATE -> modFeatures.add(feat)
+                            CongestionLevel.SLOW -> slowFeatures.add(feat)
                             CongestionLevel.HEAVY -> heavyFeatures.add(feat)
                             CongestionLevel.CLEAR -> Unit
                         }
                     }
                 }
                 modCollection = FeatureCollection.fromFeatures(modFeatures)
+                slowCollection = FeatureCollection.fromFeatures(slowFeatures)
                 heavyCollection = FeatureCollection.fromFeatures(heavyFeatures)
             } else {
                 modCollection = null
+                slowCollection = null
                 heavyCollection = null
             }
 
             runOnMainIfLoaded(style) {
                 style.getSourceAs<GeoJsonSource>(SRC_ROUTE_TRAVERSED)?.setGeoJson(emptyFeatureCollection)
                 style.getSourceAs<GeoJsonSource>(SRC_ROUTE_BASE)?.setGeoJson(aheadFeature)
-                if (modCollection != null && heavyCollection != null) {
+                if (modCollection != null && slowCollection != null && heavyCollection != null) {
                     style.getSourceAs<GeoJsonSource>(SRC_ROUTE_TRAFFIC_MOD)?.setGeoJson(modCollection)
+                    style.getSourceAs<GeoJsonSource>(SRC_ROUTE_TRAFFIC_SLOW)?.setGeoJson(slowCollection)
                     style.getSourceAs<GeoJsonSource>(SRC_ROUTE_TRAFFIC_HEAVY)?.setGeoJson(heavyCollection)
                 }
             }

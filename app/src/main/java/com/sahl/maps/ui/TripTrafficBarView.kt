@@ -45,6 +45,10 @@ class TripTrafficBarView @JvmOverloads constructor(
         color = Color.parseColor("#F59E0B")
         style = Paint.Style.FILL
     }
+    private val slowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#F97316")
+        style = Paint.Style.FILL
+    }
     private val heavyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.parseColor("#EF4444")
         style = Paint.Style.FILL
@@ -124,6 +128,7 @@ class TripTrafficBarView @JvmOverloads constructor(
             if (eIdx <= sIdx) continue
             val paint = when (sec.level) {
                 CongestionLevel.MODERATE -> modPaint
+                CongestionLevel.SLOW -> slowPaint
                 CongestionLevel.HEAVY -> heavyPaint
                 CongestionLevel.CLEAR -> continue
             }

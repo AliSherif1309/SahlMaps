@@ -107,7 +107,7 @@ internal object CarNavModelMapper {
         LaneArrow.UTURN -> LaneDirection.SHAPE_U_TURN_LEFT
     }
 
-    private fun toCarManeuverType(kind: ManeuverKind?): Int = when (kind) {
+    internal fun toCarManeuverType(kind: ManeuverKind?): Int = when (kind) {
         ManeuverKind.TURN_LEFT -> Maneuver.TYPE_TURN_NORMAL_LEFT
         ManeuverKind.TURN_RIGHT -> Maneuver.TYPE_TURN_NORMAL_RIGHT
         ManeuverKind.SLIGHT_LEFT -> Maneuver.TYPE_TURN_SLIGHT_LEFT

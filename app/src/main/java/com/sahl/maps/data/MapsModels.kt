@@ -110,6 +110,7 @@ data class NavStep(
 enum class CongestionLevel {
     CLEAR,
     MODERATE,
+    SLOW,
     HEAVY
 }
 
