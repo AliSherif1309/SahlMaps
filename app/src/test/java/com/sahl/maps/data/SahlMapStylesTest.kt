@@ -26,8 +26,8 @@ class SahlMapStylesTest {
         assertTrue(json.contains("\"road-secondary\""))
         assertTrue(json.contains("\"road-primary\""))
         assertTrue(json.contains("\"symbol-spacing\""))
-        for (hex in listOf("#161E29", "#0D2438", "#142B24", "#223045", "#41587D", "#34455B", "#43587A", "#566F96", "#7088B0", "#0C1219")) {
-            assertTrue("Missing Doha Obsidian color $hex", json.contains(hex))
+        for (hex in listOf("#071813", "#07282A", "#0D2820", "#13332A", "#1A4035", "#235547", "#3A7463", "#04100C", "#E5BC54")) {
+            assertTrue("Missing Velvet-Emerald color $hex", json.contains(hex))
         }
     }
 

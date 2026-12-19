@@ -17,8 +17,18 @@ internal object CarIconCache {
     private val icons = ConcurrentHashMap<Int, CarIcon>()
 
     val EMERALD_BG: CarColor = CarColor.createCustom(
-        Color.parseColor("#0E4D3B"),
-        Color.parseColor("#0E4D3B")
+        Color.parseColor("#091E18"),
+        Color.parseColor("#091E18")
+    )
+
+    val GOLD_ACCENT: CarColor = CarColor.createCustom(
+        Color.parseColor("#E5BC54"),
+        Color.parseColor("#E5BC54")
+    )
+
+    val EMERALD_ACCENT: CarColor = CarColor.createCustom(
+        Color.parseColor("#10B981"),
+        Color.parseColor("#10B981")
     )
 
     fun get(context: Context, @DrawableRes resId: Int): CarIcon =

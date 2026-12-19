@@ -182,12 +182,24 @@ internal class CarSpeedHudView(context: Context) : View(context) {
             val radius = signDiameterPx / 2f
             val cx = padHPx + speedBoxWidthPx + gapPx + radius
             val cy = h / 2f
-            canvas.drawCircle(cx, cy, radius, limitFillPaint)
-            canvas.drawCircle(cx, cy, radius - limitRingPaint.strokeWidth / 2f, limitRingPaint)
-            val fm = limitTextPaint.fontMetrics
-            val textY = cy - (fm.ascent + fm.descent) / 2f
-            canvas.drawText(limit.toString(), cx, textY, limitTextPaint)
+            drawLimitSign(canvas, cx, cy, radius, limit)
         }
+    }
+
+    private val limitCaptionPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = COLOR_LIMIT_TEXT
+        textAlign = Paint.Align.CENTER
+        typeface = boldTypeface
+        textSize = dp(7.5f)
+    }
+
+    private fun drawLimitSign(canvas: Canvas, cx: Float, cy: Float, radius: Float, limit: Int) {
+        canvas.drawCircle(cx, cy, radius, limitFillPaint)
+        canvas.drawCircle(cx, cy, radius - limitRingPaint.strokeWidth / 2f, limitRingPaint)
+        canvas.drawText("MAX", cx, cy - dp(8.5f), limitCaptionPaint)
+        val fm = limitTextPaint.fontMetrics
+        val textY = cy + dp(4.5f) - (fm.ascent + fm.descent) / 2f
+        canvas.drawText(limit.toString(), cx, textY, limitTextPaint)
     }
 
     private companion object {

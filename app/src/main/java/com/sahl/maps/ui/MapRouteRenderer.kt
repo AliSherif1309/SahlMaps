@@ -647,19 +647,19 @@ object MapRouteRenderer {
         // Soft drop shadow
         val shadow = Path(head).apply { offset(0f, 4f) }
         canvas.drawPath(shadow, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = 0x55000000
+            color = 0x66000000
             style = Paint.Style.FILL
         })
-        // Warm gold outer stroke
+        // Deep velvet-emerald dark outline for sharp contrast over route vertex
         canvas.drawPath(head, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#D4A359")
+            color = Color.parseColor("#071813")
             style = Paint.Style.STROKE
-            strokeWidth = 7f
+            strokeWidth = 9f
             strokeJoin = Paint.Join.ROUND
         })
-        // Crisp luminous white fill
+        // Glowing gold fill (#E5BC54)
         canvas.drawPath(head, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.WHITE
+            color = Color.parseColor("#E5BC54")
             style = Paint.Style.FILL
         })
         return bmp
@@ -893,6 +893,19 @@ object MapRouteRenderer {
         }
     }
 
+    fun updateVehiclePuck(
+        style: Style,
+        puckStyle: com.sahl.maps.data.VehiclePuckStyle
+    ) {
+        currentAvatarStyle = puckStyle.toNavAvatarStyle()
+        currentAvatarColor = puckStyle.toNavAvatarColor()
+        runOnMainIfLoaded(style) {
+            ensureLayers(style)
+            val bmp = NavAvatarRenderer.renderVehiclePuck(puckStyle)
+            addImageIfValid(style, IMG_PUCK_CHEVRON, bmp)
+        }
+    }
+
     fun updateAvatarAppearance(
         style: Style,
         avatarStyle: NavAvatarStyle,
@@ -973,15 +986,27 @@ object MapRouteRenderer {
                 labelAnchor
             )
 
-            // Flagship Sahl Emerald route ribbon: clean dark drop-shadow + deep emerald casing + luminous emerald-teal core
+            // Luxury Velvet-Emerald glowing route ribbon: dark outer casing -> soft neon glow -> vivid emerald core
             addLayerBelowIfMissing(
                 style,
                 LineLayer(LYR_ROUTE_SHADOW, SRC_ROUTE_BASE).withProperties(
-                    lineColor("#070C12"),
-                    lineOpacity(0.44f),
-                    lineWidth(zoomWidthExpr(1.4f, 8 to 9.5f, 13 to 16.5f, 17 to 25.0f)),
-                    lineBlur(4.2f),
-                    lineTranslate(arrayOf(0f, 3.0f)),
+                    lineColor("#030C09"),
+                    lineOpacity(0.55f),
+                    lineWidth(zoomWidthExpr(1.4f, 8 to 10.5f, 13 to 18.0f, 17 to 26.5f)),
+                    lineBlur(5.0f),
+                    lineTranslate(arrayOf(0f, 2.5f)),
+                    lineCap(Property.LINE_CAP_ROUND),
+                    lineJoin(Property.LINE_JOIN_ROUND)
+                ),
+                labelAnchor
+            )
+            addLayerBelowIfMissing(
+                style,
+                LineLayer("sahl-route-glow", SRC_ROUTE_BASE).withProperties(
+                    lineColor("#10B981"),
+                    lineOpacity(0.34f),
+                    lineWidth(zoomWidthExpr(1.4f, 8 to 9.0f, 13 to 16.0f, 17 to 24.0f)),
+                    lineBlur(8.0f),
                     lineCap(Property.LINE_CAP_ROUND),
                     lineJoin(Property.LINE_JOIN_ROUND)
                 ),
@@ -1000,7 +1025,7 @@ object MapRouteRenderer {
             addLayerBelowIfMissing(
                 style,
                 LineLayer(LYR_ROUTE_CLEAR, SRC_ROUTE_BASE).withProperties(
-                    lineColor("#00D69E"),
+                    lineColor("#10B981"),
                     lineWidth(zoomWidthExpr(1.4f, 8 to 5.0f, 13 to 9.8f, 17 to 15.0f)),
                     lineCap(Property.LINE_CAP_ROUND),
                     lineJoin(Property.LINE_JOIN_ROUND)

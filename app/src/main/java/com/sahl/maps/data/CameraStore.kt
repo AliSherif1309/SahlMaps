@@ -17,7 +17,8 @@ import java.util.UUID
 enum class CameraType {
     SPEED,
     SEATBELT_PHONE,
-    RED_LIGHT
+    RED_LIGHT,
+    SURVEILLANCE
 }
 
 data class CameraPin(
@@ -104,10 +105,20 @@ class CameraStore(private val context: Context) {
 
     fun importCustomJson(json: String): Result<Int> = runCatching {
         val incoming = importCustomCamerasJson(json)
-        val existingById = LinkedHashMap<String, CameraPin>()
-        cachedCustom.forEach { existingById[it.id] = it }
-        incoming.forEach { existingById[it.id] = it }
-        val merged = existingById.values.toList()
+        val merged = deduplicateCameras(cachedCustom + incoming)
+        cachedCustom = merged
+        persistList(customFile, merged)
+        incoming.size
+    }
+
+    fun importCustomFile(content: String): Result<Int> = runCatching {
+        val trimmed = content.trim()
+        val incoming = if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
+            importCustomCamerasJson(trimmed)
+        } else {
+            parseCamerasCsv(trimmed)
+        }
+        val merged = deduplicateCameras(cachedCustom + incoming)
         cachedCustom = merged
         persistList(customFile, merged)
         incoming.size
@@ -167,27 +178,47 @@ class CameraStore(private val context: Context) {
 
         fun buildOverpassQuery(lat: Double, lon: Double, radiusMeters: Int = 60_000): String {
             val safeRadius = radiusMeters.coerceIn(5_000, 120_000)
-            return "[out:json][timeout:18];node[\"highway\"=\"speed_camera\"](around:$safeRadius,$lat,$lon);out body;"
+            return "[out:json][timeout:25];(" +
+                "node[\"highway\"=\"speed_camera\"](around:$safeRadius,$lat,$lon);" +
+                "relation[\"enforcement\"~\"maxspeed|traffic_signals\"](around:$safeRadius,$lat,$lon);" +
+                "node[\"man_made\"=\"surveillance\"][\"surveillance:type\"=\"camera\"](around:$safeRadius,$lat,$lon);" +
+                ");out center body;"
         }
 
         fun parseOverpassCameras(json: String): List<CameraPin> {
             val root = JSONObject(json)
             val elements = root.optJSONArray("elements") ?: return emptyList()
-            return buildList {
+            val raw = buildList {
                 for (i in 0 until elements.length()) {
                     val el = elements.optJSONObject(i) ?: continue
-                    if (el.optString("type") != "node") continue
-                    val lat = el.optDouble("lat", Double.NaN)
-                    val lon = el.optDouble("lon", Double.NaN)
+                    val elType = el.optString("type")
+                    val lat: Double
+                    val lon: Double
+                    when (elType) {
+                        "node" -> {
+                            lat = el.optDouble("lat", Double.NaN)
+                            lon = el.optDouble("lon", Double.NaN)
+                        }
+                        "relation", "way" -> {
+                            val center = el.optJSONObject("center") ?: continue
+                            lat = center.optDouble("lat", Double.NaN)
+                            lon = center.optDouble("lon", Double.NaN)
+                        }
+                        else -> continue
+                    }
                     if (!lat.isFinite() || !lon.isFinite()) continue
-                    val id = "osm_${el.optLong("id", i.toLong())}"
+                    val id = "osm_${elType}_${el.optLong("id", i.toLong())}"
                     val tags = el.optJSONObject("tags")
+                    val highwayTag = tags?.optString("highway")?.lowercase(Locale.ROOT).orEmpty()
+                    val manMade = tags?.optString("man_made")?.lowercase(Locale.ROOT).orEmpty()
+                    val enforcement = tags?.optString("enforcement")?.lowercase(Locale.ROOT).orEmpty()
                     val maxSpeed = tags?.optString("maxspeed")?.trim().orEmpty()
                     val dirRaw = tags?.optString("direction")?.trim().orEmpty()
                     val bearing = parseDirectionDegrees(dirRaw)
-                    val enforcement = tags?.optString("enforcement")?.lowercase(Locale.ROOT).orEmpty()
                     val type = when {
-                        enforcement.contains("red_light") -> CameraType.RED_LIGHT
+                        enforcement.contains("traffic_signals") || enforcement.contains("red_light") -> CameraType.RED_LIGHT
+                        highwayTag == "speed_camera" || enforcement.contains("maxspeed") -> CameraType.SPEED
+                        manMade == "surveillance" -> CameraType.SURVEILLANCE
                         else -> CameraType.SPEED
                     }
                     val label = if (maxSpeed.isNotBlank()) "$maxSpeed km/h" else ""
@@ -205,6 +236,29 @@ class CameraStore(private val context: Context) {
                     )
                 }
             }
+            return deduplicateCameras(raw)
+        }
+
+        private fun typePriority(type: CameraType): Int = when (type) {
+            CameraType.RED_LIGHT -> 3
+            CameraType.SEATBELT_PHONE -> 3
+            CameraType.SPEED -> 2
+            CameraType.SURVEILLANCE -> 1
+        }
+
+        internal fun deduplicateCameras(pins: List<CameraPin>, minDistanceMeters: Double = 25.0): List<CameraPin> {
+            val sorted = pins.sortedByDescending { typePriority(it.type) }
+            val result = ArrayList<CameraPin>(sorted.size)
+            for (pin in sorted) {
+                val duplicate = result.any { existing ->
+                    existing.id == pin.id ||
+                        com.sahl.maps.nav.GeoMath.distanceMeters(existing.point, pin.point) < minDistanceMeters
+                }
+                if (!duplicate) {
+                    result.add(pin)
+                }
+            }
+            return result
         }
 
         private fun parseDirectionDegrees(raw: String): Float? {
@@ -252,6 +306,69 @@ class CameraStore(private val context: Context) {
                 JSONObject(trimmed).optJSONArray("cameras") ?: JSONArray()
             }
             return parseCamerasArray(arr, isCustomDefault = true)
+        }
+
+        /**
+         * Parses common speedcam CSV formats (e.g. `lat,lon,type,speed,bearing` or `lon,lat,type,speed`).
+         * Automatically handles optional header rows and ignores malformed lines.
+         */
+        fun parseCamerasCsv(csv: String): List<CameraPin> {
+            val lines = csv.lineSequence().map { it.trim() }.filter { it.isNotEmpty() && !it.startsWith("#") }.toList()
+            if (lines.isEmpty()) return emptyList()
+            var startIdx = 0
+            val firstLower = lines.first().lowercase(Locale.ROOT)
+            var lonFirst = false
+            var latCol = 0
+            var lonCol = 1
+            var typeCol = 2
+            var labelCol = 3
+            var bearingCol = 4
+            if (firstLower.contains("lat") && firstLower.contains("lon")) {
+                startIdx = 1
+                val headers = firstLower.split(",").map { it.trim().removeSurrounding("\"") }
+                latCol = headers.indexOfFirst { it == "lat" || it == "latitude" || it == "y" }.takeIf { it >= 0 } ?: 0
+                lonCol = headers.indexOfFirst { it == "lon" || it == "lng" || it == "longitude" || it == "x" }.takeIf { it >= 0 } ?: 1
+                typeCol = headers.indexOfFirst { it == "type" || it == "category" }
+                labelCol = headers.indexOfFirst { it == "label" || it == "speed" || it == "maxspeed" || it == "name" }
+                bearingCol = headers.indexOfFirst { it == "bearing" || it == "direction" || it == "dir" }
+                lonFirst = lonCol < latCol
+            }
+            return buildList {
+                for (idx in startIdx until lines.size) {
+                    val cols = lines[idx].split(",").map { it.trim().removeSurrounding("\"") }
+                    if (cols.size < 2) continue
+                    var lat = cols.getOrNull(latCol)?.toDoubleOrNull() ?: continue
+                    var lon = cols.getOrNull(lonCol)?.toDoubleOrNull() ?: continue
+                    // Heuristic swap for headerless lon,lat rows (e.g. Qatar: lon ~51, lat ~25)
+                    if (startIdx == 0 && !lonFirst && lat in 45.0..60.0 && lon in 20.0..30.0) {
+                        val tmp = lat
+                        lat = lon
+                        lon = tmp
+                    }
+                    if (!lat.isFinite() || !lon.isFinite() || lat !in -90.0..90.0 || lon !in -180.0..180.0) continue
+                    val rawType = if (typeCol >= 0) cols.getOrNull(typeCol).orEmpty().uppercase(Locale.ROOT) else ""
+                    val type = when {
+                        rawType.contains("RED") || rawType.contains("SIGNAL") -> CameraType.RED_LIGHT
+                        rawType.contains("SEAT") || rawType.contains("PHONE") -> CameraType.SEATBELT_PHONE
+                        rawType.contains("SURV") -> CameraType.SURVEILLANCE
+                        else -> CameraType.SPEED
+                    }
+                    val label = if (labelCol >= 0) cols.getOrNull(labelCol).orEmpty() else ""
+                    val bearing = if (bearingCol >= 0) cols.getOrNull(bearingCol)?.let { parseDirectionDegrees(it) } else null
+                    add(
+                        CameraPin(
+                            id = "csv_${idx}_${"%.5f".format(Locale.US, lat)}_${"%.5f".format(Locale.US, lon)}",
+                            type = type,
+                            lat = lat,
+                            lon = lon,
+                            bearingDeg = bearing,
+                            isCustom = true,
+                            label = label,
+                            createdAtMs = 0L
+                        )
+                    )
+                }
+            }
         }
 
         private fun parseCamerasArray(json: String, isCustomDefault: Boolean): List<CameraPin> {

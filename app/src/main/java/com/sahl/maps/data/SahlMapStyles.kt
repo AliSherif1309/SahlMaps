@@ -70,84 +70,84 @@ object SahlMapStyles {
         val vividCar = isDark && highContrastCar
 
         val bg = when {
-            vividCar -> "#091E18"
-            isDark -> "#161E29"
+            vividCar -> "#071813"
+            isDark -> "#071813"
             else -> "#F4F1E8"
         }
         val water = when {
-            vividCar -> "#051A26"
-            isDark -> "#0D2438"
+            vividCar -> "#07282A"
+            isDark -> "#07282A"
             else -> "#C5DFDF"
         }
         val park = when {
             vividCar -> "#0B2B20"
-            isDark -> "#142B24"
+            isDark -> "#0B261E"
             else -> "#DAEBD9"
         }
         val building = when {
-            vividCar -> "#0F2C24"
-            isDark -> "#1C2634"
+            vividCar -> "#0D2820"
+            isDark -> "#0D2820"
             else -> "#EAE5D8"
         }
         val building3d = when {
-            vividCar -> "#12342A"
-            isDark -> "#212D3D"
+            vividCar -> "#0D2820"
+            isDark -> "#0D2820"
             else -> "#E0DACA"
         }
-        // Height-graded extrusion colours: low buildings sit back, towers catch more light.
+        // Height-graded extrusion colours: low buildings sit back, towers catch more emerald light.
         val bldLow = when {
-            vividCar -> "#13362C"
-            isDark -> "#223045"
+            vividCar -> "#0D2820"
+            isDark -> "#0D2820"
             else -> "#E8E2D2"
         }
         val bldMid = when {
-            vividCar -> "#1A473A"
-            isDark -> "#2F4260"
+            vividCar -> "#133A2E"
+            isDark -> "#123429"
             else -> "#DDD5C1"
         }
         val bldHigh = when {
-            vividCar -> "#245E4E"
-            isDark -> "#41587D"
+            vividCar -> "#1E5243"
+            isDark -> "#1A4638"
             else -> "#CCC2AB"
         }
         val landResidential = when {
-            vividCar -> "#0E2A22"
-            isDark -> "#1A2535"
+            vividCar -> "#091E18"
+            isDark -> "#091E18"
             else -> "#F0ECE0"
         }
         val landCommercial = when {
-            vividCar -> "#113128"
-            isDark -> "#1E2A3C"
+            vividCar -> "#0C261F"
+            isDark -> "#0C261F"
             else -> "#EBE4D3"
         }
         val landCivic = when {
-            vividCar -> "#10352B"
-            isDark -> "#1B2E36"
+            vividCar -> "#0B2920"
+            isDark -> "#0B2920"
             else -> "#E6EBDF"
         }
         val roadResidential = when {
-            vividCar -> "#2B4F45"
-            isDark -> "#34455B"
+            vividCar -> "#13332A"
+            isDark -> "#13332A"
             else -> "#FFFFFF"
         }
         val roadSecondary = when {
-            vividCar -> "#3C6E60"
-            isDark -> "#43587A"
+            vividCar -> "#1D4A3D"
+            isDark -> "#1A4035"
             else -> "#FFFDF8"
         }
         val roadPrimary = when {
-            vividCar -> "#518F7C"
-            isDark -> "#566F96"
+            vividCar -> "#2A6655"
+            isDark -> "#235547"
             else -> "#FFF8E8"
         }
         val roadMotorway = when {
-            vividCar -> "#75B09E"
-            isDark -> "#7088B0"
+            vividCar -> "#4A8F7A"
+            isDark -> "#3A7463"
             else -> "#F5DFB0"
         }
         val roadOutline = when {
-            vividCar -> "#04120E"
-            isDark -> "#0C1219"
+            vividCar -> "#04100C"
+            isDark -> "#04100C"
             else -> "#CFC6B2"
         }
         val textColor = when {
@@ -156,13 +156,13 @@ object SahlMapStyles {
             else -> "#182622"
         }
         val textHalo = when {
-            vividCar -> "#04120E"
-            isDark -> "#0B1117"
+            vividCar -> "#04100C"
+            isDark -> "#05120E"
             else -> "#F8F5EE"
         }
         val placeColor = when {
             vividCar -> "#E5BC54"
-            isDark -> "#E5C67D"
+            isDark -> "#E5BC54"
             else -> "#0E4D3B"
         }
 

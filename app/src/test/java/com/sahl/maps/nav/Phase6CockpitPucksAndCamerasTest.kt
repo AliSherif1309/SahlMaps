@@ -1,0 +1,114 @@
+package com.sahl.maps.nav
+
+import android.app.Application
+import com.sahl.maps.data.CameraStore
+import com.sahl.maps.data.CameraType
+import com.sahl.maps.data.MapsPrefs
+import com.sahl.maps.data.NavAvatarColor
+import com.sahl.maps.data.NavAvatarStyle
+import com.sahl.maps.data.VehiclePuckStyle
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], application = Application::class)
+class Phase6CockpitPucksAndCamerasTest {
+
+    @Test
+    fun vehiclePuckStyle_fromStorageAndMapping() {
+        assertEquals(VehiclePuckStyle.SUV_3D, VehiclePuckStyle.fromStorage(null))
+        assertEquals(VehiclePuckStyle.SUV_3D, VehiclePuckStyle.fromStorage("unknown"))
+        assertEquals(VehiclePuckStyle.GOLD_CHEVRON, VehiclePuckStyle.fromStorage("gold_chevron"))
+        assertEquals(VehiclePuckStyle.STEALTH, VehiclePuckStyle.fromStorage("STEALTH"))
+
+        assertEquals(NavAvatarStyle.SUV_4X4, VehiclePuckStyle.SUV_3D.toNavAvatarStyle())
+        assertEquals(NavAvatarColor.SAHL_EMERALD, VehiclePuckStyle.SUV_3D.toNavAvatarColor())
+        assertEquals(NavAvatarStyle.SHARP_GOLD_ARROW, VehiclePuckStyle.GOLD_CHEVRON.toNavAvatarStyle())
+        assertEquals(NavAvatarColor.WARM_GOLD, VehiclePuckStyle.GOLD_CHEVRON.toNavAvatarColor())
+        assertEquals(NavAvatarStyle.FLOATING_ARROW_3D, VehiclePuckStyle.STEALTH.toNavAvatarStyle())
+    }
+
+    @Test
+    fun mapsPrefs_vehiclePuckStylePersists() {
+        val ctx = RuntimeEnvironment.getApplication()
+        val prefs = MapsPrefs(ctx)
+        assertEquals(VehiclePuckStyle.SUV_3D, prefs.vehiclePuckStyle)
+        prefs.vehiclePuckStyle = VehiclePuckStyle.GOLD_CHEVRON
+        assertEquals(VehiclePuckStyle.GOLD_CHEVRON, MapsPrefs(ctx).vehiclePuckStyle)
+        prefs.vehiclePuckStyle = VehiclePuckStyle.STEALTH
+        assertEquals(VehiclePuckStyle.STEALTH, MapsPrefs(ctx).vehiclePuckStyle)
+    }
+
+    @Test
+    fun overpassQuery_includesAllThreeEnforcementTags() {
+        val q = CameraStore.buildOverpassQuery(25.2854, 51.5310, 60_000)
+        assertTrue(q.contains("highway\"=\"speed_camera"))
+        assertTrue(q.contains("relation[\"enforcement\""))
+        assertTrue(q.contains("man_made\"=\"surveillance"))
+        assertTrue(q.contains("out center body"))
+    }
+
+    @Test
+    fun parseOverpassCameras_parsesNodesRelationsAndDeduplicates() {
+        val json = """
+            {
+              "elements": [
+                {
+                  "type": "node",
+                  "id": 101,
+                  "lat": 25.28540,
+                  "lon": 51.53100,
+                  "tags": { "highway": "speed_camera", "maxspeed": "100", "direction": "N" }
+                },
+                {
+                  "type": "node",
+                  "id": 102,
+                  "lat": 25.28542,
+                  "lon": 51.53101,
+                  "tags": { "man_made": "surveillance", "surveillance:type": "camera" }
+                },
+                {
+                  "type": "relation",
+                  "id": 201,
+                  "center": { "lat": 25.31000, "lon": 51.52000 },
+                  "tags": { "enforcement": "traffic_signals", "direction": "90" }
+                }
+              ]
+            }
+        """.trimIndent()
+        val parsed = CameraStore.parseOverpassCameras(json)
+        assertEquals(2, parsed.size)
+        assertTrue(parsed.any { it.type == CameraType.SPEED && it.label == "100 km/h" && it.bearingDeg == 0f })
+        assertTrue(parsed.any { it.type == CameraType.RED_LIGHT && it.bearingDeg == 90f })
+    }
+
+    @Test
+    fun parseCamerasCsv_supportsHeadersAndHeaderlessLonLatSwap() {
+        val withHeader = """
+            # Doha cameras
+            lat,lon,type,speed,bearing
+            25.2854,51.5310,speed,80 km/h,E
+            25.3000,51.5100,red_light,Corniche,180
+            bad,row
+        """.trimIndent()
+        val parsedHeader = CameraStore.parseCamerasCsv(withHeader)
+        assertEquals(2, parsedHeader.size)
+        assertEquals(CameraType.SPEED, parsedHeader[0].type)
+        assertEquals(90f, parsedHeader[0].bearingDeg)
+        assertEquals(CameraType.RED_LIGHT, parsedHeader[1].type)
+        assertEquals(180f, parsedHeader[1].bearingDeg)
+
+        val lonLatHeaderless = "51.5310,25.2854,seatbelt_phone,D-Ring,270"
+        val parsedSwap = CameraStore.parseCamerasCsv(lonLatHeaderless)
+        assertEquals(1, parsedSwap.size)
+        assertEquals(25.2854, parsedSwap[0].lat, 0.0001)
+        assertEquals(51.5310, parsedSwap[0].lon, 0.0001)
+        assertEquals(CameraType.SEATBELT_PHONE, parsedSwap[0].type)
+        assertEquals(270f, parsedSwap[0].bearingDeg)
+    }
+}
