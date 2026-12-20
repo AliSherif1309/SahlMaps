@@ -40,6 +40,7 @@ class NavigationService : Service(), LocationListener {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var locationManager: LocationManager? = null
     private var lastGpsFixMs: Long = 0L
+    private var lastCallbackElapsedMs: Long = 0L
     private var hasPriorValidFix: Boolean = false
     private val gpsThrottle = GpsThrottle()
     private var isForegroundStarted = false
@@ -73,10 +74,24 @@ class NavigationService : Service(), LocationListener {
             return
         }
         serviceRunning = true
+        lastCallbackElapsedMs = SystemClock.elapsedRealtime()
         seedLastKnownLocation()
         startLocationUpdates(gpsThrottle.current)
 
         val engine = (application as? SahlMapsApp)?.navEngine ?: return
+        // Lightweight watchdog: re-register location listener if no fix arrives for > 4s while navigating or in AA.
+        scope.launch {
+            while (true) {
+                kotlinx.coroutines.delay(WATCHDOG_INTERVAL_MS)
+                val isNav = engine.state.value.mode == com.sahl.maps.data.NavMode.NAVIGATING
+                if (!carSessionActive && !isNav) continue
+                val staleMs = SystemClock.elapsedRealtime() - lastCallbackElapsedMs
+                if (staleMs > WATCHDOG_STALE_MS) {
+                    lastCallbackElapsedMs = SystemClock.elapsedRealtime()
+                    runCatching { startLocationUpdates(gpsThrottle.current) }
+                }
+            }
+        }
         scope.launch {
             engine.state.collectLatest { st ->
                 runCatching {
@@ -135,9 +150,17 @@ class NavigationService : Service(), LocationListener {
                     stopSelf()
                     return START_NOT_STICKY
                 }
+                // Keep foreground service & live free-drive GPS active for Android Auto
+                startLocationUpdates(gpsThrottle.current)
             }
             ACTION_TOGGLE_MUTE -> {
                 engine?.toggleVoiceMute()
+            }
+            else -> {
+                // Re-ensure 1Hz GPS listener is active when starting a 2nd/3rd route after End
+                if (shouldStayRunning(carSessionActive, engine?.state?.value?.mode)) {
+                    startLocationUpdates(gpsThrottle.current)
+                }
             }
         }
         if (!isForegroundStarted) {
@@ -289,6 +312,7 @@ class NavigationService : Service(), LocationListener {
 
     override fun onLocationChanged(location: Location) {
         if (!location.latitude.isFinite() || !location.longitude.isFinite()) return
+        lastCallbackElapsedMs = SystemClock.elapsedRealtime()
         val ageNs = SystemClock.elapsedRealtimeNanos() - location.elapsedRealtimeNanos
         if (location.elapsedRealtimeNanos > 0L && ageNs > 15_000_000_000L) return
 
@@ -418,6 +442,8 @@ class NavigationService : Service(), LocationListener {
         private const val ACTION_END_NAV = "com.sahl.maps.END_NAV"
         private const val ACTION_CAR_CONNECTED = "com.sahl.maps.CAR_CONNECTED"
         private const val ACTION_CAR_DISCONNECTED = "com.sahl.maps.CAR_DISCONNECTED"
+        private const val WATCHDOG_INTERVAL_MS = 2_000L
+        private const val WATCHDOG_STALE_MS = 4_000L
 
         private val activeMainCarSessions = AtomicInteger(0)
 

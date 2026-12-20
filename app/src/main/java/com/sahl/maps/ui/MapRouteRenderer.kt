@@ -444,8 +444,11 @@ object MapRouteRenderer {
         fallbackBearing: Float,
         routePoints: List<GeoPoint>,
         hintSegmentIndex: Int,
-        lookAheadMeters: Double = 32.0
+        lookAheadMeters: Double = 32.0,
+        distanceToNextStepMeters: Int = Int.MAX_VALUE
     ): Float {
+        // Never pre-rotate toward an upcoming turn segment within 80m of a maneuver.
+        if (distanceToNextStepMeters in 1..80) return fallbackBearing
         if (routePoints.size < 2) return fallbackBearing
         val proj = projectOntoPolyline(routePoints, currentPos, hintSegmentIndex) ?: return fallbackBearing
         val targetDist = lookAheadMeters.coerceIn(8.0, 40.0)
@@ -2289,13 +2292,18 @@ class ChoreographerNavLoop(
 
         val camTarget = if (isActiveNav) {
             val predLookAhead = (11.0 + speedKmh * 0.10).coerceIn(11.0, 22.0)
-            val predBearing = MapRouteRenderer.computePredictiveBearing(
-                currentPos = puckPt,
-                fallbackBearing = puckB,
-                routePoints = routePoints,
-                hintSegmentIndex = hintSegmentIndex,
-                lookAheadMeters = predLookAhead
-            )
+            val predBearing = if (distanceToNextStepMeters in 1..80) {
+                puckB
+            } else {
+                MapRouteRenderer.computePredictiveBearing(
+                    currentPos = puckPt,
+                    fallbackBearing = puckB,
+                    routePoints = routePoints,
+                    hintSegmentIndex = hintSegmentIndex,
+                    lookAheadMeters = predLookAhead,
+                    distanceToNextStepMeters = distanceToNextStepMeters
+                )
+            }
             cameraBearing = MapRouteRenderer.smoothBearingCircular(
                 currentDeg = cameraBearing,
                 targetDeg = predBearing,

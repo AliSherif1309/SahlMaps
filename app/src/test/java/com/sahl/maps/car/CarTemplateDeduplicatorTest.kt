@@ -1,5 +1,7 @@
 package com.sahl.maps.car
 
+import com.sahl.maps.data.CameraPin
+import com.sahl.maps.data.CameraType
 import com.sahl.maps.data.FasterRouteSuggestion
 import com.sahl.maps.data.GeoPoint
 import com.sahl.maps.data.HazardKind
@@ -66,5 +68,33 @@ class CarTemplateDeduplicatorTest {
         )
         val withFaster = base.copy(fasterRoute = FasterRouteSuggestion(dummyPlan, 240, "Save 4 min"))
         assertNotEquals(CarTemplateDeduplicator.keyFor(base), CarTemplateDeduplicator.keyFor(withFaster))
+    }
+
+    @Test
+    fun keyFor_changesWhenCameraDistanceCrossesBucketThresholds() {
+        val cam = CameraPin("cam1", GeoPoint(25.2850, 51.5300), CameraType.SPEED, 100, 0f)
+        val base = NavState(
+            mode = NavMode.NAVIGATING,
+            routeId = 1L,
+            currentStepIndex = 0,
+            distanceToNextStepMeters = 900,
+            remainingDistanceMeters = 4500,
+            remainingTimeSeconds = 300,
+            upcomingCamera = cam,
+            distanceToUpcomingCameraMeters = 400
+        )
+
+        val k400 = CarTemplateDeduplicator.keyFor(base)
+        val k415SameBucket = CarTemplateDeduplicator.keyFor(base.copy(distanceToUpcomingCameraMeters = 415))
+        val k350 = CarTemplateDeduplicator.keyFor(base.copy(distanceToUpcomingCameraMeters = 350))
+        val k200 = CarTemplateDeduplicator.keyFor(base.copy(distanceToUpcomingCameraMeters = 200))
+        val k180 = CarTemplateDeduplicator.keyFor(base.copy(distanceToUpcomingCameraMeters = 180))
+        val k190SameBucket = CarTemplateDeduplicator.keyFor(base.copy(distanceToUpcomingCameraMeters = 190))
+
+        assertEquals(k400, k415SameBucket)
+        assertNotEquals(k400, k350)
+        assertNotEquals(k350, k200)
+        assertNotEquals(k200, k180)
+        assertEquals(k180, k190SameBucket)
     }
 }

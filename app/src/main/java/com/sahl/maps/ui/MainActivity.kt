@@ -3250,7 +3250,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
 
     private fun startPassiveLocation() {
         if (isPassiveLocationRunning) return
-        if (NavigationService.carSessionActive) return
+        if (NavigationService.carSessionActive && NavigationService.serviceRunning) return
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION)
             != PackageManager.PERMISSION_GRANTED
         ) return
@@ -3322,7 +3322,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
     }
 
     override fun onLocationChanged(location: Location) {
-        if (app.navEngine.state.value.mode == NavMode.NAVIGATING || NavigationService.carSessionActive) return
+        if (app.navEngine.state.value.mode == NavMode.NAVIGATING || (NavigationService.carSessionActive && NavigationService.serviceRunning)) return
         if (!location.latitude.isFinite() || !location.longitude.isFinite()) return
         val hasB = location.hasBearing() && location.bearing.isFinite()
         val hasS = location.hasSpeed() && location.speed.isFinite()
