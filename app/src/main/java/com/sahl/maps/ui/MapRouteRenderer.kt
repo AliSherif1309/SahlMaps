@@ -796,7 +796,7 @@ object MapRouteRenderer {
         // Pill fill
         val bgColor = when {
             isSelected -> Color.parseColor("#0E4D3B")
-            isDark -> 0xEA16202B.toInt()
+            isDark -> 0xEA0C241D.toInt()
             else -> 0xF2FAF8F2.toInt()
         }
         canvas.drawRoundRect(rect, radius, radius, Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -1092,7 +1092,7 @@ object MapRouteRenderer {
             addLayerBelowIfMissing(
                 style,
                 LineLayer(LYR_ROUTE_TRAVERSED, SRC_ROUTE_TRAVERSED).withProperties(
-                    lineColor("#3B4D63"),
+                    lineColor("#1A3A32"),
                     lineOpacity(0.10f),
                     lineWidth(zoomWidthExpr(1.4f, 8 to 4f, 13 to 7.5f, 17 to 11f)),
                     lineCap(Property.LINE_CAP_ROUND),

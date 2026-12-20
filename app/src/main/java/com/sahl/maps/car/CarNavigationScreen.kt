@@ -45,7 +45,7 @@ class CarNavigationScreen(
     private val mapRenderer: CarMapSurfaceRenderer
 ) : Screen(carContext) {
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var collectScope: CoroutineScope? = null
     private var currentState: NavState = app.navEngine.state.value
     private var lastTemplateKey: CarTemplateDeduplicator.Key? = null
     private var lastPushedPreviewRouteId: Long = -1L
@@ -55,8 +55,11 @@ class CarNavigationScreen(
 
     init {
         lifecycle.addObserver(object : DefaultLifecycleObserver {
-            override fun onCreate(owner: LifecycleOwner) {
-                scope.launch {
+            override fun onStart(owner: LifecycleOwner) {
+                collectScope?.cancel()
+                val s = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+                collectScope = s
+                s.launch {
                     app.navEngine.state.collectLatest { st ->
                         currentState = st
                         // Guard against stack explosion when selecting alternative routes on CarRoutePreviewScreen
@@ -86,8 +89,14 @@ class CarNavigationScreen(
                 }
             }
 
+            override fun onStop(owner: LifecycleOwner) {
+                collectScope?.cancel()
+                collectScope = null
+            }
+
             override fun onDestroy(owner: LifecycleOwner) {
-                scope.cancel()
+                collectScope?.cancel()
+                collectScope = null
             }
         })
     }
@@ -232,12 +241,21 @@ class CarNavigationScreen(
                         }
                         .build()
                 )
-                builder.addAction(
-                    Action.Builder()
-                        .setIcon(CarIconCache.get(carContext, R.drawable.ic_report))
-                        .setOnClickListener { screenManager.push(CarReportScreen(carContext, app)) }
-                        .build()
-                )
+                if (shouldShowAltRouteActionInNav(st)) {
+                    builder.addAction(
+                        Action.Builder()
+                            .setTitle(carContext.getString(R.string.car_routes_action))
+                            .setOnClickListener { app.navEngine.cycleAlternativeRoute() }
+                            .build()
+                    )
+                } else {
+                    builder.addAction(
+                        Action.Builder()
+                            .setIcon(CarIconCache.get(carContext, R.drawable.ic_report))
+                            .setOnClickListener { screenManager.push(CarReportScreen(carContext, app)) }
+                            .build()
+                    )
+                }
                 builder.addAction(
                     Action.Builder()
                         .setIcon(CarIconCache.get(carContext, R.drawable.ic_close))
@@ -466,6 +484,9 @@ class CarNavigationScreen(
     }
 
     internal companion object {
+        internal fun shouldShowAltRouteActionInNav(st: NavState): Boolean =
+            st.mode == NavMode.NAVIGATING && st.alternatives.size > 1
+
         private const val ALERT_ID_FASTER_ROUTE = 101
         private const val ALERT_ID_REPORT = 102
         private const val ALERT_ID_INCIDENT = 103

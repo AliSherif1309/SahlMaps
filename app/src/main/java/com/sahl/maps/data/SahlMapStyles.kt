@@ -79,7 +79,7 @@ object SahlMapStyles {
             else -> "#F4F1E8"
         }
         val water = when {
-            vividCar -> "#0A3642"
+            vividCar -> "#062422"
             isDark -> "#07282A"
             else -> "#BDDADA"
         }
@@ -271,7 +271,7 @@ object SahlMapStyles {
                 put("source-layer", "water")
                 put("minzoom", 13)
                 put("paint", JSONObject().apply {
-                    put("line-color", if (isDark) "#165066" else "#96C5C5")
+                    put("line-color", if (isDark) "#0F3D36" else "#96C5C5")
                     put("line-width", expZoomWidth(1.3, 13 to 0.9, 18 to 1.8))
                     put("line-opacity", 0.22)
                 })
@@ -298,7 +298,7 @@ object SahlMapStyles {
                 put("minzoom", 11)
                 put("filter", JSONArray().put("in").put("class").put("apron").put("aerodrome"))
                 put("paint", JSONObject().apply {
-                    put("fill-color", if (isDark) "#222E3E" else "#E5DFCF")
+                    put("fill-color", if (isDark) "#112621" else "#E5DFCF")
                     put("fill-opacity", 0.75)
                 })
             })
@@ -311,7 +311,7 @@ object SahlMapStyles {
                 put("filter", JSONArray().put("in").put("class").put("runway").put("taxiway"))
                 put("layout", JSONObject().put("line-cap", "butt").put("line-join", "miter"))
                 put("paint", JSONObject().apply {
-                    put("line-color", if (isDark) "#304157" else "#CFC7B4")
+                    put("line-color", if (isDark) "#1B3830" else "#CFC7B4")
                     put("line-width", expZoomWidth(1.5, 11 to 2.0, 14 to 8.0, 17 to 22.0))
                 })
             })
@@ -628,7 +628,7 @@ object SahlMapStyles {
                     .put(JSONArray().put("in").put("class").put("motorway").put("trunk").put("primary"))
                     .put(JSONArray().put("!=").put("brunnel").put("tunnel")))
                 put("paint", JSONObject().apply {
-                    put("line-color", if (isDark) "#B9CAE2" else "#B8A98A")
+                    put("line-color", if (isDark) "#D8E6DF" else "#B8A98A")
                     put("line-opacity", 0.32)
                     put("line-dasharray", JSONArray().put(2.5).put(3.5))
                     put("line-width", expZoomWidth(1.4, 16 to 0.9, 18 to 1.6))
@@ -653,7 +653,7 @@ object SahlMapStyles {
                     put("text-keep-upright", false)
                 })
                 put("paint", JSONObject().apply {
-                    put("text-color", if (isDark) "#9EB2CC" else "#7E7767")
+                    put("text-color", if (isDark) "#C4D9CF" else "#7E7767")
                     put("text-opacity", 0.65)
                 })
             })
@@ -685,7 +685,7 @@ object SahlMapStyles {
                     put("text-max-width", 9)
                 })
                 put("paint", JSONObject().apply {
-                    put("text-color", if (isDark) "#B9C9DC" else "#3D524A")
+                    put("text-color", if (isDark) "#E5BC54" else "#3D524A")
                     put("text-halo-color", textHalo)
                     put("text-halo-width", 1.6)
                     put("text-halo-blur", 0.5)
@@ -768,7 +768,7 @@ object SahlMapStyles {
             put("glyphs", OPENFREEMAP_GLYPHS)
             put("light", JSONObject().apply {
                 put("anchor", "viewport")
-                put("color", if (isDark) "#A8BEE0" else "#FFF1D0")
+                put("color", if (isDark) "#D6D2C4" else "#FFF1D0")
                 put("intensity", if (isDark) 0.42 else 0.36)
                 put("position", JSONArray().put(1.4).put(215).put(38))
             })
