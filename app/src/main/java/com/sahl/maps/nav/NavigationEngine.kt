@@ -80,6 +80,8 @@ class NavigationEngine(
     private val announcedReportIds = ConcurrentHashMap.newKeySet<String>()
     private val dismissedReportIds = ConcurrentHashMap.newKeySet<String>()
     private val cameraAlertCooldowns = ConcurrentHashMap<String, Long>()
+    private var activeCameraId: String? = null
+    private var activeCameraMinDistMeters: Int? = null
     private val altRouteTracker = AlternativeRoutePolicy.AutoAdoptTracker()
     private val precomputedGeoms = ConcurrentHashMap<Long, PrecomputedRouteGeometry>()
     @Volatile private var lastIncidentsFetchMs: Long = 0L
@@ -672,6 +674,8 @@ class NavigationEngine(
         resetPromptTracking()
         announcedIncidentIds.clear()
         announcedReportIds.clear()
+        activeCameraId = null
+        activeCameraMinDistMeters = null
         navigationStartTimeMs = System.currentTimeMillis()
         lastFasterRouteCheckMs = navigationStartTimeMs
         _state.update {
@@ -712,6 +716,8 @@ class NavigationEngine(
         resetPromptTracking()
         announcedIncidentIds.clear()
         announcedReportIds.clear()
+        activeCameraId = null
+        activeCameraMinDistMeters = null
         altRouteTracker.reset()
         precomputedGeoms.clear()
         consecutiveOffRouteFixes = 0
@@ -953,8 +959,8 @@ class NavigationEngine(
 
         val effectiveBearing = when {
             hasValidBearing -> safeBearing
-            speedKmh < MIN_BEARING_SPEED_KMH -> cur.bearingDegrees
-            snapAligned && segBearing != null -> segBearing
+            speedKmh < 5 -> cur.bearingDegrees
+            snapAligned && segBearing != null && distToStep > 80 -> segBearing
             else -> cur.bearingDegrees
         }
 
@@ -1120,8 +1126,22 @@ class NavigationEngine(
             hasReliableBearing = hasReliableBearing,
             speedKmh = speedKmh,
             routePoints = routePoints,
-            traversedPointIndex = traversedIndex
-        ) ?: return null
+            traversedPointIndex = traversedIndex,
+            activeCameraId = activeCameraId,
+            activeCameraMinDistMeters = activeCameraMinDistMeters
+        )
+        if (visibleAlert == null) {
+            activeCameraId = null
+            activeCameraMinDistMeters = null
+            return null
+        }
+        if (visibleAlert.camera.id == activeCameraId) {
+            val prevMin = activeCameraMinDistMeters ?: visibleAlert.distanceMeters
+            activeCameraMinDistMeters = min(prevMin, visibleAlert.distanceMeters)
+        } else {
+            activeCameraId = visibleAlert.camera.id
+            activeCameraMinDistMeters = visibleAlert.distanceMeters
+        }
 
         // 2. Voice cooldown gated separately so TTS speaks once per 90s while banner counts down
         val lastSpoken = cameraAlertCooldowns[visibleAlert.camera.id]

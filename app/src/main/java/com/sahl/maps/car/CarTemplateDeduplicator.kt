@@ -27,7 +27,8 @@ object CarTemplateDeduplicator {
         val upcomingReportKind: HazardKind?,
         val upcomingReportDistBucket: Int?,
         val upcomingIncidentId: String?,
-        val upcomingCameraId: String? = null
+        val upcomingCameraId: String? = null,
+        val upcomingCameraDistBucket: Int? = null
     )
 
     fun keyFor(st: NavState): Key {
@@ -36,6 +37,7 @@ object CarTemplateDeduplicator {
         val remMinBucket = (st.remainingTimeSeconds.coerceAtLeast(0) + 30) / 60
         val delayMin = st.trafficDelaySeconds.coerceAtLeast(0) / 60
         val repDistBucket = st.distanceToUpcomingReportMeters?.let { bucketDistance(it) }
+        val camDistBucket = st.distanceToUpcomingCameraMeters?.let { bucketCameraDistance(it) }
 
         return Key(
             mode = st.mode,
@@ -54,8 +56,14 @@ object CarTemplateDeduplicator {
             upcomingReportKind = st.upcomingReport?.kind,
             upcomingReportDistBucket = repDistBucket,
             upcomingIncidentId = st.upcomingIncident?.id,
-            upcomingCameraId = st.upcomingCamera?.id
+            upcomingCameraId = st.upcomingCamera?.id,
+            upcomingCameraDistBucket = camDistBucket
         )
+    }
+
+    fun bucketCameraDistance(meters: Int): Int {
+        val m = meters.coerceAtLeast(0)
+        return if (m >= 200) (m / 50) * 50 else (m / 20) * 20
     }
 
     private fun bucketDistance(meters: Int): Int {

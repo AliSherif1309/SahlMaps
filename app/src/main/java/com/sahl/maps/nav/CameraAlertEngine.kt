@@ -3,6 +3,7 @@ package com.sahl.maps.nav
 import com.sahl.maps.data.CameraPin
 import com.sahl.maps.data.GeoPoint
 import kotlin.math.abs
+import kotlin.math.cos
 
 data class CameraAlertState(
     val camera: CameraPin,
@@ -10,17 +11,40 @@ data class CameraAlertState(
 )
 
 /**
- * Directional 400m camera alert engine:
- * - Triggers only when approaching a camera within [ALERT_RADIUS_METERS] (~400m) ahead
- * - Filters out behind-vehicle and opposite-direction cameras when heading is known
- * - Enforces per-camera cooldown so alerts never spam repeatedly
+ * Directional speed-adaptive camera alert engine:
+ * - Triggers ahead at 600m (>= 80 km/h), 450m (50-79 km/h), or 300m (< 50 km/h)
+ * - Uses forward-vector dot-product check (cone <= 40° in free-drive) and rejects cameras behind
+ * - Immediately dismisses once passed (distance increasing after reaching < 40m or behind cone)
+ * - Enforces per-camera cooldown for voice TTS so alerts never spam repeatedly
  */
 object CameraAlertEngine {
 
     const val ALERT_RADIUS_METERS = 400.0
+    const val LEAD_DIST_HIGH_SPEED_M = 600.0
+    const val LEAD_DIST_MED_SPEED_M = 450.0
+    const val LEAD_DIST_LOW_SPEED_M = 300.0
+    const val PASS_ARM_DISTANCE_M = 40
     const val MAX_AHEAD_ANGLE_DEG = 55f
+    const val FREE_DRIVE_CONE_DEG = 40f
+    const val NAV_CORRIDOR_CONE_DEG = 45f
     const val MAX_OPPOSITE_DIR_ANGLE_DEG = 70f
     const val DEFAULT_COOLDOWN_MS = 90_000L
+
+    fun leadDistanceMetersForSpeed(speedKmh: Float): Double = when {
+        !speedKmh.isFinite() || speedKmh < 50f -> LEAD_DIST_LOW_SPEED_M
+        speedKmh < 80f -> LEAD_DIST_MED_SPEED_M
+        else -> LEAD_DIST_HIGH_SPEED_M
+    }
+
+    fun isAheadDotProduct(
+        currentBearingDeg: Float,
+        bearingToCameraDeg: Float,
+        maxConeDeg: Float
+    ): Boolean {
+        val deltaRad = Math.toRadians(GeoMath.shortestAngleDelta(currentBearingDeg, bearingToCameraDeg).toDouble())
+        val thresholdCos = cos(Math.toRadians(maxConeDeg.toDouble()))
+        return cos(deltaRad) >= thresholdCos
+    }
 
     fun findApproachingCamera(
         cameras: List<CameraPin>,
@@ -45,14 +69,11 @@ object CameraAlertEngine {
 
             if (hasReliableBearing && currentBearingDeg.isFinite()) {
                 val bearingToCam = GeoMath.bearingDegrees(currentPos, cam.point)
-                val aheadDelta = abs(GeoMath.shortestAngleDelta(currentBearingDeg, bearingToCam))
-                // Ignore cameras behind or far off to the side
-                if (aheadDelta > MAX_AHEAD_ANGLE_DEG) continue
+                if (!isAheadDotProduct(currentBearingDeg, bearingToCam, MAX_AHEAD_ANGLE_DEG)) continue
 
                 val camHeading = cam.bearingDeg
                 if (camHeading != null && camHeading.isFinite()) {
                     val dirDelta = abs(GeoMath.shortestAngleDelta(currentBearingDeg, camHeading))
-                    // Ignore cameras explicitly aimed at the opposite lane/direction
                     if (dirDelta > MAX_OPPOSITE_DIR_ANGLE_DEG) continue
                 }
             }
@@ -66,9 +87,9 @@ object CameraAlertEngine {
 
     /**
      * Visual HUD tracking: returns the closest approaching camera with NO cooldown suppression
-     * so the on-screen camera banner counts down smoothly (400m -> 200m -> 50m) until passed.
-     * In active navigation, matches strictly against the upcoming route corridor (~35m) to avoid
-     * false alarms from parallel or cross streets; in free-drive, uses a tighter ±35° cone.
+     * so the on-screen camera banner counts down smoothly until passed.
+     * In active navigation, matches strictly against the upcoming route corridor (~35m) ahead
+     * of [traversedPointIndex]; in free-drive, uses a forward-vector cone <= 40°.
      */
     fun findVisibleApproachingCamera(
         cameras: List<CameraPin>,
@@ -78,7 +99,9 @@ object CameraAlertEngine {
         speedKmh: Float,
         routePoints: List<GeoPoint>? = null,
         traversedPointIndex: Int = 0,
-        alertRadiusMeters: Double = ALERT_RADIUS_METERS
+        alertRadiusMeters: Double = leadDistanceMetersForSpeed(speedKmh),
+        activeCameraId: String? = null,
+        activeCameraMinDistMeters: Int? = null
     ): CameraAlertState? {
         if (cameras.isEmpty() || !currentPos.lat.isFinite() || !currentPos.lon.isFinite()) return null
         if (speedKmh.isFinite() && speedKmh < 8f) return null
@@ -95,11 +118,19 @@ object CameraAlertEngine {
             val dist = GeoMath.distanceMeters(currentPos, cam.point)
             if (dist > alertRadiusMeters || dist >= bestDist) continue
 
+            // Dismiss immediately if vehicle reached < 40m of this camera and distance is now increasing
+            if (activeCameraId != null && cam.id == activeCameraId &&
+                activeCameraMinDistMeters != null &&
+                activeCameraMinDistMeters < PASS_ARM_DISTANCE_M &&
+                dist.toInt() > activeCameraMinDistMeters
+            ) {
+                continue
+            }
+
             if (hasReliableBearing && currentBearingDeg.isFinite()) {
                 val bearingToCam = GeoMath.bearingDegrees(currentPos, cam.point)
-                val aheadDelta = abs(GeoMath.shortestAngleDelta(currentBearingDeg, bearingToCam))
-                val maxCone = if (upcomingSlice != null) 45f else 35f
-                if (aheadDelta > maxCone) continue
+                val maxCone = if (upcomingSlice != null) NAV_CORRIDOR_CONE_DEG else FREE_DRIVE_CONE_DEG
+                if (!isAheadDotProduct(currentBearingDeg, bearingToCam, maxCone)) continue
 
                 val camHeading = cam.bearingDeg
                 if (camHeading != null && camHeading.isFinite()) {
@@ -111,6 +142,9 @@ object CameraAlertEngine {
             if (upcomingSlice != null) {
                 val distToRoute = GeoMath.distanceToPolylineMeters(cam.point, upcomingSlice)
                 if (distToRoute > 35.0) continue
+                // Require camera to lie strictly ahead of the current traversed segment on the route
+                val camSnap = GeoMath.snapToPolyline(cam.point, routePoints!!)
+                if (camSnap.segmentIndex < startIdx) continue
             }
 
             bestDist = dist

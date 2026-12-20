@@ -188,8 +188,12 @@ class CarNavigationScreen(
         val (sig, alert) = when {
             st.fasterRoute != null && st.mode == NavMode.NAVIGATING ->
                 "faster:${st.routeId}:${st.fasterRoute.savedSeconds}" to buildActiveAlert(st)
-            st.upcomingCamera != null ->
-                "cam:${st.upcomingCamera.id}" to buildActiveAlert(st)
+            st.upcomingCamera != null -> {
+                val bucket = st.distanceToUpcomingCameraMeters?.let {
+                    CarTemplateDeduplicator.bucketCameraDistance(it)
+                } ?: -1
+                "cam:${st.upcomingCamera.id}:$bucket" to buildActiveAlert(st)
+            }
             st.upcomingReport != null && st.mode == NavMode.NAVIGATING ->
                 "rep:${st.upcomingReport.id}" to buildActiveAlert(st)
             st.upcomingIncident != null && st.mode == NavMode.NAVIGATING ->
@@ -388,7 +392,7 @@ class CarNavigationScreen(
             return Alert.Builder(
                 ALERT_ID_CAMERA,
                 CarText.create(title),
-                10_000L
+                60_000L
             )
                 .setIcon(CarIconCache.get(carContext, R.drawable.ic_speed_camera))
                 .setCallback(object : AlertCallback {
