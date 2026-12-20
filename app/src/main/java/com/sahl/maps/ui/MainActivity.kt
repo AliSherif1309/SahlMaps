@@ -825,7 +825,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
                 return@addOnMapClickListener true
             }
 
-            if (st.mode == NavMode.PREVIEW && st.alternatives.size > 1) {
+            if ((st.mode == NavMode.PREVIEW || st.mode == NavMode.NAVIGATING) && st.alternatives.size > 1) {
                 val pillHit = runCatching {
                     val tapScreen = mlMap.projection.toScreenLocation(latLng)
                     mlMap.queryRenderedFeatures(tapScreen, MapRouteRenderer.LYR_ALT_ETA_PILLS).firstOrNull()
@@ -2800,14 +2800,14 @@ class MainActivity : AppCompatActivity(), LocationListener {
                 MapRouteRenderer.updateRoute(
                     style = style,
                     route = st.route,
-                    alternatives = if (isPreview) st.alternatives else emptyList(),
+                    alternatives = if (isPreview || isNav) st.alternatives else emptyList(),
                     selectedIndex = st.selectedRouteIndex,
                     traversedPointIndex = st.traversedPointIndex,
                     snappedPoint = if (isNav) st.displayLocation else null
                 )
                 MapRouteRenderer.updateAlternativeEtaPills(
                     style = style,
-                    alternatives = if (isPreview) st.alternatives else emptyList(),
+                    alternatives = if (isPreview || isNav) st.alternatives else emptyList(),
                     selectedIndex = st.selectedRouteIndex,
                     isDark = palette().isDark
                 ) { alt, _, isSelected ->
@@ -2946,14 +2946,14 @@ class MainActivity : AppCompatActivity(), LocationListener {
                     MapRouteRenderer.updateRoute(
                         style = style,
                         route = st.route,
-                        alternatives = if (st.mode == NavMode.PREVIEW) st.alternatives else emptyList(),
+                        alternatives = if (st.mode == NavMode.PREVIEW || st.mode == NavMode.NAVIGATING) st.alternatives else emptyList(),
                         selectedIndex = st.selectedRouteIndex,
                         traversedPointIndex = st.traversedPointIndex,
                         snappedPoint = if (st.mode == NavMode.NAVIGATING) st.displayLocation else null
                     )
                     MapRouteRenderer.updateAlternativeEtaPills(
                         style = style,
-                        alternatives = if (st.mode == NavMode.PREVIEW) st.alternatives else emptyList(),
+                        alternatives = if (st.mode == NavMode.PREVIEW || st.mode == NavMode.NAVIGATING) st.alternatives else emptyList(),
                         selectedIndex = st.selectedRouteIndex,
                         isDark = palette().isDark
                     ) { alt, _, isSelected ->
@@ -2974,13 +2974,15 @@ class MainActivity : AppCompatActivity(), LocationListener {
         if (isSelected) {
             return getString(R.string.eta_pill_fastest_fmt, dur)
         }
-        val baseSec = alternatives.firstOrNull()?.travelTimeSeconds ?: alt.travelTimeSeconds
-        val deltaMin = ((alt.travelTimeSeconds - baseSec) / 60.0).let { kotlin.math.round(it).toInt() }
-        return if (deltaMin > 0) {
-            getString(R.string.eta_pill_delta_fmt, deltaMin)
-        } else {
-            dur
-        }
+        val activeSec = alternatives.getOrNull(app.navEngine.state.value.selectedRouteIndex)?.travelTimeSeconds
+            ?: alternatives.firstOrNull()?.travelTimeSeconds
+            ?: alt.travelTimeSeconds
+        val isArabic = java.util.Locale.getDefault().language.equals("ar", ignoreCase = true)
+        return com.sahl.maps.nav.AlternativeRoutePolicy.formatDeltaLabel(
+            altTravelSeconds = alt.travelTimeSeconds,
+            activeTravelSeconds = activeSec,
+            isArabic = isArabic
+        )
     }
 
     private fun centerOn(point: GeoPoint, zoom: Double, bearing: Float = 0f, tiltOverride: Double? = null) {

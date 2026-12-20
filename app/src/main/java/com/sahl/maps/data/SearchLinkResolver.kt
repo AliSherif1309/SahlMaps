@@ -28,10 +28,10 @@ sealed class LinkResolution {
  */
 object SearchLinkResolver {
 
-    private const val TIMEOUT_MS = 4_000
+    private const val TIMEOUT_MS = 5_000
     private const val MAX_HOPS = 5
-    private const val MAX_HTML_SCAN_CHARS = 16_384
-    private const val USER_AGENT = "SahlMaps/2.0 (Android)"
+    private const val MAX_HTML_SCAN_CHARS = 32_768
+    private const val USER_AGENT = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
 
     private val URL_IN_TEXT_REGEX = Regex("""https?://[^\s<>"{}|\\^`\[\]]+""", RegexOption.IGNORE_CASE)
     private val GEO_IN_TEXT_REGEX = Regex("""geo:[^\s<>"{}|\\^`\[\]]+""", RegexOption.IGNORE_CASE)
@@ -40,6 +40,9 @@ object SearchLinkResolver {
     private val AT_COORDS_REGEX = Regex("""@([+-]?\d+(?:\.\d+)?),([+-]?\d+(?:\.\d+)?)""")
     private val QUERY_COORD_REGEX = Regex("""^([+-]?\d+(?:\.\d+)?)\s*,\s*([+-]?\d+(?:\.\d+)?)(?:\s*\((.+)\))?$""")
     private val EMBEDDED_LAT_LON_REGEX = Regex("""(?<![\d.])([+-]?\d{1,2}\.\d{3,})\s*,\s*([+-]?\d{1,3}\.\d{3,})(?![\d.])""")
+    private val WAZE_TO_LL_REGEX = Regex("""(?:^|ll\.)([+-]?\d+(?:\.\d+)?)\s*,\s*([+-]?\d+(?:\.\d+)?)""", RegexOption.IGNORE_CASE)
+    private val WAZE_JSON_LATLNG_REGEX = Regex(""""latLng"\s*:\s*\{\s*"lat"\s*:\s*([+-]?\d+(?:\.\d+)?)\s*,\s*"(?:lng|lon)"\s*:\s*([+-]?\d+(?:\.\d+)?)\s*\}""", RegexOption.IGNORE_CASE)
+    private val WAZE_HTML_LL_PARAM_REGEX = Regex("""[?&]ll=([+-]?\d+(?:\.\d+)?)(?:%2C|,)([+-]?\d+(?:\.\d+)?)""", RegexOption.IGNORE_CASE)
     private val PLACE_PATH_REGEX = Regex("""/maps/(?:place|search)/([^/?#]+)""", RegexOption.IGNORE_CASE)
 
     private val SUPPORTED_HOST_PATTERNS = listOf(
@@ -47,6 +50,8 @@ object SearchLinkResolver {
         Regex("""^(?:www\.)?goo\.gl$""", RegexOption.IGNORE_CASE),
         Regex("""^(?:www\.)?maps\.google\.[a-z.]+$""", RegexOption.IGNORE_CASE),
         Regex("""^(?:www\.)?google\.[a-z.]+$""", RegexOption.IGNORE_CASE),
+        Regex("""^(?:www\.)?waze\.com$""", RegexOption.IGNORE_CASE),
+        Regex("""^ul\.waze\.com$""", RegexOption.IGNORE_CASE),
         Regex("""^maps\.apple\.com$""", RegexOption.IGNORE_CASE)
     )
 
@@ -141,7 +146,23 @@ object SearchLinkResolver {
             }
         }
 
-        // 5. @lat,lon
+        // 4b. Waze to=ll.<lat>,<lon>
+        params["to"]?.let { toVal ->
+            val cleaned = toVal.trim()
+            if (cleaned.startsWith("ll.", ignoreCase = true)) {
+                WAZE_TO_LL_REGEX.find(cleaned)?.let { match ->
+                    validPoint(match.groupValues[1], match.groupValues[2])?.let { pt ->
+                        return LinkResolution.ExactCoordinate(
+                            point = pt,
+                            label = labelFromQuery ?: labelFromPath,
+                            sourceUrl = urlString
+                        )
+                    }
+                }
+            }
+        }
+
+        // 5. Google viewport @lat,lon ONLY if no exact pin/param exists
         AT_COORDS_REGEX.find(decodedFull)?.let { match ->
             validPoint(match.groupValues[1], match.groupValues[2])?.let { pt ->
                 return LinkResolution.ExactCoordinate(
@@ -161,7 +182,8 @@ object SearchLinkResolver {
             ?: params["address"]?.takeIf { it.isNotBlank() }
 
         return fallback?.trim()?.takeIf { it.isNotEmpty() }?.let {
-            LinkResolution.FallbackQuery(query = it, sourceUrl = urlString)
+            val cleaned = cleanSharedTitle(it)
+            if (cleaned.isNotEmpty()) LinkResolution.FallbackQuery(query = cleaned, sourceUrl = urlString) else null
         }
     }
 
@@ -219,7 +241,9 @@ object SearchLinkResolver {
             }
         }
 
-        return direct
+        return direct ?: cleanSharedTitle(trimmed).takeIf { it.length >= 2 }?.let {
+            LinkResolution.FallbackQuery(query = it, sourceUrl = mapUrl)
+        }
     }
 
     data class RedirectOutcome(
@@ -275,9 +299,19 @@ object SearchLinkResolver {
         return RedirectOutcome(currentUrl)
     }
 
-    private fun extractFromHtmlSnippet(html: String, sourceUrl: String): LinkResolution? {
+    internal fun extractFromHtmlSnippet(html: String, sourceUrl: String): LinkResolution? {
         val unescaped = html.replace("\\u003d", "=").replace("\\u0026", "&").replace("\\/", "/")
         BANG_3D4D_REGEX.find(unescaped)?.let { match ->
+            validPoint(match.groupValues[1], match.groupValues[2])?.let { pt ->
+                return LinkResolution.ExactCoordinate(point = pt, sourceUrl = sourceUrl)
+            }
+        }
+        WAZE_JSON_LATLNG_REGEX.find(unescaped)?.let { match ->
+            validPoint(match.groupValues[1], match.groupValues[2])?.let { pt ->
+                return LinkResolution.ExactCoordinate(point = pt, sourceUrl = sourceUrl)
+            }
+        }
+        WAZE_HTML_LL_PARAM_REGEX.find(unescaped)?.let { match ->
             validPoint(match.groupValues[1], match.groupValues[2])?.let { pt ->
                 return LinkResolution.ExactCoordinate(point = pt, sourceUrl = sourceUrl)
             }
@@ -288,6 +322,19 @@ object SearchLinkResolver {
             }
         }
         return null
+    }
+
+    internal fun cleanSharedTitle(rawText: String): String {
+        var s = URL_IN_TEXT_REGEX.replace(rawText, " ")
+        s = GEO_IN_TEXT_REGEX.replace(s, " ")
+        s = s.replace(
+            Regex("""(?i)\b(use waze to drive to|drive to|shared via|check out|sent from my .*|dropped pin|open in waze|open in google maps)\b[:\s-]*"""),
+            " "
+        )
+        s = s.replace(Regex("""[|\u2022\r\n\t]+"""), " ")
+            .replace(Regex("""\s{2,}"""), " ")
+            .trim(' ', '-', ',', ';', ':', '.', '!', '?')
+        return s.trim()
     }
 
     private fun extractPathLabel(path: String?): String? {

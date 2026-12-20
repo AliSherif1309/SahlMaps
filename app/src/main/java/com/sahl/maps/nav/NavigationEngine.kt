@@ -766,7 +766,15 @@ class NavigationEngine(
         // A weak GPS fix (towers, tunnels, parking) widens the margin to avoid false reroutes.
         val offRouteLimit = (safeAccuracy * 1.5).coerceIn(OFF_ROUTE_THRESHOLD_M, MAX_OFF_ROUTE_THRESHOLD_M)
         val isOnRoute = snap.distanceOffRouteMeters <= offRouteLimit
-        val snappedPos = if (isOnRoute) snap.snappedPoint else point
+        // Strict road-snap: only snap when within 18m AND GPS bearing is within 45 deg of segment.
+        // Otherwise show the driver's real filtered GPS position and heading immediately.
+        val snapAligned = GeoMath.isSnapAligned(
+            snap = snap,
+            polyline = route.points,
+            actualBearingDeg = safeBearing,
+            hasValidBearing = hasValidBearing
+        )
+        val snappedPos = if (snapAligned) snap.snappedPoint else point
         val alongDist = snap.distanceAlongRouteMeters
         val totalLen = snap.totalRouteLengthMeters.takeIf { it > 1.0 } ?: route.lengthMeters.toDouble().coerceAtLeast(1.0)
         val remainingDist = snap.remainingDistanceMeters.roundToInt()
@@ -797,11 +805,11 @@ class NavigationEngine(
             activeStep?.let { GeoMath.distanceMeters(snappedPos, it.point).roundToInt() } ?: remainingDist
         }
 
-        // Ignore low-speed GPS bearing noise (< 3 km/h); align to active route segment if moving slowly
+        // Ignore low-speed GPS bearing noise (< 3 km/h); never snap bearing if misaligned
         val effectiveBearing = when {
             hasValidBearing -> safeBearing
             speedKmh < MIN_BEARING_SPEED_KMH -> cur.bearingDegrees
-            snap.segmentIndex < route.points.lastIndex ->
+            snapAligned && snap.segmentIndex < route.points.lastIndex ->
                 GeoMath.bearingDegrees(route.points[snap.segmentIndex], route.points[snap.segmentIndex + 1])
             else -> cur.bearingDegrees
         }

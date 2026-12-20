@@ -158,12 +158,12 @@ class FederatedSearchEngineTest {
             reverseGeocodeProvider = { _, _, _, _ -> null }
         )
 
-        // 3 hits from TomTom+Photon, non-address query, blank Google key => 0 Nominatim, 0 Google calls
+        // Parallel Nominatim always runs alongside TomTom+Photon; blank Google key => 0 Google calls
         engine.search(
             "City Center",
             SearchContext(userLocation = dohaCenter, tomtomApiKey = "tt", googlePlacesApiKey = "", isOnline = true)
         )
-        assertEquals(0, nominatimCalls)
+        assertEquals(1, nominatimCalls)
         assertEquals(0, googleCalls)
 
         // Address-like query + non-blank Google key => Nominatim + Google both called
@@ -171,7 +171,7 @@ class FederatedSearchEngineTest {
             "Corniche Street 12",
             SearchContext(userLocation = dohaCenter, tomtomApiKey = "tt", googlePlacesApiKey = "gp-key", isOnline = true)
         )
-        assertEquals(1, nominatimCalls)
+        assertEquals(2, nominatimCalls)
         assertEquals(1, googleCalls)
     }
 }

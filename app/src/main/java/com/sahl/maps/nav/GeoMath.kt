@@ -43,6 +43,36 @@ object GeoMath {
     const val LOCAL_WINDOW_BACK = 5
     const val LOCAL_WINDOW_FORWARD = 40
     const val LOCAL_FALLBACK_THRESHOLD_M = 45.0
+    const val SNAP_MAX_DISTANCE_M = 18.0
+    const val SNAP_MAX_BEARING_DIFF_DEG = 45.0
+
+    fun segmentBearingDegrees(polyline: List<GeoPoint>, segmentIndex: Int): Float? {
+        if (polyline.size < 2) return null
+        val idx = segmentIndex.coerceIn(0, polyline.lastIndex - 1)
+        val a = polyline[idx]
+        val b = polyline[idx + 1]
+        if (distanceMeters(a, b) < 0.5) return null
+        return bearingDegrees(a, b)
+    }
+
+    /**
+     * Returns true only when [snap] is within [maxDistanceMeters] (default 18m)
+     * AND (when [hasValidBearing] is true) [actualBearingDeg] is within [maxBearingDiffDeg]
+     * (default 45 deg) of the snapped route segment's bearing.
+     */
+    fun isSnapAligned(
+        snap: PolylineSnap,
+        polyline: List<GeoPoint>,
+        actualBearingDeg: Float,
+        hasValidBearing: Boolean,
+        maxDistanceMeters: Double = SNAP_MAX_DISTANCE_M,
+        maxBearingDiffDeg: Double = SNAP_MAX_BEARING_DIFF_DEG
+    ): Boolean {
+        if (snap.distanceOffRouteMeters > maxDistanceMeters) return false
+        if (!hasValidBearing || !actualBearingDeg.isFinite()) return true
+        val segBearing = segmentBearingDegrees(polyline, snap.segmentIndex) ?: return true
+        return abs(shortestAngleDelta(actualBearingDeg, segBearing)) <= maxBearingDiffDeg
+    }
 
     fun distanceMeters(a: GeoPoint, b: GeoPoint): Double {
         val dLat = Math.toRadians(b.lat - a.lat)

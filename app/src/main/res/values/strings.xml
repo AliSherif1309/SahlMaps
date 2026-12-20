@@ -284,4 +284,5 @@
     <string name="puck_style_stealth">Stealth</string>
     <string name="camera_surveillance">Surveillance Camera</string>
     <string name="settings_cameras_import_csv_json">Import CSV/JSON</string>
+    <string name="open_in_sahl_maps">Open in Sahl Maps</string>
 </resources>

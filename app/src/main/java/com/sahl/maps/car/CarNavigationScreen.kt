@@ -64,7 +64,7 @@ class CarNavigationScreen(
                         }
                         syncActiveAlert(st)
                         val key = CarTemplateDeduplicator.keyFor(st)
-                        if (key != lastTemplateKey) {
+                        if (key != lastTemplateKey || (st.mode == NavMode.NAVIGATING && lastTemplateKey == null)) {
                             lastTemplateKey = key
                             invalidate()
                         }
@@ -112,8 +112,10 @@ class CarNavigationScreen(
             .setMapActionStrip(mapActionStrip)
 
         if (st.mode == NavMode.NAVIGATING || st.mode == NavMode.PREVIEW) {
+            val fallbackCue = st.currentStep?.street?.takeIf { it.isNotBlank() }
+                ?: carContext.getString(R.string.car_navigate_title)
             builder.setNavigationInfo(
-                buildRoutingInfo(st, carContext.getString(R.string.car_navigate_title))
+                buildRoutingInfo(st, fallbackCue)
             )
             builder.setDestinationTravelEstimate(CarNavModelMapper.buildDestinationEstimate(st))
         }
