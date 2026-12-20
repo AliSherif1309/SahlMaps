@@ -33,7 +33,7 @@ import com.sahl.maps.data.VehiclePuckStyle
 object NavAvatarPickerUi {
 
     /**
-     * 3-column x 2-row Luxury Garage picker for the 6 studio-rendered 256x256 transparent 3D PNG sprites
+     * 3-column x 3-row Luxury Garage picker for all 9 studio-rendered 256x256 transparent 3D PNG sprites
      * shared across Phone and Android Auto, with a live top preview banner and puck size slider (70%..160%).
      */
     fun buildVehiclePuckPickerContent(

@@ -17,7 +17,7 @@ enum class NavAvatarStyle(val labelRes: Int, val drawableRes3d: Int) {
 }
 
 /**
- * 6-pack Luxury Garage of studio-rendered 256x256 transparent RGBA 3D PNG sprites
+ * 9-pack Luxury Garage of studio-rendered 256x256 transparent RGBA 3D PNG sprites
  * shared across Phone and Android Auto.
  */
 enum class VehiclePuckStyle(
@@ -30,7 +30,10 @@ enum class VehiclePuckStyle(
     SUV_3D(R.string.puck_style_suv_3d, R.drawable.puck_suv_3d, isVehicle = true),
     VIP_4X4(R.string.puck_style_vip_4x4, R.drawable.puck_g_wagon, isVehicle = true),
     GOLD_HYPERCAR(R.string.puck_style_gold_hypercar, R.drawable.puck_hypercar_gold, isVehicle = true),
-    STEALTH(R.string.puck_style_stealth, R.drawable.puck_stealth_coupe, isVehicle = true);
+    STEALTH(R.string.puck_style_stealth, R.drawable.puck_stealth_coupe, isVehicle = true),
+    F1_RACER(R.string.puck_style_f1_racer, R.drawable.puck_f1_racer, isVehicle = true),
+    CRIMSON_GT(R.string.puck_style_crimson_gt, R.drawable.puck_crimson_gt, isVehicle = true),
+    STEALTH_JET(R.string.puck_style_stealth_jet, R.drawable.puck_stealth_jet, isVehicle = true);
 
     fun toNavAvatarStyle(): NavAvatarStyle = when (this) {
         GOLD_CHEVRON -> NavAvatarStyle.SHARP_GOLD_ARROW
@@ -39,6 +42,9 @@ enum class VehiclePuckStyle(
         VIP_4X4 -> NavAvatarStyle.PICKUP_4X4
         GOLD_HYPERCAR -> NavAvatarStyle.SEDAN
         STEALTH -> NavAvatarStyle.SPORT_COUPE
+        F1_RACER -> NavAvatarStyle.SPORT_COUPE
+        CRIMSON_GT -> NavAvatarStyle.SEDAN
+        STEALTH_JET -> NavAvatarStyle.FLOATING_ARROW_3D
     }
 
     fun toNavAvatarColor(): NavAvatarColor = when (this) {
@@ -48,6 +54,9 @@ enum class VehiclePuckStyle(
         VIP_4X4 -> NavAvatarColor.MIDNIGHT_BLACK
         GOLD_HYPERCAR -> NavAvatarColor.WARM_GOLD
         STEALTH -> NavAvatarColor.MIDNIGHT_BLACK
+        F1_RACER -> NavAvatarColor.METALLIC_SILVER
+        CRIMSON_GT -> NavAvatarColor.WARM_GOLD
+        STEALTH_JET -> NavAvatarColor.MIDNIGHT_BLACK
     }
 
     companion object {
