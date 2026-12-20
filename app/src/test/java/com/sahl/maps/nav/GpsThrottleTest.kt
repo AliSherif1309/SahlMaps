@@ -1,7 +1,9 @@
 package com.sahl.maps.nav
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class GpsThrottleTest {
@@ -28,5 +30,24 @@ class GpsThrottleTest {
         t.onSpeedSample(0f, 0L)
         t.onSpeedSample(0f, 20_000L)
         assertEquals(GpsThrottle.MOVING, t.onSpeedSample(30f, 21_000L))
+    }
+
+    @Test
+    fun dedupeAcceptsMonotonicallyFresherFixes() {
+        assertTrue(GpsFixDedupe.shouldAccept(incomingElapsedNanos = 1_000_000L, lastAcceptedElapsedNanos = 0L))
+        assertTrue(GpsFixDedupe.shouldAccept(incomingElapsedNanos = 2_000_000L, lastAcceptedElapsedNanos = 1_000_000L))
+        assertTrue(GpsFixDedupe.shouldAccept(incomingElapsedNanos = 3_000_000L, lastAcceptedElapsedNanos = 2_000_000L))
+    }
+
+    @Test
+    fun dedupeDropsOlderOrDuplicateFixes() {
+        assertFalse(GpsFixDedupe.shouldAccept(incomingElapsedNanos = 1_500_000L, lastAcceptedElapsedNanos = 2_000_000L))
+        assertFalse(GpsFixDedupe.shouldAccept(incomingElapsedNanos = 2_000_000L, lastAcceptedElapsedNanos = 2_000_000L))
+    }
+
+    @Test
+    fun dedupeNeverStallsWhenTimestampUnavailable() {
+        assertTrue(GpsFixDedupe.shouldAccept(incomingElapsedNanos = 0L, lastAcceptedElapsedNanos = 5_000_000L))
+        assertTrue(GpsFixDedupe.shouldAccept(incomingElapsedNanos = 0L, lastAcceptedElapsedNanos = 0L))
     }
 }

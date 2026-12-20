@@ -159,12 +159,13 @@ class CarMapSurfaceRenderer(
         container.addView(hud, hudLp)
         val density = pCtx.resources.displayMetrics.density
         val trafficBar = TripTrafficBarView(pCtx).apply {
+            setHorizontal(true)
             visibility = View.GONE
         }
         val barLp = FrameLayout.LayoutParams(
-            (18f * density).toInt(),
-            (168f * density).toInt(),
-            Gravity.TOP or Gravity.LEFT
+            (164f * density).toInt(),
+            (14f * density).toInt(),
+            Gravity.BOTTOM or Gravity.RIGHT
         )
         container.addView(trafficBar, barLp)
         container.addOnLayoutChangeListener { _, l, t, r, b, oldL, oldT, oldR, oldB ->
@@ -306,24 +307,25 @@ class CarMapSurfaceRenderer(
                 safe.height() >= (140f * density)
             bar.visibility = if (showBar) View.VISIBLE else View.GONE
             if (showBar) {
-                val barHeight = (168f * density).toInt()
-                    .coerceAtMost((safe.height() - (40f * density).toInt()).coerceAtLeast((96f * density).toInt()))
-                val leftMargin = safe.left.coerceAtLeast(0) + (10f * density).toInt()
-                val safeCenterY = (safe.top + safe.bottom) / 2
-                val topMargin = (safeCenterY - barHeight / 2).coerceIn(
-                    safe.top.coerceAtLeast(0),
-                    (h - barHeight).coerceAtLeast(0)
-                )
-                if (barLp.height != barHeight || barLp.leftMargin != leftMargin || barLp.topMargin != topMargin ||
-                    barLp.gravity != (Gravity.TOP or Gravity.LEFT)
+                val barWidth = (164f * density).toInt()
+                    .coerceAtMost((safe.width() - (32f * density).toInt()).coerceAtLeast((110f * density).toInt()))
+                val barHeight = (14f * density).toInt()
+                val rightInset = (w - safe.right).coerceAtLeast(0)
+                val bottomInset = (h - safe.bottom).coerceAtLeast(0)
+                val hudHeight = hud?.measuredHeight?.takeIf { it > 0 } ?: (54f * density).toInt()
+                val nextRight = rightInset + marginPx
+                val nextBottom = bottomInset + marginPx + hudHeight + (8f * density).toInt()
+                if (barLp.width != barWidth || barLp.height != barHeight ||
+                    barLp.rightMargin != nextRight || barLp.bottomMargin != nextBottom ||
+                    barLp.gravity != (Gravity.BOTTOM or Gravity.RIGHT)
                 ) {
-                    barLp.gravity = Gravity.TOP or Gravity.LEFT
-                    barLp.width = (18f * density).toInt()
+                    barLp.gravity = Gravity.BOTTOM or Gravity.RIGHT
+                    barLp.width = barWidth
                     barLp.height = barHeight
-                    barLp.leftMargin = leftMargin
-                    barLp.topMargin = topMargin
-                    barLp.rightMargin = 0
-                    barLp.bottomMargin = 0
+                    barLp.leftMargin = 0
+                    barLp.topMargin = 0
+                    barLp.rightMargin = nextRight
+                    barLp.bottomMargin = nextBottom
                     bar.layoutParams = barLp
                 }
             }

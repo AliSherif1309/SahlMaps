@@ -16,7 +16,9 @@ import android.location.LocationListener
 import android.location.LocationManager
 import android.os.Build
 import android.os.IBinder
+import android.os.Looper
 import android.os.SystemClock
+import android.util.Log
 import android.widget.RemoteViews
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
@@ -254,7 +256,8 @@ class NavigationService : Service(), LocationListener {
             bearingDeg = if (best.hasBearing() && best.bearing.isFinite()) best.bearing else 0f,
             hasBearing = best.hasBearing() && best.bearing.isFinite(),
             speedMps = if (best.hasSpeed() && best.speed.isFinite()) best.speed else -1f,
-            accuracyMeters = if (best.hasAccuracy() && best.accuracy.isFinite()) best.accuracy else 60f
+            accuracyMeters = if (best.hasAccuracy() && best.accuracy.isFinite()) best.accuracy else 60f,
+            fixElapsedNanos = best.elapsedRealtimeNanos
         )
     }
 
@@ -274,30 +277,45 @@ class NavigationService : Service(), LocationListener {
             com.sahl.maps.data.NavMode.NAVIGATING
         val minTime = if (isNavigating) 1000L else profile.minTimeMs
         val minDist = if (isNavigating) 0f else profile.minDistanceM
+        val looper = Looper.getMainLooper()
 
-        // Prefer Android 12+ native FUSED_PROVIDER; otherwise GPS + temporary network bootstrap until lock
-        var registeredPrimary = false
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && hasFine) {
-            registeredPrimary = runCatching {
-                if (lm.isProviderEnabled(LocationManager.FUSED_PROVIDER)) {
-                    lm.requestLocationUpdates(LocationManager.FUSED_PROVIDER, minTime, minDist, this)
+        // Always register BOTH hardware GPS_PROVIDER and Android 12+ FUSED_PROVIDER independently
+        // so MagicOS / Android 14-15 FUSED stalls can never freeze navigation fixes.
+        var gpsRegistered = false
+        if (hasFine) {
+            gpsRegistered = runCatching {
+                if (lm.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
+                    lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, minTime, minDist, this, looper)
                     true
                 } else false
+            }.onFailure {
+                Log.w("NavigationService", "GPS_PROVIDER registration failed: ${it.message}")
             }.getOrDefault(false)
         }
-        if (!registeredPrimary) {
+
+        var fusedRegistered = false
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && hasFine) {
+            fusedRegistered = runCatching {
+                if (lm.isProviderEnabled(LocationManager.FUSED_PROVIDER)) {
+                    lm.requestLocationUpdates(LocationManager.FUSED_PROVIDER, minTime, minDist, this, looper)
+                    true
+                } else false
+            }.onFailure {
+                Log.w("NavigationService", "FUSED_PROVIDER registration failed: ${it.message}")
+            }.getOrDefault(false)
+        }
+
+        val registeredPrimary = gpsRegistered || fusedRegistered
+        if (!registeredPrimary || !hasPriorValidFix) {
             runCatching {
-                if (hasFine && lm.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
-                    lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, minTime, minDist, this)
-                    registeredPrimary = true
-                    // Temporarily also listen to NETWORK indoors until first crisp GPS fix (< 35m)
-                    if (!hasPriorValidFix && lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
-                        lm.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 2500L, 10f, this)
-                        networkBootstrapActive = true
-                    }
-                } else if (lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
-                    lm.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, minTime, minDist, this)
+                if (lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
+                    val netTime = if (registeredPrimary) 2500L else minTime
+                    val netDist = if (registeredPrimary) 10f else minDist
+                    lm.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, netTime, netDist, this, looper)
+                    if (registeredPrimary) networkBootstrapActive = true
                 }
+            }.onFailure {
+                Log.w("NavigationService", "NETWORK_PROVIDER registration failed: ${it.message}")
             }
         }
     }
@@ -345,7 +363,8 @@ class NavigationService : Service(), LocationListener {
             bearingDeg = if (hasBearing) location.bearing else 0f,
             hasBearing = hasBearing,
             speedMps = if (hasSpeed) location.speed else -1f,
-            accuracyMeters = accuracy
+            accuracyMeters = accuracy,
+            fixElapsedNanos = location.elapsedRealtimeNanos
         )
     }
 

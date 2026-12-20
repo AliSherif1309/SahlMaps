@@ -1352,13 +1352,13 @@ class MainActivity : AppCompatActivity(), LocationListener {
             setPadding(padH, padV, padH, padV)
             elevation = dp(this@MainActivity, 8f).toFloat()
         }
-        val parent = findViewById<android.view.ViewGroup>(android.R.id.content)
-        val lp = android.widget.FrameLayout.LayoutParams(
+        val parent = findViewById<android.widget.LinearLayout>(R.id.navTopGroup)
+        val lp = android.widget.LinearLayout.LayoutParams(
             android.view.ViewGroup.LayoutParams.WRAP_CONTENT,
-            android.view.ViewGroup.LayoutParams.WRAP_CONTENT,
-            Gravity.TOP or Gravity.CENTER_HORIZONTAL
+            android.view.ViewGroup.LayoutParams.WRAP_CONTENT
         ).apply {
-            topMargin = dp(this@MainActivity, 128f)
+            topMargin = dp(this@MainActivity, 8f)
+            gravity = Gravity.CENTER_HORIZONTAL
         }
         parent.addView(pill, lp)
         jamAheadPill = pill
@@ -3415,7 +3415,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
 
     private fun restartPassiveLocation() {
         stopPassiveLocation()
-        if (app.navEngine.state.value.mode != NavMode.NAVIGATING) startPassiveLocation()
+        startPassiveLocation()
     }
 
     private fun showGpsOffBanner() {
@@ -3444,7 +3444,6 @@ class MainActivity : AppCompatActivity(), LocationListener {
     }
 
     override fun onLocationChanged(location: Location) {
-        if (app.navEngine.state.value.mode == NavMode.NAVIGATING || (NavigationService.carSessionActive && NavigationService.serviceRunning)) return
         if (!location.latitude.isFinite() || !location.longitude.isFinite()) return
         val hasB = location.hasBearing() && location.bearing.isFinite()
         val hasS = location.hasSpeed() && location.speed.isFinite()
@@ -3454,7 +3453,8 @@ class MainActivity : AppCompatActivity(), LocationListener {
             bearingDeg = if (hasB) location.bearing else 0f,
             speedMps = if (hasS) location.speed else -1f,
             accuracyMeters = if (location.hasAccuracy() && location.accuracy.isFinite()) location.accuracy else 60f,
-            hasBearing = hasB
+            hasBearing = hasB,
+            fixElapsedNanos = location.elapsedRealtimeNanos
         )
     }
 
