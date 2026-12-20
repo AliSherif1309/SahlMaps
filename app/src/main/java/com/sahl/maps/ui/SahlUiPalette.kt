@@ -20,6 +20,7 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import com.google.android.material.button.MaterialButton
 import com.sahl.maps.R
+import com.sahl.maps.data.PlaceCategory
 import com.sahl.maps.data.PlaceResult
 
 /**
@@ -167,9 +168,28 @@ fun createSheetRoot(context: Context, palette: SahlUiPalette): LinearLayout {
     }
 }
 
+fun placeCategoryIconRes(category: PlaceCategory): Int = when (category) {
+    PlaceCategory.FAVORITES -> R.drawable.ic_star
+    PlaceCategory.WORK -> R.drawable.ic_work
+    PlaceCategory.FOOD -> R.drawable.ic_coffee
+    PlaceCategory.FAMILY -> R.drawable.ic_home
+    PlaceCategory.TRAVEL -> R.drawable.ic_pin
+    PlaceCategory.SERVICES -> R.drawable.ic_pharmacy
+}
+
+fun placeCategoryLabelRes(category: PlaceCategory): Int = when (category) {
+    PlaceCategory.FAVORITES -> R.string.cat_favorites
+    PlaceCategory.WORK -> R.string.cat_work
+    PlaceCategory.FOOD -> R.string.cat_food
+    PlaceCategory.FAMILY -> R.string.cat_family
+    PlaceCategory.TRAVEL -> R.string.cat_travel
+    PlaceCategory.SERVICES -> R.string.cat_services
+}
+
 /**
- * Builds a tactile place row with circular icon badge, bold title, muted address,
- * optional trailing 1-tap quick-route distance pill, and optional 1-tap remove button.
+ * Builds a tactile place row with circular icon badge, bold title (custom nickname when set),
+ * muted address/note/timestamp subtitle, optional trailing 1-tap quick-route distance pill,
+ * optional 1-tap Star/Save toggle, optional Edit button, and optional Remove button.
  */
 fun buildPlaceRow(
     context: Context,
@@ -178,7 +198,12 @@ fun buildPlaceRow(
     distanceMeters: Int?,
     isFav: Boolean,
     onQuickRoute: (() -> Unit)? = null,
-    onRemove: (() -> Unit)? = null
+    onRemove: (() -> Unit)? = null,
+    timestampLabel: String? = null,
+    categoryIconRes: Int? = null,
+    categoryLabel: String? = null,
+    onSaveToggle: (() -> Unit)? = null,
+    onEdit: (() -> Unit)? = null
 ): View {
     val rippleBg = TypedValue().also {
         context.theme.resolveAttribute(android.R.attr.selectableItemBackground, it, true)
@@ -256,9 +281,14 @@ fun buildPlaceRow(
                 isFav || isExactCoord -> 0x66D4A359
                 else -> palette.hairline
             }
+            val resolvedIcon = when {
+                categoryIconRes != null -> categoryIconRes
+                isFav -> placeCategoryIconRes(place.savedCategory)
+                else -> R.drawable.ic_pin
+            }
             val iconBadge = ImageView(context).apply {
-                setImageResource(if (isFav) R.drawable.ic_star else R.drawable.ic_pin)
-                if (!isFav) {
+                setImageResource(resolvedIcon)
+                if (!(isFav && resolvedIcon == R.drawable.ic_star)) {
                     imageTintList = ColorStateList.valueOf(if (palette.isDark) palette.gold else palette.emerald)
                 }
                 scaleType = ImageView.ScaleType.CENTER_INSIDE
@@ -271,11 +301,27 @@ fun buildPlaceRow(
             })
         }
 
+        val titleText = place.displayTitle
+        val subtitleParts = buildList {
+            if (!categoryLabel.isNullOrBlank()) add(categoryLabel)
+            if (!timestampLabel.isNullOrBlank()) add(timestampLabel)
+            val baseAddr = when {
+                !place.customName.isNullOrBlank() && place.name.isNotBlank() && place.name != titleText ->
+                    place.name
+                place.address.isNotBlank() && !place.address.trim().equals(titleText.trim(), ignoreCase = true) ->
+                    place.address
+                else -> null
+            }
+            if (baseAddr != null) add(baseAddr)
+            if (!place.note.isNullOrBlank()) add(place.note)
+        }
+        val subtitleText = subtitleParts.joinToString(" · ")
+
         val textColWrap = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(0, dp(context, 2f), 0, dp(context, 2f))
             addView(TextView(context).apply {
-                text = place.name
+                text = titleText
                 setTextColor(palette.textPrimary)
                 textSize = 14.5f
                 setTypeface(typeface, Typeface.BOLD)
@@ -285,11 +331,9 @@ fun buildPlaceRow(
                 setLineSpacing(0f, 1.08f)
                 textAlignment = View.TEXT_ALIGNMENT_VIEW_START
             })
-            if (place.address.isNotBlank() &&
-                !place.address.trim().equals(place.name.trim(), ignoreCase = true)
-            ) {
+            if (subtitleText.isNotBlank()) {
                 addView(TextView(context).apply {
-                    text = place.address
+                    text = subtitleText
                     setTextColor(palette.textSecondary)
                     textSize = 12f
                     isSingleLine = false
@@ -326,7 +370,42 @@ fun buildPlaceRow(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply {
-                marginStart = dp(context, 8f)
+                marginStart = dp(context, 6f)
+            })
+        }
+
+        if (onSaveToggle != null) {
+            val starBtn = ImageView(context).apply {
+                setImageResource(R.drawable.ic_star)
+                imageTintList = ColorStateList.valueOf(
+                    if (isFav) palette.gold else palette.textSecondary
+                )
+                alpha = if (isFav) 1.0f else 0.72f
+                scaleType = ImageView.ScaleType.CENTER_INSIDE
+                contentDescription = context.getString(R.string.action_save_favorite)
+                if (rippleBg != 0) setBackgroundResource(rippleBg)
+                val p = dp(context, 6f)
+                setPadding(p, p, p, p)
+                setOnClickListener { onSaveToggle() }
+            }
+            addView(starBtn, LinearLayout.LayoutParams(dp(context, 32f), dp(context, 32f)).apply {
+                marginStart = dp(context, 2f)
+            })
+        }
+
+        if (onEdit != null) {
+            val editBtn = ImageView(context).apply {
+                setImageResource(R.drawable.ic_settings)
+                imageTintList = ColorStateList.valueOf(palette.textSecondary)
+                scaleType = ImageView.ScaleType.CENTER_INSIDE
+                contentDescription = context.getString(R.string.action_edit)
+                if (rippleBg != 0) setBackgroundResource(rippleBg)
+                val p = dp(context, 7f)
+                setPadding(p, p, p, p)
+                setOnClickListener { onEdit() }
+            }
+            addView(editBtn, LinearLayout.LayoutParams(dp(context, 32f), dp(context, 32f)).apply {
+                marginStart = dp(context, 2f)
             })
         }
 
@@ -342,7 +421,7 @@ fun buildPlaceRow(
                 setOnClickListener { onRemove() }
             }
             addView(removeBtn, LinearLayout.LayoutParams(dp(context, 32f), dp(context, 32f)).apply {
-                marginStart = dp(context, 4f)
+                marginStart = dp(context, 2f)
             })
         }
     }

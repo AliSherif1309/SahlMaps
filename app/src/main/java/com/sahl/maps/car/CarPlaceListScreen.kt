@@ -116,7 +116,11 @@ class CarPlaceListScreen(
             if (statusLabel != null) {
                 line.append(" · ").append(statusLabel)
             }
-            if (place.address.isNotBlank() && place.address != place.name) {
+            if (!place.customName.isNullOrBlank()) {
+                val catLabel = carContext.getString(com.sahl.maps.ui.placeCategoryLabelRes(place.savedCategory))
+                line.append(" · ").append(catLabel)
+            }
+            if (place.address.isNotBlank() && place.address != place.displayTitle) {
                 line.append(" · ").append(place.address)
             }
 
@@ -131,7 +135,7 @@ class CarPlaceListScreen(
 
             listBuilder.addItem(
                 Row.Builder()
-                    .setTitle(place.name.ifBlank { title })
+                    .setTitle(place.displayTitle.ifBlank { title })
                     .addText(line)
                     .setBrowsable(false)
                     .setMetadata(metadata)

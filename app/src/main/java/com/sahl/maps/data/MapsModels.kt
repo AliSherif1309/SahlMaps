@@ -10,6 +10,15 @@ data class OpeningRange(
     val endMillis: Long
 )
 
+enum class PlaceCategory {
+    FAVORITES,
+    WORK,
+    FOOD,
+    FAMILY,
+    TRAVEL,
+    SERVICES
+}
+
 data class PlaceResult(
     val id: String,
     val name: String,
@@ -20,8 +29,16 @@ data class PlaceResult(
     val phone: String? = null,
     val website: String? = null,
     val openingHours: List<OpeningRange> = emptyList(),
-    val brand: String? = null
-)
+    val brand: String? = null,
+    val customName: String? = null,
+    val savedCategory: PlaceCategory = PlaceCategory.FAVORITES,
+    val note: String? = null,
+    val visitCount: Int = 0,
+    val lastVisitedAt: Long = 0L
+) {
+    val displayTitle: String
+        get() = customName?.takeIf { it.isNotBlank() } ?: name
+}
 
 data class ParkedCar(
     val point: GeoPoint,
