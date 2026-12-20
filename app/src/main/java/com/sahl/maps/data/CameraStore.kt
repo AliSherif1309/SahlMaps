@@ -128,15 +128,27 @@ class CameraStore(private val context: Context) {
         center: GeoPoint,
         radiusMeters: Int = 60_000
     ): Result<Int> = withContext(Dispatchers.IO) {
-        runCatching {
-            val query = buildOverpassQuery(center.lat, center.lon, radiusMeters)
-            val body = httpGet("https://overpass-api.de/api/interpreter?data=${URLEncoder.encode(query, "UTF-8")}")
-            val parsed = parseOverpassCameras(body)
-            cachedOsm = parsed
-            persistList(osmFile, parsed)
-            prefs.edit().putLong(KEY_LAST_OSM_REFRESH_MS, System.currentTimeMillis()).apply()
-            parsed.size
+        val query = buildOverpassQuery(center.lat, center.lon, radiusMeters)
+        val encoded = URLEncoder.encode(query, "UTF-8")
+        val errors = mutableListOf<String>()
+        for (mirror in OVERPASS_MIRRORS) {
+            val result = runCatching {
+                val body = httpGet("$mirror?data=$encoded")
+                parseOverpassCameras(body)
+            }
+            if (result.isSuccess) {
+                val parsed = result.getOrThrow()
+                cachedOsm = parsed
+                persistList(osmFile, parsed)
+                prefs.edit().putLong(KEY_LAST_OSM_REFRESH_MS, System.currentTimeMillis()).apply()
+                return@withContext Result.success(parsed.size)
+            } else {
+                val host = runCatching { URL(mirror).host }.getOrDefault(mirror)
+                val msg = result.exceptionOrNull()?.let { it.message ?: it.javaClass.simpleName } ?: "unknown error"
+                errors.add("$host: $msg")
+            }
         }
+        Result.failure(IllegalStateException(errors.joinToString(" | ")))
     }
 
     private fun loadList(file: File, isCustomDefault: Boolean): List<CameraPin> {
@@ -155,17 +167,17 @@ class CameraStore(private val context: Context) {
     private fun httpGet(urlString: String): String {
         val conn = (URL(urlString).openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
-            connectTimeout = 10_000
-            readTimeout = 20_000
+            connectTimeout = OVERPASS_CONNECT_TIMEOUT_MS
+            readTimeout = OVERPASS_READ_TIMEOUT_MS
             setRequestProperty("Accept", "application/json")
-            setRequestProperty("User-Agent", "SahlMaps/1.78")
+            setRequestProperty("User-Agent", OVERPASS_USER_AGENT)
         }
         try {
             val code = conn.responseCode
             val stream = if (code in 200..299) conn.inputStream else conn.errorStream
             val body = stream?.use { BufferedReader(InputStreamReader(it)).readText() }.orEmpty()
             if (code !in 200..299) {
-                throw IllegalStateException("Overpass HTTP $code: ${body.take(120)}")
+                throw IllegalStateException("HTTP $code")
             }
             return body
         } finally {
@@ -175,14 +187,36 @@ class CameraStore(private val context: Context) {
 
     companion object {
         private const val KEY_LAST_OSM_REFRESH_MS = "last_osm_refresh_ms"
+        const val OVERPASS_CONNECT_TIMEOUT_MS = 15_000
+        const val OVERPASS_READ_TIMEOUT_MS = 30_000
+        const val OVERPASS_USER_AGENT = "SahlMaps/1.82 (Android)"
+
+        val OVERPASS_MIRRORS: List<String> = listOf(
+            "https://overpass-api.de/api/interpreter",
+            "https://overpass.kumi.systems/api/interpreter",
+            "https://maps.mail.ru/osm/tools/overpass/api/interpreter"
+        )
+
+        fun buildOverpassBbox(lat: Double, lon: Double, radiusMeters: Int = 60_000): String {
+            val safeRadius = radiusMeters.coerceIn(5_000, 120_000)
+            val dLat = safeRadius / 111_320.0
+            val cosLat = kotlin.math.cos(Math.toRadians(lat)).coerceAtLeast(0.1)
+            val dLon = safeRadius / (111_320.0 * cosLat)
+            val south = (lat - dLat).coerceIn(-90.0, 90.0)
+            val north = (lat + dLat).coerceIn(-90.0, 90.0)
+            val west = (lon - dLon).coerceIn(-180.0, 180.0)
+            val east = (lon + dLon).coerceIn(-180.0, 180.0)
+            return String.format(Locale.US, "%.4f,%.4f,%.4f,%.4f", south, west, north, east)
+        }
 
         fun buildOverpassQuery(lat: Double, lon: Double, radiusMeters: Int = 60_000): String {
-            val safeRadius = radiusMeters.coerceIn(5_000, 120_000)
+            val bbox = buildOverpassBbox(lat, lon, radiusMeters)
             return "[out:json][timeout:25];(" +
-                "node[\"highway\"=\"speed_camera\"](around:$safeRadius,$lat,$lon);" +
-                "relation[\"enforcement\"~\"maxspeed|traffic_signals\"](around:$safeRadius,$lat,$lon);" +
-                "node[\"man_made\"=\"surveillance\"][\"surveillance:type\"=\"camera\"](around:$safeRadius,$lat,$lon);" +
-                ");out center body;"
+                "node[\"highway\"=\"speed_camera\"]($bbox);" +
+                "node[\"enforcement\"=\"maxspeed\"]($bbox);" +
+                "node[\"enforcement\"=\"traffic_signals\"]($bbox);" +
+                "node[\"man_made\"=\"surveillance\"][\"surveillance:type\"=\"camera\"]($bbox);" +
+                ");out body;"
         }
 
         fun parseOverpassCameras(json: String): List<CameraPin> {

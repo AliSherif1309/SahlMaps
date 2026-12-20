@@ -80,34 +80,34 @@ object SahlMapStyles {
             else -> "#C5DFDF"
         }
         val park = when {
-            vividCar -> "#0B2B20"
-            isDark -> "#0B261E"
+            vividCar -> "#0A261E"
+            isDark -> "#0A261E"
             else -> "#DAEBD9"
         }
         val building = when {
-            vividCar -> "#0D2820"
-            isDark -> "#0D2820"
+            vividCar -> "#0B241D"
+            isDark -> "#0B241D"
             else -> "#EAE5D8"
         }
         val building3d = when {
-            vividCar -> "#0D2820"
-            isDark -> "#0D2820"
+            vividCar -> "#0B241D"
+            isDark -> "#0B241D"
             else -> "#E0DACA"
         }
-        // Height-graded extrusion colours: low buildings sit back, towers catch more emerald light.
+        // Subtle dark-emerald extrusion colours so buildings stay sleek behind crisp roads.
         val bldLow = when {
-            vividCar -> "#0D2820"
-            isDark -> "#0D2820"
+            vividCar -> "#0B241D"
+            isDark -> "#0B241D"
             else -> "#E8E2D2"
         }
         val bldMid = when {
-            vividCar -> "#133A2E"
-            isDark -> "#123429"
+            vividCar -> "#0D2820"
+            isDark -> "#0D2820"
             else -> "#DDD5C1"
         }
         val bldHigh = when {
-            vividCar -> "#1E5243"
-            isDark -> "#1A4638"
+            vividCar -> "#12342A"
+            isDark -> "#12342A"
             else -> "#CCC2AB"
         }
         val landResidential = when {
@@ -116,38 +116,38 @@ object SahlMapStyles {
             else -> "#F0ECE0"
         }
         val landCommercial = when {
-            vividCar -> "#0C261F"
-            isDark -> "#0C261F"
+            vividCar -> "#0B221C"
+            isDark -> "#0B221C"
             else -> "#EBE4D3"
         }
         val landCivic = when {
-            vividCar -> "#0B2920"
-            isDark -> "#0B2920"
+            vividCar -> "#0A251D"
+            isDark -> "#0A251D"
             else -> "#E6EBDF"
         }
         val roadResidential = when {
-            vividCar -> "#13332A"
-            isDark -> "#13332A"
+            vividCar -> "#14382E"
+            isDark -> "#14382E"
             else -> "#FFFFFF"
         }
         val roadSecondary = when {
-            vividCar -> "#1D4A3D"
-            isDark -> "#1A4035"
+            vividCar -> "#1B4B3E"
+            isDark -> "#1B4B3E"
             else -> "#FFFDF8"
         }
         val roadPrimary = when {
-            vividCar -> "#2A6655"
-            isDark -> "#235547"
+            vividCar -> "#235F4F"
+            isDark -> "#235F4F"
             else -> "#FFF8E8"
         }
         val roadMotorway = when {
-            vividCar -> "#4A8F7A"
-            isDark -> "#3A7463"
+            vividCar -> "#235F4F"
+            isDark -> "#235F4F"
             else -> "#F5DFB0"
         }
         val roadOutline = when {
-            vividCar -> "#04100C"
-            isDark -> "#04100C"
+            vividCar -> "#061510"
+            isDark -> "#061510"
             else -> "#CFC6B2"
         }
         val textColor = when {
@@ -156,8 +156,8 @@ object SahlMapStyles {
             else -> "#182622"
         }
         val textHalo = when {
-            vividCar -> "#04100C"
-            isDark -> "#05120E"
+            vividCar -> "#061510"
+            isDark -> "#061510"
             else -> "#F8F5EE"
         }
         val placeColor = when {
@@ -324,14 +324,20 @@ object SahlMapStyles {
                         .put(40).put(bldMid)
                         .put(150).put(bldHigh))
                     put("fill-extrusion-height", JSONArray()
-                        .put("coalesce")
-                        .put(JSONArray().put("get").put("render_height"))
-                        .put(12))
+                        .put("min")
+                        .put(28)
+                        .put(
+                            JSONArray().put("*").put(0.35).put(
+                                JSONArray().put("coalesce")
+                                    .put(JSONArray().put("get").put("render_height"))
+                                    .put(10)
+                            )
+                        ))
                     put("fill-extrusion-base", JSONArray()
                         .put("coalesce")
                         .put(JSONArray().put("get").put("render_min_height"))
                         .put(0))
-                    put("fill-extrusion-opacity", if (isDark) 0.92 else 0.90)
+                    put("fill-extrusion-opacity", if (isDark) 0.45 else 0.72)
                     put("fill-extrusion-vertical-gradient", true)
                 })
             })

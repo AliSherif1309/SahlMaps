@@ -562,24 +562,37 @@ class SettingsActivity : AppCompatActivity() {
         addCard(card(getString(R.string.puck_style_label)) {
             val puckRow = LinearLayout(this@SettingsActivity).apply {
                 orientation = LinearLayout.HORIZONTAL
+                clipChildren = false
+                clipToPadding = false
+                setPadding(dp(this@SettingsActivity, 2f), dp(this@SettingsActivity, 2f), dp(this@SettingsActivity, 2f), dp(this@SettingsActivity, 2f))
             }
             val puckButtons = mutableListOf<Pair<com.sahl.maps.data.VehiclePuckStyle, MaterialButton>>()
             fun refreshPuckButtons(active: com.sahl.maps.data.VehiclePuckStyle) {
                 puckButtons.forEach { (st, btn) ->
                     val sel = st == active
-                    btn.backgroundTintList = ColorStateList.valueOf(if (sel) pal.emerald else pal.innerBg)
-                    btn.setTextColor(if (sel) Color.parseColor("#071813") else pal.textPrimary)
-                    btn.strokeColor = ColorStateList.valueOf(if (sel) pal.gold else pal.hairline)
-                    btn.strokeWidth = dp(this@SettingsActivity, if (sel) 2f else 1f)
+                    btn.backgroundTintList = ColorStateList.valueOf(
+                        if (sel) Color.parseColor("#14392F") else pal.innerBg
+                    )
+                    btn.setTextColor(
+                        if (sel) Color.parseColor("#E5BC54") else pal.textPrimary
+                    )
+                    btn.strokeColor = ColorStateList.valueOf(
+                        if (sel) Color.parseColor("#E5BC54") else pal.hairline
+                    )
+                    btn.strokeWidth = dp(this@SettingsActivity, if (sel) 1.5f else 1f)
+                    btn.setTypeface(btn.typeface, if (sel) Typeface.BOLD else Typeface.NORMAL)
                 }
             }
             com.sahl.maps.data.VehiclePuckStyle.entries.forEachIndexed { idx, style ->
                 val btn = MaterialButton(this@SettingsActivity, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply {
                     text = getString(style.labelRes)
                     textSize = 11.5f
+                    maxLines = 2
+                    minHeight = dp(this@SettingsActivity, 48f)
                     cornerRadius = dp(this@SettingsActivity, 14f)
-                    insetTop = 0
-                    insetBottom = 0
+                    insetTop = dp(this@SettingsActivity, 4f)
+                    insetBottom = dp(this@SettingsActivity, 4f)
+                    setPadding(dp(this@SettingsActivity, 6f), dp(this@SettingsActivity, 6f), dp(this@SettingsActivity, 6f), dp(this@SettingsActivity, 6f))
                     setOnClickListener {
                         it.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
                         prefs.vehiclePuckStyle = style
@@ -589,7 +602,7 @@ class SettingsActivity : AppCompatActivity() {
                     }
                 }
                 puckButtons.add(style to btn)
-                puckRow.addView(btn, LinearLayout.LayoutParams(0, dp(this@SettingsActivity, 44f), 1f).apply {
+                puckRow.addView(btn, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
                     if (idx < com.sahl.maps.data.VehiclePuckStyle.entries.lastIndex) marginEnd = dp(this@SettingsActivity, 6f)
                 })
             }
@@ -631,13 +644,15 @@ class SettingsActivity : AppCompatActivity() {
                                 Toast.LENGTH_SHORT
                             ).show()
                         }
-                        .onFailure {
+                        .onFailure { err ->
                             refreshCameraStatus(app)
-                            Toast.makeText(
-                                this@SettingsActivity,
-                                R.string.settings_cameras_refresh_failed,
-                                Toast.LENGTH_SHORT
-                            ).show()
+                            val detail = err.message?.take(120).orEmpty()
+                            val msg = if (detail.isNotBlank()) {
+                                "${getString(R.string.settings_cameras_refresh_failed)} ($detail)"
+                            } else {
+                                getString(R.string.settings_cameras_refresh_failed)
+                            }
+                            Toast.makeText(this@SettingsActivity, msg, Toast.LENGTH_LONG).show()
                         }
                     btnRefreshCameras.isEnabled = true
                 }
