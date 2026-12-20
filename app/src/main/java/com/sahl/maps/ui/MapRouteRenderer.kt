@@ -2111,10 +2111,40 @@ class SmoothPuckAnimator(
 }
 
 /**
- * Unified 60fps Choreographer loop driving puck interpolation, fractional route trimming,
+ * Pure-JVM battery & frame-rate throttle policy shared between Phone (30 FPS)
+ * and Android Auto (24 FPS) ChoreographerNavLoop instances.
+ */
+object NavFrameThrottlePolicy {
+    const val PHONE_MIN_FRAME_INTERVAL_MS = 33L // 30 FPS
+    const val CAR_MIN_FRAME_INTERVAL_MS = 41L   // 24 FPS
+    const val STATIONARY_SPEED_KMH = 2f
+    const val STATIONARY_MOVE_THRESHOLD_M = 1.5
+    const val STATIONARY_HEADING_THRESHOLD_DEG = 2f
+
+    fun shouldDispatchFrame(elapsedMsSinceLastDispatch: Long, minIntervalMs: Long): Boolean {
+        if (elapsedMsSinceLastDispatch < 0L) return true
+        return elapsedMsSinceLastDispatch >= minIntervalMs
+    }
+
+    fun shouldSkipStationaryRedraw(
+        speedKmh: Float,
+        interpFrac: Float,
+        distanceMovedM: Double,
+        headingDeltaDeg: Float
+    ): Boolean {
+        if (speedKmh >= STATIONARY_SPEED_KMH) return false
+        if (interpFrac < 1f) return false
+        return distanceMovedM <= STATIONARY_MOVE_THRESHOLD_M &&
+            kotlin.math.abs(headingDeltaDeg) <= STATIONARY_HEADING_THRESHOLD_DEG
+    }
+}
+
+/**
+ * Throttled Choreographer loop driving puck interpolation, fractional route trimming,
  * and predictive look-ahead camera movement from a single frame callback.
  */
 class ChoreographerNavLoop(
+    private val minFrameIntervalMs: Long = NavFrameThrottlePolicy.PHONE_MIN_FRAME_INTERVAL_MS,
     private val onFrame: (FrameState) -> Unit
 ) : Choreographer.FrameCallback {
 
@@ -2134,6 +2164,9 @@ class ChoreographerNavLoop(
     private val mainHandler = Handler(Looper.getMainLooper())
     private var running = false
     private var lastFrameNanos = 0L
+    private var lastDispatchedFrameNanos = 0L
+    private var lastDispatchedPoint: GeoPoint? = null
+    private var lastDispatchedBearing = Float.NaN
 
     private var startPoint: GeoPoint? = null
     private var targetPoint: GeoPoint? = null
@@ -2355,10 +2388,19 @@ class ChoreographerNavLoop(
     override fun doFrame(frameTimeNanos: Long) {
         if (!running) return
 
+        // Frame-rate cap (30 FPS Phone / 24 FPS Android Auto) to prevent 60-120Hz GPU drain.
+        if (lastDispatchedFrameNanos > 0L) {
+            val elapsedSinceDispatchMs = (frameTimeNanos - lastDispatchedFrameNanos) / 1_000_000L
+            if (!NavFrameThrottlePolicy.shouldDispatchFrame(elapsedSinceDispatchMs, minFrameIntervalMs)) {
+                Choreographer.getInstance().postFrameCallback(this)
+                return
+            }
+        }
+
         val dtSec = if (lastFrameNanos > 0L) {
             ((frameTimeNanos - lastFrameNanos) / 1_000_000_000f).coerceIn(0.001f, 0.1f)
         } else {
-            1f / 60f
+            1f / 30f
         }
         lastFrameNanos = frameTimeNanos
 
@@ -2401,9 +2443,24 @@ class ChoreographerNavLoop(
         val puckB = rawPuckB
         val puckAcc = startAccuracy + (targetAccuracy - startAccuracy) * frac
 
+        // Stationary sleep: skip redundant moveCamera / GeoJSON updates when settled & stopped.
+        val prevPt = lastDispatchedPoint
+        val prevB = lastDispatchedBearing
+        if (prevPt != null && prevB.isFinite()) {
+            val movedM = GeoMath.distanceMeters(prevPt, puckPt)
+            val headingDelta = kotlin.math.abs(GeoMath.shortestAngleDelta(prevB, puckB))
+            if (NavFrameThrottlePolicy.shouldSkipStationaryRedraw(speedKmh, frac, movedM, headingDelta)) {
+                running = false
+                return
+            }
+        }
+
         currentPuckPoint = puckPt
         currentPuckBearing = puckB
         currentPuckAccuracy = puckAcc
+        lastDispatchedFrameNanos = frameTimeNanos
+        lastDispatchedPoint = puckPt
+        lastDispatchedBearing = puckB
 
         val camTarget = if (isActiveNav) {
             val predLookAhead = (11.0 + speedKmh * 0.10).coerceIn(11.0, 22.0)
@@ -2477,8 +2534,8 @@ class ChoreographerNavLoop(
             )
         )
 
-        // Pause 60fps Choreographer when stationary (no red-light GPU/battery drain)
-        val keepRunning = frac < 1f || (isActiveNav && speedKmh >= 1f)
+        // Pause Choreographer when stationary (no red-light GPU/battery drain)
+        val keepRunning = frac < 1f || (isActiveNav && speedKmh >= NavFrameThrottlePolicy.STATIONARY_SPEED_KMH)
         if (keepRunning) {
             Choreographer.getInstance().postFrameCallback(this)
         } else {
@@ -2493,6 +2550,9 @@ class ChoreographerNavLoop(
         }
         running = false
         lastFrameNanos = 0L
+        lastDispatchedFrameNanos = 0L
+        lastDispatchedPoint = null
+        lastDispatchedBearing = Float.NaN
         cameraTargetLat = Double.NaN
         cameraTargetLon = Double.NaN
         smoothedLookAheadM = 0.0

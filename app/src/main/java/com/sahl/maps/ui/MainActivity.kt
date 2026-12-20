@@ -145,7 +145,9 @@ class MainActivity : AppCompatActivity(), LocationListener {
     internal fun palette(): SahlUiPalette =
         currentPalette ?: SahlUiPalette.of(this, isSystemDarkMode()).also { currentPalette = it }
 
-    private val navFrameLoop = ChoreographerNavLoop { frame ->
+    private val navFrameLoop = ChoreographerNavLoop(
+        minFrameIntervalMs = NavFrameThrottlePolicy.PHONE_MIN_FRAME_INTERVAL_MS
+    ) { frame ->
         if (isFinishing || isDestroyed) return@ChoreographerNavLoop
         val mlMap = map ?: return@ChoreographerNavLoop
         runCatching {
@@ -3395,9 +3397,13 @@ class MainActivity : AppCompatActivity(), LocationListener {
         }
         val gpsOn = runCatching { lm.isProviderEnabled(LocationManager.GPS_PROVIDER) }.getOrDefault(false)
         val netOn = runCatching { lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER) }.getOrDefault(false)
+        // Relax Phone-only Explore passive GPS to 3s/5m; keep active nav / AA GPS at 1s/0m.
+        val isPhoneExploreOnly = app.navEngine.state.value.mode == NavMode.EXPLORE && !NavigationService.carSessionActive
+        val passiveMinTimeMs = if (isPhoneExploreOnly) 3000L else 1000L
+        val passiveMinDistM = if (isPhoneExploreOnly) 5f else 0f
         // Always listen to GPS (even when disabled) so onProviderEnabled fires and tracking recovers.
         val gpsReg = runCatching {
-            lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1500L, 3f, this)
+            lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, passiveMinTimeMs, passiveMinDistM, this)
         }.isSuccess
         // Fall back to the network provider only while GPS is off.
         val netReg = !gpsOn && netOn && runCatching {
@@ -3583,6 +3589,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
 
     override fun onStop() {
         super.onStop()
+        navFrameLoop.cancel()
         unregisterNetworkCallback()
         stopPassiveLocation()
         mapView.onStop()

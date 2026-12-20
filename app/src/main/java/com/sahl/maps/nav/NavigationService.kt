@@ -142,14 +142,14 @@ class NavigationService : Service(), LocationListener {
             ACTION_CAR_DISCONNECTED -> {
                 activeMainCarSessions.set(0)
                 if (!shouldStayRunning(carSessionActive, engine?.state?.value?.mode)) {
-                    stopSelf()
+                    stopForegroundAndSelf()
                     return START_NOT_STICKY
                 }
             }
             ACTION_STOP, ACTION_END_NAV -> {
                 engine?.stopNavigation()
                 if (!shouldStayRunning(carSessionActive, engine?.state?.value?.mode)) {
-                    stopSelf()
+                    stopForegroundAndSelf()
                     return START_NOT_STICKY
                 }
                 // Keep foreground service & live free-drive GPS active for Android Auto
@@ -167,7 +167,7 @@ class NavigationService : Service(), LocationListener {
         }
         if (!isForegroundStarted) {
             if (!canStartForegroundLocation(this)) {
-                stopSelf()
+                stopForegroundAndSelf()
                 return START_NOT_STICKY
             }
             val isNav = engine?.state?.value?.mode == com.sahl.maps.data.NavMode.NAVIGATING
@@ -177,21 +177,31 @@ class NavigationService : Service(), LocationListener {
             val notif = buildNotification(title, sub, ManeuverKind.STRAIGHT, muted = muted, includeNavActions = isNav)
             val fallback = buildPlainNotification(title, sub, muted = muted, includeNavActions = isNav)
             if (!promoteToForeground(notif, fallback)) {
-                stopSelf()
+                stopForegroundAndSelf()
                 return START_NOT_STICKY
             }
         }
         if (intent == null && !shouldStayRunning(carSessionActive, engine?.state?.value?.mode)) {
-            stopSelf()
+            stopForegroundAndSelf()
             return START_NOT_STICKY
         }
         return START_NOT_STICKY
+    }
+
+    private fun stopForegroundAndSelf() {
+        isForegroundStarted = false
+        serviceRunning = false
+        runCatching { locationManager?.removeUpdates(this) }
+        runCatching { ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE) }
+        scope.cancel()
+        stopSelf()
     }
 
     override fun onDestroy() {
         isForegroundStarted = false
         serviceRunning = false
         runCatching { locationManager?.removeUpdates(this) }
+        runCatching { ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE) }
         scope.cancel()
         super.onDestroy()
     }

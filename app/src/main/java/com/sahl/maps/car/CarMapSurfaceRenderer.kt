@@ -73,7 +73,9 @@ class CarMapSurfaceRenderer(
     private val followController = FreeDriveCameraPolicy.FollowController()
     private var lastFramedPreviewRouteId: Long = -1L
 
-    private val navFrameLoop = ChoreographerNavLoop { frame ->
+    private val navFrameLoop = ChoreographerNavLoop(
+        minFrameIntervalMs = com.sahl.maps.ui.NavFrameThrottlePolicy.CAR_MIN_FRAME_INTERVAL_MS
+    ) { frame ->
         val mlMap = map ?: return@ChoreographerNavLoop
         if (!hostVisible) return@ChoreographerNavLoop
         followController.checkAutoRecenter(System.currentTimeMillis())
