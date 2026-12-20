@@ -98,8 +98,10 @@ class Step1LifecycleAndCameraTest {
         assertEquals(300.0, CameraAlertEngine.leadDistanceMetersForSpeed(49f), 0.01)
 
         val origin = GeoPoint(25.2800, 51.5300)
-        val cam520mNorth = CameraPin("c520", GeoMath.projectPoint(origin, 0.0, 520.0), CameraType.SPEED, 100, 0f)
-        val cam380mNorth = CameraPin("c380", GeoMath.projectPoint(origin, 0.0, 380.0), CameraType.SPEED, 80, 0f)
+        val p520 = GeoMath.projectPoint(origin, 0.0, 520.0)
+        val p380 = GeoMath.projectPoint(origin, 0.0, 380.0)
+        val cam520mNorth = CameraPin("c520", CameraType.SPEED, p520.lat, p520.lon, bearingDeg = 0f)
+        val cam380mNorth = CameraPin("c380", CameraType.SPEED, p380.lat, p380.lon, bearingDeg = 0f)
 
         // At 90 km/h (600m lead), 520m camera triggers
         assertNotNull(
@@ -145,8 +147,10 @@ class Step1LifecycleAndCameraTest {
     @Test
     fun cameraAlertEngine_ignoresBehindCameraAndDismissesAfterPassing() {
         val origin = GeoPoint(25.2800, 51.5300)
-        val camBehind = CameraPin("behind", GeoMath.projectPoint(origin, 180.0, 120.0), CameraType.SPEED, 80, 0f)
-        val camAhead = CameraPin("ahead", GeoMath.projectPoint(origin, 0.0, 35.0), CameraType.SPEED, 80, 0f)
+        val pBehind = GeoMath.projectPoint(origin, 180.0, 120.0)
+        val pAhead = GeoMath.projectPoint(origin, 0.0, 35.0)
+        val camBehind = CameraPin("behind", CameraType.SPEED, pBehind.lat, pBehind.lon, bearingDeg = 0f)
+        val camAhead = CameraPin("ahead", CameraType.SPEED, pAhead.lat, pAhead.lon, bearingDeg = 0f)
 
         // Behind camera must never trigger when driving north (0°)
         assertNull(

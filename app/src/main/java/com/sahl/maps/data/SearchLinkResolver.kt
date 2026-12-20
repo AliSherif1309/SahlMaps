@@ -1,5 +1,6 @@
 package com.sahl.maps.data
 
+import com.sahl.maps.nav.GeoMath
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.BufferedReader
@@ -23,18 +24,20 @@ sealed class LinkResolution {
 }
 
 /**
- * Resolves Google Maps, Apple Maps, short links (maps.app.goo.gl / goo.gl/maps), and `geo:` URIs
+ * Resolves Google Maps, Waze, Apple Maps, short links (maps.app.goo.gl / goo.gl/maps), and `geo:` URIs
  * into exact pinned coordinates or fallback place query text without snapping to nearby POIs.
  */
 object SearchLinkResolver {
 
     private const val TIMEOUT_MS = 5_000
     private const val MAX_HOPS = 5
-    private const val MAX_HTML_SCAN_CHARS = 32_768
+    internal const val MAX_HTML_SCAN_CHARS = 262_144
+    const val AUTO_ROUTE_FALLBACK_MAX_DIST_M = 50_000.0
     private const val USER_AGENT = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
 
     private val URL_IN_TEXT_REGEX = Regex("""https?://[^\s<>"{}|\\^`\[\]]+""", RegexOption.IGNORE_CASE)
     private val GEO_IN_TEXT_REGEX = Regex("""geo:[^\s<>"{}|\\^`\[\]]+""", RegexOption.IGNORE_CASE)
+    private val WAZE_URI_REGEX = Regex("""waze://[^\s<>"{}|\\^`\[\]]+""", RegexOption.IGNORE_CASE)
 
     private val BANG_3D4D_REGEX = Regex("""!3d([+-]?\d+(?:\.\d+)?)!4d([+-]?\d+(?:\.\d+)?)""")
     private val AT_COORDS_REGEX = Regex("""@([+-]?\d+(?:\.\d+)?),([+-]?\d+(?:\.\d+)?)""")
@@ -42,7 +45,10 @@ object SearchLinkResolver {
     private val EMBEDDED_LAT_LON_REGEX = Regex("""(?<![\d.])([+-]?\d{1,2}\.\d{3,})\s*,\s*([+-]?\d{1,3}\.\d{3,})(?![\d.])""")
     private val WAZE_TO_LL_REGEX = Regex("""(?:^|ll\.)([+-]?\d+(?:\.\d+)?)\s*,\s*([+-]?\d+(?:\.\d+)?)""", RegexOption.IGNORE_CASE)
     private val WAZE_JSON_LATLNG_REGEX = Regex(""""latLng"\s*:\s*\{\s*"lat"\s*:\s*([+-]?\d+(?:\.\d+)?)\s*,\s*"(?:lng|lon)"\s*:\s*([+-]?\d+(?:\.\d+)?)\s*\}""", RegexOption.IGNORE_CASE)
-    private val WAZE_HTML_LL_PARAM_REGEX = Regex("""[?&]ll=([+-]?\d+(?:\.\d+)?)(?:%2C|,)([+-]?\d+(?:\.\d+)?)""", RegexOption.IGNORE_CASE)
+    private val WAZE_HTML_LL_PARAM_REGEX = Regex("""[?&](?:ll|latlng)=([+-]?\d+(?:\.\d+)?)(?:%2C|,)([+-]?\d+(?:\.\d+)?)""", RegexOption.IGNORE_CASE)
+    private val HTML_CENTER_PARAM_REGEX = Regex("""[?&]center=([+-]?\d+(?:\.\d+)?)(?:%2C|,)([+-]?\d+(?:\.\d+)?)""", RegexOption.IGNORE_CASE)
+    private val OG_TITLE_REGEX = Regex("""<meta[^>]+(?:property=["']og:title["']|itemprop=["']name["'])[^>]+content=["']([^"']+)["']""", RegexOption.IGNORE_CASE)
+    private val CANONICAL_PLACE_REGEX = Regex("""https?://(?:www\.)?google\.[a-z.]+/maps/place/[^"'<>\s]+""", RegexOption.IGNORE_CASE)
     private val PLACE_PATH_REGEX = Regex("""/maps/(?:place|search)/([^/?#]+)""", RegexOption.IGNORE_CASE)
 
     private val SUPPORTED_HOST_PATTERNS = listOf(
@@ -59,6 +65,7 @@ object SearchLinkResolver {
         val trimmed = rawText.trim()
         if (trimmed.isEmpty()) return false
         if (GEO_IN_TEXT_REGEX.containsMatchIn(trimmed)) return true
+        if (WAZE_URI_REGEX.containsMatchIn(trimmed)) return true
         return extractMapUrl(trimmed) != null
     }
 
@@ -68,10 +75,14 @@ object SearchLinkResolver {
             val candidate = m.value.trimEnd('.', ',', ';', ')', ']', '!')
             if (isSupportedMapUrl(candidate)) return candidate
         }
+        WAZE_URI_REGEX.find(rawText)?.value?.let { wazeUri ->
+            return wazeUri.trimEnd('.', ',', ';', ')', ']', '!')
+        }
         return null
     }
 
     fun isSupportedMapUrl(urlString: String): Boolean {
+        if (urlString.startsWith("waze://", ignoreCase = true)) return true
         val url = runCatching { URL(urlString) }.getOrNull() ?: return false
         val host = url.host?.lowercase(Locale.ROOT) ?: return false
         if (!SUPPORTED_HOST_PATTERNS.any { it.matches(host) }) return false
@@ -86,8 +97,13 @@ object SearchLinkResolver {
     }
 
     fun extractFromUrl(urlString: String): LinkResolution? {
-        val parsed = runCatching { URL(urlString) }.getOrNull() ?: return null
-        val decodedFull = urlDecode(urlString)
+        val normalizedUrl = if (urlString.startsWith("waze://", ignoreCase = true)) {
+            "https://waze.com/ul" + urlString.substring("waze://".length)
+        } else {
+            urlString
+        }
+        val parsed = runCatching { URL(normalizedUrl) }.getOrNull() ?: return null
+        val decodedFull = urlDecode(normalizedUrl)
         val params = parseQueryParams(parsed.query)
 
         val labelFromPath = extractPathLabel(parsed.path)
@@ -126,15 +142,17 @@ object SearchLinkResolver {
             }
         }
 
-        // 3. ll=lat,lon
-        params["ll"]?.let { ll ->
-            QUERY_COORD_REGEX.matchEntire(ll.trim())?.let { match ->
-                validPoint(match.groupValues[1], match.groupValues[2])?.let { pt ->
-                    return LinkResolution.ExactCoordinate(
-                        point = pt,
-                        label = labelFromQuery ?: labelFromPath,
-                        sourceUrl = urlString
-                    )
+        // 3. ll=lat,lon or latlng=lat,lon (Google, Apple, Waze)
+        for (key in listOf("ll", "latlng")) {
+            params[key]?.let { ll ->
+                QUERY_COORD_REGEX.matchEntire(ll.trim())?.let { match ->
+                    validPoint(match.groupValues[1], match.groupValues[2])?.let { pt ->
+                        return LinkResolution.ExactCoordinate(
+                            point = pt,
+                            label = labelFromQuery ?: labelFromPath,
+                            sourceUrl = urlString
+                        )
+                    }
                 }
             }
         }
@@ -223,6 +241,12 @@ object SearchLinkResolver {
         if (mapUrl != null) {
             val direct = extractFromUrl(mapUrl)
             if (direct is LinkResolution.ExactCoordinate) return direct
+            // waze:// cannot be HTTP-fetched
+            if (mapUrl.startsWith("waze://", ignoreCase = true)) {
+                return direct ?: cleanSharedTitle(trimmed).takeIf { it.length >= 2 }?.let {
+                    LinkResolution.FallbackQuery(query = it, sourceUrl = mapUrl)
+                }
+            }
 
             // Short links or URLs without direct coords: follow redirects on IO
             val outcome = if (redirectFollower != null) {
@@ -274,6 +298,7 @@ object SearchLinkResolver {
                     readTimeout = TIMEOUT_MS
                     setRequestProperty("User-Agent", USER_AGENT)
                     setRequestProperty("Accept", "text/html,application/xhtml+xml,*/*")
+                    setRequestProperty("Accept-Language", "en-US,en;q=0.9,ar;q=0.8")
                 }
             }.getOrNull() ?: return RedirectOutcome(currentUrl)
 
@@ -319,32 +344,73 @@ object SearchLinkResolver {
 
     internal fun extractFromHtmlSnippet(html: String, sourceUrl: String): LinkResolution? {
         val unescaped = html.replace("\\u003d", "=").replace("\\u0026", "&").replace("\\/", "/")
-        BANG_3D4D_REGEX.find(unescaped)?.let { match ->
-            validPoint(match.groupValues[1], match.groupValues[2])?.let { pt ->
-                return LinkResolution.ExactCoordinate(point = pt, sourceUrl = sourceUrl)
+        val metaTitle = OG_TITLE_REGEX.find(unescaped)?.groupValues?.getOrNull(1)
+            ?.let { cleanSharedTitle(it) }?.takeIf { it.length >= 2 }
+        // 1. Canonical /maps/place/ URL if it carries an exact !3d!4d pin
+        CANONICAL_PLACE_REGEX.find(unescaped)?.value?.let { canonical ->
+            val res = extractFromUrl(canonical)
+            if (res is LinkResolution.ExactCoordinate && BANG_3D4D_REGEX.containsMatchIn(urlDecode(canonical))) {
+                return res.copy(label = res.label ?: metaTitle, sourceUrl = sourceUrl)
             }
         }
+        // 2. Exact !3d!4d pin anywhere in the 256 KB snippet
+        BANG_3D4D_REGEX.find(unescaped)?.let { match ->
+            validPoint(match.groupValues[1], match.groupValues[2])?.let { pt ->
+                return LinkResolution.ExactCoordinate(point = pt, label = metaTitle, sourceUrl = sourceUrl)
+            }
+        }
+        // 3. Waze embedded JSON latLng or ll=/latlng= param
         WAZE_JSON_LATLNG_REGEX.find(unescaped)?.let { match ->
             validPoint(match.groupValues[1], match.groupValues[2])?.let { pt ->
-                return LinkResolution.ExactCoordinate(point = pt, sourceUrl = sourceUrl)
+                return LinkResolution.ExactCoordinate(point = pt, label = metaTitle, sourceUrl = sourceUrl)
             }
         }
         WAZE_HTML_LL_PARAM_REGEX.find(unescaped)?.let { match ->
             validPoint(match.groupValues[1], match.groupValues[2])?.let { pt ->
-                return LinkResolution.ExactCoordinate(point = pt, sourceUrl = sourceUrl)
+                return LinkResolution.ExactCoordinate(point = pt, label = metaTitle, sourceUrl = sourceUrl)
             }
         }
+        // 4. Static map center= param
+        HTML_CENTER_PARAM_REGEX.find(unescaped)?.let { match ->
+            validPoint(match.groupValues[1], match.groupValues[2])?.let { pt ->
+                return LinkResolution.ExactCoordinate(point = pt, label = metaTitle, sourceUrl = sourceUrl)
+            }
+        }
+        // 5. Coarse viewport @lat,lon only as last resort
         AT_COORDS_REGEX.find(unescaped)?.let { match ->
             validPoint(match.groupValues[1], match.groupValues[2])?.let { pt ->
-                return LinkResolution.ExactCoordinate(point = pt, sourceUrl = sourceUrl)
+                return LinkResolution.ExactCoordinate(point = pt, label = metaTitle, sourceUrl = sourceUrl)
             }
         }
-        return null
+        return metaTitle?.let { LinkResolution.FallbackQuery(query = it, sourceUrl = sourceUrl) }
+    }
+
+    /**
+     * Prevents silent 300+ km jumps on ambiguous FallbackQuery links: only auto-route
+     * when the top match has high text match AND is within 50 km of the user's bias point.
+     */
+    fun shouldAutoRouteFallback(
+        query: String,
+        candidate: PlaceResult,
+        biasPoint: GeoPoint?,
+        maxDistanceMeters: Double = AUTO_ROUTE_FALLBACK_MAX_DIST_M
+    ): Boolean {
+        if (biasPoint != null) {
+            val distM = candidate.distanceMeters ?: GeoMath.distanceMeters(biasPoint, candidate.point)
+            if (!distM.isFinite() || distM > maxDistanceMeters) return false
+        }
+        val normQ = SearchCoordinateHelper.normalizePlaceName(query)
+        val normName = SearchCoordinateHelper.normalizePlaceName(candidate.name)
+        val tokens = normQ.split(' ').filter { it.length >= 2 }
+        if (normQ.isEmpty() || normName.isEmpty()) return false
+        if (normName == normQ || normName.startsWith(normQ) || normName.contains(normQ)) return true
+        return tokens.isNotEmpty() && tokens.all { normName.contains(it) }
     }
 
     internal fun cleanSharedTitle(rawText: String): String {
         var s = URL_IN_TEXT_REGEX.replace(rawText, " ")
         s = GEO_IN_TEXT_REGEX.replace(s, " ")
+        s = WAZE_URI_REGEX.replace(s, " ")
         s = s.replace(
             Regex("""(?i)\b(use waze to drive to|drive to|shared via|check out|sent from my .*|dropped pin|open in waze|open in google maps)\b[:\s-]*"""),
             " "

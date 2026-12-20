@@ -174,4 +174,50 @@ class FederatedSearchEngineTest {
         assertEquals(2, nominatimCalls)
         assertEquals(1, googleCalls)
     }
+
+    @Test
+    fun ranking_numberedBuildingOutranksGenericDistrictAndBiasFollowsNonQatarLocation() = runBlocking {
+        val ranked = FederatedSearchEngine.rankRemoteResults(
+            places = listOf(
+                PlaceResult("gen", "Al Sadd", "Doha, Qatar", GeoPoint(25.2855, 51.5010)),
+                PlaceResult("bld", "Hamad Medical City Building 329", "Al Sadd, Doha", GeoPoint(25.2925, 51.5012))
+            ),
+            query = "Hamad Medical City Building 329",
+            biasPoint = dohaCenter
+        )
+        assertEquals("bld", ranked.first().id)
+
+        // Dynamic global bias: Riyadh coordinates and countryCode="SA" forwarded cleanly
+        val riyadh = GeoPoint(24.7136, 46.6753)
+        var capturedPoint: GeoPoint? = null
+        var capturedCountry: String? = null
+        val globalEngine = FederatedSearchEngine(
+            localPlacesProvider = { emptyList() },
+            tomTomProvider = { _, near, _, _ ->
+                capturedPoint = near
+                listOf(PlaceResult("riy1", "Kingdom Centre", "Riyadh, Saudi Arabia", GeoPoint(24.7114, 46.6744)))
+            },
+            photonProvider = { _, _ -> emptyList() },
+            nominatimProvider = { _, _ -> emptyList() },
+            googlePlacesProvider = { _, _, _, _ -> emptyList() },
+            reverseGeocodeProvider = { _, _, _, _ -> null },
+            tomTomLocalProvider = { _, near, _, _, cc ->
+                capturedPoint = near
+                capturedCountry = cc
+                listOf(PlaceResult("riy1", "Kingdom Centre", "Riyadh, Saudi Arabia", GeoPoint(24.7114, 46.6744)))
+            }
+        )
+        val res = globalEngine.search(
+            "Kingdom Centre",
+            SearchContext(userLocation = riyadh, tomtomApiKey = "key", isOnline = true, countryCode = "SA")
+        )
+        assertEquals(riyadh, capturedPoint)
+        assertEquals("SA", capturedCountry)
+        assertEquals("riy1", res.results.first().id)
+
+        val url = TomTomClient.buildSearchUrl("Kingdom Centre", riyadh, "en-US", "key", "SA")
+        assertTrue(url.contains("idxSet=POI,PAD,Addr,Str,Geo"))
+        assertTrue(url.contains("lat=24.7136"))
+        assertTrue(url.contains("lon=46.6753"))
+    }
 }
