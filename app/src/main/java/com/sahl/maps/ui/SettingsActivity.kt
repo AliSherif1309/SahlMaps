@@ -943,6 +943,7 @@ class SettingsActivity : AppCompatActivity() {
                 CameraType.SPEED -> getString(R.string.camera_speed)
                 CameraType.SEATBELT_PHONE -> getString(R.string.camera_seatbelt_phone)
                 CameraType.RED_LIGHT -> getString(R.string.camera_red_light)
+                CameraType.AVERAGE_SPEED -> getString(R.string.camera_average_speed)
                 CameraType.SURVEILLANCE -> getString(R.string.camera_surveillance)
             }
             val coords = String.format(Locale.US, "%.4f, %.4f", cam.lat, cam.lon)

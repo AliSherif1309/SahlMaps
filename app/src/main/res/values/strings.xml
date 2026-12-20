@@ -250,8 +250,9 @@
     <string name="notif_car_active_title">Android Auto Connected</string>
     <string name="notif_car_active_subtitle">Live GPS and speed active</string>
     <string name="camera_speed">Speed Camera</string>
-    <string name="camera_seatbelt_phone">Seatbelt &amp; Phone</string>
-    <string name="camera_red_light">Red Light</string>
+    <string name="camera_seatbelt_phone">Seatbelt &amp; Phone Camera</string>
+    <string name="camera_red_light">Red Light Camera</string>
+    <string name="camera_average_speed">Average Speed Zone</string>
     <string name="camera_save_section">Save Personal Camera Here</string>
     <string name="camera_saved_toast">Saved %1$s</string>
     <string name="camera_ahead_spoken">%1$s ahead in %2$d meters</string>

@@ -249,9 +249,10 @@
     <string name="eta_pill_delta_fmt">+%1$d د</string>
     <string name="notif_car_active_title">متصل بـ Android Auto</string>
     <string name="notif_car_active_subtitle">تحديد الموقع والسرعة نشط</string>
-    <string name="camera_speed">كاميرا سرعة</string>
-    <string name="camera_seatbelt_phone">كاميرا حزام وتليفون</string>
-    <string name="camera_red_light">كاميرا إشارة</string>
+    <string name="camera_speed">رادار سرعة</string>
+    <string name="camera_seatbelt_phone">كاميرا حزام وهاتف</string>
+    <string name="camera_red_light">كاميرا إشارة حمراء</string>
+    <string name="camera_average_speed">رادار متوسط سرعة</string>
     <string name="camera_save_section">حفظ كاميرا شخصية هنا</string>
     <string name="camera_saved_toast">تم حفظ %1$s</string>
     <string name="camera_ahead_spoken">%1$s بعد %2$d متر</string>

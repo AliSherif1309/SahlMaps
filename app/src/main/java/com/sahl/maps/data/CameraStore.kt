@@ -18,6 +18,7 @@ enum class CameraType {
     SPEED,
     SEATBELT_PHONE,
     RED_LIGHT,
+    AVERAGE_SPEED,
     SURVEILLANCE
 }
 
@@ -36,9 +37,9 @@ data class CameraPin(
 
 /**
  * Local offline camera database storing:
- * 1. Regional OSM fixed `highway=speed_camera` nodes downloaded via Overpass API
- * 2. User-pinned personal cameras (Speed, Seatbelt & Phone, Red Light) with GPS + heading
- * 3. Full JSON export/import so custom Qatar camera maps are never lost
+ * 1. Regional OSM fixed & relation enforcement cameras downloaded via Overpass API
+ * 2. User-pinned personal cameras (Speed, Seatbelt & Phone, Red Light, Average Speed) with GPS + heading
+ * 3. Full JSON, MapAtlas GeoJSON FeatureCollection, and CSV import/export with 35m deduplication
  */
 class CameraStore(private val context: Context) {
 
@@ -49,12 +50,24 @@ class CameraStore(private val context: Context) {
     private val fileLock = Any()
 
     @Volatile
+    private var autoSyncInFlight = false
+
+    @Volatile
     private var cachedOsm: List<CameraPin> = loadList(osmFile, isCustomDefault = false)
 
     @Volatile
     private var cachedCustom: List<CameraPin> = loadList(customFile, isCustomDefault = true)
 
     fun lastOsmRefreshMs(): Long = prefs.getLong(KEY_LAST_OSM_REFRESH_MS, 0L)
+
+    fun lastOsmSyncPoint(): GeoPoint? {
+        val latStr = prefs.getString(KEY_LAST_OSM_LAT, null) ?: return null
+        val lonStr = prefs.getString(KEY_LAST_OSM_LON, null) ?: return null
+        val lat = latStr.toDoubleOrNull() ?: return null
+        val lon = lonStr.toDoubleOrNull() ?: return null
+        if (!lat.isFinite() || !lon.isFinite()) return null
+        return GeoPoint(lat, lon)
+    }
 
     fun getOsmCameras(): List<CameraPin> = cachedOsm
 
@@ -107,12 +120,18 @@ class CameraStore(private val context: Context) {
 
     fun importCustomJson(json: String): Result<Int> = runCatching {
         val incoming = importCustomCamerasJson(json)
-        val merged = deduplicateCameras(cachedCustom + incoming)
+        val beforeSize = cachedCustom.size
+        val merged = deduplicateCameras(cachedCustom + incoming, DEDUPE_DISTANCE_M)
         cachedCustom = merged
         persistList(customFile, merged)
-        incoming.size
+        (merged.size - beforeSize).coerceAtLeast(0)
     }
 
+    /**
+     * Imports cameras from native Sahl JSON, MapAtlas GeoJSON `FeatureCollection` (`[lon, lat]`),
+     * or headered/headerless CSV. Never overwrites existing personal saved pins and deduplicates
+     * within 35 meters, returning the number of newly added cameras.
+     */
     fun importCustomFile(content: String): Result<Int> = runCatching {
         val trimmed = content.trim()
         val incoming = if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
@@ -120,10 +139,30 @@ class CameraStore(private val context: Context) {
         } else {
             parseCamerasCsv(trimmed)
         }
-        val merged = deduplicateCameras(cachedCustom + incoming)
+        val beforeSize = cachedCustom.size
+        val merged = deduplicateCameras(cachedCustom + incoming, DEDUPE_DISTANCE_M)
         cachedCustom = merged
         persistList(customFile, merged)
-        incoming.size
+        (merged.size - beforeSize).coerceAtLeast(0)
+    }
+
+    /**
+     * Silently refreshes regional OSM enforcement cameras when > 7 days have elapsed OR
+     * the user's live location is > 40 km from the last synced center.
+     */
+    suspend fun autoSyncIfNeeded(
+        currentPoint: GeoPoint,
+        nowMs: Long = System.currentTimeMillis(),
+        radiusMeters: Int = 60_000
+    ): Result<Int>? {
+        if (autoSyncInFlight) return null
+        if (!shouldAutoSync(lastOsmRefreshMs(), lastOsmSyncPoint(), nowMs, currentPoint)) return null
+        autoSyncInFlight = true
+        return try {
+            refreshRegionalOsmCameras(currentPoint, radiusMeters)
+        } finally {
+            autoSyncInFlight = false
+        }
     }
 
     suspend fun refreshRegionalOsmCameras(
@@ -142,7 +181,11 @@ class CameraStore(private val context: Context) {
                 val parsed = result.getOrThrow()
                 cachedOsm = parsed
                 persistList(osmFile, parsed)
-                prefs.edit().putLong(KEY_LAST_OSM_REFRESH_MS, System.currentTimeMillis()).apply()
+                prefs.edit()
+                    .putLong(KEY_LAST_OSM_REFRESH_MS, System.currentTimeMillis())
+                    .putString(KEY_LAST_OSM_LAT, center.lat.toString())
+                    .putString(KEY_LAST_OSM_LON, center.lon.toString())
+                    .apply()
                 return@withContext Result.success(parsed.size)
             } else {
                 val host = runCatching { URL(mirror).host }.getOrDefault(mirror)
@@ -196,15 +239,37 @@ class CameraStore(private val context: Context) {
 
     companion object {
         private const val KEY_LAST_OSM_REFRESH_MS = "last_osm_refresh_ms"
+        private const val KEY_LAST_OSM_LAT = "last_osm_sync_lat"
+        private const val KEY_LAST_OSM_LON = "last_osm_sync_lon"
+
+        const val AUTO_SYNC_INTERVAL_MS = 7L * 24L * 60L * 60L * 1000L // 7 days
+        const val AUTO_SYNC_DISTANCE_M = 40_000.0 // 40 km
+        const val DEDUPE_DISTANCE_M = 35.0
+
         const val OVERPASS_CONNECT_TIMEOUT_MS = 15_000
         const val OVERPASS_READ_TIMEOUT_MS = 30_000
-        const val OVERPASS_USER_AGENT = "SahlMaps/1.84 (Android)"
+        const val OVERPASS_USER_AGENT = "SahlMaps/1.95 (Android)"
 
         val OVERPASS_MIRRORS: List<String> = listOf(
             "https://overpass-api.de/api/interpreter",
             "https://overpass.kumi.systems/api/interpreter",
             "https://maps.mail.ru/osm/tools/overpass/api/interpreter"
         )
+
+        /**
+         * Travel-aware auto-sync policy: triggers if never synced, older than 7 days,
+         * or if [currentPoint] is more than 40 km away from [lastSyncPoint].
+         */
+        fun shouldAutoSync(
+            lastSyncMs: Long,
+            lastSyncPoint: GeoPoint?,
+            nowMs: Long,
+            currentPoint: GeoPoint
+        ): Boolean {
+            if (lastSyncMs <= 0L || lastSyncPoint == null) return true
+            if (nowMs - lastSyncMs >= AUTO_SYNC_INTERVAL_MS) return true
+            return com.sahl.maps.nav.GeoMath.distanceMeters(lastSyncPoint, currentPoint) > AUTO_SYNC_DISTANCE_M
+        }
 
         fun buildOverpassBbox(lat: Double, lon: Double, radiusMeters: Int = 60_000): String {
             val safeRadius = radiusMeters.coerceIn(5_000, 120_000)
@@ -220,12 +285,31 @@ class CameraStore(private val context: Context) {
 
         fun buildOverpassQuery(lat: Double, lon: Double, radiusMeters: Int = 60_000): String {
             val bbox = buildOverpassBbox(lat, lon, radiusMeters)
-            return "[out:json][timeout:25];(" +
+            return "[out:json][timeout:30];(" +
                 "node[\"highway\"=\"speed_camera\"]($bbox);" +
-                "node[\"enforcement\"=\"maxspeed\"]($bbox);" +
-                "node[\"enforcement\"=\"traffic_signals\"]($bbox);" +
-                "node[\"man_made\"=\"surveillance\"][\"surveillance:type\"=\"camera\"]($bbox);" +
-                ");out body;"
+                "node[\"enforcement\"~\"maxspeed|traffic_signals|average_speed|mobile_phone|seatbelt|mindistance\"]($bbox);" +
+                "node[\"man_made\"=\"surveillance\"][\"surveillance:type\"=\"camera\"][\"surveillance:zone\"=\"traffic\"]($bbox);" +
+                "relation[\"type\"=\"enforcement\"]($bbox);" +
+                ");out body;>;out skel qt;"
+        }
+
+        private fun classifyEnforcementType(
+            highwayTag: String,
+            enforcement: String,
+            manMade: String
+        ): CameraType = when {
+            enforcement.contains("average_speed") || enforcement.contains("avg_speed") -> CameraType.AVERAGE_SPEED
+            enforcement.contains("traffic_signals") || enforcement.contains("red_light") -> CameraType.RED_LIGHT
+            enforcement.contains("mobile_phone") || enforcement.contains("seatbelt") || enforcement.contains("phone") -> CameraType.SEATBELT_PHONE
+            highwayTag == "speed_camera" || enforcement.contains("maxspeed") || enforcement.contains("mindistance") -> CameraType.SPEED
+            manMade == "surveillance" -> CameraType.SURVEILLANCE
+            else -> CameraType.SPEED
+        }
+
+        private fun formatMaxSpeedLabel(raw: String): String {
+            val clean = raw.trim()
+            if (clean.isEmpty()) return ""
+            return if (clean.any { it.isLetter() }) clean else "$clean km/h"
         }
 
         fun parseOverpassCameras(json: String): List<CameraPin> {
@@ -239,48 +323,62 @@ class CameraStore(private val context: Context) {
                 throw IllegalStateException("Overpass error: ${remark.take(120)}")
             }
             val elements = root.optJSONArray("elements") ?: return emptyList()
+
+            // First pass: index all node coordinates so relation[type=enforcement] device members resolve cleanly.
+            val nodeCoordsById = HashMap<Long, GeoPoint>()
+            for (i in 0 until elements.length()) {
+                val el = elements.optJSONObject(i) ?: continue
+                if (el.optString("type") == "node") {
+                    val lat = el.optDouble("lat", Double.NaN)
+                    val lon = el.optDouble("lon", Double.NaN)
+                    val id = el.optLong("id", Long.MIN_VALUE)
+                    if (id != Long.MIN_VALUE && lat.isFinite() && lon.isFinite()) {
+                        nodeCoordsById[id] = GeoPoint(lat, lon)
+                    }
+                }
+            }
+
             val raw = buildList {
                 for (i in 0 until elements.length()) {
                     val el = elements.optJSONObject(i) ?: continue
                     val elType = el.optString("type")
+                    val tags = el.optJSONObject("tags") ?: continue
+                    val highwayTag = tags.optString("highway").lowercase(Locale.ROOT)
+                    val manMade = tags.optString("man_made").lowercase(Locale.ROOT)
+                    val enforcement = tags.optString("enforcement").lowercase(Locale.ROOT)
+                    val survZone = tags.optString("surveillance:zone").lowercase(Locale.ROOT)
+                    val maxSpeed = tags.optString("maxspeed").trim()
+                    val dirRaw = tags.optString("direction").trim()
+                    val bearing = parseDirectionDegrees(dirRaw)
+
                     val lat: Double
                     val lon: Double
                     when (elType) {
                         "node" -> {
+                            // Ignore plain skel nodes fetched only as relation members
+                            val isExplicitTraffic = highwayTag == "speed_camera" || enforcement.isNotEmpty()
+                            val isTrafficSurv = manMade == "surveillance" && survZone == "traffic"
+                            if (!isExplicitTraffic && !isTrafficSurv) continue
                             lat = el.optDouble("lat", Double.NaN)
                             lon = el.optDouble("lon", Double.NaN)
                         }
-                        "relation", "way" -> {
-                            val center = el.optJSONObject("center") ?: continue
-                            lat = center.optDouble("lat", Double.NaN)
-                            lon = center.optDouble("lon", Double.NaN)
+                        "relation" -> {
+                            if (tags.optString("type").lowercase(Locale.ROOT) != "enforcement" && enforcement.isEmpty()) continue
+                            val deviceCoord = resolveRelationDeviceCoord(el, nodeCoordsById)
+                                ?: el.optJSONObject("center")?.let { c ->
+                                    val cLat = c.optDouble("lat", Double.NaN)
+                                    val cLon = c.optDouble("lon", Double.NaN)
+                                    if (cLat.isFinite() && cLon.isFinite()) GeoPoint(cLat, cLon) else null
+                                }
+                                ?: continue
+                            lat = deviceCoord.lat
+                            lon = deviceCoord.lon
                         }
                         else -> continue
                     }
                     if (!lat.isFinite() || !lon.isFinite()) continue
                     val id = "osm_${elType}_${el.optLong("id", i.toLong())}"
-                    val tags = el.optJSONObject("tags")
-                    val highwayTag = tags?.optString("highway")?.lowercase(Locale.ROOT).orEmpty()
-                    val manMade = tags?.optString("man_made")?.lowercase(Locale.ROOT).orEmpty()
-                    val enforcement = tags?.optString("enforcement")?.lowercase(Locale.ROOT).orEmpty()
-                    val survZone = tags?.optString("surveillance:zone")?.lowercase(Locale.ROOT).orEmpty()
-                    val maxSpeed = tags?.optString("maxspeed")?.trim().orEmpty()
-                    val dirRaw = tags?.optString("direction")?.trim().orEmpty()
-                    val bearing = parseDirectionDegrees(dirRaw)
-                    // Skip non-traffic building/shop/indoor CCTV cameras
-                    val isExplicitTraffic = highwayTag == "speed_camera" || enforcement.isNotEmpty()
-                    if (!isExplicitTraffic && manMade == "surveillance" &&
-                        survZone in setOf("shop", "building", "indoor", "bank", "atm", "home")
-                    ) {
-                        continue
-                    }
-                    val type = when {
-                        enforcement.contains("traffic_signals") || enforcement.contains("red_light") -> CameraType.RED_LIGHT
-                        highwayTag == "speed_camera" || enforcement.contains("maxspeed") -> CameraType.SPEED
-                        manMade == "surveillance" -> CameraType.SURVEILLANCE
-                        else -> CameraType.SPEED
-                    }
-                    val label = if (maxSpeed.isNotBlank()) "$maxSpeed km/h" else ""
+                    val type = classifyEnforcementType(highwayTag, enforcement, manMade)
                     add(
                         CameraPin(
                             id = id,
@@ -289,24 +387,54 @@ class CameraStore(private val context: Context) {
                             lon = lon,
                             bearingDeg = bearing,
                             isCustom = false,
-                            label = label,
+                            label = formatMaxSpeedLabel(maxSpeed),
                             createdAtMs = 0L
                         )
                     )
                 }
             }
-            return deduplicateCameras(raw)
+            return deduplicateCameras(raw, DEDUPE_DISTANCE_M)
+        }
+
+        private fun resolveRelationDeviceCoord(
+            relationObj: JSONObject,
+            nodeCoordsById: Map<Long, GeoPoint>
+        ): GeoPoint? {
+            val members = relationObj.optJSONArray("members") ?: return null
+            // Prefer role="device" node, then fall back to first member node with coordinates.
+            var fallback: GeoPoint? = null
+            for (m in 0 until members.length()) {
+                val mem = members.optJSONObject(m) ?: continue
+                if (mem.optString("type") != "node") continue
+                val ref = mem.optLong("ref", Long.MIN_VALUE)
+                val pt = nodeCoordsById[ref] ?: continue
+                if (mem.optString("role").equals("device", ignoreCase = true)) {
+                    return pt
+                }
+                if (fallback == null) fallback = pt
+            }
+            return fallback
         }
 
         private fun typePriority(type: CameraType): Int = when (type) {
-            CameraType.RED_LIGHT -> 3
-            CameraType.SEATBELT_PHONE -> 3
+            CameraType.RED_LIGHT -> 4
+            CameraType.SEATBELT_PHONE -> 4
+            CameraType.AVERAGE_SPEED -> 3
             CameraType.SPEED -> 2
             CameraType.SURVEILLANCE -> 1
         }
 
-        internal fun deduplicateCameras(pins: List<CameraPin>, minDistanceMeters: Double = 25.0): List<CameraPin> {
-            val sorted = pins.sortedByDescending { typePriority(it.type) }
+        internal fun deduplicateCameras(
+            pins: List<CameraPin>,
+            minDistanceMeters: Double = DEDUPE_DISTANCE_M
+        ): List<CameraPin> {
+            // Keep personal pins first, then higher type priority, then richer metadata (label / bearing).
+            val sorted = pins.sortedWith(
+                compareByDescending<CameraPin> { if (it.isCustom) 1 else 0 }
+                    .thenByDescending { typePriority(it.type) }
+                    .thenByDescending { if (it.label.isNotBlank()) 1 else 0 }
+                    .thenByDescending { if (it.bearingDeg != null) 1 else 0 }
+            )
             val result = ArrayList<CameraPin>(sorted.size)
             for (pin in sorted) {
                 val duplicate = result.any { existing ->
@@ -370,17 +498,86 @@ class CameraStore(private val context: Context) {
 
         fun importCustomCamerasJson(json: String): List<CameraPin> {
             val trimmed = json.trim()
-            val arr = if (trimmed.startsWith("[")) {
-                JSONArray(trimmed)
-            } else {
-                JSONObject(trimmed).optJSONArray("cameras") ?: JSONArray()
+            if (trimmed.startsWith("[")) {
+                return parseCamerasArray(JSONArray(trimmed), isCustomDefault = true)
             }
+            val root = JSONObject(trimmed)
+            if (root.optString("type").equals("FeatureCollection", ignoreCase = true) || root.has("features")) {
+                return parseGeoJsonCameras(root)
+            }
+            val arr = root.optJSONArray("cameras") ?: JSONArray()
             return parseCamerasArray(arr, isCustomDefault = true)
         }
 
         /**
-         * Parses common speedcam CSV formats (e.g. `lat,lon,type,speed,bearing` or `lon,lat,type,speed`).
-         * Automatically handles optional header rows and ignores malformed lines.
+         * Parses MapAtlas / standard GeoJSON `FeatureCollection` using exact `[lon, lat]` coordinate order.
+         */
+        fun parseGeoJsonCameras(json: String): List<CameraPin> = parseGeoJsonCameras(JSONObject(json))
+
+        private fun parseGeoJsonCameras(root: JSONObject): List<CameraPin> {
+            val features = root.optJSONArray("features") ?: return emptyList()
+            val pins = buildList {
+                for (i in 0 until features.length()) {
+                    val feat = features.optJSONObject(i) ?: continue
+                    val geom = feat.optJSONObject("geometry") ?: continue
+                    if (!geom.optString("type").equals("Point", ignoreCase = true)) continue
+                    val coords = geom.optJSONArray("coordinates") ?: continue
+                    if (coords.length() < 2) continue
+                    val lon = coords.optDouble(0, Double.NaN)
+                    val lat = coords.optDouble(1, Double.NaN)
+                    if (!lat.isFinite() || !lon.isFinite() || lat !in -90.0..90.0 || lon !in -180.0..180.0) continue
+
+                    val props = feat.optJSONObject("properties")
+                    val rawType = listOfNotNull(
+                        props?.optString("type"),
+                        props?.optString("category"),
+                        props?.optString("camera_type"),
+                        props?.optString("enforcement"),
+                        props?.optString("highway")
+                    ).joinToString(" ").lowercase(Locale.ROOT)
+                    val type = when {
+                        rawType.contains("average") || rawType.contains("avg") || rawType.contains("section") -> CameraType.AVERAGE_SPEED
+                        rawType.contains("red") || rawType.contains("signal") || rawType.contains("light") -> CameraType.RED_LIGHT
+                        rawType.contains("seat") || rawType.contains("phone") || rawType.contains("mobile") -> CameraType.SEATBELT_PHONE
+                        rawType.contains("surv") -> CameraType.SURVEILLANCE
+                        else -> CameraType.SPEED
+                    }
+                    val maxSpeed = props?.optString("maxspeed").orEmpty().ifBlank {
+                        props?.optString("speed").orEmpty()
+                    }
+                    val name = props?.optString("name").orEmpty().ifBlank {
+                        props?.optString("label").orEmpty()
+                    }
+                    val label = if (maxSpeed.isNotBlank()) {
+                        formatMaxSpeedLabel(maxSpeed)
+                    } else name.trim()
+                    val dirRaw = props?.optString("direction").orEmpty()
+                        .ifBlank { props?.optString("bearing").orEmpty() }
+                        .ifBlank { props?.optString("heading").orEmpty() }
+                    val bearing = parseDirectionDegrees(dirRaw)
+                    val id = feat.optString("id").ifBlank {
+                        "geojson_${i}_${"%.5f".format(Locale.US, lat)}_${"%.5f".format(Locale.US, lon)}"
+                    }
+                    add(
+                        CameraPin(
+                            id = id,
+                            type = type,
+                            lat = lat,
+                            lon = lon,
+                            bearingDeg = bearing,
+                            isCustom = true,
+                            label = label,
+                            createdAtMs = 0L
+                        )
+                    )
+                }
+            }
+            return deduplicateCameras(pins, DEDUPE_DISTANCE_M)
+        }
+
+        /**
+         * Parses common speedcam CSV formats (e.g. `lat,lon,type,speed,bearing` or `lon,lat,type,maxspeed,name`).
+         * Automatically handles header rows and ignores malformed lines.
          */
         fun parseCamerasCsv(csv: String): List<CameraPin> {
             val lines = csv.lineSequence().map { it.trim() }.filter { it.isNotEmpty() && !it.startsWith("#") }.toList()
@@ -393,7 +590,7 @@ class CameraStore(private val context: Context) {
             var typeCol = 2
             var labelCol = 3
             var bearingCol = 4
-            if (firstLower.contains("lat") && firstLower.contains("lon")) {
+            if (firstLower.contains("lat") && (firstLower.contains("lon") || firstLower.contains("lng"))) {
                 startIdx = 1
                 val headers = firstLower.split(",").map { it.trim().removeSurrounding("\"") }
                 latCol = headers.indexOfFirst { it == "lat" || it == "latitude" || it == "y" }.takeIf { it >= 0 } ?: 0
@@ -403,7 +600,7 @@ class CameraStore(private val context: Context) {
                 bearingCol = headers.indexOfFirst { it == "bearing" || it == "direction" || it == "dir" }
                 lonFirst = lonCol < latCol
             }
-            return buildList {
+            val parsed = buildList {
                 for (idx in startIdx until lines.size) {
                     val cols = lines[idx].split(",").map { it.trim().removeSurrounding("\"") }
                     if (cols.size < 2) continue
@@ -418,8 +615,9 @@ class CameraStore(private val context: Context) {
                     if (!lat.isFinite() || !lon.isFinite() || lat !in -90.0..90.0 || lon !in -180.0..180.0) continue
                     val rawType = if (typeCol >= 0) cols.getOrNull(typeCol).orEmpty().uppercase(Locale.ROOT) else ""
                     val type = when {
+                        rawType.contains("AVG") || rawType.contains("AVERAGE") || rawType.contains("SECTION") -> CameraType.AVERAGE_SPEED
                         rawType.contains("RED") || rawType.contains("SIGNAL") -> CameraType.RED_LIGHT
-                        rawType.contains("SEAT") || rawType.contains("PHONE") -> CameraType.SEATBELT_PHONE
+                        rawType.contains("SEAT") || rawType.contains("PHONE") || rawType.contains("MOBILE") -> CameraType.SEATBELT_PHONE
                         rawType.contains("SURV") -> CameraType.SURVEILLANCE
                         else -> CameraType.SPEED
                     }
@@ -439,6 +637,7 @@ class CameraStore(private val context: Context) {
                     )
                 }
             }
+            return deduplicateCameras(parsed, DEDUPE_DISTANCE_M)
         }
 
         private fun parseCamerasArray(json: String, isCustomDefault: Boolean): List<CameraPin> {

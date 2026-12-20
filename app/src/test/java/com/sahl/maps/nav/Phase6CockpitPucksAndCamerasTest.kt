@@ -76,16 +76,16 @@ class Phase6CockpitPucksAndCamerasTest {
         assertTrue(CameraStore.OVERPASS_MIRRORS.any { it.contains("overpass-api.de") })
         assertTrue(CameraStore.OVERPASS_MIRRORS.any { it.contains("overpass.kumi.systems") })
         assertTrue(CameraStore.OVERPASS_MIRRORS.any { it.contains("maps.mail.ru") })
-        assertTrue(CameraStore.OVERPASS_USER_AGENT.contains("SahlMaps/1.84"))
+        assertTrue(CameraStore.OVERPASS_USER_AGENT.contains("SahlMaps/1.95"))
 
         val q = CameraStore.buildOverpassQuery(25.2854, 51.5310, 60_000)
-        assertTrue(q.contains("[out:json][timeout:25];"))
+        assertTrue(q.contains("[out:json][timeout:30];"))
         assertTrue(q.contains("node[\"highway\"=\"speed_camera\"]"))
-        assertTrue(q.contains("node[\"enforcement\"=\"maxspeed\"]"))
-        assertTrue(q.contains("node[\"enforcement\"=\"traffic_signals\"]"))
-        assertTrue(q.contains("node[\"man_made\"=\"surveillance\"][\"surveillance:type\"=\"camera\"]"))
-        assertTrue(!q.contains("relation["))
-        assertTrue(q.contains("out body;"))
+        assertTrue(q.contains("average_speed"))
+        assertTrue(q.contains("mobile_phone"))
+        assertTrue(q.contains("seatbelt"))
+        assertTrue(q.contains("relation[\"type\"=\"enforcement\"]"))
+        assertTrue(q.contains("out body;>;out skel qt;"))
     }
 
     @Test
@@ -133,10 +133,10 @@ class Phase6CockpitPucksAndCamerasTest {
         """.trimIndent()
         val parsedHeader = CameraStore.parseCamerasCsv(withHeader)
         assertEquals(2, parsedHeader.size)
-        assertEquals(CameraType.SPEED, parsedHeader[0].type)
-        assertEquals(90f, parsedHeader[0].bearingDeg)
-        assertEquals(CameraType.RED_LIGHT, parsedHeader[1].type)
-        assertEquals(180f, parsedHeader[1].bearingDeg)
+        val speedCam = parsedHeader.first { it.type == CameraType.SPEED }
+        val redLightCam = parsedHeader.first { it.type == CameraType.RED_LIGHT }
+        assertEquals(90f, speedCam.bearingDeg)
+        assertEquals(180f, redLightCam.bearingDeg)
 
         val lonLatHeaderless = "51.5310,25.2854,seatbelt_phone,D-Ring,270"
         val parsedSwap = CameraStore.parseCamerasCsv(lonLatHeaderless)
