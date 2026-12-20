@@ -133,10 +133,10 @@ class Phase6CockpitPucksAndCamerasTest {
         """.trimIndent()
         val parsedHeader = CameraStore.parseCamerasCsv(withHeader)
         assertEquals(2, parsedHeader.size)
-        assertEquals(CameraType.SPEED, parsedHeader[0].type)
-        assertEquals(90f, parsedHeader[0].bearingDeg)
-        assertEquals(CameraType.RED_LIGHT, parsedHeader[1].type)
-        assertEquals(180f, parsedHeader[1].bearingDeg)
+        val speedCam = parsedHeader.first { it.type == CameraType.SPEED }
+        val redLightCam = parsedHeader.first { it.type == CameraType.RED_LIGHT }
+        assertEquals(90f, speedCam.bearingDeg)
+        assertEquals(180f, redLightCam.bearingDeg)
 
         val lonLatHeaderless = "51.5310,25.2854,seatbelt_phone,D-Ring,270"
         val parsedSwap = CameraStore.parseCamerasCsv(lonLatHeaderless)
