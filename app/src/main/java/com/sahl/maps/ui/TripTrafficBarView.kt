@@ -31,28 +31,32 @@ class TripTrafficBarView @JvmOverloads constructor(
         style = Paint.Style.FILL
     }
     private val pillStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#4DD4A359")
+        color = Color.parseColor("#254A3E")
         style = Paint.Style.STROKE
-        strokeWidth = 1f * resources.displayMetrics.density
+        strokeWidth = 1.4f * resources.displayMetrics.density
     }
     private val trackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.parseColor("#559AB0A8")
         style = Paint.Style.FILL
     }
     private val clearPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#10B981")
+        color = Color.parseColor("#1FD199")
         style = Paint.Style.FILL
     }
     private val modPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#F59E0B")
+        color = Color.parseColor("#FFB300")
         style = Paint.Style.FILL
     }
     private val slowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#F97316")
+        color = Color.parseColor("#FFB300")
         style = Paint.Style.FILL
     }
     private val heavyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#EF4444")
+        color = Color.parseColor("#FF3B30")
+        style = Paint.Style.FILL
+    }
+    private val severePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#D50000")
         style = Paint.Style.FILL
     }
     private val goldHaloPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -74,8 +78,8 @@ class TripTrafficBarView @JvmOverloads constructor(
     fun setDarkTheme(isDark: Boolean) {
         if (this.isDarkTheme == isDark) return
         this.isDarkTheme = isDark
-        pillBgPaint.color = Color.parseColor(if (isDark) "#CC141F1C" else "#E6FAF7F0")
-        pillStrokePaint.color = Color.parseColor(if (isDark) "#4DD4A359" else "#330E4D3B")
+        pillBgPaint.color = Color.parseColor(if (isDark) "#D90A1B16" else "#E6FAF7F0")
+        pillStrokePaint.color = Color.parseColor(if (isDark) "#254A3E" else "#330E4D3B")
         trackPaint.color = Color.parseColor(if (isDark) "#559AB0A8" else "#441E3A32")
         invalidate()
     }
@@ -154,7 +158,7 @@ class TripTrafficBarView @JvmOverloads constructor(
             val paint = when (sec.level) {
                 CongestionLevel.MODERATE -> modPaint
                 CongestionLevel.SLOW -> slowPaint
-                CongestionLevel.HEAVY -> heavyPaint
+                CongestionLevel.HEAVY -> if (sec.delaySeconds >= 300) severePaint else heavyPaint
                 CongestionLevel.CLEAR -> continue
             }
             val startFrac = fracForIndex(sIdx, totalPts)

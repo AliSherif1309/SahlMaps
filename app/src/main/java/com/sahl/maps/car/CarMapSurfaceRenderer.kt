@@ -27,6 +27,7 @@ import com.sahl.maps.nav.FreeDriveCameraPolicy
 import com.sahl.maps.ui.ChoreographerNavLoop
 import com.sahl.maps.ui.Formatters
 import com.sahl.maps.ui.MapRouteRenderer
+import com.sahl.maps.ui.TripTrafficBarView
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -61,6 +62,7 @@ class CarMapSurfaceRenderer(
     private var rootFrame: FrameLayout? = null
     private var mapView: MapView? = null
     private var speedHudView: CarSpeedHudView? = null
+    private var tripTrafficBar: TripTrafficBarView? = null
     private var map: MapLibreMap? = null
     private var lastStableArea: Rect? = null
     private var lastVisibleArea: Rect? = null
@@ -155,6 +157,16 @@ class CarMapSurfaceRenderer(
             Gravity.BOTTOM or Gravity.RIGHT
         )
         container.addView(hud, hudLp)
+        val density = pCtx.resources.displayMetrics.density
+        val trafficBar = TripTrafficBarView(pCtx).apply {
+            visibility = View.GONE
+        }
+        val barLp = FrameLayout.LayoutParams(
+            (18f * density).toInt(),
+            (168f * density).toInt(),
+            Gravity.TOP or Gravity.LEFT
+        )
+        container.addView(trafficBar, barLp)
         container.addOnLayoutChangeListener { _, l, t, r, b, oldL, oldT, oldR, oldB ->
             if ((r - l) != (oldR - oldL) || (b - t) != (oldB - oldT)) {
                 positionSpeedHudInsideSafeArea(r - l, b - t)
@@ -172,10 +184,14 @@ class CarMapSurfaceRenderer(
         rootFrame = container
         mapView = mv
         speedHudView = hud
+        tripTrafficBar = trafficBar
 
         val curState = app.navEngine.state.value
-        hud.setDarkTheme(useDarkEmeraldOnCar())
+        val useDark = useDarkEmeraldOnCar()
+        hud.setDarkTheme(useDark)
         hud.update(curState.speedKmh, curState.currentSpeedLimitKmh)
+        trafficBar.setDarkTheme(useDark)
+        trafficBar.update(curState.route, curState.traversedPointIndex)
         positionSpeedHudInsideSafeArea(width, height)
 
         mv.getMapAsync { mlMap ->
@@ -253,32 +269,64 @@ class CarMapSurfaceRenderer(
     }
 
     private fun positionSpeedHudInsideSafeArea(surfaceWidth: Int, surfaceHeight: Int) {
-        val hud = speedHudView ?: return
         val safe = lastStableArea ?: lastVisibleArea ?: return
-        val lp = (hud.layoutParams as? FrameLayout.LayoutParams) ?: return
         val w = surfaceWidth.takeIf { it > 0 } ?: rootFrame?.width ?: return
         val h = surfaceHeight.takeIf { it > 0 } ?: rootFrame?.height ?: return
         if (w <= 0 || h <= 0) return
 
         val density = (presentation?.context ?: carContext).resources.displayMetrics.density
-        // Hide HUD in PREVIEW/ARRIVED or narrow Coolwalk split-screen tiles
-        val shouldShow = (lastMode == NavMode.NAVIGATING || lastMode == NavMode.EXPLORE) &&
-            safe.width() >= (220f * density)
-        hud.visibility = if (shouldShow) View.VISIBLE else View.GONE
-        if (!shouldShow) return
-
         val marginPx = (12f * density).toInt()
-        val rightInset = (w - safe.right).coerceAtLeast(0)
-        val bottomInset = (h - safe.bottom).coerceAtLeast(0)
-        val nextRight = rightInset + marginPx
-        val nextBottom = bottomInset + marginPx
-        // Use explicit physical Gravity.RIGHT to match rightMargin even in Arabic RTL locales
-        if (lp.gravity != (Gravity.BOTTOM or Gravity.RIGHT) || lp.rightMargin != nextRight || lp.bottomMargin != nextBottom) {
-            lp.gravity = Gravity.BOTTOM or Gravity.RIGHT
-            lp.leftMargin = 0
-            lp.rightMargin = nextRight
-            lp.bottomMargin = nextBottom
-            hud.layoutParams = lp
+
+        val hud = speedHudView
+        val lp = hud?.layoutParams as? FrameLayout.LayoutParams
+        if (hud != null && lp != null) {
+            val shouldShow = (lastMode == NavMode.NAVIGATING || lastMode == NavMode.EXPLORE) &&
+                safe.width() >= (220f * density)
+            hud.visibility = if (shouldShow) View.VISIBLE else View.GONE
+            if (shouldShow) {
+                val rightInset = (w - safe.right).coerceAtLeast(0)
+                val bottomInset = (h - safe.bottom).coerceAtLeast(0)
+                val nextRight = rightInset + marginPx
+                val nextBottom = bottomInset + marginPx
+                if (lp.gravity != (Gravity.BOTTOM or Gravity.RIGHT) || lp.rightMargin != nextRight || lp.bottomMargin != nextBottom) {
+                    lp.gravity = Gravity.BOTTOM or Gravity.RIGHT
+                    lp.leftMargin = 0
+                    lp.rightMargin = nextRight
+                    lp.bottomMargin = nextBottom
+                    hud.layoutParams = lp
+                }
+            }
+        }
+
+        val bar = tripTrafficBar
+        val barLp = bar?.layoutParams as? FrameLayout.LayoutParams
+        if (bar != null && barLp != null) {
+            val showBar = lastMode == NavMode.NAVIGATING &&
+                safe.width() >= (220f * density) &&
+                safe.height() >= (140f * density)
+            bar.visibility = if (showBar) View.VISIBLE else View.GONE
+            if (showBar) {
+                val barHeight = (168f * density).toInt()
+                    .coerceAtMost((safe.height() - (40f * density).toInt()).coerceAtLeast((96f * density).toInt()))
+                val leftMargin = safe.left.coerceAtLeast(0) + (10f * density).toInt()
+                val safeCenterY = (safe.top + safe.bottom) / 2
+                val topMargin = (safeCenterY - barHeight / 2).coerceIn(
+                    safe.top.coerceAtLeast(0),
+                    (h - barHeight).coerceAtLeast(0)
+                )
+                if (barLp.height != barHeight || barLp.leftMargin != leftMargin || barLp.topMargin != topMargin ||
+                    barLp.gravity != (Gravity.TOP or Gravity.LEFT)
+                ) {
+                    barLp.gravity = Gravity.TOP or Gravity.LEFT
+                    barLp.width = (18f * density).toInt()
+                    barLp.height = barHeight
+                    barLp.leftMargin = leftMargin
+                    barLp.topMargin = topMargin
+                    barLp.rightMargin = 0
+                    barLp.bottomMargin = 0
+                    bar.layoutParams = barLp
+                }
+            }
         }
     }
 
@@ -359,6 +407,7 @@ class CarMapSurfaceRenderer(
         val activeAlts = if (showAlts) st.alternatives else emptyList()
         val mv = mapView
         speedHudView?.setDarkTheme(useDark)
+        tripTrafficBar?.setDarkTheme(useDark)
         mlMap.setStyle(Style.Builder().fromJson(styleJson)) { style ->
             if (mapView !== mv) return@setStyle
             // Render full-resolution 256x256 studio 3D puck sprite on Android Auto
@@ -423,6 +472,7 @@ class CarMapSurfaceRenderer(
         val modeChanged = st.mode != lastMode
         lastMode = st.mode
         speedHudView?.update(st.speedKmh, st.currentSpeedLimitKmh)
+        tripTrafficBar?.update(st.route, st.traversedPointIndex)
         if (modeChanged) {
             positionSpeedHudInsideSafeArea(rootFrame?.width ?: 0, rootFrame?.height ?: 0)
             val mv = mapView
