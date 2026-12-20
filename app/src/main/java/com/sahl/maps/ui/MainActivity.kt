@@ -2939,7 +2939,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
                     val avColor = app.prefs.navAvatarColor
                     lastAppliedAvatarStyle = avStyle
                     lastAppliedAvatarColor = avColor
-                    MapRouteRenderer.updateAvatarAppearance(style, avStyle, avColor)
+                    MapRouteRenderer.updateVehiclePuck(style, app.prefs.vehiclePuckStyle)
                     MapRouteRenderer.updateIncidents(style, st.incidents)
                     MapRouteRenderer.updateRoadReports(style, st.roadReports)
                     MapRouteRenderer.updateUserLocation(style, st.displayLocation, st.bearingDegrees, st.accuracyMeters)
@@ -3308,12 +3308,10 @@ class MainActivity : AppCompatActivity(), LocationListener {
         applyMapStyle()
         val avStyle = app.prefs.navAvatarStyle
         val avColor = app.prefs.navAvatarColor
-        if (avStyle != lastAppliedAvatarStyle || avColor != lastAppliedAvatarColor) {
-            lastAppliedAvatarStyle = avStyle
-            lastAppliedAvatarColor = avColor
-            map?.getStyle { style ->
-                MapRouteRenderer.updateAvatarAppearance(style, avStyle, avColor)
-            }
+        lastAppliedAvatarStyle = avStyle
+        lastAppliedAvatarColor = avColor
+        map?.getStyle { style ->
+            MapRouteRenderer.updateVehiclePuck(style, app.prefs.vehiclePuckStyle)
         }
         recentsDirty = true
         if (app.navEngine.state.value.mode == NavMode.EXPLORE) {

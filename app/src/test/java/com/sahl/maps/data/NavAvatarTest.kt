@@ -21,8 +21,8 @@ class NavAvatarTest {
         ctx.getSharedPreferences("sahl_maps_prefs", Context.MODE_PRIVATE).edit().clear().commit()
 
         val prefs = MapsPrefs(ctx)
-        assertEquals(NavAvatarStyle.FLOATING_ARROW_3D, prefs.navAvatarStyle)
-        assertEquals(NavAvatarColor.PEARL_WHITE, prefs.navAvatarColor)
+        assertEquals(NavAvatarStyle.SUV_4X4, prefs.navAvatarStyle)
+        assertEquals(NavAvatarColor.SAHL_EMERALD, prefs.navAvatarColor)
 
         for (style in NavAvatarStyle.entries) {
             prefs.navAvatarStyle = style
@@ -43,8 +43,8 @@ class NavAvatarTest {
             .commit()
 
         val prefs = MapsPrefs(ctx)
-        assertEquals(NavAvatarStyle.FLOATING_ARROW_3D, prefs.navAvatarStyle)
-        assertEquals(NavAvatarColor.PEARL_WHITE, prefs.navAvatarColor)
+        assertEquals(NavAvatarStyle.SUV_4X4, prefs.navAvatarStyle)
+        assertEquals(NavAvatarColor.SAHL_EMERALD, prefs.navAvatarColor)
     }
 
     @Test

@@ -53,91 +53,169 @@ object NavAvatarRenderer {
     }
 
     private fun drawGoldHaloRing(canvas: Canvas, cx: Float, cy: Float, radius: Float) {
+        // Subtle radial gold ground halo (low alpha 0.35, never clashing with the car body)
         canvas.drawCircle(cx, cy, radius, Paint(Paint.ANTI_ALIAS_FLAG).apply {
             shader = RadialGradient(
                 cx, cy, radius,
-                intArrayOf(0x00E5BC54, 0x30E5BC54, 0x00E5BC54),
-                floatArrayOf(0.55f, 0.86f, 1f),
+                intArrayOf(0x00E5BC54, 0x59E5BC54, 0x00E5BC54),
+                floatArrayOf(0.50f, 0.80f, 1f),
                 Shader.TileMode.CLAMP
             )
         })
-        canvas.drawCircle(cx, cy, radius * 0.88f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        canvas.drawCircle(cx, cy, radius * 0.82f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
-            strokeWidth = 3f
-            color = 0x99E5BC54.toInt()
+            strokeWidth = 2f
+            color = 0x59E5BC54
         })
     }
 
     private fun drawLuxurySuv3D(canvas: Canvas) {
         val cx = 128f
-        val cy = 128f
-        drawGoldHaloRing(canvas, cx, cy, 108f)
-        drawMultiLayerGroundShadow(canvas, cx, 136f, 58f, 88f)
-        // Warm golden headlight cone ahead
+        val cy = 132f
+        drawGoldHaloRing(canvas, cx, cy, 102f)
+
+        // Realistic soft offset drop shadow underneath sleek ~1:2.05 SUV
+        drawMultiLayerGroundShadow(canvas, cx, cy + 4f, 44f, 88f)
+
+        // Soft warm-gold translucent headlight glow cone projecting ahead of front bumper
         val conePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             shader = LinearGradient(
-                cx, 48f, cx, 6f,
-                0xA8F7D774.toInt(), 0x00F7D774,
+                cx, 54f, cx, 4f,
+                0x8CF7D774.toInt(), 0x00F7D774,
                 Shader.TileMode.CLAMP
             )
         }
         val cone = Path().apply {
-            moveTo(92f, 50f)
-            lineTo(64f, 6f)
-            lineTo(192f, 6f)
-            lineTo(164f, 50f)
+            moveTo(98f, 56f)
+            lineTo(60f, 4f)
+            lineTo(196f, 4f)
+            lineTo(158f, 56f)
             close()
         }
         canvas.drawPath(cone, conePaint)
-        drawHeadlightsAndTaillights(canvas, 96f, 160f, 44f, 212f)
 
+        // Sleek sculpted dark-emerald luxury SUV silhouette (width ~86, length ~176 => 1:2.05 ratio)
         val bodyPath = Path().apply {
-            moveTo(128f, 40f)
-            cubicTo(162f, 40f, 176f, 49f, 178f, 68f)
-            cubicTo(182f, 76f, 182f, 92f, 178f, 102f)
-            lineTo(178f, 166f)
-            cubicTo(182f, 176f, 182f, 194f, 177f, 204f)
-            cubicTo(174f, 214f, 158f, 216f, 128f, 216f)
-            cubicTo(98f, 216f, 82f, 214f, 79f, 204f)
-            cubicTo(74f, 194f, 74f, 176f, 78f, 166f)
-            lineTo(78f, 102f)
-            cubicTo(74f, 92f, 74f, 76f, 78f, 68f)
-            cubicTo(80f, 49f, 94f, 40f, 128f, 40f)
+            moveTo(128f, 44f)
+            cubicTo(152f, 44f, 166f, 51f, 168f, 68f)
+            cubicTo(171f, 76f, 171f, 92f, 168f, 102f)
+            lineTo(168f, 176f)
+            cubicTo(171f, 186f, 170f, 204f, 165f, 212f)
+            cubicTo(161f, 219f, 148f, 220f, 128f, 220f)
+            cubicTo(108f, 220f, 95f, 219f, 91f, 212f)
+            cubicTo(86f, 204f, 85f, 186f, 88f, 176f)
+            lineTo(88f, 102f)
+            cubicTo(85f, 92f, 85f, 76f, 88f, 68f)
+            cubicTo(90f, 51f, 104f, 44f, 128f, 44f)
             close()
         }
-        // Sculpted dark-emerald #0F4C3C body with #E5BC54 gold outline
+
+        // Sleek side mirrors in deep metallic emerald
+        val mirrorPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#0A3328")
+        }
+        canvas.drawRoundRect(RectF(77f, 86f, 89f, 97f), 4f, 4f, mirrorPaint)
+        canvas.drawRoundRect(RectF(167f, 86f, 179f, 97f), 4f, 4f, mirrorPaint)
+
+        // Deep glossy metallic dark-emerald body gradient (#061B15 -> #0D4234 -> #145947)
         canvas.drawPath(bodyPath, Paint(Paint.ANTI_ALIAS_FLAG).apply {
             shader = LinearGradient(
-                74f, 40f, 182f, 216f,
-                intArrayOf(Color.parseColor("#18735B"), Color.parseColor("#0F4C3C"), Color.parseColor("#092E24")),
-                floatArrayOf(0f, 0.55f, 1f),
+                88f, 44f, 168f, 220f,
+                intArrayOf(
+                    Color.parseColor("#145947"),
+                    Color.parseColor("#0D4234"),
+                    Color.parseColor("#061B15")
+                ),
+                floatArrayOf(0f, 0.48f, 1f),
                 Shader.TileMode.CLAMP
             )
         })
+
+        // Subtle hood highlight sheen
+        canvas.save()
+        canvas.clipPath(bodyPath)
+        canvas.drawOval(RectF(96f, 48f, 160f, 96f), Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = RadialGradient(
+                118f, 64f, 44f,
+                intArrayOf(0x36FFFFFF, 0x00FFFFFF),
+                floatArrayOf(0f, 1f),
+                Shader.TileMode.CLAMP
+            )
+        })
+        canvas.restore()
+
+        // Crisp hairline #E5BC54 gold accent trim around body
         canvas.drawPath(bodyPath, Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
-            strokeWidth = 4.2f
+            strokeWidth = 2.6f
             strokeJoin = Paint.Join.ROUND
             color = Color.parseColor("#E5BC54")
         })
-        // Dark glass windshield, rear glass, and reflection sheen
-        val windshield = Path().apply {
-            moveTo(90f, 80f)
-            lineTo(166f, 80f)
-            lineTo(160f, 108f)
-            lineTo(96f, 108f)
+
+        // Dark obsidian panoramic windshield & continuous glass roof (#040E0B) with specular reflection
+        val cabinGlass = Path().apply {
+            moveTo(96f, 86f)
+            lineTo(160f, 86f)
+            cubicTo(161f, 128f, 160f, 172f, 158f, 198f)
+            lineTo(98f, 198f)
+            cubicTo(96f, 172f, 95f, 128f, 96f, 86f)
             close()
         }
-        drawGlassWithReflection(canvas, windshield, RectF(90f, 80f, 166f, 108f))
-        val rearGlass = Path().apply {
-            moveTo(94f, 177f)
-            lineTo(162f, 177f)
-            lineTo(166f, 198f)
-            lineTo(90f, 198f)
+        canvas.drawPath(cabinGlass, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = LinearGradient(
+                96f, 86f, 160f, 198f,
+                intArrayOf(
+                    Color.parseColor("#0B1F19"),
+                    Color.parseColor("#040E0B"),
+                    Color.parseColor("#020806")
+                ),
+                floatArrayOf(0f, 0.4f, 1f),
+                Shader.TileMode.CLAMP
+            )
+        })
+        // Specular diagonal reflection across the windshield
+        canvas.save()
+        canvas.clipPath(cabinGlass)
+        val sheen = Path().apply {
+            moveTo(92f, 108f)
+            lineTo(148f, 82f)
+            lineTo(164f, 82f)
+            lineTo(108f, 120f)
             close()
         }
-        drawGlassWithReflection(canvas, rearGlass, RectF(90f, 177f, 166f, 198f))
-        drawSculptedRoof(canvas, RectF(92f, 110f, 164f, 174f), 10f, NavAvatarColor.SAHL_EMERALD)
+        canvas.drawPath(sheen, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = LinearGradient(
+                92f, 82f, 164f, 120f,
+                0x48FFFFFF, 0x05FFFFFF,
+                Shader.TileMode.CLAMP
+            )
+        })
+        canvas.restore()
+
+        // Hairline brushed roof rails
+        val railPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 1.6f
+            strokeCap = Paint.Cap.ROUND
+            color = 0x80E5BC54.toInt()
+        }
+        canvas.drawLine(101f, 114f, 101f, 188f, railPaint)
+        canvas.drawLine(155f, 114f, 155f, 188f, railPaint)
+
+        // Crisp front LED headlight slivers
+        val lampPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#FFF8DC")
+        }
+        canvas.drawRoundRect(RectF(94f, 47f, 111f, 52f), 2.5f, 2.5f, lampPaint)
+        canvas.drawRoundRect(RectF(145f, 47f, 162f, 52f), 2.5f, 2.5f, lampPaint)
+
+        // Crisp thin red LED taillight bar (#EF4444) across rear
+        canvas.drawRoundRect(RectF(95f, 214f, 161f, 220f), 3f, 3f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0x66EF4444
+        })
+        canvas.drawRoundRect(RectF(97f, 215.5f, 159f, 218.5f), 2f, 2f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#EF4444")
+        })
     }
 
     private fun drawGoldChevronPuck(canvas: Canvas) {

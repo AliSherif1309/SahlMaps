@@ -149,7 +149,14 @@
                 <LinearLayout
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:orientation="horizontal">
+                    android:clipChildren="false"
+                    android:clipToPadding="false"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal"
+                    android:paddingStart="2dp"
+                    android:paddingTop="2dp"
+                    android:paddingEnd="12dp"
+                    android:paddingBottom="2dp">
 
                     <com.google.android.material.chip.Chip
                         android:id="@+id/chipHome"
@@ -158,12 +165,13 @@
                         android:layout_marginEnd="8dp"
                         android:text="@string/chip_home"
                         android:textColor="@color/sahl_text_dark"
-                        app:chipBackgroundColor="@color/sahl_glass_elevated_dark"
+                        app:chipBackgroundColor="#EB0B1F19"
                         app:chipCornerRadius="18dp"
                         app:chipIcon="@drawable/ic_home"
                         app:chipIconSize="16dp"
                         app:chipIconTint="@color/sahl_warm_gold"
-                        app:chipStrokeColor="@color/sahl_hairline_dark"
+                        app:chipMinHeight="38dp"
+                        app:chipStrokeColor="#40E5BC54"
                         app:chipStrokeWidth="1dp"
                         app:elevation="3dp" />
 
@@ -174,12 +182,13 @@
                         android:layout_marginEnd="8dp"
                         android:text="@string/chip_work"
                         android:textColor="@color/sahl_text_dark"
-                        app:chipBackgroundColor="@color/sahl_glass_elevated_dark"
+                        app:chipBackgroundColor="#EB0B1F19"
                         app:chipCornerRadius="18dp"
                         app:chipIcon="@drawable/ic_work"
                         app:chipIconSize="16dp"
                         app:chipIconTint="@color/sahl_warm_gold"
-                        app:chipStrokeColor="@color/sahl_hairline_dark"
+                        app:chipMinHeight="38dp"
+                        app:chipStrokeColor="#40E5BC54"
                         app:chipStrokeWidth="1dp"
                         app:elevation="3dp" />
 
@@ -191,12 +200,13 @@
                         android:text="@string/chip_my_car"
                         android:textColor="@color/sahl_text_dark"
                         android:visibility="gone"
-                        app:chipBackgroundColor="@color/sahl_deep_emerald"
+                        app:chipBackgroundColor="#EB0E2A22"
                         app:chipCornerRadius="18dp"
                         app:chipIcon="@drawable/ic_parking"
                         app:chipIconSize="16dp"
                         app:chipIconTint="@color/sahl_warm_gold"
-                        app:chipStrokeColor="@color/sahl_warm_gold"
+                        app:chipMinHeight="38dp"
+                        app:chipStrokeColor="#66E5BC54"
                         app:chipStrokeWidth="1dp"
                         app:elevation="3dp" />
 
@@ -207,12 +217,15 @@
                         android:layout_marginEnd="8dp"
                         android:text="@string/chip_mosque"
                         android:textColor="@color/sahl_text_dark"
-                        app:chipBackgroundColor="@color/sahl_deep_emerald"
+                        app:chipBackgroundColor="#EB0E2A22"
                         app:chipCornerRadius="18dp"
+                        app:chipEndPadding="14dp"
                         app:chipIcon="@drawable/ic_mosque"
                         app:chipIconSize="16dp"
                         app:chipIconTint="@color/sahl_warm_gold"
-                        app:chipStrokeColor="@color/sahl_warm_gold"
+                        app:chipMinHeight="38dp"
+                        app:chipStartPadding="10dp"
+                        app:chipStrokeColor="#66E5BC54"
                         app:chipStrokeWidth="1dp"
                         app:elevation="3dp" />
 

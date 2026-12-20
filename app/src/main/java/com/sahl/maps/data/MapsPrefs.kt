@@ -89,9 +89,9 @@ class MapsPrefs(context: Context) {
 
     var navAvatarStyle: NavAvatarStyle
         get() {
-            val raw = prefs.getString(KEY_AVATAR_STYLE, NavAvatarStyle.FLOATING_ARROW_3D.name)
+            val raw = prefs.getString(KEY_AVATAR_STYLE, NavAvatarStyle.SUV_4X4.name)
             return runCatching { NavAvatarStyle.valueOf(raw ?: "") }
-                .getOrDefault(NavAvatarStyle.FLOATING_ARROW_3D)
+                .getOrDefault(NavAvatarStyle.SUV_4X4)
         }
         set(value) {
             prefs.edit().putString(KEY_AVATAR_STYLE, value.name).apply()
@@ -99,9 +99,9 @@ class MapsPrefs(context: Context) {
 
     var navAvatarColor: NavAvatarColor
         get() {
-            val raw = prefs.getString(KEY_AVATAR_COLOR, NavAvatarColor.PEARL_WHITE.name)
+            val raw = prefs.getString(KEY_AVATAR_COLOR, NavAvatarColor.SAHL_EMERALD.name)
             return runCatching { NavAvatarColor.valueOf(raw ?: "") }
-                .getOrDefault(NavAvatarColor.PEARL_WHITE)
+                .getOrDefault(NavAvatarColor.SAHL_EMERALD)
         }
         set(value) {
             prefs.edit().putString(KEY_AVATAR_COLOR, value.name).apply()

@@ -47,19 +47,19 @@ data class SahlUiPalette(
             return if (isDark) {
                 SahlUiPalette(
                     isDark = true,
-                    glassSurface = 0xCC0F161E.toInt(),
-                    cardSurface = 0xF2121A23.toInt(),
-                    innerBg = 0xFF0B1117.toInt(),
-                    chipBg = 0xCC141E28.toInt(),
+                    glassSurface = 0xEB0B1F19.toInt(),
+                    cardSurface = 0xF20B1F19.toInt(),
+                    innerBg = 0xFF071813.toInt(),
+                    chipBg = 0xEB0E2A22.toInt(),
                     textPrimary = ContextCompat.getColor(context, R.color.sahl_text_dark),
                     textSecondary = ContextCompat.getColor(context, R.color.sahl_muted_dark),
                     gold = ContextCompat.getColor(context, R.color.sahl_warm_gold),
                     emerald = ContextCompat.getColor(context, R.color.sahl_deep_emerald),
-                    stroke = 0x55D8B46A,
-                    hairline = 0x1EFFFFFF,
-                    divider = 0x16FFFFFF,
+                    stroke = 0x40E5BC54,
+                    hairline = 0x40E5BC54,
+                    divider = 0x1FFFFFFF,
                     handleColor = 0x669AB0A8,
-                    rippleColor = 0x22D4A359
+                    rippleColor = 0x26E5BC54
                 )
             } else {
                 SahlUiPalette(
