@@ -113,6 +113,7 @@ class CinematicNavAndAvatarTest {
     @Test
     fun navAvatarRendererProduces256pxLuxuryBitmapsForAll7x5Combinations() {
         assertEquals(256, NavAvatarRenderer.BITMAP_SIZE)
+        val expectedUniqueSprites = NavAvatarStyle.entries.map { it.drawableRes3d }.toSet().size
         val rendered = HashSet<Bitmap>()
 
         for (style in NavAvatarStyle.entries) {
@@ -130,9 +131,9 @@ class CinematicNavAndAvatarTest {
                 assertEquals(160, preview.height)
             }
         }
-        assertEquals(NavAvatarStyle.entries.size * NavAvatarColor.entries.size, rendered.size)
+        assertEquals(expectedUniqueSprites, rendered.size)
 
-        // Also verify with Application context initialized (3D WebP decode + fallback)
+        // Also verify with Application context initialized (6-pack 256x256 studio PNG decode)
         NavAvatarRenderer.init(RuntimeEnvironment.getApplication())
         val renderedWithCtx = HashSet<Bitmap>()
         for (style in NavAvatarStyle.entries) {
@@ -145,7 +146,7 @@ class CinematicNavAndAvatarTest {
                 renderedWithCtx.add(bmp)
             }
         }
-        assertEquals(NavAvatarStyle.entries.size * NavAvatarColor.entries.size, renderedWithCtx.size)
+        assertEquals(expectedUniqueSprites, renderedWithCtx.size)
     }
 
     @Test

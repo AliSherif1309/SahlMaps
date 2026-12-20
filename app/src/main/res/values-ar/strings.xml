@@ -279,8 +279,11 @@
     <string name="alt_eta_slower_fmt">+%1$d د</string>
     <string name="car_alt_route_action">بديل</string>
     <string name="puck_style_label">مؤشر المركبة (الهاتف وAndroid Auto)</string>
-    <string name="puck_style_suv_3d">دفع رباعي 3D</string>
     <string name="puck_style_gold_chevron">سهم ذهبي</string>
+    <string name="puck_style_emerald_arrow">سهم زمردي</string>
+    <string name="puck_style_suv_3d">SUV لؤلؤي</string>
+    <string name="puck_style_vip_4x4">دفع رباعي VIP</string>
+    <string name="puck_style_gold_hypercar">سوبركار ذهبي</string>
     <string name="puck_style_stealth">كوبيه رياضي</string>
     <string name="puck_size_label">حجم المؤشر</string>
     <string name="jam_ahead_fmt">زحمة بعد %1$s · +%2$d د</string>

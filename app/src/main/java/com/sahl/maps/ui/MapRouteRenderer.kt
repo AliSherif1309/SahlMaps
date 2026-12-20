@@ -994,10 +994,10 @@ object MapRouteRenderer {
     }
 
     private fun studioPuckPitchAlignment(puckStyle: com.sahl.maps.data.VehiclePuckStyle): String =
-        if (puckStyle == com.sahl.maps.data.VehiclePuckStyle.GOLD_CHEVRON) {
-            Property.ICON_PITCH_ALIGNMENT_MAP
-        } else {
+        if (puckStyle.isVehicle) {
             Property.ICON_PITCH_ALIGNMENT_VIEWPORT
+        } else {
+            Property.ICON_PITCH_ALIGNMENT_MAP
         }
 
     private fun addSourceIfMissing(style: Style, source: Source) {

@@ -4,48 +4,62 @@ import com.sahl.maps.R
 import kotlin.math.pow
 
 /**
- * Selectable navigation avatar styles rendered via bespoke 3D WebP assets (with Canvas fallback).
+ * Legacy compatibility enum mapped strictly onto the 6 studio-rendered 256x256 PNG sprites.
  */
-enum class NavAvatarStyle(val labelRes: Int, val drawableRes3d: Int? = null) {
-    FLOATING_ARROW_3D(R.string.avatar_style_floating_arrow, R.drawable.ic_nav_sahl_arrow_3d),
-    SHARP_GOLD_ARROW(R.string.avatar_style_sharp_gold),
-    CLASSIC_RING(R.string.avatar_style_classic_ring),
-    SUV_4X4(R.string.avatar_style_suv, R.drawable.ic_nav_sahl_suv_3d),
-    SEDAN(R.string.avatar_style_sedan, R.drawable.ic_nav_sahl_sedan_3d),
-    SPORT_COUPE(R.string.avatar_style_sport, R.drawable.ic_nav_sahl_sport_3d),
-    PICKUP_4X4(R.string.avatar_style_pickup)
+enum class NavAvatarStyle(val labelRes: Int, val drawableRes3d: Int) {
+    FLOATING_ARROW_3D(R.string.avatar_style_floating_arrow, R.drawable.puck_emerald_arrow),
+    SHARP_GOLD_ARROW(R.string.avatar_style_sharp_gold, R.drawable.puck_gold_chevron),
+    CLASSIC_RING(R.string.avatar_style_classic_ring, R.drawable.puck_emerald_arrow),
+    SUV_4X4(R.string.avatar_style_suv, R.drawable.puck_suv_3d),
+    SEDAN(R.string.avatar_style_sedan, R.drawable.puck_hypercar_gold),
+    SPORT_COUPE(R.string.avatar_style_sport, R.drawable.puck_stealth_coupe),
+    PICKUP_4X4(R.string.avatar_style_pickup, R.drawable.puck_g_wagon)
 }
 
 /**
- * High-resolution luxury cockpit vehicle / arrow puck presets shared across Phone and Android Auto.
+ * 6-pack Luxury Garage of studio-rendered 256x256 transparent RGBA 3D PNG sprites
+ * shared across Phone and Android Auto.
  */
-enum class VehiclePuckStyle(val labelRes: Int) {
-    SUV_3D(R.string.puck_style_suv_3d),
-    GOLD_CHEVRON(R.string.puck_style_gold_chevron),
-    STEALTH(R.string.puck_style_stealth);
+enum class VehiclePuckStyle(
+    val labelRes: Int,
+    val drawableRes: Int,
+    val isVehicle: Boolean
+) {
+    GOLD_CHEVRON(R.string.puck_style_gold_chevron, R.drawable.puck_gold_chevron, isVehicle = false),
+    EMERALD_ARROW(R.string.puck_style_emerald_arrow, R.drawable.puck_emerald_arrow, isVehicle = false),
+    SUV_3D(R.string.puck_style_suv_3d, R.drawable.puck_suv_3d, isVehicle = true),
+    VIP_4X4(R.string.puck_style_vip_4x4, R.drawable.puck_g_wagon, isVehicle = true),
+    GOLD_HYPERCAR(R.string.puck_style_gold_hypercar, R.drawable.puck_hypercar_gold, isVehicle = true),
+    STEALTH(R.string.puck_style_stealth, R.drawable.puck_stealth_coupe, isVehicle = true);
 
     fun toNavAvatarStyle(): NavAvatarStyle = when (this) {
-        SUV_3D -> NavAvatarStyle.SUV_4X4
         GOLD_CHEVRON -> NavAvatarStyle.SHARP_GOLD_ARROW
-        STEALTH -> NavAvatarStyle.FLOATING_ARROW_3D
+        EMERALD_ARROW -> NavAvatarStyle.FLOATING_ARROW_3D
+        SUV_3D -> NavAvatarStyle.SUV_4X4
+        VIP_4X4 -> NavAvatarStyle.PICKUP_4X4
+        GOLD_HYPERCAR -> NavAvatarStyle.SEDAN
+        STEALTH -> NavAvatarStyle.SPORT_COUPE
     }
 
     fun toNavAvatarColor(): NavAvatarColor = when (this) {
-        SUV_3D -> NavAvatarColor.SAHL_EMERALD
         GOLD_CHEVRON -> NavAvatarColor.WARM_GOLD
-        STEALTH -> NavAvatarColor.SAHL_EMERALD
+        EMERALD_ARROW -> NavAvatarColor.SAHL_EMERALD
+        SUV_3D -> NavAvatarColor.PEARL_WHITE
+        VIP_4X4 -> NavAvatarColor.MIDNIGHT_BLACK
+        GOLD_HYPERCAR -> NavAvatarColor.WARM_GOLD
+        STEALTH -> NavAvatarColor.MIDNIGHT_BLACK
     }
 
     companion object {
         fun fromStorage(raw: String?): VehiclePuckStyle {
-            if (raw.isNullOrBlank()) return SUV_3D
-            return entries.firstOrNull { it.name.equals(raw.trim(), ignoreCase = true) } ?: SUV_3D
+            if (raw.isNullOrBlank()) return GOLD_CHEVRON
+            return entries.firstOrNull { it.name.equals(raw.trim(), ignoreCase = true) } ?: GOLD_CHEVRON
         }
     }
 }
 
 /**
- * Selectable primary body/fill color swatches for the navigation avatar.
+ * Selectable primary body/fill color swatches retained for compatibility.
  */
 enum class NavAvatarColor(
     val hex: String,
