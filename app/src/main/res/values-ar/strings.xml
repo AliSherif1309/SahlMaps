@@ -285,6 +285,9 @@
     <string name="puck_style_vip_4x4">دفع رباعي VIP</string>
     <string name="puck_style_gold_hypercar">سوبركار ذهبي</string>
     <string name="puck_style_stealth">كوبيه رياضي</string>
+    <string name="puck_style_f1_racer">فورمولا 1</string>
+    <string name="puck_style_crimson_gt">سوبركار أحمر</string>
+    <string name="puck_style_stealth_jet">طائرة شبحية</string>
     <string name="puck_size_label">حجم المؤشر</string>
     <string name="jam_ahead_fmt">زحمة بعد %1$s · +%2$d د</string>
     <string name="camera_surveillance">كاميرا مراقبة</string>

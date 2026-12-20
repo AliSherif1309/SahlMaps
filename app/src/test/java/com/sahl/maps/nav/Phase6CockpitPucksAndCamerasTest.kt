@@ -21,7 +21,7 @@ class Phase6CockpitPucksAndCamerasTest {
 
     @Test
     fun vehiclePuckStyle_fromStorageAndMapping() {
-        assertEquals(6, VehiclePuckStyle.entries.size)
+        assertEquals(9, VehiclePuckStyle.entries.size)
         assertEquals(VehiclePuckStyle.GOLD_CHEVRON, VehiclePuckStyle.fromStorage(null))
         assertEquals(VehiclePuckStyle.GOLD_CHEVRON, VehiclePuckStyle.fromStorage("unknown"))
         assertEquals(VehiclePuckStyle.GOLD_CHEVRON, VehiclePuckStyle.fromStorage("gold_chevron"))
@@ -30,9 +30,12 @@ class Phase6CockpitPucksAndCamerasTest {
         assertEquals(VehiclePuckStyle.VIP_4X4, VehiclePuckStyle.fromStorage("vip_4x4"))
         assertEquals(VehiclePuckStyle.GOLD_HYPERCAR, VehiclePuckStyle.fromStorage("GOLD_HYPERCAR"))
         assertEquals(VehiclePuckStyle.STEALTH, VehiclePuckStyle.fromStorage("STEALTH"))
+        assertEquals(VehiclePuckStyle.F1_RACER, VehiclePuckStyle.fromStorage("f1_racer"))
+        assertEquals(VehiclePuckStyle.CRIMSON_GT, VehiclePuckStyle.fromStorage("CRIMSON_GT"))
+        assertEquals(VehiclePuckStyle.STEALTH_JET, VehiclePuckStyle.fromStorage("stealth_jet"))
 
-        // 4 vehicles use viewport pitch alignment, 2 arrows use map pitch alignment
-        assertEquals(4, VehiclePuckStyle.entries.count { it.isVehicle })
+        // 7 vehicles/craft use viewport pitch alignment, 2 arrows use map pitch alignment
+        assertEquals(7, VehiclePuckStyle.entries.count { it.isVehicle })
         assertEquals(2, VehiclePuckStyle.entries.count { !it.isVehicle })
         assertTrue(!VehiclePuckStyle.GOLD_CHEVRON.isVehicle)
         assertTrue(!VehiclePuckStyle.EMERALD_ARROW.isVehicle)
@@ -40,6 +43,9 @@ class Phase6CockpitPucksAndCamerasTest {
         assertTrue(VehiclePuckStyle.VIP_4X4.isVehicle)
         assertTrue(VehiclePuckStyle.GOLD_HYPERCAR.isVehicle)
         assertTrue(VehiclePuckStyle.STEALTH.isVehicle)
+        assertTrue(VehiclePuckStyle.F1_RACER.isVehicle)
+        assertTrue(VehiclePuckStyle.CRIMSON_GT.isVehicle)
+        assertTrue(VehiclePuckStyle.STEALTH_JET.isVehicle)
 
         assertEquals(NavAvatarStyle.SHARP_GOLD_ARROW, VehiclePuckStyle.GOLD_CHEVRON.toNavAvatarStyle())
         assertEquals(NavAvatarColor.WARM_GOLD, VehiclePuckStyle.GOLD_CHEVRON.toNavAvatarColor())
@@ -48,6 +54,9 @@ class Phase6CockpitPucksAndCamerasTest {
         assertEquals(NavAvatarStyle.PICKUP_4X4, VehiclePuckStyle.VIP_4X4.toNavAvatarStyle())
         assertEquals(NavAvatarStyle.SEDAN, VehiclePuckStyle.GOLD_HYPERCAR.toNavAvatarStyle())
         assertEquals(NavAvatarStyle.SPORT_COUPE, VehiclePuckStyle.STEALTH.toNavAvatarStyle())
+        assertEquals(NavAvatarStyle.SPORT_COUPE, VehiclePuckStyle.F1_RACER.toNavAvatarStyle())
+        assertEquals(NavAvatarStyle.SEDAN, VehiclePuckStyle.CRIMSON_GT.toNavAvatarStyle())
+        assertEquals(NavAvatarStyle.FLOATING_ARROW_3D, VehiclePuckStyle.STEALTH_JET.toNavAvatarStyle())
     }
 
     @Test
