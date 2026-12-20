@@ -1582,7 +1582,7 @@ object MapRouteRenderer {
             val features = cameras.mapNotNull { cam ->
                 if (!cam.lat.isFinite() || !cam.lon.isFinite()) return@mapNotNull null
                 val icon = when (cam.type) {
-                    CameraType.SPEED -> IMG_CAM_SPEED
+                    CameraType.SPEED, CameraType.AVERAGE_SPEED -> IMG_CAM_SPEED
                     CameraType.RED_LIGHT -> IMG_CAM_REDLIGHT
                     CameraType.SEATBELT_PHONE -> IMG_CAM_SEATBELT
                     CameraType.SURVEILLANCE -> IMG_CAM_SURV

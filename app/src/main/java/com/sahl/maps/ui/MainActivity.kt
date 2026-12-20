@@ -3577,6 +3577,17 @@ class MainActivity : AppCompatActivity(), LocationListener {
         if (app.navEngine.state.value.mode != NavMode.NAVIGATING) {
             startPassiveLocation()
         }
+        val camCenter = app.navEngine.state.value.takeIf { it.hasLocationFix }?.displayLocation
+        if (camCenter != null) {
+            lifecycleScope.launch {
+                val res = app.cameraStore.autoSyncIfNeeded(camCenter)
+                if (res?.isSuccess == true) {
+                    map?.getStyle { style ->
+                        MapRouteRenderer.updateCameras(style, app.cameraStore.getAllCameras())
+                    }
+                }
+            }
+        }
     }
 
     override fun onPause() {

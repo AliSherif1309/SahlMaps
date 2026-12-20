@@ -222,6 +222,7 @@ class NavigationEngine(
         CameraType.SPEED -> appContext.getString(R.string.camera_speed)
         CameraType.SEATBELT_PHONE -> appContext.getString(R.string.camera_seatbelt_phone)
         CameraType.RED_LIGHT -> appContext.getString(R.string.camera_red_light)
+        CameraType.AVERAGE_SPEED -> appContext.getString(R.string.camera_average_speed)
         CameraType.SURVEILLANCE -> appContext.getString(R.string.camera_surveillance)
     }
 
