@@ -25,6 +25,7 @@ class TripTrafficBarView @JvmOverloads constructor(
     private var totalDistM: Double = 1.0
     private var traversedIndex: Int = 0
     private var isDarkTheme: Boolean = true
+    private var isHorizontal: Boolean = false
 
     private val pillBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.parseColor("#CC141F1C")
@@ -75,6 +76,12 @@ class TripTrafficBarView @JvmOverloads constructor(
 
     private val rect = RectF()
 
+    fun setHorizontal(horizontal: Boolean) {
+        if (this.isHorizontal == horizontal) return
+        this.isHorizontal = horizontal
+        invalidate()
+    }
+
     fun setDarkTheme(isDark: Boolean) {
         if (this.isDarkTheme == isDark) return
         this.isDarkTheme = isDark
@@ -119,6 +126,11 @@ class TripTrafficBarView @JvmOverloads constructor(
         val r = route ?: return
         val totalPts = (r.points.size - 1).coerceAtLeast(1)
         val dp = resources.displayMetrics.density
+
+        if (isHorizontal) {
+            drawHorizontal(canvas, r, totalPts, dp)
+            return
+        }
 
         // Frosted pill backdrop
         val pillInset = 1f * dp
@@ -179,5 +191,66 @@ class TripTrafficBarView @JvmOverloads constructor(
         canvas.drawCircle(cx, curY, 8.5f * dp, goldHaloPaint)
         canvas.drawCircle(cx, curY, dotRadius, goldFillPaint)
         canvas.drawCircle(cx, curY, dotRadius, emeraldStrokePaint)
+    }
+
+    private fun drawHorizontal(canvas: Canvas, r: RoutePlan, totalPts: Int, dp: Float) {
+        val pillInset = 0.8f * dp
+        rect.set(pillInset, pillInset, width - pillInset, height - pillInset)
+        val pillRadius = (height - 2f * pillInset) / 2f
+        canvas.drawRoundRect(rect, pillRadius, pillRadius, pillBgPaint)
+        canvas.drawRoundRect(rect, pillRadius, pillRadius, pillStrokePaint)
+
+        val barHeight = 5.5f * dp
+        val cy = height / 2f
+        val top = cy - barHeight / 2f
+        val bottom = cy + barHeight / 2f
+        val leftPad = 10f * dp
+        val rightPad = 10f * dp
+        val trackWidth = (width - leftPad - rightPad).coerceAtLeast(1f)
+        val radius = barHeight / 2f
+
+        // Background track (already traversed dimmed)
+        rect.set(leftPad, top, width - rightPad, bottom)
+        canvas.drawRoundRect(rect, radius, radius, trackPaint)
+
+        // Distance-proportional progress fraction [0..1] from left (start) to right (destination)
+        val progress = fracForIndex(traversedIndex, totalPts)
+        val curX = leftPad + progress * trackWidth
+
+        // Remaining route base in vivid emerald (curX to right end)
+        if (curX < width - rightPad) {
+            rect.set(curX, top, width - rightPad, bottom)
+            canvas.drawRoundRect(rect, radius, radius, clearPaint)
+        }
+
+        // Overlay TomTom traffic congestion sections ahead of current position
+        for (sec in r.trafficSections) {
+            val sIdx = sec.startPointIndex.coerceAtLeast(traversedIndex)
+            val eIdx = sec.endPointIndex.coerceAtLeast(sIdx)
+            if (eIdx <= sIdx) continue
+            val paint = when (sec.level) {
+                CongestionLevel.MODERATE -> modPaint
+                CongestionLevel.SLOW -> slowPaint
+                CongestionLevel.HEAVY -> if (sec.delaySeconds >= 300) severePaint else heavyPaint
+                CongestionLevel.CLEAR -> continue
+            }
+            val startFrac = fracForIndex(sIdx, totalPts)
+            val endFrac = fracForIndex(eIdx, totalPts)
+            val xLeft = (leftPad + startFrac * trackWidth).coerceIn(leftPad, width - rightPad)
+            val xRight = (leftPad + endFrac * trackWidth).coerceIn(leftPad, width - rightPad)
+            if (xRight > xLeft) {
+                rect.set(xLeft, top, xRight, bottom)
+                canvas.drawRoundRect(rect, radius, radius, paint)
+            }
+        }
+
+        // Destination dot on the right
+        canvas.drawCircle(width - rightPad, cy, 2.8f * dp, goldFillPaint)
+
+        // Current-position glowing gold dot
+        val dotRadius = 4.6f * dp
+        canvas.drawCircle(curX, cy, 6.8f * dp, goldHaloPaint)
+        canvas.drawCircle(curX, cy, dotRadius, goldFillPaint)
+        canvas.drawCircle(curX, cy, dotRadius, emeraldStrokePaint)
     }
 }

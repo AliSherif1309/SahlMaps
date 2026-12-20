@@ -111,10 +111,13 @@ class NavigationEngine(
         val hasBearing: Boolean,
         val speedMps: Float,
         val accuracyMeters: Float,
-        val fromSimulation: Boolean
+        val fromSimulation: Boolean,
+        val fixElapsedNanos: Long = 0L
     )
 
     @Volatile private var lastRealFix: RealFix? = null
+    @Volatile private var lastAcceptedFixElapsedNanos: Long = 0L
+    @Volatile private var lastAcceptedFixWallMs: Long = 0L
     @Volatile private var smoothedSpeedKmh: Float? = null
     @Volatile private var lastFreeDriveSpeedLookupMs: Long = 0L
     @Volatile private var lastFreeDriveSpeedLookupPoint: GeoPoint? = null
@@ -124,6 +127,11 @@ class NavigationEngine(
     @Volatile
     var currentCountryCode: String? = null
         private set
+
+    fun msSinceLastFix(nowWallMs: Long = System.currentTimeMillis()): Long {
+        val last = lastAcceptedFixWallMs
+        return if (last <= 0L) Long.MAX_VALUE else (nowWallMs - last).coerceAtLeast(0L)
+    }
 
     private val locationChannel = Channel<PendingLocationFix>(Channel.CONFLATED)
 
@@ -136,7 +144,8 @@ class NavigationEngine(
                     speedMps = fix.speedMps,
                     accuracyMeters = fix.accuracyMeters,
                     fromSimulation = fix.fromSimulation,
-                    hasBearing = fix.hasBearing
+                    hasBearing = fix.hasBearing,
+                    fixElapsedNanos = fix.fixElapsedNanos
                 )
             }
         }
@@ -152,10 +161,14 @@ class NavigationEngine(
         speedMps: Float,
         accuracyMeters: Float = 15f,
         fromSimulation: Boolean = false,
-        hasBearing: Boolean = bearingDeg.isFinite() && bearingDeg != 0f
+        hasBearing: Boolean = bearingDeg.isFinite() && bearingDeg != 0f,
+        fixElapsedNanos: Long = 0L
     ) {
+        if (!fromSimulation && !GpsFixDedupe.shouldAccept(fixElapsedNanos, lastAcceptedFixElapsedNanos)) {
+            return
+        }
         locationChannel.trySend(
-            PendingLocationFix(point, bearingDeg, hasBearing, speedMps, accuracyMeters, fromSimulation)
+            PendingLocationFix(point, bearingDeg, hasBearing, speedMps, accuracyMeters, fromSimulation, fixElapsedNanos)
         )
     }
 
@@ -766,10 +779,16 @@ class NavigationEngine(
         speedMps: Float,
         accuracyMeters: Float = 15f,
         fromSimulation: Boolean = false,
-        hasBearing: Boolean = bearingDeg.isFinite() && bearingDeg != 0f
+        hasBearing: Boolean = bearingDeg.isFinite() && bearingDeg != 0f,
+        fixElapsedNanos: Long = 0L
     ) {
         if (!point.lat.isFinite() || !point.lon.isFinite()) return
         if (!fromSimulation) {
+            if (!GpsFixDedupe.shouldAccept(fixElapsedNanos, lastAcceptedFixElapsedNanos)) {
+                return
+            }
+            if (fixElapsedNanos > 0L) lastAcceptedFixElapsedNanos = fixElapsedNanos
+            lastAcceptedFixWallMs = System.currentTimeMillis()
             lastRealFix = RealFix(
                 point = point,
                 bearingDeg = if (bearingDeg.isFinite()) bearingDeg else 0f,

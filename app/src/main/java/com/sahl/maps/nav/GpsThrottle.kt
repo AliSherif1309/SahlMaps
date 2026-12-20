@@ -33,3 +33,19 @@ class GpsThrottle {
         val STATIONARY = Profile(3000L, 5f)
     }
 }
+
+/**
+ * Timestamp-based deduplicator so dual GPS providers (GPS_PROVIDER + FUSED_PROVIDER +
+ * Activity fallback) always flow forward and never overwrite a fresher fix with an older one.
+ */
+object GpsFixDedupe {
+    /**
+     * Returns true if a fix with [incomingElapsedNanos] should be accepted given the
+     * [lastAcceptedElapsedNanos]. When either timestamp is <= 0 (unavailable), the fix is
+     * accepted so updates never stall on devices with missing monotonic timestamps.
+     */
+    fun shouldAccept(incomingElapsedNanos: Long, lastAcceptedElapsedNanos: Long): Boolean {
+        if (incomingElapsedNanos <= 0L || lastAcceptedElapsedNanos <= 0L) return true
+        return incomingElapsedNanos > lastAcceptedElapsedNanos
+    }
+}
