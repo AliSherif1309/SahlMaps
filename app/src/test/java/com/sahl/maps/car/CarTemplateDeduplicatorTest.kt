@@ -72,7 +72,7 @@ class CarTemplateDeduplicatorTest {
 
     @Test
     fun keyFor_changesWhenCameraDistanceCrossesBucketThresholds() {
-        val cam = CameraPin("cam1", GeoPoint(25.2850, 51.5300), CameraType.SPEED, 100, 0f)
+        val cam = CameraPin("cam1", CameraType.SPEED, 25.2850, 51.5300, bearingDeg = 0f)
         val base = NavState(
             mode = NavMode.NAVIGATING,
             routeId = 1L,
