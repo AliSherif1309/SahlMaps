@@ -21,27 +21,44 @@ class Phase6CockpitPucksAndCamerasTest {
 
     @Test
     fun vehiclePuckStyle_fromStorageAndMapping() {
-        assertEquals(VehiclePuckStyle.SUV_3D, VehiclePuckStyle.fromStorage(null))
-        assertEquals(VehiclePuckStyle.SUV_3D, VehiclePuckStyle.fromStorage("unknown"))
+        assertEquals(6, VehiclePuckStyle.entries.size)
+        assertEquals(VehiclePuckStyle.GOLD_CHEVRON, VehiclePuckStyle.fromStorage(null))
+        assertEquals(VehiclePuckStyle.GOLD_CHEVRON, VehiclePuckStyle.fromStorage("unknown"))
         assertEquals(VehiclePuckStyle.GOLD_CHEVRON, VehiclePuckStyle.fromStorage("gold_chevron"))
+        assertEquals(VehiclePuckStyle.EMERALD_ARROW, VehiclePuckStyle.fromStorage("emerald_arrow"))
+        assertEquals(VehiclePuckStyle.SUV_3D, VehiclePuckStyle.fromStorage("SUV_3D"))
+        assertEquals(VehiclePuckStyle.VIP_4X4, VehiclePuckStyle.fromStorage("vip_4x4"))
+        assertEquals(VehiclePuckStyle.GOLD_HYPERCAR, VehiclePuckStyle.fromStorage("GOLD_HYPERCAR"))
         assertEquals(VehiclePuckStyle.STEALTH, VehiclePuckStyle.fromStorage("STEALTH"))
 
-        assertEquals(NavAvatarStyle.SUV_4X4, VehiclePuckStyle.SUV_3D.toNavAvatarStyle())
-        assertEquals(NavAvatarColor.SAHL_EMERALD, VehiclePuckStyle.SUV_3D.toNavAvatarColor())
+        // 4 vehicles use viewport pitch alignment, 2 arrows use map pitch alignment
+        assertEquals(4, VehiclePuckStyle.entries.count { it.isVehicle })
+        assertEquals(2, VehiclePuckStyle.entries.count { !it.isVehicle })
+        assertTrue(!VehiclePuckStyle.GOLD_CHEVRON.isVehicle)
+        assertTrue(!VehiclePuckStyle.EMERALD_ARROW.isVehicle)
+        assertTrue(VehiclePuckStyle.SUV_3D.isVehicle)
+        assertTrue(VehiclePuckStyle.VIP_4X4.isVehicle)
+        assertTrue(VehiclePuckStyle.GOLD_HYPERCAR.isVehicle)
+        assertTrue(VehiclePuckStyle.STEALTH.isVehicle)
+
         assertEquals(NavAvatarStyle.SHARP_GOLD_ARROW, VehiclePuckStyle.GOLD_CHEVRON.toNavAvatarStyle())
         assertEquals(NavAvatarColor.WARM_GOLD, VehiclePuckStyle.GOLD_CHEVRON.toNavAvatarColor())
-        assertEquals(NavAvatarStyle.FLOATING_ARROW_3D, VehiclePuckStyle.STEALTH.toNavAvatarStyle())
+        assertEquals(NavAvatarStyle.FLOATING_ARROW_3D, VehiclePuckStyle.EMERALD_ARROW.toNavAvatarStyle())
+        assertEquals(NavAvatarStyle.SUV_4X4, VehiclePuckStyle.SUV_3D.toNavAvatarStyle())
+        assertEquals(NavAvatarStyle.PICKUP_4X4, VehiclePuckStyle.VIP_4X4.toNavAvatarStyle())
+        assertEquals(NavAvatarStyle.SEDAN, VehiclePuckStyle.GOLD_HYPERCAR.toNavAvatarStyle())
+        assertEquals(NavAvatarStyle.SPORT_COUPE, VehiclePuckStyle.STEALTH.toNavAvatarStyle())
     }
 
     @Test
     fun mapsPrefs_vehiclePuckStylePersists() {
         val ctx = RuntimeEnvironment.getApplication()
         val prefs = MapsPrefs(ctx)
-        assertEquals(VehiclePuckStyle.SUV_3D, prefs.vehiclePuckStyle)
-        prefs.vehiclePuckStyle = VehiclePuckStyle.GOLD_CHEVRON
-        assertEquals(VehiclePuckStyle.GOLD_CHEVRON, MapsPrefs(ctx).vehiclePuckStyle)
-        prefs.vehiclePuckStyle = VehiclePuckStyle.STEALTH
-        assertEquals(VehiclePuckStyle.STEALTH, MapsPrefs(ctx).vehiclePuckStyle)
+        assertEquals(VehiclePuckStyle.GOLD_CHEVRON, prefs.vehiclePuckStyle)
+        for (style in VehiclePuckStyle.entries) {
+            prefs.vehiclePuckStyle = style
+            assertEquals(style, MapsPrefs(ctx).vehiclePuckStyle)
+        }
     }
 
     @Test

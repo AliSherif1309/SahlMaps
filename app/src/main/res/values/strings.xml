@@ -279,8 +279,11 @@
     <string name="alt_eta_slower_fmt">+%1$d min</string>
     <string name="car_alt_route_action">Alt Route</string>
     <string name="puck_style_label">Vehicle Puck (Phone &amp; Android Auto)</string>
-    <string name="puck_style_suv_3d">SUV 3D</string>
-    <string name="puck_style_gold_chevron">Gold Chevron</string>
+    <string name="puck_style_gold_chevron">Gold Arrow</string>
+    <string name="puck_style_emerald_arrow">Emerald Crystal</string>
+    <string name="puck_style_suv_3d">Pearl SUV</string>
+    <string name="puck_style_vip_4x4">VIP 4x4</string>
+    <string name="puck_style_gold_hypercar">Gold Hypercar</string>
     <string name="puck_style_stealth">Stealth Coupe</string>
     <string name="puck_size_label">Puck Size</string>
     <string name="jam_ahead_fmt">Jam in %1$s · +%2$d min</string>

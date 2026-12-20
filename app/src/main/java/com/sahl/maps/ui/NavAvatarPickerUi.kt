@@ -33,8 +33,8 @@ import com.sahl.maps.data.VehiclePuckStyle
 object NavAvatarPickerUi {
 
     /**
-     * Compact high-contrast picker for the 3 studio-rendered 256x256 transparent 3D PNG sprites
-     * shared across Phone and Android Auto, with a live puck size slider (70%–160%, step 10%).
+     * 3-column x 2-row Luxury Garage picker for the 6 studio-rendered 256x256 transparent 3D PNG sprites
+     * shared across Phone and Android Auto, with a live top preview banner and puck size slider (70%..160%).
      */
     fun buildVehiclePuckPickerContent(
         context: Context,
@@ -46,6 +46,7 @@ object NavAvatarPickerUi {
     ): View {
         var selectedPuck = initialPuckStyle
         var selectedScale = com.sahl.maps.data.MapsPrefs.clampPuckSizeScale(initialSizeScale)
+        val activeGold = Color.parseColor("#E5BC54")
 
         val root = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
@@ -75,9 +76,27 @@ object NavAvatarPickerUi {
             dp(context, 84f),
             Gravity.CENTER
         ))
+        val previewNameBadge = TextView(context).apply {
+            textSize = 11f
+            setTypeface(typeface, Typeface.BOLD)
+            setTextColor(Color.parseColor("#FFF8DC"))
+            background = roundedDrawable(
+                fillColor = 0xCC0A261E.toInt(),
+                radiusDp = 999f,
+                context = context,
+                strokeColor = activeGold,
+                strokeDp = 1f
+            )
+            setPadding(dp(context, 10f), dp(context, 4f), dp(context, 10f), dp(context, 4f))
+        }
+        previewStage.addView(previewNameBadge, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.WRAP_CONTENT,
+            FrameLayout.LayoutParams.WRAP_CONTENT,
+            Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+        ).apply { bottomMargin = dp(context, 8f) })
         root.addView(previewStage, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT,
-            dp(context, 132f)
+            dp(context, 138f)
         ).apply { bottomMargin = dp(context, 12f) })
 
         val labelTitle = TextView(context).apply {
@@ -90,9 +109,8 @@ object NavAvatarPickerUi {
         }
         root.addView(labelTitle)
 
-        val row = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
+        val gridContainer = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
         }
         val cards = mutableListOf<Triple<VehiclePuckStyle, MaterialCardView, Pair<ImageView, TextView>>>()
 
@@ -100,55 +118,71 @@ object NavAvatarPickerUi {
             previewImage.setImageBitmap(NavAvatarRenderer.renderVehiclePuck(selectedPuck))
             previewImage.scaleX = selectedScale
             previewImage.scaleY = selectedScale
+            previewNameBadge.text = context.getString(selectedPuck.labelRes)
             cards.forEach { (st, card, pair) ->
                 val sel = st == selectedPuck
                 card.setCardBackgroundColor(if (sel) pal.emerald else pal.innerBg)
-                card.strokeColor = if (sel) pal.gold else pal.hairline
-                card.strokeWidth = dp(context, if (sel) 2f else 1f)
+                card.strokeColor = if (sel) activeGold else pal.hairline
+                card.strokeWidth = dp(context, if (sel) 2.2f else 1f)
                 pair.first.setImageBitmap(NavAvatarRenderer.renderVehiclePuck(st))
                 pair.second.setTextColor(if (sel) Color.parseColor("#FFF8DC") else pal.textPrimary)
                 pair.second.setTypeface(pair.second.typeface, if (sel) Typeface.BOLD else Typeface.NORMAL)
             }
         }
 
-        VehiclePuckStyle.entries.forEachIndexed { idx, puck ->
-            val icon = ImageView(context).apply {
-                scaleType = ImageView.ScaleType.FIT_CENTER
+        // Clean 3-column x 2-row Luxury Garage Grid
+        val rows = VehiclePuckStyle.entries.chunked(3)
+        rows.forEachIndexed { rowIdx, rowItems ->
+            val row = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
             }
-            val label = TextView(context).apply {
-                text = context.getString(puck.labelRes)
-                textSize = 12f
-                gravity = Gravity.CENTER
-                maxLines = 2
-            }
-            val card = MaterialCardView(context).apply {
-                radius = dp(context, 14f).toFloat()
-                cardElevation = 0f
-                attachSahlPressSpring()
-                setOnClickListener {
-                    it.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
-                    selectedPuck = puck
-                    refreshPucks()
-                    onPuckSelected(selectedPuck)
+            rowItems.forEachIndexed { colIdx, puck ->
+                val icon = ImageView(context).apply {
+                    scaleType = ImageView.ScaleType.FIT_CENTER
                 }
+                val label = TextView(context).apply {
+                    text = context.getString(puck.labelRes)
+                    textSize = 11f
+                    gravity = Gravity.CENTER
+                    maxLines = 2
+                    minLines = 2
+                }
+                val card = MaterialCardView(context).apply {
+                    radius = dp(context, 14f).toFloat()
+                    cardElevation = 0f
+                    attachSahlPressSpring()
+                    setOnClickListener {
+                        it.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+                        selectedPuck = puck
+                        refreshPucks()
+                        onPuckSelected(selectedPuck)
+                    }
+                }
+                card.addView(LinearLayout(context).apply {
+                    orientation = LinearLayout.VERTICAL
+                    gravity = Gravity.CENTER_HORIZONTAL
+                    setPadding(dp(context, 6f), dp(context, 10f), dp(context, 6f), dp(context, 8f))
+                    addView(icon, LinearLayout.LayoutParams(dp(context, 52f), dp(context, 52f)))
+                    addView(label, LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    ).apply { topMargin = dp(context, 6f) })
+                })
+                cards.add(Triple(puck, card, icon to label))
+                row.addView(card, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    if (colIdx < 2) marginEnd = dp(context, 8f)
+                })
             }
-            card.addView(LinearLayout(context).apply {
-                orientation = LinearLayout.VERTICAL
-                gravity = Gravity.CENTER_HORIZONTAL
-                setPadding(dp(context, 8f), dp(context, 10f), dp(context, 8f), dp(context, 10f))
-                addView(icon, LinearLayout.LayoutParams(dp(context, 56f), dp(context, 56f)))
-                addView(label, LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT
-                ).apply { topMargin = dp(context, 6f) })
-            })
-            cards.add(Triple(puck, card, icon to label))
-            row.addView(card, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                if (idx < VehiclePuckStyle.entries.lastIndex) marginEnd = dp(context, 8f)
+            gridContainer.addView(row, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                if (rowIdx < rows.lastIndex) bottomMargin = dp(context, 8f)
             })
         }
 
-        root.addView(row)
+        root.addView(gridContainer)
 
         // Sahl-styled Puck Size Slider (70%..160%, step 10%, default 100%)
         val sliderHeader = LinearLayout(context).apply {

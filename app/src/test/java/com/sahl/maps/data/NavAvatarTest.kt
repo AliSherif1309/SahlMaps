@@ -67,14 +67,9 @@ class NavAvatarTest {
     }
 
     @Test
-    fun bespoke3dAssets_wiredOnlyForFlagshipFourStyles() {
-        assertNotNull(NavAvatarStyle.FLOATING_ARROW_3D.drawableRes3d)
-        assertNotNull(NavAvatarStyle.SEDAN.drawableRes3d)
-        assertNotNull(NavAvatarStyle.SPORT_COUPE.drawableRes3d)
-        assertNotNull(NavAvatarStyle.SUV_4X4.drawableRes3d)
-
-        assertNull(NavAvatarStyle.SHARP_GOLD_ARROW.drawableRes3d)
-        assertNull(NavAvatarStyle.CLASSIC_RING.drawableRes3d)
-        assertNull(NavAvatarStyle.PICKUP_4X4.drawableRes3d)
+    fun bespoke3dAssets_allMappedToStudioPngSprites() {
+        for (style in NavAvatarStyle.entries) {
+            assertTrue(style.drawableRes3d != 0)
+        }
     }
 }
