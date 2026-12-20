@@ -149,7 +149,7 @@ class CarSearchScreen(
                     if (exactPoint != null || isLink || isBluePlate || searchText.trim().length >= 2) {
                         searchJob = scope.launch {
                             delay(280L)
-                            performSearch(searchText)
+                            performSearch(searchText, isTypeahead = true)
                         }
                     } else if (searchText.isBlank()) {
                         results = buildInitialShortcuts()
@@ -163,21 +163,21 @@ class CarSearchScreen(
 
                 override fun onSearchSubmitted(searchText: String) {
                     searchJob?.cancel()
-                    if (searchText.isNotBlank()) performSearch(searchText)
+                    if (searchText.isNotBlank()) performSearch(searchText, isTypeahead = false)
                 }
             },
             onItemClick = { place ->
                 if (asWaypoint) {
                     app.navEngine.addWaypointStop(place)
                 } else {
-                    app.navEngine.previewRouteTo(place, autoStart = true, travelModeOverride = TravelMode.CAR)
+                    app.navEngine.previewRouteTo(place, autoStart = false, travelModeOverride = TravelMode.CAR)
                 }
-                screenManager.pop()
+                screenManager.popToRoot()
             }
         )
     }
 
-    private fun performSearch(query: String) {
+    private fun performSearch(query: String, isTypeahead: Boolean = false) {
         val bias = app.navEngine.state.value.displayLocation
         val exactTitle = carContext.getString(R.string.exact_coords_title)
         val exactPoint = SearchCoordinateHelper.parseCoordinates(query, bias)
@@ -191,15 +191,21 @@ class CarSearchScreen(
         invalidate()
         searchJob?.cancel()
         searchJob = scope.launch {
+            val cm = carContext.getSystemService(android.net.ConnectivityManager::class.java)
+            val isOnline = runCatching {
+                val net = cm?.activeNetwork ?: return@runCatching false
+                cm.getNetworkCapabilities(net)?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
+            }.getOrDefault(false)
             val ctx = SearchContext(
                 userLocation = bias,
                 mapCenter = null,
                 tomtomApiKey = app.prefs.tomtomApiKey,
                 googlePlacesApiKey = app.prefs.googlePlacesApiKey,
                 exactCoordTitle = exactTitle,
-                isOnline = true,
+                isOnline = isOnline,
                 isArabicUi = Locale.getDefault().language == "ar",
-                countryCode = app.navEngine.currentCountryCode
+                countryCode = app.navEngine.currentCountryCode,
+                isTypeahead = isTypeahead
             )
             val update = federatedSearch.search(query, ctx) { partial ->
                 if (partial.results.isNotEmpty()) {

@@ -285,4 +285,27 @@
     <string name="camera_surveillance">Surveillance Camera</string>
     <string name="settings_cameras_import_csv_json">Import CSV/JSON</string>
     <string name="open_in_sahl_maps">Open in Sahl Maps</string>
+    <string name="route_error_quota">Daily routing quota reached. Try again later.</string>
+    <string name="route_error_auth">Routing API key was rejected. Check Settings.</string>
+    <string name="route_switched_spoken">Switched to your new route</string>
+    <string name="arrived_at_stop">You have reached your stop</string>
+    <string name="camera_ahead_title">Camera ahead</string>
+    <string name="find_parking">Find Parking</string>
+    <string name="turns_list_action">Turns</string>
+    <string name="avoid_tolls">Avoid tolls</string>
+    <string name="searching_stops">Searching along your route…</string>
+    <string name="parked_car_saved_short">Parked car location saved</string>
+    <string name="delete_parked_car_title">Clear parked car?</string>
+    <string name="delete_parked_car_msg">Remove your saved parked car location from the map?</string>
+    <string name="clear_history">Clear search history</string>
+    <string name="history_cleared">Search history cleared</string>
+    <string name="qatar_badge">QATAR</string>
+    <string name="dismiss">Dismiss</string>
+    <string name="car_overview_action">Overview</string>
+    <string name="car_favorites_label">Favorites</string>
+    <string name="car_recents_label">Recent</string>
+    <string name="car_parking_label">Parking</string>
+    <string name="car_no_places">No places found nearby</string>
+    <string name="car_no_turns">No upcoming turns</string>
+    <string name="car_arrived_title">You have arrived</string>
 </resources>

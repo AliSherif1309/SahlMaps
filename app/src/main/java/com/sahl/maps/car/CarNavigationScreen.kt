@@ -8,10 +8,12 @@ import androidx.car.app.Screen
 import androidx.car.app.model.Action
 import androidx.car.app.model.ActionStrip
 import androidx.car.app.model.Alert
+import androidx.car.app.model.AlertCallback
 import androidx.car.app.model.CarColor
 import androidx.car.app.model.CarIcon
 import androidx.car.app.model.CarText
 import androidx.car.app.model.Template
+import androidx.car.app.navigation.model.MessageInfo
 import androidx.car.app.navigation.model.NavigationTemplate
 import androidx.car.app.navigation.model.RoutingInfo
 import androidx.core.graphics.drawable.IconCompat
@@ -21,6 +23,7 @@ import com.sahl.maps.R
 import com.sahl.maps.SahlMapsApp
 import com.sahl.maps.data.NavMode
 import com.sahl.maps.data.NavState
+import com.sahl.maps.ui.Formatters
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -48,6 +51,7 @@ class CarNavigationScreen(
     private var lastPushedPreviewRouteId: Long = -1L
     private var lastShownAlertSig: String? = null
     private var lastShownAlertId: Int? = null
+    private var lastShownError: String? = null
 
     init {
         lifecycle.addObserver(object : DefaultLifecycleObserver {
@@ -55,12 +59,22 @@ class CarNavigationScreen(
                 scope.launch {
                     app.navEngine.state.collectLatest { st ->
                         currentState = st
+                        // Guard against stack explosion when selecting alternative routes on CarRoutePreviewScreen
                         if (st.mode == NavMode.PREVIEW &&
                             st.alternatives.size > 1 &&
-                            st.routeId != lastPushedPreviewRouteId
+                            st.routeId != lastPushedPreviewRouteId &&
+                            screenManager.top !is CarRoutePreviewScreen
                         ) {
                             lastPushedPreviewRouteId = st.routeId
                             screenManager.push(CarRoutePreviewScreen(carContext, app))
+                        } else if (st.mode != NavMode.PREVIEW) {
+                            lastPushedPreviewRouteId = -1L
+                        }
+                        if (!st.errorMessage.isNullOrBlank() && st.errorMessage != lastShownError) {
+                            lastShownError = st.errorMessage
+                            CarToast.makeText(carContext, st.errorMessage, CarToast.LENGTH_LONG).show()
+                        } else if (st.errorMessage.isNullOrBlank()) {
+                            lastShownError = null
                         }
                         syncActiveAlert(st)
                         val key = CarTemplateDeduplicator.keyFor(st)
@@ -96,7 +110,13 @@ class CarNavigationScreen(
             .addAction(
                 Action.Builder()
                     .setIcon(CarIconCache.get(carContext, R.drawable.ic_recenter))
-                    .setOnClickListener { mapRenderer.recenter() }
+                    .setOnClickListener {
+                        if (currentState.mode == NavMode.NAVIGATING) {
+                            mapRenderer.toggleOverviewMode()
+                        } else {
+                            mapRenderer.recenter()
+                        }
+                    }
                     .build()
             )
             .build()
@@ -109,15 +129,46 @@ class CarNavigationScreen(
         val builder = NavigationTemplate.Builder()
             .setBackgroundColor(CarIconCache.EMERALD_BG)
             .setActionStrip(actionStrip)
-            .setMapActionStrip(mapActionStrip)
+
+        // Car App API 2 guards for setMapActionStrip / Action.PAN / setPanModeListener
+        if (carContext.carAppApiLevel >= 2) {
+            builder.setMapActionStrip(mapActionStrip)
+            builder.setPanModeListener { inPanMode -> mapRenderer.setPanMode(inPanMode) }
+        }
 
         if (st.mode == NavMode.NAVIGATING || st.mode == NavMode.PREVIEW) {
             val fallbackCue = st.currentStep?.street?.takeIf { it.isNotBlank() }
                 ?: carContext.getString(R.string.car_navigate_title)
             builder.setNavigationInfo(
-                buildRoutingInfo(st, fallbackCue)
+                buildRoutingInfo(st, fallbackCue, carContext)
             )
-            builder.setDestinationTravelEstimate(CarNavModelMapper.buildDestinationEstimate(st))
+            val tripHint = if (carContext.carAppApiLevel >= 5 && app.prefs.prayerEtaEnabled && st.route != null) {
+                Formatters.formatPrayerHint(carContext, st.route.destination.point, st.remainingTimeSeconds)
+            } else null
+            builder.setDestinationTravelEstimate(CarNavModelMapper.buildDestinationEstimate(st, tripText = tripHint))
+        } else if (st.mode == NavMode.ARRIVED) {
+            val destName = st.tripSummary?.destinationName ?: st.route?.destination?.name.orEmpty()
+            val stats = st.tripSummary?.let { s ->
+                "${Formatters.formatDistance(carContext, s.distanceMeters)} · ${Formatters.formatDuration(carContext, s.elapsedSeconds)}"
+            }.orEmpty()
+            val msgText = buildString {
+                if (destName.isNotBlank()) append(destName)
+                if (stats.isNotBlank()) {
+                    if (isNotEmpty()) append(" · ")
+                    append(stats)
+                }
+                if (!st.isSimulating) {
+                    if (isNotEmpty()) append("\n")
+                    append(carContext.getString(R.string.parked_car_saved_short))
+                }
+            }
+            val msgInfo = MessageInfo.Builder(carContext.getString(R.string.car_arrived_title))
+                .apply {
+                    if (msgText.isNotBlank()) setText(msgText)
+                    setImage(CarIconCache.get(carContext, R.drawable.ic_maneuver_arrive))
+                }
+                .build()
+            builder.setNavigationInfo(msgInfo)
         }
 
         return builder.build()
@@ -168,29 +219,21 @@ class CarNavigationScreen(
                         .setOnClickListener { app.navEngine.toggleVoiceMute() }
                         .build()
                 )
+                // Always keep Add Stop accessible during active navigation (never hidden by alternatives)
+                builder.addAction(
+                    Action.Builder()
+                        .setIcon(CarIconCache.get(carContext, R.drawable.ic_add_stop))
+                        .setOnClickListener {
+                            screenManager.push(CarQuickStopsScreen(carContext, app, asWaypoint = true))
+                        }
+                        .build()
+                )
                 builder.addAction(
                     Action.Builder()
                         .setIcon(CarIconCache.get(carContext, R.drawable.ic_report))
                         .setOnClickListener { screenManager.push(CarReportScreen(carContext, app)) }
                         .build()
                 )
-                if (st.alternatives.size > 1) {
-                    builder.addAction(
-                        Action.Builder()
-                            .setTitle(carContext.getString(R.string.car_alt_route_action))
-                            .setOnClickListener { app.navEngine.cycleAlternativeRoute() }
-                            .build()
-                    )
-                } else {
-                    builder.addAction(
-                        Action.Builder()
-                            .setIcon(CarIconCache.get(carContext, R.drawable.ic_add_stop))
-                            .setOnClickListener {
-                                screenManager.push(CarQuickStopsScreen(carContext, app, asWaypoint = true))
-                            }
-                            .build()
-                    )
-                }
                 builder.addAction(
                     Action.Builder()
                         .setIcon(CarIconCache.get(carContext, R.drawable.ic_close))
@@ -222,8 +265,8 @@ class CarNavigationScreen(
                 }
                 builder.addAction(
                     Action.Builder()
-                        .setIcon(CarIconCache.get(carContext, R.drawable.ic_play))
-                        .setOnClickListener { app.navEngine.startSimulatedDrive() }
+                        .setIcon(CarIconCache.get(carContext, R.drawable.ic_close))
+                        .setOnClickListener { app.navEngine.stopNavigation() }
                         .build()
                 )
                 builder.addAction(
@@ -236,9 +279,18 @@ class CarNavigationScreen(
             NavMode.ARRIVED -> {
                 builder.addAction(
                     Action.Builder()
-                        .setTitle(carContext.getString(R.string.car_search_action))
-                        .setIcon(CarIconCache.get(carContext, R.drawable.ic_search))
-                        .setOnClickListener { screenManager.push(CarSearchScreen(carContext, app)) }
+                        .setTitle(carContext.getString(R.string.find_parking))
+                        .setIcon(CarIconCache.get(carContext, R.drawable.ic_parking))
+                        .setOnClickListener {
+                            screenManager.push(
+                                CarPlaceListScreen(
+                                    carContext = carContext,
+                                    app = app,
+                                    title = carContext.getString(R.string.car_parking_label),
+                                    categoryQuery = "parking"
+                                )
+                            )
+                        }
                         .build()
                 )
                 builder.addAction(
@@ -311,6 +363,18 @@ class CarNavigationScreen(
                         .setOnClickListener { app.navEngine.dismissFasterRoute() }
                         .build()
                 )
+                .setCallback(object : AlertCallback {
+                    override fun onCancel(reason: Int) {
+                        lastShownAlertId = null
+                        lastShownAlertSig = null
+                        app.navEngine.dismissFasterRoute()
+                    }
+                    override fun onDismiss() {
+                        lastShownAlertId = null
+                        lastShownAlertSig = null
+                        app.navEngine.dismissFasterRoute()
+                    }
+                })
                 .build()
         }
 
@@ -327,6 +391,16 @@ class CarNavigationScreen(
                 10_000L
             )
                 .setIcon(CarIconCache.get(carContext, R.drawable.ic_speed_camera))
+                .setCallback(object : AlertCallback {
+                    override fun onCancel(reason: Int) {
+                        lastShownAlertId = null
+                        lastShownAlertSig = null
+                    }
+                    override fun onDismiss() {
+                        lastShownAlertId = null
+                        lastShownAlertSig = null
+                    }
+                })
                 .build()
         }
 
@@ -351,6 +425,16 @@ class CarNavigationScreen(
                         .setOnClickListener { app.navEngine.dismissUpcomingReport(rep.id) }
                         .build()
                 )
+                .setCallback(object : AlertCallback {
+                    override fun onCancel(reason: Int) {
+                        lastShownAlertId = null
+                        lastShownAlertSig = null
+                    }
+                    override fun onDismiss() {
+                        lastShownAlertId = null
+                        lastShownAlertSig = null
+                    }
+                })
                 .build()
         }
 
@@ -361,6 +445,16 @@ class CarNavigationScreen(
                 10_000L
             )
                 .setIcon(CarIconCache.get(carContext, R.drawable.ic_warning))
+                .setCallback(object : AlertCallback {
+                    override fun onCancel(reason: Int) {
+                        lastShownAlertId = null
+                        lastShownAlertSig = null
+                    }
+                    override fun onDismiss() {
+                        lastShownAlertId = null
+                        lastShownAlertSig = null
+                    }
+                })
                 .build()
         }
 
@@ -373,18 +467,22 @@ class CarNavigationScreen(
         private const val ALERT_ID_INCIDENT = 103
         private const val ALERT_ID_CAMERA = 104
 
-        internal fun buildRoutingInfo(st: NavState, fallbackTitle: String): RoutingInfo {
+        internal fun buildRoutingInfo(
+            st: NavState,
+            fallbackTitle: String,
+            context: CarContext? = null
+        ): RoutingInfo {
             if (st.isRerouting) {
                 return RoutingInfo.Builder().setLoading(true).build()
             }
-            val carStep = CarNavModelMapper.buildCarStep(fallbackTitle, st.currentStep)
+            val carStep = CarNavModelMapper.buildCarStep(fallbackTitle, st.currentStep, context)
             val dist = CarNavModelMapper.toCarDistance(st.distanceToNextStepMeters)
             val infoBuilder = RoutingInfo.Builder()
                 .setCurrentStep(carStep, dist)
 
-            if (CarNavModelMapper.shouldIncludeNextStep(st.currentStep, st.nextStep)) {
+            if (CarNavModelMapper.shouldIncludeNextStep(st.currentStep, st.nextStep, st.speedKmh)) {
                 st.nextStep?.let { next ->
-                    infoBuilder.setNextStep(CarNavModelMapper.buildCarStep(fallbackTitle, next))
+                    infoBuilder.setNextStep(CarNavModelMapper.buildCarStep(fallbackTitle, next, context))
                 }
             }
             return infoBuilder.build()

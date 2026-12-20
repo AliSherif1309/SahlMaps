@@ -26,10 +26,10 @@ class SahlMapStylesTest {
         assertTrue(json.contains("\"road-secondary\""))
         assertTrue(json.contains("\"road-primary\""))
         assertTrue(json.contains("\"symbol-spacing\""))
-        for (hex in listOf("#071813", "#07282A", "#0B241D", "#1B4B3E", "#235F4F", "#061510", "#E5BC54")) {
+        for (hex in listOf("#071813", "#07282A", "#0B241D", "#1B4B3E", "#235F4F", "#4F462E", "#061510", "#E5BC54")) {
             assertTrue("Missing Velvet-Emerald color $hex", json.contains(hex))
         }
-        assertTrue("3D buildings should use translucent dark-emerald opacity", json.contains("0.45"))
+        assertTrue("3D buildings should fade to dark-emerald opacity", json.contains("0.45"))
     }
 
     @Test

@@ -10,6 +10,9 @@ class SavedPlacesStore(context: Context) {
     private val prefs: SharedPreferences =
         context.getSharedPreferences("sahl_maps_places", Context.MODE_PRIVATE)
 
+    @Volatile private var cachedFavorites: List<PlaceResult>? = null
+    @Volatile private var cachedRecents: List<PlaceResult>? = null
+
     var home: PlaceResult?
         get() = readPlace(KEY_HOME)
         set(value) = writePlace(KEY_HOME, value)
@@ -18,7 +21,10 @@ class SavedPlacesStore(context: Context) {
         get() = readPlace(KEY_WORK)
         set(value) = writePlace(KEY_WORK, value)
 
-    fun getFavorites(): List<PlaceResult> = readList(KEY_FAVORITES)
+    fun getFavorites(): List<PlaceResult> {
+        cachedFavorites?.let { return it }
+        return readList(KEY_FAVORITES).also { cachedFavorites = it }
+    }
 
     fun isFavorite(place: PlaceResult): Boolean =
         getFavorites().any { samePlace(it, place) }
@@ -34,13 +40,18 @@ class SavedPlacesStore(context: Context) {
                 addAll(current.take(MAX_FAVORITES - 1))
             }
         }
+        cachedFavorites = updated
         writeList(KEY_FAVORITES, updated)
         return !exists
     }
 
-    fun getRecents(): List<PlaceResult> = readList(KEY_RECENTS)
+    fun getRecents(): List<PlaceResult> {
+        cachedRecents?.let { return it }
+        return readList(KEY_RECENTS).also { cachedRecents = it }
+    }
 
     fun addRecent(place: PlaceResult) {
+        if (place.id == "parked_car") return
         val updated = buildList {
             add(place)
             getRecents()
@@ -48,20 +59,20 @@ class SavedPlacesStore(context: Context) {
                 .take(MAX_RECENTS - 1)
                 .forEach { add(it) }
         }
+        cachedRecents = updated
         writeList(KEY_RECENTS, updated)
     }
 
     fun removeRecent(place: PlaceResult) {
         val updated = getRecents().filterNot { samePlace(it, place) }
+        cachedRecents = updated
         writeList(KEY_RECENTS, updated)
     }
 
     fun clearRecents() {
+        cachedRecents = emptyList()
         prefs.edit().remove(KEY_RECENTS).apply()
     }
-
-    private fun samePlace(a: PlaceResult, b: PlaceResult): Boolean =
-        a.id == b.id || (a.name == b.name && a.address == b.address)
 
     private fun readList(key: String): List<PlaceResult> {
         val raw = prefs.getString(key, null) ?: return emptyList()
@@ -157,5 +168,14 @@ class SavedPlacesStore(context: Context) {
         private const val KEY_PARKED_CAR = "parked_car"
         private const val MAX_RECENTS = 12
         private const val MAX_FAVORITES = 24
+
+        internal fun samePlace(a: PlaceResult, b: PlaceResult): Boolean {
+            if (a.id == b.id && a.id.isNotBlank()) return true
+            val normA = a.name.trim().lowercase(java.util.Locale.ROOT)
+            val normB = b.name.trim().lowercase(java.util.Locale.ROOT)
+            val distM = com.sahl.maps.nav.GeoMath.distanceMeters(a.point, b.point)
+            // Only treat same-named places as identical when they are actually at the same location (~35m)
+            return normA.isNotEmpty() && normA == normB && distM <= 35.0
+        }
     }
 }

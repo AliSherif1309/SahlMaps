@@ -43,7 +43,8 @@ data class TrafficIncident(
     val point: GeoPoint,
     val description: String,
     val delaySeconds: Int,
-    val roadName: String = ""
+    val roadName: String = "",
+    val bearingDeg: Float? = null
 )
 
 enum class ManeuverKind {
@@ -78,7 +79,8 @@ data class RoadReport(
     val createdAtMillis: Long,
     val expiresAtMillis: Long,
     val confirmations: Int = 1,
-    val roadName: String = ""
+    val roadName: String = "",
+    val bearingDeg: Float? = null
 )
 
 enum class LaneArrow {
@@ -104,7 +106,10 @@ data class NavStep(
     val roundaboutExitNumber: Int? = null,
     val lanes: List<LaneHint> = emptyList(),
     /** Seconds from route start to this instruction, or -1 when unknown. */
-    val routeOffsetSeconds: Int = -1
+    val routeOffsetSeconds: Int = -1,
+    val roadNumbers: List<String> = emptyList(),
+    val signpostText: String = "",
+    val exitNumber: String = ""
 )
 
 enum class CongestionLevel {
@@ -171,9 +176,12 @@ data class NavState(
     val snappedLocation: GeoPoint? = null,
     val accuracyMeters: Float = 15f,
     val bearingDegrees: Float = 0f,
+    val hasValidBearing: Boolean = false,
+    val hasLocationFix: Boolean = false,
     val speedKmh: Int = 0,
     val currentSpeedLimitKmh: Int? = null,
     val isOverSpeedLimit: Boolean = false,
+    val speedAlertLevel: com.sahl.maps.nav.SpeedAlertLevel = com.sahl.maps.nav.SpeedAlertLevel.NORMAL,
     val routeId: Long = 0L,
     val route: RoutePlan? = null,
     val alternatives: List<RoutePlan> = emptyList(),

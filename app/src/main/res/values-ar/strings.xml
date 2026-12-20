@@ -285,4 +285,27 @@
     <string name="camera_surveillance">كاميرا مراقبة</string>
     <string name="settings_cameras_import_csv_json">استيراد CSV/JSON</string>
     <string name="open_in_sahl_maps">فتح في سهل مابس</string>
+    <string name="route_error_quota">تم بلوغ الحد اليومي لخدمة المسارات. حاول لاحقًا.</string>
+    <string name="route_error_auth">تم رفض مفتاح خدمة المسارات. تحقّق من الإعدادات.</string>
+    <string name="route_switched_spoken">تم التبديل إلى المسار الجديد</string>
+    <string name="arrived_at_stop">وصلت إلى المحطة</string>
+    <string name="camera_ahead_title">كاميرا أمامك</string>
+    <string name="find_parking">البحث عن موقف</string>
+    <string name="turns_list_action">المنعطفات</string>
+    <string name="avoid_tolls">تجنّب الرسوم</string>
+    <string name="searching_stops">جارٍ البحث على طول مسارك…</string>
+    <string name="parked_car_saved_short">تم حفظ موقع السيارة</string>
+    <string name="delete_parked_car_title">مسح موقع السيارة؟</string>
+    <string name="delete_parked_car_msg">هل تريد إزالة موقع السيارة المحفوظ من الخريطة؟</string>
+    <string name="clear_history">مسح سجل البحث</string>
+    <string name="history_cleared">تم مسح سجل البحث</string>
+    <string name="qatar_badge">قطر</string>
+    <string name="dismiss">إغلاق</string>
+    <string name="car_overview_action">نظرة عامة</string>
+    <string name="car_favorites_label">المفضّلة</string>
+    <string name="car_recents_label">الأخيرة</string>
+    <string name="car_parking_label">المواقف</string>
+    <string name="car_no_places">لا توجد أماكن قريبة</string>
+    <string name="car_no_turns">لا توجد منعطفات قادمة</string>
+    <string name="car_arrived_title">وصلت إلى وجهتك</string>
 </resources>

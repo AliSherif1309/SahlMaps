@@ -428,21 +428,44 @@ class SettingsActivity : AppCompatActivity() {
         })
 
         // Navigation toggles with leading icon badges, subtitle, and hairline dividers
+        val navEngine = (application as com.sahl.maps.SahlMapsApp).navEngine
         addCard(card(getString(R.string.settings_section_navigation)) {
             val navToggles = listOf(
-                navToggleRow(R.drawable.ic_traffic, getString(R.string.settings_traffic_label), null, prefs.showTraffic) { prefs.showTraffic = it },
-                navToggleRow(R.drawable.ic_voice, getString(R.string.settings_voice_label), null, prefs.voiceEnabled) { prefs.voiceEnabled = it },
+                navToggleRow(R.drawable.ic_traffic, getString(R.string.settings_traffic_label), null, prefs.showTraffic) { navEngine.setTrafficVisible(it) },
+                navToggleRow(R.drawable.ic_voice, getString(R.string.settings_voice_label), null, prefs.voiceEnabled) { navEngine.setVoiceMuted(!it) },
                 navToggleRow(R.drawable.ic_mosque, getString(R.string.settings_prayer_eta_label), getString(R.string.settings_prayer_eta_sub), prefs.prayerEtaEnabled) { prefs.prayerEtaEnabled = it },
                 navToggleRow(R.drawable.ic_speed_camera, getString(R.string.settings_speed_alerts), null, prefs.speedAlertsEnabled) { prefs.speedAlertsEnabled = it },
                 navToggleRow(R.drawable.ic_overview, getString(R.string.settings_aa_always_dark), getString(R.string.settings_aa_always_dark_sub), prefs.alwaysDarkOnCar) { prefs.alwaysDarkOnCar = it },
-                navToggleRow(R.drawable.ic_roadwork, getString(R.string.settings_avoid_tolls), null, prefs.avoidTolls) { prefs.avoidTolls = it },
-                navToggleRow(R.drawable.ic_overview, getString(R.string.settings_avoid_highways), null, prefs.avoidHighways) { prefs.avoidHighways = it },
-                navToggleRow(R.drawable.ic_warning, getString(R.string.settings_avoid_ferries), null, prefs.avoidFerries) { prefs.avoidFerries = it }
+                navToggleRow(R.drawable.ic_roadwork, getString(R.string.settings_avoid_tolls), null, prefs.avoidTolls) {
+                    prefs.avoidTolls = it
+                    navEngine.recalculatePreviewIfActive()
+                },
+                navToggleRow(R.drawable.ic_overview, getString(R.string.settings_avoid_highways), null, prefs.avoidHighways) {
+                    prefs.avoidHighways = it
+                    navEngine.recalculatePreviewIfActive()
+                },
+                navToggleRow(R.drawable.ic_warning, getString(R.string.settings_avoid_ferries), null, prefs.avoidFerries) {
+                    prefs.avoidFerries = it
+                    navEngine.recalculatePreviewIfActive()
+                }
             )
             navToggles.forEachIndexed { idx, row ->
                 addView(row)
                 if (idx < navToggles.lastIndex) addView(buildHairlineDivider(this@SettingsActivity, pal, startMarginDp = 44f))
             }
+            addView(buildHairlineDivider(this@SettingsActivity, pal, startMarginDp = 12f))
+            addView(MaterialButton(this@SettingsActivity, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply {
+                text = getString(R.string.clear_history)
+                setTextColor(accentTitle)
+                strokeColor = ColorStateList.valueOf(pal.hairline)
+                cornerRadius = dp(this@SettingsActivity, 14f)
+                setOnClickListener {
+                    (application as com.sahl.maps.SahlMapsApp).savedPlaces.clearRecents()
+                    Toast.makeText(this@SettingsActivity, R.string.history_cleared, Toast.LENGTH_SHORT).show()
+                }
+            }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(this@SettingsActivity, 10f)
+            })
         })
 
         // Offline Maps Card
@@ -557,58 +580,6 @@ class SettingsActivity : AppCompatActivity() {
             addView(offlineListContainer)
         }
         addCard(offlineCard)
-
-        // Luxury Vehicle Puck Preset Selector (Phone & Android Auto)
-        addCard(card(getString(R.string.puck_style_label)) {
-            val puckRow = LinearLayout(this@SettingsActivity).apply {
-                orientation = LinearLayout.HORIZONTAL
-                clipChildren = false
-                clipToPadding = false
-                setPadding(dp(this@SettingsActivity, 2f), dp(this@SettingsActivity, 2f), dp(this@SettingsActivity, 2f), dp(this@SettingsActivity, 2f))
-            }
-            val puckButtons = mutableListOf<Pair<com.sahl.maps.data.VehiclePuckStyle, MaterialButton>>()
-            fun refreshPuckButtons(active: com.sahl.maps.data.VehiclePuckStyle) {
-                puckButtons.forEach { (st, btn) ->
-                    val sel = st == active
-                    btn.backgroundTintList = ColorStateList.valueOf(
-                        if (sel) Color.parseColor("#14392F") else pal.innerBg
-                    )
-                    btn.setTextColor(
-                        if (sel) Color.parseColor("#E5BC54") else pal.textPrimary
-                    )
-                    btn.strokeColor = ColorStateList.valueOf(
-                        if (sel) Color.parseColor("#E5BC54") else pal.hairline
-                    )
-                    btn.strokeWidth = dp(this@SettingsActivity, if (sel) 1.5f else 1f)
-                    btn.setTypeface(btn.typeface, if (sel) Typeface.BOLD else Typeface.NORMAL)
-                }
-            }
-            com.sahl.maps.data.VehiclePuckStyle.entries.forEachIndexed { idx, style ->
-                val btn = MaterialButton(this@SettingsActivity, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply {
-                    text = getString(style.labelRes)
-                    textSize = 11.5f
-                    maxLines = 2
-                    minHeight = dp(this@SettingsActivity, 48f)
-                    cornerRadius = dp(this@SettingsActivity, 14f)
-                    insetTop = dp(this@SettingsActivity, 4f)
-                    insetBottom = dp(this@SettingsActivity, 4f)
-                    setPadding(dp(this@SettingsActivity, 6f), dp(this@SettingsActivity, 6f), dp(this@SettingsActivity, 6f), dp(this@SettingsActivity, 6f))
-                    setOnClickListener {
-                        it.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
-                        prefs.vehiclePuckStyle = style
-                        prefs.navAvatarStyle = style.toNavAvatarStyle()
-                        prefs.navAvatarColor = style.toNavAvatarColor()
-                        refreshPuckButtons(style)
-                    }
-                }
-                puckButtons.add(style to btn)
-                puckRow.addView(btn, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                    if (idx < com.sahl.maps.data.VehiclePuckStyle.entries.lastIndex) marginEnd = dp(this@SettingsActivity, 6f)
-                })
-            }
-            refreshPuckButtons(prefs.vehiclePuckStyle)
-            addView(puckRow)
-        })
 
         // Speed & Enforcement Cameras Card (Offline Overpass DB + Personal Pins + CSV/JSON Export/Import)
         val camerasCard = card(getString(R.string.settings_cameras_section)) {
@@ -760,9 +731,9 @@ class SettingsActivity : AppCompatActivity() {
             })
         })
 
-        // Advanced / TomTom API Key (collapsed, masked, dedicated Save Key button)
+        // Advanced / TomTom API Key (never exposes bundled default key)
         val apiKeyEdit = EditText(this).apply {
-            setText(prefs.tomtomApiKey)
+            setText(prefs.customTomtomApiKey)
             hint = getString(R.string.settings_api_key_hint)
             setTextColor(pal.textPrimary)
             setHintTextColor(pal.textSecondary)

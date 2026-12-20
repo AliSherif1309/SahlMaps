@@ -12,8 +12,13 @@ import android.graphics.Shader
 import android.graphics.Typeface
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
+import android.util.DisplayMetrics
+import android.util.LruCache
 import android.view.Choreographer
 import android.view.animation.OvershootInterpolator
+import com.sahl.maps.data.CameraPin
+import com.sahl.maps.data.CameraType
 import com.sahl.maps.data.CongestionLevel
 import com.sahl.maps.data.GeoPoint
 import com.sahl.maps.data.HazardKind
@@ -21,6 +26,8 @@ import com.sahl.maps.data.ManeuverKind
 import com.sahl.maps.data.NavAvatarColor
 import com.sahl.maps.data.NavAvatarStyle
 import com.sahl.maps.data.NavPuckScale
+import com.sahl.maps.data.ParkedCar
+import com.sahl.maps.data.PlaceResult
 import com.sahl.maps.data.RoadReport
 import com.sahl.maps.data.RoutePlan
 import com.sahl.maps.nav.GeoMath
@@ -68,6 +75,13 @@ object MapRouteRenderer {
     private const val IMG_REP_CAMERA = "sahl-rep-camera"
     private const val IMG_REP_HAZARD = "sahl-rep-hazard"
     private const val IMG_REP_ROADWORK = "sahl-rep-roadwork"
+    private const val IMG_CAM_SPEED = "sahl-cam-speed"
+    private const val IMG_CAM_REDLIGHT = "sahl-cam-redlight"
+    private const val IMG_CAM_SEATBELT = "sahl-cam-seatbelt"
+    private const val IMG_CAM_SURV = "sahl-cam-surv"
+    private const val IMG_PIN_HOME = "sahl-pin-home"
+    private const val IMG_PIN_WORK = "sahl-pin-work"
+    private const val IMG_PIN_CAR = "sahl-pin-car"
     private const val IMG_ROUTE_CHEVRON = "sahl-route-chevron-img"
     private const val IMG_TURN_ARROW_HEAD = "sahl-turn-arrow-head-img"
 
@@ -82,6 +96,8 @@ object MapRouteRenderer {
     private const val SRC_ALT_ETA_PILLS = "sahl-alt-eta-pills-src"
     private const val SRC_INCIDENTS = "sahl-incidents-src"
     private const val SRC_REPORTS = "sahl-reports-src"
+    private const val SRC_CAMERAS = "sahl-cameras-src"
+    private const val SRC_SAVED_PINS = "sahl-saved-pins-src"
     private const val SRC_USER = "sahl-user-src"
     private const val SRC_DEST = "sahl-dest-src"
     private const val SRC_DROPPED_PIN = "sahl-dropped-pin-src"
@@ -89,6 +105,7 @@ object MapRouteRenderer {
     private const val LYR_ALT_ROUTES = "sahl-alt-routes"
     private const val LYR_ROUTE_TRAVERSED = "sahl-route-traversed"
     private const val LYR_ROUTE_SHADOW = "sahl-route-shadow"
+    private const val LYR_ROUTE_GLOW = "sahl-route-glow"
     private const val LYR_ROUTE_CASING = "sahl-route-casing"
     private const val LYR_ROUTE_CLEAR = "sahl-route-clear"
     private const val LYR_ROUTE_MOD = "sahl-route-mod"
@@ -100,8 +117,10 @@ object MapRouteRenderer {
     private const val LYR_TURN_ARROW_LINE = "sahl-turn-arrow-line"
     private const val LYR_TURN_ARROW_HEAD = "sahl-turn-arrow-head"
     const val LYR_ALT_ETA_PILLS = "sahl-alt-eta-pills"
-    private const val LYR_INCIDENTS = "sahl-incidents"
-    private const val LYR_REPORTS = "sahl-reports"
+    const val LYR_INCIDENTS = "sahl-incidents"
+    const val LYR_REPORTS = "sahl-reports"
+    const val LYR_CAMERAS = "sahl-cameras"
+    private const val LYR_SAVED_PINS = "sahl-saved-pins"
     private const val LYR_DEST_GLOW = "sahl-dest-glow"
     private const val LYR_DEST_RING = "sahl-dest-ring"
     private const val LYR_DEST_DOT = "sahl-dest-dot"
@@ -113,6 +132,7 @@ object MapRouteRenderer {
 
     private val mainHandler: Handler by lazy { Handler(Looper.getMainLooper()) }
     private val badgeCache = ConcurrentHashMap<String, Bitmap>()
+    private val etaPillCache = object : LruCache<String, Bitmap>(64) {}
     private var currentAvatarStyle: NavAvatarStyle = NavAvatarStyle.FLOATING_ARROW_3D
     private var currentAvatarColor: NavAvatarColor = NavAvatarColor.PEARL_WHITE
     private var droppedPinAnimator: ValueAnimator? = null
@@ -132,15 +152,21 @@ object MapRouteRenderer {
     )
 
     private class StyleRenderState {
+        var routeCache: RouteGeometryCache? = null
         var lastTrimmedLat: Double = Double.NaN
         var lastTrimmedLon: Double = Double.NaN
         var lastTrimTimeMs: Long = 0L
+        var lastIncidentsSig: Int = 0
+        var lastReportsSig: Int = 0
+        var lastCamerasSig: Int = 0
+        var lastSavedPinsSig: Int = 0
+        var lastAltPillsSig: String = ""
+        var lastTurnArrowSig: String = ""
         var routeJob: Job? = null
         var trimJob: Job? = null
+        var etaPillJob: Job? = null
     }
 
-    @Volatile
-    private var routeCache: RouteGeometryCache? = null
     private val styleStates = WeakHashMap<Style, StyleRenderState>()
     private val computeScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val emptyFeatureCollection: FeatureCollection = FeatureCollection.fromFeatures(emptyList())
@@ -149,11 +175,17 @@ object MapRouteRenderer {
         styleStates.getOrPut(style) { StyleRenderState() }
     }
 
-    private fun getOrBuildRouteCache(route: RoutePlan, validRoutePts: List<GeoPoint>): RouteGeometryCache {
+    private fun normalizeDensity(bmp: Bitmap): Bitmap {
+        runCatching { bmp.density = DisplayMetrics.DENSITY_XHIGH }
+        return bmp
+    }
+
+    private fun getOrBuildRouteCache(st: StyleRenderState, route: RoutePlan, validRoutePts: List<GeoPoint>): RouteGeometryCache {
         val firstPt = validRoutePts.first()
         val lastPt = validRoutePts.last()
-        val routeKey = "${validRoutePts.size}:${firstPt.lat}:${firstPt.lon}:${lastPt.lat}:${lastPt.lon}:${route.trafficSections.size}"
-        val existing = routeCache
+        val trafficHash = route.trafficSections.hashCode()
+        val routeKey = "${validRoutePts.size}:${firstPt.lat}:${firstPt.lon}:${lastPt.lat}:${lastPt.lon}:$trafficHash"
+        val existing = st.routeCache
         if (existing != null && existing.key == routeKey) return existing
         val smoothed = smoothRouteCorners(validRoutePts)
         val mlPts = smoothed.points.map { Point.fromLngLat(it.lon, it.lat) }
@@ -168,8 +200,68 @@ object MapRouteRenderer {
             if (eSmooth - sSmooth < 1) null else CachedTrafficSection(sSmooth, eSmooth, sec.level)
         }
         val built = RouteGeometryCache(routeKey, smoothed.points, mlPts, origToSmoothed, traffic)
-        routeCache = built
+        st.routeCache = built
         return built
+    }
+
+    data class TrafficGradientSpan(
+        val startFrac: Double,
+        val endFrac: Double,
+        val level: CongestionLevel
+    )
+
+    /**
+     * Builds a MapLibre `line-gradient` expression with strictly ascending stops in [0.0, 1.0]
+     * rendering traversed route `[0..progressFrac]` transparent and remaining route colored
+     * by 4-band traffic severity.
+     */
+    internal fun buildRouteGradientExpression(
+        progressFrac: Double,
+        trafficSpans: List<TrafficGradientSpan>,
+        clearColorHex: String = "#10B981"
+    ): Expression {
+        val p = progressFrac.coerceIn(0.0, 0.9999)
+        val stops = ArrayList<Pair<Double, Expression>>()
+        val transparent = Expression.rgba(0, 0, 0, 0.0)
+        fun colorExpr(hex: String): Expression {
+            val c = Color.parseColor(hex)
+            return Expression.rgba(Color.red(c), Color.green(c), Color.blue(c), 1.0)
+        }
+        fun addStop(pos: Double, expr: Expression) {
+            val clamped = pos.coerceIn(0.0, 1.0)
+            val last = stops.lastOrNull()?.first ?: -1.0
+            val safe = if (clamped <= last) (last + 0.00001).coerceAtMost(1.0) else clamped
+            if (safe > last) stops.add(safe to expr)
+        }
+        val clearExpr = colorExpr(clearColorHex)
+        if (p > 0.0001) {
+            addStop(0.0, transparent)
+            addStop((p - 0.00005).coerceAtLeast(0.00001), transparent)
+            addStop(p, clearExpr)
+        } else {
+            addStop(0.0, clearExpr)
+        }
+        for (span in trafficSpans.sortedBy { it.startFrac }) {
+            if (span.level == CongestionLevel.CLEAR) continue
+            val s = span.startFrac.coerceAtLeast(p)
+            val e = span.endFrac.coerceIn(s, 1.0)
+            if (e - s < 0.0002) continue
+            val hex = when (span.level) {
+                CongestionLevel.MODERATE -> "#F59E0B"
+                CongestionLevel.SLOW -> "#F97316"
+                CongestionLevel.HEAVY -> "#EF4444"
+                CongestionLevel.CLEAR -> continue
+            }
+            val cExpr = colorExpr(hex)
+            addStop(s, cExpr)
+            addStop(e, cExpr)
+            if (e < 0.9998) addStop((e + 0.0001).coerceAtMost(1.0), clearExpr)
+        }
+        if (stops.size < 2 || stops.last().first < 1.0) {
+            addStop(1.0, clearExpr)
+        }
+        val exprStops = stops.map { (pos, col) -> Expression.stop(pos, col) }.toTypedArray()
+        return Expression.interpolate(Expression.linear(), Expression.lineProgress(), *exprStops)
     }
 
     internal data class SmoothedRoute(
@@ -657,9 +749,9 @@ object MapRouteRenderer {
             strokeWidth = 9f
             strokeJoin = Paint.Join.ROUND
         })
-        // Glowing gold fill (#E5BC54)
+        // Unified crisp white arrowhead matching the white turn-arrow stem
         canvas.drawPath(head, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#E5BC54")
+            color = Color.parseColor("#FFFFFF")
             style = Paint.Style.FILL
         })
         return bmp
@@ -668,7 +760,8 @@ object MapRouteRenderer {
     private fun createEtaPillBitmap(label: String, isSelected: Boolean, isDark: Boolean): Bitmap {
         val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             textSize = 34f
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            typeface = runCatching { com.aly.typography.ArabicFonts.boldTypeface() }
+                .getOrDefault(Typeface.create(Typeface.DEFAULT, Typeface.BOLD))
             color = when {
                 isSelected -> Color.parseColor("#F8F5EE")
                 isDark -> Color.parseColor("#E8EEF5")
@@ -824,7 +917,7 @@ object MapRouteRenderer {
         var prevZoom = Double.NEGATIVE_INFINITY
         for ((z, s) in NavPuckScale.STOPS) {
             val zd = z.toDouble()
-            val sd = s.toDouble() * 1.32
+            val sd = s.toDouble()
             if (zd.isFinite() && sd.isFinite() && sd > 0.0 && zd > prevZoom) {
                 validStops.add(zd to sd)
                 prevZoom = zd
@@ -858,7 +951,7 @@ object MapRouteRenderer {
 
     private fun addImageIfValid(style: Style, id: String, bitmap: Bitmap) {
         if (id.isNotBlank() && !bitmap.isRecycled && bitmap.width > 0 && bitmap.height > 0 && style.isFullyLoaded) {
-            runCatching { style.addImage(id, bitmap) }
+            runCatching { style.addImage(id, normalizeDensity(bitmap)) }
         }
     }
 
@@ -917,6 +1010,11 @@ object MapRouteRenderer {
             ensureLayers(style)
             val bmp = NavAvatarRenderer.renderPuckBitmap(avatarStyle, avatarColor)
             addImageIfValid(style, IMG_PUCK_CHEVRON, bmp)
+            // Hide MapLibre's duplicate heading cone for 3D vehicle avatars that already have headlights
+            val showCone = avatarStyle == NavAvatarStyle.CLASSIC_RING || avatarStyle == NavAvatarStyle.SHARP_GOLD_ARROW
+            style.getLayerAs<SymbolLayer>(LYR_USER_CONE)?.setProperties(
+                visibility(if (showCone) Property.VISIBLE else Property.NONE)
+            )
         }
     }
 
@@ -940,6 +1038,13 @@ object MapRouteRenderer {
             addImageIfValid(style, IMG_REP_CAMERA, incidentBadgeBitmap(IMG_REP_CAMERA, "#DB2777", "◉"))
             addImageIfValid(style, IMG_REP_HAZARD, incidentBadgeBitmap(IMG_REP_HAZARD, "#EA580C", "▲"))
             addImageIfValid(style, IMG_REP_ROADWORK, incidentBadgeBitmap(IMG_REP_ROADWORK, "#D97706", "⚒"))
+            addImageIfValid(style, IMG_CAM_SPEED, incidentBadgeBitmap(IMG_CAM_SPEED, "#E11D48", "S"))
+            addImageIfValid(style, IMG_CAM_REDLIGHT, incidentBadgeBitmap(IMG_CAM_REDLIGHT, "#DC2626", "●"))
+            addImageIfValid(style, IMG_CAM_SEATBELT, incidentBadgeBitmap(IMG_CAM_SEATBELT, "#9333EA", "B"))
+            addImageIfValid(style, IMG_CAM_SURV, incidentBadgeBitmap(IMG_CAM_SURV, "#475569", "◉"))
+            addImageIfValid(style, IMG_PIN_HOME, incidentBadgeBitmap(IMG_PIN_HOME, "#0E6B53", "H"))
+            addImageIfValid(style, IMG_PIN_WORK, incidentBadgeBitmap(IMG_PIN_WORK, "#1D4ED8", "W"))
+            addImageIfValid(style, IMG_PIN_CAR, incidentBadgeBitmap(IMG_PIN_CAR, "#D4A359", "P"))
             addImageIfValid(style, IMG_ROUTE_CHEVRON, routeChevronBitmap())
             addImageIfValid(style, IMG_TURN_ARROW_HEAD, turnArrowHeadBitmap())
 
@@ -954,11 +1059,18 @@ object MapRouteRenderer {
             addSourceIfMissing(style, GeoJsonSource(SRC_ALT_ETA_PILLS))
             addSourceIfMissing(style, GeoJsonSource(SRC_INCIDENTS))
             addSourceIfMissing(style, GeoJsonSource(SRC_REPORTS))
+            addSourceIfMissing(style, GeoJsonSource(SRC_CAMERAS))
+            addSourceIfMissing(style, GeoJsonSource(SRC_SAVED_PINS))
             addSourceIfMissing(style, GeoJsonSource(SRC_DEST))
             addSourceIfMissing(style, GeoJsonSource(SRC_DROPPED_PIN))
             addSourceIfMissing(style, GeoJsonSource(SRC_USER))
 
-            val labelAnchor = "road-labels"
+            // Anchor route layers BELOW poi-landmarks / highway-shields so labels & shields stay readable
+            val labelAnchor = when {
+                style.getLayer("poi-landmarks") != null -> "poi-landmarks"
+                style.getLayer("highway-shields") != null -> "highway-shields"
+                else -> "road-labels"
+            }
 
             // Inactive alternative routes (muted emerald/slate) — layered cleanly under road labels
             addLayerBelowIfMissing(
@@ -1034,8 +1146,8 @@ object MapRouteRenderer {
             )
             addLayerBelowIfMissing(
                 style,
-                LineLayer(LYR_ROUTE_SLOW, SRC_ROUTE_TRAFFIC_SLOW).withProperties(
-                    lineColor("#F97316"),
+                LineLayer(LYR_ROUTE_MOD, SRC_ROUTE_TRAFFIC_MOD).withProperties(
+                    lineColor("#F59E0B"),
                     lineWidth(zoomWidthExpr(1.4f, 8 to 5.0f, 13 to 9.8f, 17 to 15.0f)),
                     lineCap(Property.LINE_CAP_ROUND),
                     lineJoin(Property.LINE_JOIN_ROUND)
@@ -1044,8 +1156,8 @@ object MapRouteRenderer {
             )
             addLayerBelowIfMissing(
                 style,
-                LineLayer(LYR_ROUTE_MOD, SRC_ROUTE_TRAFFIC_MOD).withProperties(
-                    lineColor("#F59E0B"),
+                LineLayer(LYR_ROUTE_SLOW, SRC_ROUTE_TRAFFIC_SLOW).withProperties(
+                    lineColor("#F97316"),
                     lineWidth(zoomWidthExpr(1.4f, 8 to 5.0f, 13 to 9.8f, 17 to 15.0f)),
                     lineCap(Property.LINE_CAP_ROUND),
                     lineJoin(Property.LINE_JOIN_ROUND)
@@ -1062,15 +1174,14 @@ object MapRouteRenderer {
                 ),
                 labelAnchor
             )
-            // Soft specular highlight along the ribbon centre-line so the route reads as a glossy tube
+            // Soft centered specular highlight along the ribbon so the route reads as a glossy tube
             addLayerBelowIfMissing(
                 style,
                 LineLayer(LYR_ROUTE_SHEEN, SRC_ROUTE_BASE).withProperties(
                     lineColor("#FFFFFF"),
-                    lineOpacity(0.32f),
-                    lineWidth(zoomWidthExpr(1.4f, 8 to 1.6f, 13 to 3.2f, 17 to 5.0f)),
+                    lineOpacity(0.28f),
+                    lineWidth(zoomWidthExpr(1.4f, 8 to 1.4f, 13 to 2.8f, 17 to 4.4f)),
                     lineBlur(1.2f),
-                    lineTranslate(arrayOf(0f, -1.6f)),
                     lineCap(Property.LINE_CAP_ROUND),
                     lineJoin(Property.LINE_JOIN_ROUND)
                 ),
@@ -1087,7 +1198,7 @@ object MapRouteRenderer {
                     iconRotationAlignment(Property.ICON_ROTATION_ALIGNMENT_MAP),
                     iconPitchAlignment(Property.ICON_PITCH_ALIGNMENT_MAP),
                     iconAllowOverlap(false),
-                    iconIgnorePlacement(false)
+                    iconIgnorePlacement(true)
                 ).apply { minZoom = 14.5f },
                 labelAnchor
             )
@@ -1162,6 +1273,28 @@ object MapRouteRenderer {
                 )
             )
 
+            // Offline OSM & personal enforcement cameras
+            addLayerIfMissing(
+                style,
+                SymbolLayer(LYR_CAMERAS, SRC_CAMERAS).withProperties(
+                    iconImage(Expression.coalesce(Expression.get("icon"), Expression.literal(IMG_CAM_SPEED))),
+                    iconSize(zoomWidthExpr(1.2f, 11 to 0.42f, 14 to 0.56f, 17 to 0.68f)),
+                    iconAllowOverlap(true),
+                    iconIgnorePlacement(true)
+                ).apply { minZoom = 11.5f }
+            )
+
+            // Home, Work & Parked Car map pins
+            addLayerIfMissing(
+                style,
+                SymbolLayer(LYR_SAVED_PINS, SRC_SAVED_PINS).withProperties(
+                    iconImage(Expression.get("icon")),
+                    iconSize(zoomWidthExpr(1.2f, 10 to 0.48f, 14 to 0.64f, 17 to 0.76f)),
+                    iconAllowOverlap(true),
+                    iconIgnorePlacement(true)
+                )
+            )
+
             // Destination gold pin + soft pulse halo
             addLayerIfMissing(
                 style,
@@ -1187,7 +1320,8 @@ object MapRouteRenderer {
                 style,
                 CircleLayer(LYR_DEST_DOT, SRC_DEST).withProperties(
                     circleRadius(3.5f),
-                    circleColor("#0E4D3B")
+                    circleColor("#0E4D3B"),
+                    circlePitchAlignment(Property.CIRCLE_PITCH_ALIGNMENT_MAP)
                 )
             )
 
@@ -1232,7 +1366,12 @@ object MapRouteRenderer {
                     iconRotationAlignment(Property.ICON_ROTATION_ALIGNMENT_MAP),
                     iconPitchAlignment(Property.ICON_PITCH_ALIGNMENT_MAP),
                     iconAllowOverlap(true),
-                    iconIgnorePlacement(true)
+                    iconIgnorePlacement(true),
+                    visibility(
+                        if (currentAvatarStyle == NavAvatarStyle.CLASSIC_RING ||
+                            currentAvatarStyle == NavAvatarStyle.SHARP_GOLD_ARROW
+                        ) Property.VISIBLE else Property.NONE
+                    )
                 )
             )
             addLayerIfMissing(
@@ -1277,6 +1416,10 @@ object MapRouteRenderer {
     fun updateIncidents(style: Style, incidents: List<com.sahl.maps.data.TrafficIncident>) {
         runOnMainIfLoaded(style) {
             ensureLayers(style)
+            val st = stateFor(style)
+            val sig = incidents.hashCode()
+            if (sig == st.lastIncidentsSig) return@runOnMainIfLoaded
+            st.lastIncidentsSig = sig
             val src = style.getSourceAs<GeoJsonSource>(SRC_INCIDENTS) ?: return@runOnMainIfLoaded
             val features = incidents.mapNotNull { inc ->
                 if (!inc.point.lat.isFinite() || !inc.point.lon.isFinite()) return@mapNotNull null
@@ -1298,6 +1441,10 @@ object MapRouteRenderer {
     fun updateRoadReports(style: Style, reports: List<RoadReport>) {
         runOnMainIfLoaded(style) {
             ensureLayers(style)
+            val st = stateFor(style)
+            val sig = reports.hashCode()
+            if (sig == st.lastReportsSig) return@runOnMainIfLoaded
+            st.lastReportsSig = sig
             val src = style.getSourceAs<GeoJsonSource>(SRC_REPORTS) ?: return@runOnMainIfLoaded
             val features = reports.mapNotNull { rep ->
                 if (!rep.point.lat.isFinite() || !rep.point.lon.isFinite()) return@mapNotNull null
@@ -1312,6 +1459,73 @@ object MapRouteRenderer {
                 Feature.fromGeometry(Point.fromLngLat(rep.point.lon, rep.point.lat)).apply {
                     addStringProperty("icon", icon)
                     addStringProperty("id", rep.id)
+                }
+            }
+            src.setGeoJson(FeatureCollection.fromFeatures(features))
+        }
+    }
+
+    fun updateCameras(style: Style, cameras: List<CameraPin>) {
+        runOnMainIfLoaded(style) {
+            ensureLayers(style)
+            val st = stateFor(style)
+            val sig = cameras.size * 31 + (cameras.firstOrNull()?.id?.hashCode() ?: 0) + (cameras.lastOrNull()?.id?.hashCode() ?: 0)
+            if (sig == st.lastCamerasSig) return@runOnMainIfLoaded
+            st.lastCamerasSig = sig
+            val src = style.getSourceAs<GeoJsonSource>(SRC_CAMERAS) ?: return@runOnMainIfLoaded
+            val features = cameras.mapNotNull { cam ->
+                if (!cam.lat.isFinite() || !cam.lon.isFinite()) return@mapNotNull null
+                val icon = when (cam.type) {
+                    CameraType.SPEED -> IMG_CAM_SPEED
+                    CameraType.RED_LIGHT -> IMG_CAM_REDLIGHT
+                    CameraType.SEATBELT_PHONE -> IMG_CAM_SEATBELT
+                    CameraType.SURVEILLANCE -> IMG_CAM_SURV
+                }
+                Feature.fromGeometry(Point.fromLngLat(cam.lon, cam.lat)).apply {
+                    addStringProperty("icon", icon)
+                    addStringProperty("id", cam.id)
+                }
+            }
+            src.setGeoJson(FeatureCollection.fromFeatures(features))
+        }
+    }
+
+    fun updateSavedPins(style: Style, home: PlaceResult?, work: PlaceResult?, parkedCar: ParkedCar?) {
+        runOnMainIfLoaded(style) {
+            ensureLayers(style)
+            val st = stateFor(style)
+            val sig = listOfNotNull(
+                home?.let { "h:${it.point.lat},${it.point.lon}" },
+                work?.let { "w:${it.point.lat},${it.point.lon}" },
+                parkedCar?.let { "p:${it.point.lat},${it.point.lon}" }
+            ).hashCode()
+            if (sig == st.lastSavedPinsSig) return@runOnMainIfLoaded
+            st.lastSavedPinsSig = sig
+            val src = style.getSourceAs<GeoJsonSource>(SRC_SAVED_PINS) ?: return@runOnMainIfLoaded
+            val features = buildList {
+                home?.let {
+                    if (it.point.lat.isFinite() && it.point.lon.isFinite()) {
+                        add(Feature.fromGeometry(Point.fromLngLat(it.point.lon, it.point.lat)).apply {
+                            addStringProperty("icon", IMG_PIN_HOME)
+                            addStringProperty("kind", "home")
+                        })
+                    }
+                }
+                work?.let {
+                    if (it.point.lat.isFinite() && it.point.lon.isFinite()) {
+                        add(Feature.fromGeometry(Point.fromLngLat(it.point.lon, it.point.lat)).apply {
+                            addStringProperty("icon", IMG_PIN_WORK)
+                            addStringProperty("kind", "work")
+                        })
+                    }
+                }
+                parkedCar?.let {
+                    if (it.point.lat.isFinite() && it.point.lon.isFinite()) {
+                        add(Feature.fromGeometry(Point.fromLngLat(it.point.lon, it.point.lat)).apply {
+                            addStringProperty("icon", IMG_PIN_CAR)
+                            addStringProperty("kind", "parked")
+                        })
+                    }
                 }
             }
             src.setGeoJson(FeatureCollection.fromFeatures(features))
@@ -1348,7 +1562,7 @@ object MapRouteRenderer {
             val src = style.getSourceAs<GeoJsonSource>(SRC_DROPPED_PIN) ?: return@runOnMainIfLoaded
             if (point == null) {
                 droppedPinAnimator?.cancel()
-                src.setGeoJson(FeatureCollection.fromFeatures(emptyList()))
+                src.setGeoJson(emptyFeatureCollection)
             } else {
                 if (!point.lat.isFinite() || !point.lon.isFinite()) return@runOnMainIfLoaded
                 src.setGeoJson(Feature.fromGeometry(Point.fromLngLat(point.lon, point.lat)))
@@ -1400,7 +1614,9 @@ object MapRouteRenderer {
             st.lastTrimmedLat = Double.NaN
             st.lastTrimmedLon = Double.NaN
             st.lastTrimTimeMs = 0L
-            routeCache = null
+            st.routeCache = null
+            st.lastAltPillsSig = ""
+            st.lastTurnArrowSig = ""
             runOnMainIfLoaded(style) {
                 ensureLayers(style)
                 style.getSourceAs<GeoJsonSource>(SRC_ALT_ROUTES)?.setGeoJson(emptyFeatureCollection)
@@ -1417,8 +1633,9 @@ object MapRouteRenderer {
         }
 
         st.routeJob?.cancel()
+        st.trimJob?.cancel()
         st.routeJob = computeScope.launch {
-            val cache = getOrBuildRouteCache(route, validRoutePts)
+            val cache = getOrBuildRouteCache(st, route, validRoutePts)
             val allMlPts = cache.smoothedMapLibrePts
             val mappedIdx = if (cache.origToSmoothed.isNotEmpty()) {
                 val rawIdx = traversedPointIndex.coerceIn(0, cache.origToSmoothed.lastIndex)
@@ -1505,14 +1722,14 @@ object MapRouteRenderer {
         hintSegmentIndex: Int = 0
     ) {
         if (!point.lat.isFinite() || !point.lon.isFinite() || !style.isFullyLoaded) return
-        val cache = routeCache ?: return
+        val st = stateFor(style)
+        val cache = st.routeCache ?: return
         if (cache.smoothedPoints.size < 2) return
 
-        val st = stateFor(style)
-        val nowMs = android.os.SystemClock.uptimeMillis()
+        val nowMs = SystemClock.uptimeMillis()
         if (st.lastTrimmedLat.isFinite() && st.lastTrimmedLon.isFinite()) {
             val movedM = GeoMath.distanceMeters(GeoPoint(st.lastTrimmedLat, st.lastTrimmedLon), point)
-            if (movedM < 0.75 || (movedM < 1.5 && (nowMs - st.lastTrimTimeMs) < 55L)) return
+            if (movedM < 1.5 || (movedM < 3.0 && (nowMs - st.lastTrimTimeMs) < 90L)) return
         }
         st.lastTrimmedLat = point.lat
         st.lastTrimmedLon = point.lon
@@ -1565,7 +1782,6 @@ object MapRouteRenderer {
             }
 
             runOnMainIfLoaded(style) {
-                style.getSourceAs<GeoJsonSource>(SRC_ROUTE_TRAVERSED)?.setGeoJson(emptyFeatureCollection)
                 style.getSourceAs<GeoJsonSource>(SRC_ROUTE_BASE)?.setGeoJson(aheadFeature)
                 if (modCollection != null && slowCollection != null && heavyCollection != null) {
                     style.getSourceAs<GeoJsonSource>(SRC_ROUTE_TRAFFIC_MOD)?.setGeoJson(modCollection)
@@ -1584,9 +1800,19 @@ object MapRouteRenderer {
     ) {
         runOnMainIfLoaded(style) {
             ensureLayers(style)
+            val st = stateFor(style)
+            val headScale = if (distanceToStepMeters <= 120) 0.56 else 0.44
+            val sig = if (maneuverPoint == null || distanceToStepMeters !in 1..TURN_ARROW_VISIBILITY_M) {
+                "empty"
+            } else {
+                "${maneuverPoint.lat}:${maneuverPoint.lon}:$headScale"
+            }
+            if (sig == st.lastTurnArrowSig) return@runOnMainIfLoaded
+            st.lastTurnArrowSig = sig
+
             val lineSrc = style.getSourceAs<GeoJsonSource>(SRC_TURN_ARROW_LINE) ?: return@runOnMainIfLoaded
             val headSrc = style.getSourceAs<GeoJsonSource>(SRC_TURN_ARROW_HEAD) ?: return@runOnMainIfLoaded
-            val cache = routeCache
+            val cache = st.routeCache
             val smoothed = cache?.smoothedPoints.orEmpty()
             if (maneuverPoint == null || distanceToStepMeters !in 1..TURN_ARROW_VISIBILITY_M || smoothed.size < 2) {
                 lineSrc.setGeoJson(emptyFeatureCollection)
@@ -1604,7 +1830,6 @@ object MapRouteRenderer {
             }
             val linePts = geom.stemPoints.map { Point.fromLngLat(it.lon, it.lat) }
             lineSrc.setGeoJson(Feature.fromGeometry(LineString.fromLngLats(linePts)))
-            val headScale = if (distanceToStepMeters <= 120) 0.56 else 0.44
             val headFeat = Feature.fromGeometry(Point.fromLngLat(geom.tipPoint.lon, geom.tipPoint.lat)).apply {
                 addNumberProperty("bearing", geom.exitBearing)
                 addNumberProperty("scale", headScale)
@@ -1620,34 +1845,53 @@ object MapRouteRenderer {
         isDark: Boolean,
         formatEta: (RoutePlan, Int, Boolean) -> String
     ) {
-        runOnMainIfLoaded(style) {
-            ensureLayers(style)
-            val src = style.getSourceAs<GeoJsonSource>(SRC_ALT_ETA_PILLS) ?: return@runOnMainIfLoaded
-            if (alternatives.size <= 1) {
-                src.setGeoJson(emptyFeatureCollection)
-                return@runOnMainIfLoaded
+        if (!style.isFullyLoaded) return
+        val st = stateFor(style)
+        if (alternatives.size <= 1) {
+            if (st.lastAltPillsSig == "empty") return
+            st.lastAltPillsSig = "empty"
+            st.etaPillJob?.cancel()
+            runOnMainIfLoaded(style) {
+                ensureLayers(style)
+                style.getSourceAs<GeoJsonSource>(SRC_ALT_ETA_PILLS)?.setGeoJson(emptyFeatureCollection)
             }
-            val features = ArrayList<Feature>(alternatives.size)
+            return
+        }
+        val labels = alternatives.mapIndexed { idx, alt -> formatEta(alt, idx, idx == selectedIndex) }
+        val sig = "$selectedIndex|$isDark|${alternatives.size}|${labels.joinToString("|")}|${alternatives.first().lengthMeters}"
+        if (sig == st.lastAltPillsSig) return
+        st.lastAltPillsSig = sig
+
+        st.etaPillJob?.cancel()
+        st.etaPillJob = computeScope.launch {
+            val entries = ArrayList<Triple<Int, GeoPoint, String>>(alternatives.size)
             alternatives.forEachIndexed { idx, alt ->
-                val isSelected = idx == selectedIndex
                 val otherPts = alternatives.mapIndexedNotNull { oIdx, other ->
                     if (oIdx == idx) null else other.points
                 }
                 val anchor = pickEtaPillAnchor(alt.points, otherPts) ?: return@forEachIndexed
-                val label = formatEta(alt, idx, isSelected)
-                val imgId = "sahl-eta-pill-$idx"
-                val cacheKey = "eta:$label:$isSelected:$isDark"
-                val bmp = badgeCache[cacheKey]?.takeUnless { it.isRecycled }
-                    ?: createEtaPillBitmap(label, isSelected, isDark).also { badgeCache[cacheKey] = it }
-                addImageIfValid(style, imgId, bmp)
-                features.add(
-                    Feature.fromGeometry(Point.fromLngLat(anchor.lon, anchor.lat)).apply {
-                        addStringProperty("icon", imgId)
-                        addNumberProperty("routeIndex", idx)
-                    }
-                )
+                entries.add(Triple(idx, anchor, labels[idx]))
             }
-            src.setGeoJson(FeatureCollection.fromFeatures(features))
+            runOnMainIfLoaded(style) {
+                ensureLayers(style)
+                val src = style.getSourceAs<GeoJsonSource>(SRC_ALT_ETA_PILLS) ?: return@runOnMainIfLoaded
+                val features = ArrayList<Feature>(entries.size)
+                for ((idx, anchor, label) in entries) {
+                    val isSelected = idx == selectedIndex
+                    val imgId = "sahl-eta-pill-$idx"
+                    val cacheKey = "eta:$label:$isSelected:$isDark"
+                    val bmp = etaPillCache.get(cacheKey)?.takeUnless { it.isRecycled }
+                        ?: createEtaPillBitmap(label, isSelected, isDark).also { etaPillCache.put(cacheKey, it) }
+                    addImageIfValid(style, imgId, bmp)
+                    features.add(
+                        Feature.fromGeometry(Point.fromLngLat(anchor.lon, anchor.lat)).apply {
+                            addStringProperty("icon", imgId)
+                            addNumberProperty("routeIndex", idx)
+                        }
+                    )
+                }
+                src.setGeoJson(FeatureCollection.fromFeatures(features))
+            }
         }
     }
 }
@@ -1785,12 +2029,14 @@ class ChoreographerNavLoop(
     private var currentPuckBearing = 0f
     private var currentPuckAccuracy = 15f
 
-    private var fixStartMs = 0L
-    private var lastFixArrivalMs = 0L
+    private var fixStartElapsedMs = 0L
+    private var lastFixArrivalElapsedMs = 0L
     private var interpDurationMs = 900L
 
     private var speedKmh = 0f
     private var routePoints: List<GeoPoint> = emptyList()
+    private var cachedGeom: com.sahl.maps.nav.PrecomputedRouteGeometry? = null
+    private var cachedRouteRef: List<GeoPoint>? = null
     private var hintSegmentIndex = 0
     private var isActiveNav = false
     private var distanceToNextStepMeters = Int.MAX_VALUE
@@ -1838,13 +2084,18 @@ class ChoreographerNavLoop(
         val safeSpeed = if (speedKmh.isFinite()) speedKmh.coerceAtLeast(0f) else 0f
 
         this.speedKmh = safeSpeed
-        this.routePoints = routePoints.orEmpty()
+        val incomingRoute = routePoints.orEmpty()
+        if (incomingRoute !== cachedRouteRef) {
+            cachedRouteRef = incomingRoute
+            cachedGeom = if (incomingRoute.size >= 2) GeoMath.precomputeRoute(incomingRoute) else null
+        }
+        this.routePoints = incomingRoute
         this.hintSegmentIndex = hintSegmentIndex
         this.isActiveNav = isActiveNav
         this.distanceToNextStepMeters = distanceToNextStepMeters
         this.upcomingManeuver = upcomingManeuver
 
-        val now = System.currentTimeMillis()
+        val now = SystemClock.elapsedRealtime()
         val prev = currentPuckPoint
         if (prev == null) {
             currentPuckPoint = target
@@ -1857,8 +2108,8 @@ class ChoreographerNavLoop(
             bearingDelta = 0f
             startAccuracy = safeAcc
             this.targetAccuracy = safeAcc
-            lastFixArrivalMs = now
-            fixStartMs = now
+            lastFixArrivalElapsedMs = now
+            fixStartElapsedMs = now
 
             val (z, p) = MapRouteRenderer.navAdaptiveCamera(safeSpeed)
             cameraBearing = safeBearing
@@ -1890,10 +2141,10 @@ class ChoreographerNavLoop(
             return
         }
 
-        val adaptiveDuration = if (lastFixArrivalMs > 0L) {
-            (now - lastFixArrivalMs).coerceIn(320L, 1100L)
+        val adaptiveDuration = if (lastFixArrivalElapsedMs > 0L) {
+            (now - lastFixArrivalElapsedMs).coerceIn(320L, 1100L)
         } else 900L
-        lastFixArrivalMs = now
+        lastFixArrivalElapsedMs = now
 
         startPoint = prev
         targetPoint = target
@@ -1902,7 +2153,7 @@ class ChoreographerNavLoop(
         bearingDelta = GeoMath.shortestAngleDelta(currentPuckBearing, safeBearing)
         startAccuracy = currentPuckAccuracy
         this.targetAccuracy = safeAcc
-        fixStartMs = now
+        fixStartElapsedMs = now
         interpDurationMs = adaptiveDuration
 
         if (!cameraInitialized) {
@@ -2000,7 +2251,7 @@ class ChoreographerNavLoop(
             return
         }
 
-        val elapsedMs = (System.currentTimeMillis() - fixStartMs).coerceAtLeast(0L)
+        val elapsedMs = (SystemClock.elapsedRealtime() - fixStartElapsedMs).coerceAtLeast(0L)
         val frac = (elapsedMs.toFloat() / interpDurationMs.toFloat()).coerceIn(0f, 1f)
 
         // Interpolate strictly from previousRealFix (sp) -> latestRealFix (tp); NEVER extrapolate past tp
@@ -2010,8 +2261,15 @@ class ChoreographerNavLoop(
             lon = sp.lon + (tp.lon - sp.lon) * frac
         )
         val rawPuckB = ((startBearing + bearingDelta * frac) % 360f + 360f) % 360f
-        if (isActiveNav && routePoints.size >= 2) {
-            val snap = GeoMath.snapToPolyline(puckPt, routePoints, hintSegmentIndex)
+        val geom = cachedGeom
+        if (isActiveNav && geom != null && routePoints.size >= 2) {
+            val snap = GeoMath.snapToPolylineBearingAware(
+                point = puckPt,
+                geom = geom,
+                hintSegmentIndex = hintSegmentIndex,
+                bearingDeg = rawPuckB,
+                hasValidBearing = speedKmh >= 3f
+            )
             if (GeoMath.isSnapAligned(
                     snap = snap,
                     polyline = routePoints,
@@ -2096,7 +2354,9 @@ class ChoreographerNavLoop(
             )
         )
 
-        if (isActiveNav || frac < 1f) {
+        // Pause 60fps Choreographer when stationary (no red-light GPU/battery drain)
+        val keepRunning = frac < 1f || (isActiveNav && speedKmh >= 1f)
+        if (keepRunning) {
             Choreographer.getInstance().postFrameCallback(this)
         } else {
             running = false

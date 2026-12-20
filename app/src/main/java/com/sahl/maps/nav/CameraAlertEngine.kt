@@ -63,4 +63,59 @@ object CameraAlertEngine {
 
         return bestCamera?.let { CameraAlertState(it, bestDist.toInt()) }
     }
+
+    /**
+     * Visual HUD tracking: returns the closest approaching camera with NO cooldown suppression
+     * so the on-screen camera banner counts down smoothly (400m -> 200m -> 50m) until passed.
+     * In active navigation, matches strictly against the upcoming route corridor (~35m) to avoid
+     * false alarms from parallel or cross streets; in free-drive, uses a tighter ±35° cone.
+     */
+    fun findVisibleApproachingCamera(
+        cameras: List<CameraPin>,
+        currentPos: GeoPoint,
+        currentBearingDeg: Float,
+        hasReliableBearing: Boolean,
+        speedKmh: Float,
+        routePoints: List<GeoPoint>? = null,
+        traversedPointIndex: Int = 0,
+        alertRadiusMeters: Double = ALERT_RADIUS_METERS
+    ): CameraAlertState? {
+        if (cameras.isEmpty() || !currentPos.lat.isFinite() || !currentPos.lon.isFinite()) return null
+        if (speedKmh.isFinite() && speedKmh < 8f) return null
+
+        val useCorridor = routePoints != null && routePoints.size >= 2
+        val endIdx = if (useCorridor) (traversedPointIndex + 40).coerceAtMost(routePoints!!.lastIndex) else 0
+        val startIdx = if (useCorridor) traversedPointIndex.coerceIn(0, (routePoints!!.lastIndex - 1).coerceAtLeast(0)) else 0
+        val upcomingSlice = if (useCorridor && endIdx > startIdx) routePoints!!.subList(startIdx, endIdx + 1) else null
+
+        var bestCamera: CameraPin? = null
+        var bestDist = Double.POSITIVE_INFINITY
+
+        for (cam in cameras) {
+            val dist = GeoMath.distanceMeters(currentPos, cam.point)
+            if (dist > alertRadiusMeters || dist >= bestDist) continue
+
+            if (hasReliableBearing && currentBearingDeg.isFinite()) {
+                val bearingToCam = GeoMath.bearingDegrees(currentPos, cam.point)
+                val aheadDelta = abs(GeoMath.shortestAngleDelta(currentBearingDeg, bearingToCam))
+                val maxCone = if (upcomingSlice != null) 45f else 35f
+                if (aheadDelta > maxCone) continue
+
+                val camHeading = cam.bearingDeg
+                if (camHeading != null && camHeading.isFinite()) {
+                    val dirDelta = abs(GeoMath.shortestAngleDelta(currentBearingDeg, camHeading))
+                    if (dirDelta > MAX_OPPOSITE_DIR_ANGLE_DEG) continue
+                }
+            }
+
+            if (upcomingSlice != null) {
+                val distToRoute = GeoMath.distanceToPolylineMeters(cam.point, upcomingSlice)
+                if (distToRoute > 35.0) continue
+            }
+
+            bestDist = dist
+            bestCamera = cam
+        }
+        return bestCamera?.let { CameraAlertState(it, bestDist.toInt()) }
+    }
 }

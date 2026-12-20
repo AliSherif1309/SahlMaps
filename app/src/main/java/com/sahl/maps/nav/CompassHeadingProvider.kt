@@ -1,11 +1,13 @@
 package com.sahl.maps.nav
 
 import android.content.Context
+import android.hardware.GeomagneticField
 import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
-import android.os.Build
+import android.hardware.display.DisplayManager
+import android.view.Display
 import android.view.Surface
 import android.view.WindowManager
 import kotlin.math.abs
@@ -112,12 +114,28 @@ class CompassHeadingProvider(
     private val filter = CircularHeadingFilter()
 
     private val rotMatrix = FloatArray(9)
+    private val uprightMatrix = FloatArray(9)
     private val remappedMatrix = FloatArray(9)
     private val orientation = FloatArray(3)
 
     private var registered = false
     private var lastEmitMs = 0L
     private var lastEmittedDeg = Float.NaN
+    @Volatile private var declinationDeg = 0f
+    @Volatile private var sensorUnreliable = false
+
+    fun updateLocation(lat: Double, lon: Double, altitudeM: Double = 0.0) {
+        if (!lat.isFinite() || !lon.isFinite()) return
+        runCatching {
+            val field = GeomagneticField(
+                lat.toFloat(),
+                lon.toFloat(),
+                altitudeM.toFloat(),
+                System.currentTimeMillis()
+            )
+            declinationDeg = field.declination
+        }
+    }
 
     val isAvailable: Boolean
         get() = sensorManager != null && rotationSensor != null
@@ -143,36 +161,49 @@ class CompassHeadingProvider(
 
     override fun onSensorChanged(event: SensorEvent) {
         if (event.sensor.type != Sensor.TYPE_ROTATION_VECTOR) return
+        if (sensorUnreliable) return
         val values = event.values ?: return
         if (values.size < 3) return
         runCatching {
             SensorManager.getRotationMatrixFromVector(rotMatrix, values)
 
+            // Detect upright car-mount orientation (pitch > 45 deg) to prevent gimbal lock
+            SensorManager.getOrientation(rotMatrix, orientation)
+            val pitchDeg = Math.toDegrees(orientation[1].toDouble())
+            val baseMatrix = if (abs(pitchDeg) > 45.0) {
+                SensorManager.remapCoordinateSystem(
+                    rotMatrix, SensorManager.AXIS_X, SensorManager.AXIS_Z, uprightMatrix
+                )
+                uprightMatrix
+            } else {
+                rotMatrix
+            }
+
             val rotation = currentDisplayRotation()
             val matrixToUse = when (rotation) {
                 Surface.ROTATION_90 -> {
                     SensorManager.remapCoordinateSystem(
-                        rotMatrix, SensorManager.AXIS_Y, SensorManager.AXIS_MINUS_X, remappedMatrix
+                        baseMatrix, SensorManager.AXIS_Y, SensorManager.AXIS_MINUS_X, remappedMatrix
                     )
                     remappedMatrix
                 }
                 Surface.ROTATION_180 -> {
                     SensorManager.remapCoordinateSystem(
-                        rotMatrix, SensorManager.AXIS_MINUS_X, SensorManager.AXIS_MINUS_Y, remappedMatrix
+                        baseMatrix, SensorManager.AXIS_MINUS_X, SensorManager.AXIS_MINUS_Y, remappedMatrix
                     )
                     remappedMatrix
                 }
                 Surface.ROTATION_270 -> {
                     SensorManager.remapCoordinateSystem(
-                        rotMatrix, SensorManager.AXIS_MINUS_Y, SensorManager.AXIS_X, remappedMatrix
+                        baseMatrix, SensorManager.AXIS_MINUS_Y, SensorManager.AXIS_X, remappedMatrix
                     )
                     remappedMatrix
                 }
-                else -> rotMatrix
+                else -> baseMatrix
             }
 
             SensorManager.getOrientation(matrixToUse, orientation)
-            val rawDeg = Math.toDegrees(orientation[0].toDouble()).toFloat()
+            val rawDeg = Math.toDegrees(orientation[0].toDouble()).toFloat() + declinationDeg
             val smoothed = filter.update(rawDeg)
 
             val now = System.currentTimeMillis()
@@ -186,13 +217,16 @@ class CompassHeadingProvider(
         }
     }
 
-    override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
+    override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {
+        sensorUnreliable = (accuracy == SensorManager.SENSOR_STATUS_UNRELIABLE)
+    }
 
     private fun currentDisplayRotation(): Int {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            val rot = runCatching { appContext.display?.rotation }.getOrNull()
-            if (rot != null) return rot
-        }
+        val dm = runCatching {
+            appContext.getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager
+        }.getOrNull()
+        val dmRot = runCatching { dm?.getDisplay(Display.DEFAULT_DISPLAY)?.rotation }.getOrNull()
+        if (dmRot != null) return dmRot
         @Suppress("DEPRECATION")
         return runCatching {
             (appContext.getSystemService(Context.WINDOW_SERVICE) as? WindowManager)

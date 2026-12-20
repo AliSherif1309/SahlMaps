@@ -281,6 +281,11 @@ class MainActivity : AppCompatActivity(), LocationListener {
     private lateinit var tvSpeed: TextView
     private lateinit var tvSpeedLimit: TextView
     private lateinit var tvSpeedUnit: TextView
+    private var hasAutoPannedToFirstFix = false
+    private var lastRenderedLanes: List<LaneHint>? = null
+    private lateinit var cameraAlertCard: MaterialCardView
+    private lateinit var tvCameraAlertTitle: TextView
+    private lateinit var tvCameraAlertDist: TextView
     private lateinit var offlineBannerCard: MaterialCardView
     private lateinit var tvOfflineBanner: TextView
     private lateinit var searchOverlay: LinearLayout
@@ -347,11 +352,24 @@ class MainActivity : AppCompatActivity(), LocationListener {
         setupSearchOverlay()
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
-                if (searchOverlay.visibility == View.VISIBLE) {
-                    closeSearchOverlay()
-                } else {
-                    isEnabled = false
-                    onBackPressedDispatcher.onBackPressed()
+                when {
+                    searchOverlay.visibility == View.VISIBLE -> closeSearchOverlay()
+                    searchResultsCard.visibility == View.VISIBLE -> searchResultsCard.visibility = View.GONE
+                    app.navEngine.state.value.mode == NavMode.PREVIEW -> app.navEngine.stopNavigation()
+                    isOverviewMode -> {
+                        isOverviewMode = false
+                        followUser = true
+                        recenterActiveCamera()
+                    }
+                    exploreSheetBehavior?.state == BottomSheetBehavior.STATE_EXPANDED ||
+                        exploreSheetBehavior?.state == BottomSheetBehavior.STATE_HALF_EXPANDED -> {
+                        exploreSheetBehavior?.state = BottomSheetBehavior.STATE_COLLAPSED
+                    }
+                    else -> {
+                        isEnabled = false
+                        onBackPressedDispatcher.onBackPressed()
+                        isEnabled = true
+                    }
                 }
             }
         })
@@ -455,6 +473,9 @@ class MainActivity : AppCompatActivity(), LocationListener {
         ivThenManeuverIcon = findViewById(R.id.ivThenManeuverIcon)
         tvThenInstruction = findViewById(R.id.tvThenInstruction)
         prayerEtaPillCard = findViewById(R.id.prayerEtaPillCard)
+        cameraAlertCard = findViewById(R.id.cameraAlertCard)
+        tvCameraAlertTitle = findViewById(R.id.tvCameraAlertTitle)
+        tvCameraAlertDist = findViewById(R.id.tvCameraAlertDist)
         tvPrayerEtaPill = findViewById(R.id.tvPrayerEtaPill)
         incidentBannerCard = findViewById(R.id.incidentBannerCard)
         tvIncidentBanner = findViewById(R.id.tvIncidentBanner)
@@ -543,17 +564,26 @@ class MainActivity : AppCompatActivity(), LocationListener {
             )
             val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
             navBarBottomInset = bars.bottom
-            topOverlayContainer.setPaddingRelative(bars.left + dp14, bars.top + dp14, bars.right + dp14, 0)
-            bottomOverlayContainer.setPaddingRelative(
+            // Use physical setPadding so left/right display cutouts never swap in Arabic RTL
+            topOverlayContainer.setPadding(bars.left + dp14, bars.top + dp14, bars.right + dp14, 0)
+            bottomOverlayContainer.setPadding(
                 bars.left + dp14, 0, bars.right + dp14, maxOf(bars.bottom, ime.bottom) + dp16
             )
             exploreBottomSheet.setPadding(
                 bars.left + dp18, dp(this, 12f), bars.right + dp18, bars.bottom + dp16
             )
             exploreSheetBehavior?.peekHeight = dp(this, 96f) + bars.bottom
-            searchOverlay.setPaddingRelative(
+            searchOverlay.setPadding(
                 bars.left + dp14, bars.top + dp14, bars.right + dp14, maxOf(bars.bottom, ime.bottom)
             )
+            (fabCompass.layoutParams as? ViewGroup.MarginLayoutParams)?.let { lp ->
+                lp.leftMargin = bars.left + dp14
+                fabCompass.layoutParams = lp
+            }
+            (rightActionRail.layoutParams as? ViewGroup.MarginLayoutParams)?.let { lp ->
+                lp.rightMargin = bars.right + dp14
+                rightActionRail.layoutParams = lp
+            }
             updateCompassTopMargin()
             insets
         }
@@ -588,14 +618,15 @@ class MainActivity : AppCompatActivity(), LocationListener {
             dp96 = dp(this, 96f),
             dp6 = dp(this, 6f)
         )
-        if (mode == NavMode.NAVIGATING && fabCompass.visibility == View.VISIBLE && rightActionRail.top > 0) {
-            val fabBottom = if (fabCompass.bottom > 0) {
-                fabCompass.bottom
+        if (mode == NavMode.NAVIGATING && rightActionRail.top > 0) {
+            val topFloor = if (fabCompass.visibility == View.VISIBLE) {
+                val fabBottom = if (fabCompass.bottom > 0) fabCompass.bottom
+                else ((fabCompass.layoutParams as? ViewGroup.MarginLayoutParams)?.topMargin ?: 0) + fabCompass.measuredHeight
+                maxOf(topOverlayContainer.bottom, fabBottom)
             } else {
-                val lp = fabCompass.layoutParams as? ViewGroup.MarginLayoutParams
-                (lp?.topMargin ?: 0) + fabCompass.measuredHeight
+                topOverlayContainer.bottom
             }
-            val minDockTop = fabBottom + dp(this, 10f)
+            val minDockTop = topFloor + dp(this, 10f)
             val maxOffset = (rightActionRail.top - minDockTop).coerceAtLeast(0)
             offsetPx = minOf(offsetPx, maxOffset)
         }
@@ -660,7 +691,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
         btnClearSearch.imageTintList = ColorStateList.valueOf(pal.textSecondary)
         btnSettings.imageTintList = ColorStateList.valueOf(if (pal.isDark) pal.gold else pal.emerald)
 
-        val quickChips = listOf(chipHome, chipWork, chipFuel, chipCoffee, chipPharmacy, chipParking)
+        val quickChips = listOf(chipHome, chipWork, chipMyCar, chipMosque, chipFuel, chipCoffee, chipPharmacy, chipParking)
         quickChips.forEach { chip ->
             chip.chipBackgroundColor = ColorStateList.valueOf(pal.chipBg)
             chip.chipStrokeColor = ColorStateList.valueOf(pal.hairline)
@@ -720,8 +751,9 @@ class MainActivity : AppCompatActivity(), LocationListener {
         btnClearAllRecents.setTextColor(pal.textSecondary)
 
         tvRecentTitle.setTextColor(if (isDark) pal.gold else pal.emerald)
-        tvRecentTitle.isAllCaps = true
-        tvRecentTitle.letterSpacing = 0.08f
+        val isArUi = resources.configuration.locales.get(0)?.language?.equals("ar", true) == true
+        tvRecentTitle.isAllCaps = !isArUi
+        tvRecentTitle.letterSpacing = if (isArUi) 0f else 0.08f
         tvRecentTitle.textSize = 12f
         ivExploreChevron.imageTintList = ColorStateList.valueOf(pal.textSecondary)
         tvDestinationTitle.setTextColor(pal.textPrimary)
@@ -757,7 +789,9 @@ class MainActivity : AppCompatActivity(), LocationListener {
             }
 
             override fun onMove(detector: org.maplibre.android.gestures.MoveGestureDetector) = Unit
-            override fun onMoveEnd(detector: org.maplibre.android.gestures.MoveGestureDetector) = Unit
+            override fun onMoveEnd(detector: org.maplibre.android.gestures.MoveGestureDetector) {
+                scheduleAutoRecenterIfNavigating()
+            }
         })
 
         mlMap.addOnScaleListener(object : MapLibreMap.OnScaleListener {
@@ -775,7 +809,37 @@ class MainActivity : AppCompatActivity(), LocationListener {
             }
 
             override fun onScale(detector: org.maplibre.android.gestures.StandardScaleGestureDetector) = Unit
-            override fun onScaleEnd(detector: org.maplibre.android.gestures.StandardScaleGestureDetector) = Unit
+            override fun onScaleEnd(detector: org.maplibre.android.gestures.StandardScaleGestureDetector) {
+                scheduleAutoRecenterIfNavigating()
+            }
+        })
+
+        mlMap.addOnRotateListener(object : MapLibreMap.OnRotateListener {
+            override fun onRotateBegin(detector: org.maplibre.android.gestures.RotateGestureDetector) {
+                autoRecenterJob?.cancel()
+                if (followUser) {
+                    followUser = false
+                    updateRecenterPillVisibility()
+                }
+            }
+            override fun onRotate(detector: org.maplibre.android.gestures.RotateGestureDetector) = Unit
+            override fun onRotateEnd(detector: org.maplibre.android.gestures.RotateGestureDetector) {
+                scheduleAutoRecenterIfNavigating()
+            }
+        })
+
+        mlMap.addOnShoveListener(object : MapLibreMap.OnShoveListener {
+            override fun onShoveBegin(detector: org.maplibre.android.gestures.ShoveGestureDetector) {
+                autoRecenterJob?.cancel()
+                if (followUser) {
+                    followUser = false
+                    updateRecenterPillVisibility()
+                }
+            }
+            override fun onShove(detector: org.maplibre.android.gestures.ShoveGestureDetector) = Unit
+            override fun onShoveEnd(detector: org.maplibre.android.gestures.ShoveGestureDetector) {
+                scheduleAutoRecenterIfNavigating()
+            }
         })
 
         mlMap.addOnCameraMoveListener {
@@ -1051,9 +1115,16 @@ class MainActivity : AppCompatActivity(), LocationListener {
         }
         chipMyCar.setOnLongClickListener {
             it.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-            app.savedPlaces.parkedCar = null
-            refreshParkingChip()
-            Toast.makeText(this, R.string.parking_cleared_toast, Toast.LENGTH_SHORT).show()
+            ArabicDialogBuilder(this)
+                .setTitle(R.string.delete_parked_car_title)
+                .setMessage(R.string.delete_parked_car_msg)
+                .setPositiveButton(R.string.offline_delete) { _, _ ->
+                    app.savedPlaces.parkedCar = null
+                    refreshParkingChip()
+                    Toast.makeText(this, R.string.parking_cleared_toast, Toast.LENGTH_SHORT).show()
+                }
+                .setNegativeButton(R.string.cancel, null)
+                .show()
             true
         }
 
@@ -1120,6 +1191,12 @@ class MainActivity : AppCompatActivity(), LocationListener {
 
         fabCompass.setOnClickListener {
             val cur = map?.cameraPosition ?: return@setOnClickListener
+            // Pause followUser so ChoreographerNavLoop doesn't immediately snap back to heading-up
+            if (followUser && app.navEngine.state.value.mode == NavMode.NAVIGATING) {
+                followUser = false
+                updateRecenterPillVisibility()
+                scheduleAutoRecenterIfNavigating()
+            }
             val northPos = CameraPosition.Builder(cur).bearing(0.0).build()
             map?.easeCamera(CameraUpdateFactory.newCameraPosition(northPos), 450)
         }
@@ -1473,7 +1550,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
         else app.navEngine.state.value.displayLocation
     }
 
-    private fun buildSearchContext(): SearchContext {
+    private fun buildSearchContext(isTypeahead: Boolean = false): SearchContext {
         val cam = map?.cameraPosition?.target?.let { GeoPoint(it.latitude, it.longitude) }
         return SearchContext(
             userLocation = app.navEngine.state.value.displayLocation,
@@ -1483,14 +1560,15 @@ class MainActivity : AppCompatActivity(), LocationListener {
             exactCoordTitle = getString(R.string.exact_coords_title),
             isOnline = isNetworkOnline,
             isArabicUi = Locale.getDefault().language == "ar",
-            countryCode = app.navEngine.currentCountryCode
+            countryCode = app.navEngine.currentCountryCode,
+            isTypeahead = isTypeahead
         )
     }
 
     private fun runOverlaySearch(query: String, showErrorToast: Boolean) {
         if (query.isBlank()) return
         val reqSeq = ++searchRequestSeq
-        val ctx = buildSearchContext()
+        val ctx = buildSearchContext(isTypeahead = !showErrorToast)
         val exactPoint = SearchCoordinateHelper.parseCoordinates(query, ctx.biasPoint)
         if (exactPoint != null) {
             val exactPlace = SearchCoordinateHelper.buildExactCoordPlace(exactPoint, ctx.exactCoordTitle)
@@ -1580,8 +1658,11 @@ class MainActivity : AppCompatActivity(), LocationListener {
         }
     }
 
-    private fun handleOverlayPlaceSelected(place: PlaceResult) {
-        when (searchOverlayMode) {
+    private fun handleOverlayPlaceSelected(place: PlaceResult) =
+        handleOverlayPlaceSelectedWithMode(place, searchOverlayMode)
+
+    private fun handleOverlayPlaceSelectedWithMode(place: PlaceResult, mode: SearchOverlayMode) {
+        when (mode) {
             SearchOverlayMode.PICK_HOME -> {
                 app.savedPlaces.home = place
                 Toast.makeText(this, R.string.saved_as_home, Toast.LENGTH_SHORT).show()
@@ -1679,10 +1760,10 @@ class MainActivity : AppCompatActivity(), LocationListener {
                 val record = QatarInwaniClient.lookup(query)
                 searchOverlayProgress.visibility = View.GONE
                 if (record != null) {
-                    closeSearchOverlay()
                     val formattedPlace = QatarInwaniClient.formatBluePlatePlace(record, isArabic)
-                    searchOverlayInput.setText(formattedPlace.toString())
-                    handleOverlayPlaceSelected(formattedPlace)
+                    val capturedMode = searchOverlayMode
+                    closeSearchOverlay()
+                    handleOverlayPlaceSelectedWithMode(formattedPlace, capturedMode)
                 } else {
                     val fallback = query.toFallbackSearchQuery()
                     searchOverlayInput.setText(fallback)
@@ -2325,7 +2406,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
                 resultsBox.removeAllViews()
                 return
             }
-            statusText.text = getString(R.string.update_checking)
+            statusText.text = getString(R.string.searching_stops)
             resultsBox.removeAllViews()
             lifecycleScope.launch {
                 val res = app.navEngine.searchStopsAlongRoute(query)
@@ -2405,6 +2486,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
     internal fun refreshParkingChip() {
         val hasParked = app.savedPlaces.parkedCar != null
         chipMyCar.visibility = if (hasParked) View.VISIBLE else View.GONE
+        chipParking.visibility = if (hasParked) View.GONE else View.VISIBLE
         chipParking.text = getString(if (hasParked) R.string.chip_parking else R.string.chip_save_parking)
     }
 
@@ -2442,12 +2524,14 @@ class MainActivity : AppCompatActivity(), LocationListener {
 
         btnVoice.setImageResource(if (st.voiceMuted) R.drawable.ic_voice_off else R.drawable.ic_voice)
         val voiceTint = if (st.voiceMuted) {
-            if (pal.isDark) R.color.sahl_muted_dark else R.color.sahl_muted_light
+            if (pal.isDark) ContextCompat.getColor(this, R.color.sahl_muted_dark)
+            else ContextCompat.getColor(this, R.color.sahl_muted_light)
         } else {
-            R.color.sahl_warm_gold
+            if (pal.isDark) pal.gold else pal.emerald
         }
-        btnVoice.imageTintList = ColorStateList.valueOf(ContextCompat.getColor(this, voiceTint))
+        btnVoice.imageTintList = ColorStateList.valueOf(voiceTint)
 
+        val isActivelyNavigating = st.mode == NavMode.NAVIGATING
         val isNav = st.mode == NavMode.NAVIGATING || st.mode == NavMode.ARRIVED
         val isPreview = st.mode == NavMode.PREVIEW
         val isArrivedSummary = st.mode == NavMode.ARRIVED && st.tripSummary != null
@@ -2458,8 +2542,14 @@ class MainActivity : AppCompatActivity(), LocationListener {
             NavHudTransitionHelper.beginSafeModeTransition(topOverlayContainer, bottomOverlayContainer)
         }
 
+        // Auto-pan Explore map ONCE to the user's real GPS location (never leave users outside Doha stuck on Doha)
+        if (st.mode == NavMode.EXPLORE && st.hasLocationFix && !hasAutoPannedToFirstFix) {
+            hasAutoPannedToFirstFix = true
+            centerOn(st.displayLocation, zoom = 15.0)
+        }
+
         // Keep screen awake during active turn-by-turn navigation
-        if (st.mode == NavMode.NAVIGATING) {
+        if (isActivelyNavigating) {
             window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             stopPassiveLocation()
         } else {
@@ -2470,20 +2560,13 @@ class MainActivity : AppCompatActivity(), LocationListener {
             }
         }
 
-        if (st.mode != lastRenderedMode) {
-            (bottomCard.parent as? ViewGroup)?.let { parent ->
-                TransitionManager.beginDelayedTransition(parent, AutoTransition().setDuration(180))
-            }
-        }
         exploreTopGroup.visibility = if (isNav) View.GONE else View.VISIBLE
         quickChipsScroll.visibility = if (st.mode == NavMode.EXPLORE) View.VISIBLE else View.GONE
-        // Keep the right-edge dock & recenter FAB off the route and destination pin while previewing.
-        mapControlDockCard.visibility = if (isPreview) View.GONE else View.VISIBLE
-        btnTraffic.visibility = if (isPreview) View.GONE else View.VISIBLE
+        mapControlDockCard.visibility = if (isPreview || st.mode == NavMode.ARRIVED) View.GONE else View.VISIBLE
+        btnTraffic.visibility = if (isPreview || st.mode == NavMode.ARRIVED) View.GONE else View.VISIBLE
         btnReportHazard.visibility = if (isPreview || st.mode == NavMode.ARRIVED) View.GONE else View.VISIBLE
-        // Only show fabRecenter in EXPLORE mode; active navigation uses the single btnRecenterPill.
         fabRecenter.visibility = if (st.mode == NavMode.EXPLORE) View.VISIBLE else View.GONE
-        navTopGroup.visibility = if (isNav) View.VISIBLE else View.GONE
+        navTopGroup.visibility = if (isActivelyNavigating) View.VISIBLE else View.GONE
         NavHudTransitionHelper.setExploreSheetVisible(
             exploreBottomSheet,
             exploreSheetBehavior,
@@ -2493,9 +2576,20 @@ class MainActivity : AppCompatActivity(), LocationListener {
         arrivedSummaryGroup.visibility = if (isArrivedSummary) View.VISIBLE else View.GONE
         navBottomGroup.visibility = if ((isPreview || isNav) && !isArrivedSummary) View.VISIBLE else View.GONE
         previewOptionsScroll.visibility = if (isPreview) View.VISIBLE else View.GONE
-        btnVoice.visibility = if (isNav) View.VISIBLE else View.GONE
-        btnAddStop.visibility = if (st.mode == NavMode.NAVIGATING) View.VISIBLE else View.GONE
-        btnOverview.visibility = if (isNav) View.VISIBLE else View.GONE
+        btnVoice.visibility = if (isActivelyNavigating) View.VISIBLE else View.GONE
+        btnAddStop.visibility = if (isActivelyNavigating) View.VISIBLE else View.GONE
+        btnOverview.visibility = if (isActivelyNavigating) View.VISIBLE else View.GONE
+
+        // Update phone Upcoming Camera alert banner (visible during both active nav & free-drive)
+        val cam = st.upcomingCamera
+        val camDist = st.distanceToUpcomingCameraMeters
+        if (cam != null && camDist != null && !isPreview && st.mode != NavMode.ARRIVED) {
+            cameraAlertCard.visibility = View.VISIBLE
+            tvCameraAlertTitle.text = app.navEngine.cameraTypeLabel(cam.type)
+            tvCameraAlertDist.text = Formatters.formatDistance(this, camDist)
+        } else {
+            cameraAlertCard.visibility = View.GONE
+        }
 
         divDock1.visibility = if (btnTraffic.visibility == View.VISIBLE) View.VISIBLE else View.GONE
         divDock2.visibility = if (btnVoice.visibility == View.VISIBLE) View.VISIBLE else View.GONE
@@ -2788,7 +2882,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
             speedKmh = st.speedKmh.toFloat(),
             routePoints = st.route?.points,
             hintSegmentIndex = st.traversedPointIndex,
-            isActiveNav = isNav,
+            isActiveNav = isActivelyNavigating,
             distanceToNextStepMeters = st.distanceToNextStepMeters,
             upcomingManeuver = st.currentStep?.maneuver
         )
@@ -2834,6 +2928,10 @@ class MainActivity : AppCompatActivity(), LocationListener {
     }
 
     private fun renderLaneGuidance(lanes: List<LaneHint>) {
+        if (lanes == lastRenderedLanes) return
+        lastRenderedLanes = lanes
+        // Force physical LTR on highway lane guidance so Arabic RTL never mirrors real road lanes!
+        laneGuidanceRow.layoutDirection = View.LAYOUT_DIRECTION_LTR
         laneGuidanceRow.removeAllViews()
         if (lanes.isEmpty()) {
             laneGuidanceRow.visibility = View.GONE
@@ -2939,9 +3037,16 @@ class MainActivity : AppCompatActivity(), LocationListener {
                     val avColor = app.prefs.navAvatarColor
                     lastAppliedAvatarStyle = avStyle
                     lastAppliedAvatarColor = avColor
-                    MapRouteRenderer.updateVehiclePuck(style, app.prefs.vehiclePuckStyle)
+                    MapRouteRenderer.updateAvatarAppearance(style, avStyle, avColor)
                     MapRouteRenderer.updateIncidents(style, st.incidents)
                     MapRouteRenderer.updateRoadReports(style, st.roadReports)
+                    MapRouteRenderer.updateCameras(style, app.cameraStore.getAllCameras())
+                    MapRouteRenderer.updateSavedPins(
+                        style,
+                        app.savedPlaces.home,
+                        app.savedPlaces.work,
+                        app.savedPlaces.parkedCar
+                    )
                     MapRouteRenderer.updateUserLocation(style, st.displayLocation, st.bearingDegrees, st.accuracyMeters)
                     MapRouteRenderer.updateRoute(
                         style = style,
@@ -3156,11 +3261,14 @@ class MainActivity : AppCompatActivity(), LocationListener {
                 ?: lm.getLastKnownLocation(LocationManager.NETWORK_PROVIDER)
         }.getOrNull()
         if (last != null && last.latitude.isFinite() && last.longitude.isFinite()) {
+            val hasB = last.hasBearing() && last.bearing.isFinite()
+            val hasS = last.hasSpeed() && last.speed.isFinite()
             app.navEngine.submitLocationUpdate(
                 point = GeoPoint(last.latitude, last.longitude),
-                bearingDeg = if (last.hasBearing() && last.bearing.isFinite()) last.bearing else 0f,
-                speedMps = if (last.hasSpeed() && last.speed.isFinite()) last.speed else 0f,
-                accuracyMeters = if (last.hasAccuracy() && last.accuracy.isFinite()) last.accuracy else 15f
+                bearingDeg = if (hasB) last.bearing else 0f,
+                speedMps = if (hasS) last.speed else -1f,
+                accuracyMeters = if (last.hasAccuracy() && last.accuracy.isFinite()) last.accuracy else 60f,
+                hasBearing = hasB
             )
         }
         val gpsOn = runCatching { lm.isProviderEnabled(LocationManager.GPS_PROVIDER) }.getOrDefault(false)
@@ -3216,11 +3324,15 @@ class MainActivity : AppCompatActivity(), LocationListener {
     override fun onLocationChanged(location: Location) {
         if (app.navEngine.state.value.mode == NavMode.NAVIGATING || NavigationService.carSessionActive) return
         if (!location.latitude.isFinite() || !location.longitude.isFinite()) return
+        val hasB = location.hasBearing() && location.bearing.isFinite()
+        val hasS = location.hasSpeed() && location.speed.isFinite()
+        compassProvider.updateLocation(location.latitude, location.longitude)
         app.navEngine.submitLocationUpdate(
             point = GeoPoint(location.latitude, location.longitude),
-            bearingDeg = if (location.hasBearing() && location.bearing.isFinite()) location.bearing else 0f,
-            speedMps = if (location.hasSpeed() && location.speed.isFinite()) location.speed else 0f,
-            accuracyMeters = if (location.hasAccuracy() && location.accuracy.isFinite()) location.accuracy else 15f
+            bearingDeg = if (hasB) location.bearing else 0f,
+            speedMps = if (hasS) location.speed else -1f,
+            accuracyMeters = if (location.hasAccuracy() && location.accuracy.isFinite()) location.accuracy else 60f,
+            hasBearing = hasB
         )
     }
 
@@ -3313,7 +3425,14 @@ class MainActivity : AppCompatActivity(), LocationListener {
         lastAppliedAvatarStyle = avStyle
         lastAppliedAvatarColor = avColor
         map?.getStyle { style ->
-            MapRouteRenderer.updateVehiclePuck(style, app.prefs.vehiclePuckStyle)
+            MapRouteRenderer.updateAvatarAppearance(style, avStyle, avColor)
+            MapRouteRenderer.updateCameras(style, app.cameraStore.getAllCameras())
+            MapRouteRenderer.updateSavedPins(
+                style,
+                app.savedPlaces.home,
+                app.savedPlaces.work,
+                app.savedPlaces.parkedCar
+            )
         }
         recentsDirty = true
         if (app.navEngine.state.value.mode == NavMode.EXPLORE) {

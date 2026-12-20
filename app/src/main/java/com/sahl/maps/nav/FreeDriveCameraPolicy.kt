@@ -15,13 +15,27 @@ object FreeDriveCameraPolicy {
     )
 
     fun cameraForSpeed(speedKmh: Float): CameraProfile {
-        val safeSpeed = speedKmh.takeIf { it.isFinite() && it >= 0f } ?: 0f
-        return when {
-            safeSpeed < 20f -> CameraProfile(zoom = 16.4, tilt = 32.0)
-            safeSpeed < 55f -> CameraProfile(zoom = 15.8, tilt = 36.0)
-            safeSpeed < 90f -> CameraProfile(zoom = 15.2, tilt = 40.0)
-            else -> CameraProfile(zoom = 14.5, tilt = 42.0)
+        val s = (speedKmh.takeIf { it.isFinite() && it >= 0f } ?: 0f).coerceIn(0f, 140f).toDouble()
+        val zoom: Double
+        val tilt: Double
+        when {
+            s <= 20.0 -> {
+                val t = s / 20.0
+                zoom = 16.5 - 0.3 * t
+                tilt = 32.0 + 2.0 * t
+            }
+            s <= 60.0 -> {
+                val t = (s - 20.0) / 40.0
+                zoom = 16.2 - 0.8 * t
+                tilt = 34.0 + 5.0 * t
+            }
+            else -> {
+                val t = ((s - 60.0) / 80.0).coerceIn(0.0, 1.0)
+                zoom = 15.4 - 1.0 * t
+                tilt = 39.0 + 4.0 * t
+            }
         }
+        return CameraProfile(zoom = zoom, tilt = tilt)
     }
 
     class FollowController(

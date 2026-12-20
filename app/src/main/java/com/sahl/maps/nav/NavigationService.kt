@@ -16,10 +16,12 @@ import android.location.LocationListener
 import android.location.LocationManager
 import android.os.Build
 import android.os.IBinder
+import android.os.SystemClock
 import android.widget.RemoteViews
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
+import java.util.concurrent.atomic.AtomicInteger
 import com.sahl.maps.R
 import com.sahl.maps.SahlMapsApp
 import com.sahl.maps.data.GeoPoint
@@ -38,8 +40,11 @@ class NavigationService : Service(), LocationListener {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var locationManager: LocationManager? = null
     private var lastGpsFixMs: Long = 0L
+    private var hasPriorValidFix: Boolean = false
     private val gpsThrottle = GpsThrottle()
     private var isForegroundStarted = false
+    private var lastNotifKey: String? = null
+    private var networkBootstrapActive = false
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -68,6 +73,7 @@ class NavigationService : Service(), LocationListener {
             return
         }
         serviceRunning = true
+        seedLastKnownLocation()
         startLocationUpdates(gpsThrottle.current)
 
         val engine = (application as? SahlMapsApp)?.navEngine ?: return
@@ -93,6 +99,9 @@ class NavigationService : Service(), LocationListener {
                         sub = getString(R.string.notif_car_active_subtitle)
                         maneuver = ManeuverKind.STRAIGHT
                     }
+                    val notifKey = "$isNav|$title|$sub|${maneuver?.name}|${st.voiceMuted}"
+                    if (notifKey == lastNotifKey) return@runCatching
+                    lastNotifKey = notifKey
                     val nm = getSystemService(NotificationManager::class.java) ?: return@runCatching
                     val notif = buildNotification(title, sub, maneuver, muted = st.voiceMuted, includeNavActions = isNav)
                     runCatching {
@@ -111,10 +120,10 @@ class NavigationService : Service(), LocationListener {
         val engine = (application as? SahlMapsApp)?.navEngine
         when (intent?.action) {
             ACTION_CAR_CONNECTED -> {
-                carSessionActive = true
+                if (activeMainCarSessions.get() == 0) activeMainCarSessions.incrementAndGet()
             }
             ACTION_CAR_DISCONNECTED -> {
-                carSessionActive = false
+                activeMainCarSessions.set(0)
                 if (!shouldStayRunning(carSessionActive, engine?.state?.value?.mode)) {
                     stopSelf()
                     return START_NOT_STICKY
@@ -147,7 +156,11 @@ class NavigationService : Service(), LocationListener {
                 return START_NOT_STICKY
             }
         }
-        return START_STICKY
+        if (intent == null && !shouldStayRunning(carSessionActive, engine?.state?.value?.mode)) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        return START_NOT_STICKY
     }
 
     override fun onDestroy() {
@@ -195,6 +208,34 @@ class NavigationService : Service(), LocationListener {
     }
 
     @SuppressLint("MissingPermission")
+    private fun seedLastKnownLocation() {
+        if (!hasLocationPermission(this)) return
+        val lm = getSystemService(LocationManager::class.java) ?: return
+        val nowElapsed = SystemClock.elapsedRealtimeNanos()
+        val providers = buildList {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) add(LocationManager.FUSED_PROVIDER)
+            add(LocationManager.GPS_PROVIDER)
+            add(LocationManager.NETWORK_PROVIDER)
+        }
+        val best = providers.mapNotNull { p ->
+            runCatching { lm.getLastKnownLocation(p) }.getOrNull()
+        }.filter { loc ->
+            loc.latitude.isFinite() && loc.longitude.isFinite() &&
+                (nowElapsed - loc.elapsedRealtimeNanos) in 0L..120_000_000_000L &&
+                (!loc.hasAccuracy() || loc.accuracy <= GpsFilter.MAX_ACCURACY_FALLBACK_M)
+        }.minByOrNull { if (it.hasAccuracy()) it.accuracy else 60f } ?: return
+        hasPriorValidFix = true
+        val engine = (application as? SahlMapsApp)?.navEngine ?: return
+        engine.submitLocationUpdate(
+            point = GeoPoint(best.latitude, best.longitude),
+            bearingDeg = if (best.hasBearing() && best.bearing.isFinite()) best.bearing else 0f,
+            hasBearing = best.hasBearing() && best.bearing.isFinite(),
+            speedMps = if (best.hasSpeed() && best.speed.isFinite()) best.speed else -1f,
+            accuracyMeters = if (best.hasAccuracy() && best.accuracy.isFinite()) best.accuracy else 60f
+        )
+    }
+
+    @SuppressLint("MissingPermission")
     private fun startLocationUpdates(profile: GpsThrottle.Profile) {
         val hasFine = ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) ==
             PackageManager.PERMISSION_GRANTED
@@ -205,16 +246,35 @@ class NavigationService : Service(), LocationListener {
         val lm = getSystemService(LocationManager::class.java) ?: return
         locationManager = lm
         runCatching { lm.removeUpdates(this) }
-        // Single clean GPS_PROVIDER source during active navigation (no NETWORK_PROVIDER jumps)
-        runCatching {
-            if (hasFine && lm.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
-                lm.requestLocationUpdates(
-                    LocationManager.GPS_PROVIDER, profile.minTimeMs, profile.minDistanceM, this
-                )
-            } else if (lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
-                lm.requestLocationUpdates(
-                    LocationManager.NETWORK_PROVIDER, profile.minTimeMs, profile.minDistanceM, this
-                )
+        networkBootstrapActive = false
+        val isNavigating = (application as? SahlMapsApp)?.navEngine?.state?.value?.mode ==
+            com.sahl.maps.data.NavMode.NAVIGATING
+        val minTime = if (isNavigating) 1000L else profile.minTimeMs
+        val minDist = if (isNavigating) 0f else profile.minDistanceM
+
+        // Prefer Android 12+ native FUSED_PROVIDER; otherwise GPS + temporary network bootstrap until lock
+        var registeredPrimary = false
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && hasFine) {
+            registeredPrimary = runCatching {
+                if (lm.isProviderEnabled(LocationManager.FUSED_PROVIDER)) {
+                    lm.requestLocationUpdates(LocationManager.FUSED_PROVIDER, minTime, minDist, this)
+                    true
+                } else false
+            }.getOrDefault(false)
+        }
+        if (!registeredPrimary) {
+            runCatching {
+                if (hasFine && lm.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
+                    lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, minTime, minDist, this)
+                    registeredPrimary = true
+                    // Temporarily also listen to NETWORK indoors until first crisp GPS fix (< 35m)
+                    if (!hasPriorValidFix && lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
+                        lm.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 2500L, 10f, this)
+                        networkBootstrapActive = true
+                    }
+                } else if (lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
+                    lm.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, minTime, minDist, this)
+                }
             }
         }
     }
@@ -224,31 +284,43 @@ class NavigationService : Service(), LocationListener {
     }
 
     override fun onProviderDisabled(provider: String) {
-        startLocationUpdates(gpsThrottle.current)
+        // Keep listener registered so onProviderEnabled() automatically recovers GPS when toggled back on.
     }
 
     override fun onLocationChanged(location: Location) {
         if (!location.latitude.isFinite() || !location.longitude.isFinite()) return
-        val now = System.currentTimeMillis()
-        val isGps = LocationManager.GPS_PROVIDER == location.provider
-        val accuracy = if (location.hasAccuracy() && location.accuracy.isFinite()) location.accuracy else 15f
+        val ageNs = SystemClock.elapsedRealtimeNanos() - location.elapsedRealtimeNanos
+        if (location.elapsedRealtimeNanos > 0L && ageNs > 15_000_000_000L) return
 
-        if (!GpsFilter.shouldAccept(isGps, accuracy, now, lastGpsFixMs)) {
+        val now = System.currentTimeMillis()
+        val isGps = LocationManager.GPS_PROVIDER == location.provider ||
+            (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && LocationManager.FUSED_PROVIDER == location.provider)
+        val accuracy = if (location.hasAccuracy() && location.accuracy.isFinite()) location.accuracy else 60f
+
+        if (!GpsFilter.shouldAccept(isGps, accuracy, now, lastGpsFixMs, hasPriorValidFix)) {
             return
         }
-        if (isGps) {
+        if (isGps && accuracy <= GpsFilter.MAX_ACCURACY_WHEN_RECENT_GPS_M) {
             lastGpsFixMs = now
+            if (networkBootstrapActive) {
+                startLocationUpdates(gpsThrottle.current)
+            }
         }
-
-        // Relax GPS polling when stationary (> 15 s under 5 km/h); restore when moving again.
-        val speedKmh = if (location.hasSpeed() && location.speed.isFinite()) location.speed * 3.6f else 0f
-        gpsThrottle.onSpeedSample(speedKmh, now)?.let { startLocationUpdates(it) }
+        hasPriorValidFix = true
 
         val engine = (application as? SahlMapsApp)?.navEngine ?: return
+        val isNavigating = engine.state.value.mode == com.sahl.maps.data.NavMode.NAVIGATING
+        val hasSpeed = location.hasSpeed() && location.speed.isFinite()
+        val hasBearing = location.hasBearing() && location.bearing.isFinite()
+        if (!isNavigating && hasSpeed) {
+            gpsThrottle.onSpeedSample(location.speed * 3.6f, now)?.let { startLocationUpdates(it) }
+        }
+
         engine.submitLocationUpdate(
             point = GeoPoint(location.latitude, location.longitude),
-            bearingDeg = if (location.hasBearing() && location.bearing.isFinite()) location.bearing else 0f,
-            speedMps = if (location.hasSpeed() && location.speed.isFinite()) location.speed else 0f,
+            bearingDeg = if (hasBearing) location.bearing else 0f,
+            hasBearing = hasBearing,
+            speedMps = if (hasSpeed) location.speed else -1f,
             accuracyMeters = accuracy
         )
     }
@@ -297,6 +369,9 @@ class NavigationService : Service(), LocationListener {
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_notification_small)
             .setColor(GOLD)
+            .setCategory(NotificationCompat.CATEGORY_NAVIGATION)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             .setContentTitle(title)
             .setContentText(text)
             .setOngoing(true)
@@ -344,9 +419,10 @@ class NavigationService : Service(), LocationListener {
         private const val ACTION_CAR_CONNECTED = "com.sahl.maps.CAR_CONNECTED"
         private const val ACTION_CAR_DISCONNECTED = "com.sahl.maps.CAR_DISCONNECTED"
 
-        @Volatile
-        var carSessionActive: Boolean = false
-            private set
+        private val activeMainCarSessions = AtomicInteger(0)
+
+        val carSessionActive: Boolean
+            get() = activeMainCarSessions.get() > 0
 
         @Volatile
         var serviceRunning: Boolean = false
@@ -361,24 +437,25 @@ class NavigationService : Service(), LocationListener {
         }
 
         fun onCarSessionConnected(context: Context): Boolean {
-            carSessionActive = true
             if (!canStartForegroundLocation(context)) {
                 postLocationErrorNotification(context)
                 return false
             }
+            activeMainCarSessions.incrementAndGet()
             return runCatching {
                 val intent = Intent(context, NavigationService::class.java).setAction(ACTION_CAR_CONNECTED)
                 ContextCompat.startForegroundService(context, intent)
                 true
             }.getOrElse {
+                activeMainCarSessions.updateAndGet { if (it > 0) it - 1 else 0 }
                 postLocationErrorNotification(context)
                 false
             }
         }
 
         fun onCarSessionDisconnected(context: Context, currentMode: com.sahl.maps.data.NavMode? = null) {
-            carSessionActive = false
-            if (!shouldStayRunning(false, currentMode)) {
+            val remaining = activeMainCarSessions.updateAndGet { if (it > 0) it - 1 else 0 }
+            if (!shouldStayRunning(remaining > 0, currentMode)) {
                 stop(context)
             }
         }

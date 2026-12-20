@@ -94,7 +94,14 @@ object SearchLinkResolver {
         val labelFromQuery = extractQueryLabel(params)
 
         // 1. Exact Google Maps pin !3dlat!4dlon takes priority over viewport @lat,lon
-        BANG_3D4D_REGEX.find(decodedFull)?.let { match ->
+        // For /maps/dir/Origin/Dest links with multiple !3d!4d pairs, the destination is the LAST match.
+        val bangMatches = BANG_3D4D_REGEX.findAll(decodedFull).toList()
+        val chosenBang = if (parsed.path?.contains("/dir/", ignoreCase = true) == true) {
+            bangMatches.lastOrNull()
+        } else {
+            bangMatches.firstOrNull()
+        }
+        chosenBang?.let { match ->
             validPoint(match.groupValues[1], match.groupValues[2])?.let { pt ->
                 return LinkResolution.ExactCoordinate(
                     point = pt,
@@ -210,40 +217,45 @@ object SearchLinkResolver {
             return LinkResolution.ExactCoordinate(point = pt)
         }
 
-        // Check embedded raw lat,lon inside shared messages (e.g. WhatsApp text)
+        // Parse structured map URLs BEFORE raw EMBEDDED_LAT_LON_REGEX so Google Maps URLs containing
+        // both @viewportLat,viewportLon and !3dpinLat!4dpinLon ALWAYS return the exact pin!
+        val mapUrl = extractMapUrl(trimmed)
+        if (mapUrl != null) {
+            val direct = extractFromUrl(mapUrl)
+            if (direct is LinkResolution.ExactCoordinate) return direct
+
+            // Short links or URLs without direct coords: follow redirects on IO
+            val outcome = if (redirectFollower != null) {
+                redirectFollower(mapUrl)
+            } else {
+                withContext(Dispatchers.IO) { followRedirects(mapUrl) }
+            }
+
+            if (outcome != null) {
+                extractFromUrl(outcome.finalUrl)?.let { res ->
+                    if (res is LinkResolution.ExactCoordinate) return res
+                    if (outcome.htmlSnippet != null) {
+                        extractFromHtmlSnippet(outcome.htmlSnippet, outcome.finalUrl)?.let { return it }
+                    }
+                    return res
+                }
+                if (outcome.htmlSnippet != null) {
+                    extractFromHtmlSnippet(outcome.htmlSnippet, outcome.finalUrl)?.let { return it }
+                }
+            }
+
+            return direct ?: cleanSharedTitle(trimmed).takeIf { it.length >= 2 }?.let {
+                LinkResolution.FallbackQuery(query = it, sourceUrl = mapUrl)
+            }
+        }
+
+        // Check embedded raw lat,lon inside plain shared messages (e.g. WhatsApp text without a map URL)
         EMBEDDED_LAT_LON_REGEX.find(trimmed)?.let { match ->
             validPoint(match.groupValues[1], match.groupValues[2])?.let { pt ->
                 return LinkResolution.ExactCoordinate(point = pt)
             }
         }
-
-        val mapUrl = extractMapUrl(trimmed) ?: return null
-        val direct = extractFromUrl(mapUrl)
-        if (direct is LinkResolution.ExactCoordinate) return direct
-
-        // Short links or URLs without direct coords: follow redirects on IO
-        val outcome = if (redirectFollower != null) {
-            redirectFollower(mapUrl)
-        } else {
-            withContext(Dispatchers.IO) { followRedirects(mapUrl) }
-        }
-
-        if (outcome != null) {
-            extractFromUrl(outcome.finalUrl)?.let { res ->
-                if (res is LinkResolution.ExactCoordinate) return res
-                if (outcome.htmlSnippet != null) {
-                    extractFromHtmlSnippet(outcome.htmlSnippet, outcome.finalUrl)?.let { return it }
-                }
-                return res
-            }
-            if (outcome.htmlSnippet != null) {
-                extractFromHtmlSnippet(outcome.htmlSnippet, outcome.finalUrl)?.let { return it }
-            }
-        }
-
-        return direct ?: cleanSharedTitle(trimmed).takeIf { it.length >= 2 }?.let {
-            LinkResolution.FallbackQuery(query = it, sourceUrl = mapUrl)
-        }
+        return null
     }
 
     data class RedirectOutcome(
@@ -282,9 +294,15 @@ object SearchLinkResolver {
                     val snippet = runCatching {
                         conn.inputStream.use { stream ->
                             val reader = BufferedReader(InputStreamReader(stream, Charsets.UTF_8))
-                            val buf = CharArray(MAX_HTML_SCAN_CHARS)
-                            val read = reader.read(buf)
-                            if (read > 0) String(buf, 0, read) else null
+                            val buf = CharArray(4096)
+                            val sb = StringBuilder()
+                            while (sb.length < MAX_HTML_SCAN_CHARS) {
+                                val toRead = minOf(buf.size, MAX_HTML_SCAN_CHARS - sb.length)
+                                val n = reader.read(buf, 0, toRead)
+                                if (n <= 0) break
+                                sb.append(buf, 0, n)
+                            }
+                            sb.toString().takeIf { it.isNotEmpty() }
                         }
                     }.getOrNull()
                     return RedirectOutcome(currentUrl, snippet)
@@ -329,6 +347,11 @@ object SearchLinkResolver {
         s = GEO_IN_TEXT_REGEX.replace(s, " ")
         s = s.replace(
             Regex("""(?i)\b(use waze to drive to|drive to|shared via|check out|sent from my .*|dropped pin|open in waze|open in google maps)\b[:\s-]*"""),
+            " "
+        )
+        // Strip Arabic Waze/Google share boilerplate
+        s = s.replace(
+            Regex("""(استخدم\s+waze\s+للقيادة\s+إلى|استخدم\s+ويز\s+للقيادة\s+إلى|دبوس\s+تم\s+إسقاطه|تمت\s+المشاركة\s+عبر|افتح\s+في\s+خرائط\s+جوجل)[:\s-]*""", RegexOption.IGNORE_CASE),
             " "
         )
         s = s.replace(Regex("""[|\u2022\r\n\t]+"""), " ")

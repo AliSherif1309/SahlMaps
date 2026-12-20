@@ -99,16 +99,24 @@ class Phase4FreeDriveAndAltRoutesTest {
     }
 
     @Test
-    fun highContrastCarStyle_usesSahlDarkEmeraldAndGold() {
-        val json = SahlMapStyles.buildStyleJson(
+    fun highContrastCarStyle_usesDistinctHighContrastColorsOnEmeraldBase() {
+        val standard = SahlMapStyles.buildStyleJson(
+            theme = SahlMapStyles.MapTheme.DOHA_DUSK,
+            showTraffic = true,
+            tomtomApiKey = "test-key",
+            systemDarkMode = false,
+            highContrastCar = false
+        )
+        val car = SahlMapStyles.buildStyleJson(
             theme = SahlMapStyles.MapTheme.DOHA_DUSK,
             showTraffic = true,
             tomtomApiKey = "test-key",
             systemDarkMode = false,
             highContrastCar = true
         )
-        assertTrue(json.contains("#071813"))
-        assertTrue(json.contains("#091E18"))
-        assertTrue(json.contains("#E5BC54"))
+        assertTrue(car.contains("#071813"))
+        assertTrue(car.contains("#F7D36C"))
+        assertTrue(car.contains("#6B5D3B"))
+        assertTrue("highContrastCar must visibly differ from standard dark theme", standard != car)
     }
 }

@@ -314,57 +314,54 @@ object NavAvatarRenderer {
         if (src.width <= 0 || src.height <= 0 || src.isRecycled) return null
 
         val out = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        runCatching { out.density = android.util.DisplayMetrics.DENSITY_XHIGH }
         val canvas = Canvas(out)
-        val s = size / 256f
-        canvas.save()
-        canvas.scale(s, s)
-        drawMultiLayerGroundShadow(canvas, 128f, 134f, 68f, 84f)
-        canvas.restore()
 
         val dstRect = Rect(0, 0, size, size)
         val drawPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
         canvas.drawBitmap(src, null, dstRect, drawPaint)
 
-        // Keep signature PEARL_WHITE untinted so 3D metallic shading & taillights stay photorealistic;
-        // for other swatches apply a two-pass metallic multiply + subtle glaze so glossy highlights stay crisp.
-        if (color != NavAvatarColor.PEARL_WHITE) {
-            val multMix = when (color) {
-                NavAvatarColor.MIDNIGHT_BLACK -> 0.58f
-                NavAvatarColor.METALLIC_SILVER -> 0.32f
-                NavAvatarColor.SAHL_EMERALD -> 0.50f
-                NavAvatarColor.WARM_GOLD -> 0.45f
-                NavAvatarColor.PEARL_WHITE -> 0f
+        // Clean light-grey/white cutout fringe pixels and apply selective body-only paint tinting
+        // so red LED taillights, black panoramic glass, and bright headlights remain photorealistic.
+        val pixels = IntArray(size * size)
+        out.getPixels(pixels, 0, size, 0, 0, size, size)
+        val multMix = when (color) {
+            NavAvatarColor.MIDNIGHT_BLACK -> 0.58f
+            NavAvatarColor.METALLIC_SILVER -> 0.32f
+            NavAvatarColor.SAHL_EMERALD -> 0.50f
+            NavAvatarColor.WARM_GOLD -> 0.45f
+            NavAvatarColor.PEARL_WHITE -> 0f
+        }
+        val tR = if (multMix > 0f) (255 + (Color.red(color.argb) - 255) * multMix) / 255f else 1f
+        val tG = if (multMix > 0f) (255 + (Color.green(color.argb) - 255) * multMix) / 255f else 1f
+        val tB = if (multMix > 0f) (255 + (Color.blue(color.argb) - 255) * multMix) / 255f else 1f
+        for (i in pixels.indices) {
+            val px = pixels[i]
+            val a = Color.alpha(px)
+            if (a == 0) continue
+            val r = Color.red(px)
+            val g = Color.green(px)
+            val b = Color.blue(px)
+            val maxC = maxOf(r, g, b)
+            val minC = minOf(r, g, b)
+            // Strip noisy off-white matte fringe left around baked shadows
+            if (a in 1..205 && (maxC - minC) < 28 && maxC > 175) {
+                pixels[i] = 0
+                continue
             }
             if (multMix > 0f) {
-                val r = (255 + (Color.red(color.argb) - 255) * multMix).toInt().coerceIn(0, 255)
-                val g = (255 + (Color.green(color.argb) - 255) * multMix).toInt().coerceIn(0, 255)
-                val b = (255 + (Color.blue(color.argb) - 255) * multMix).toInt().coerceIn(0, 255)
-                val multPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    this.color = Color.rgb(r, g, b)
-                    xfermode = PorterDuffXfermode(PorterDuff.Mode.MULTIPLY)
+                val isTaillight = r > g + 35 && r > b + 35
+                val isDarkGlass = maxC < 42
+                val isBrightHeadlight = a > 235 && minC > 240
+                if (!isTaillight && !isDarkGlass && !isBrightHeadlight) {
+                    val nr = (r * tR).toInt().coerceIn(0, 255)
+                    val ng = (g * tG).toInt().coerceIn(0, 255)
+                    val nb = (b * tB).toInt().coerceIn(0, 255)
+                    pixels[i] = Color.argb(a, nr, ng, nb)
                 }
-                canvas.drawRect(0f, 0f, size.toFloat(), size.toFloat(), multPaint)
-            }
-            val glazeAlpha = when (color) {
-                NavAvatarColor.MIDNIGHT_BLACK -> 28
-                NavAvatarColor.METALLIC_SILVER -> 22
-                NavAvatarColor.SAHL_EMERALD -> 32
-                NavAvatarColor.WARM_GOLD -> 30
-                NavAvatarColor.PEARL_WHITE -> 0
-            }
-            if (glazeAlpha > 0) {
-                val glazePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    this.color = Color.argb(
-                        glazeAlpha,
-                        Color.red(color.argb),
-                        Color.green(color.argb),
-                        Color.blue(color.argb)
-                    )
-                    xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC_ATOP)
-                }
-                canvas.drawRect(0f, 0f, size.toFloat(), size.toFloat(), glazePaint)
             }
         }
+        out.setPixels(pixels, 0, size, 0, 0, size, size)
 
         if (src !== out && !src.isRecycled) {
             src.recycle()
@@ -824,7 +821,7 @@ object NavAvatarRenderer {
         y: Float,
         color: NavAvatarColor
     ) {
-        val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        val leftPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             shader = LinearGradient(
                 leftInnerX - 14f, y, leftInnerX, y + 14f,
                 lighten(color.argb, 0.12f),
@@ -832,8 +829,16 @@ object NavAvatarRenderer {
                 Shader.TileMode.CLAMP
             )
         }
-        canvas.drawRoundRect(RectF(leftInnerX - 13f, y, leftInnerX + 1f, y + 12f), 4f, 4f, p)
-        canvas.drawRoundRect(RectF(rightInnerX - 1f, y, rightInnerX + 13f, y + 12f), 4f, 4f, p)
+        val rightPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = LinearGradient(
+                rightInnerX, y, rightInnerX + 14f, y + 14f,
+                darken(color.argb, 0.25f),
+                lighten(color.argb, 0.12f),
+                Shader.TileMode.CLAMP
+            )
+        }
+        canvas.drawRoundRect(RectF(leftInnerX - 13f, y, leftInnerX + 1f, y + 12f), 4f, 4f, leftPaint)
+        canvas.drawRoundRect(RectF(rightInnerX - 1f, y, rightInnerX + 13f, y + 12f), 4f, 4f, rightPaint)
     }
 
     private fun drawSuv4x4(canvas: Canvas, color: NavAvatarColor) {

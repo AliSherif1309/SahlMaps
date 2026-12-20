@@ -50,7 +50,7 @@ class Phase6CockpitPucksAndCamerasTest {
         assertTrue(CameraStore.OVERPASS_MIRRORS.any { it.contains("overpass-api.de") })
         assertTrue(CameraStore.OVERPASS_MIRRORS.any { it.contains("overpass.kumi.systems") })
         assertTrue(CameraStore.OVERPASS_MIRRORS.any { it.contains("maps.mail.ru") })
-        assertTrue(CameraStore.OVERPASS_USER_AGENT.contains("SahlMaps/1.82"))
+        assertTrue(CameraStore.OVERPASS_USER_AGENT.contains("SahlMaps/1.84"))
 
         val q = CameraStore.buildOverpassQuery(25.2854, 51.5310, 60_000)
         assertTrue(q.contains("[out:json][timeout:25];"))

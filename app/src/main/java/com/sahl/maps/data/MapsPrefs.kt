@@ -20,6 +20,13 @@ class MapsPrefs(context: Context) {
             prefs.edit().putString(KEY_TOMTOM_API, value.trim()).apply()
         }
 
+    /** User-provided TomTom API key override only (never exposes bundled default key). */
+    var customTomtomApiKey: String
+        get() = prefs.getString(KEY_TOMTOM_API, null)?.trim().orEmpty()
+        set(value) {
+            prefs.edit().putString(KEY_TOMTOM_API, value.trim()).apply()
+        }
+
     var googlePlacesApiKey: String
         get() = prefs.getString(KEY_GOOGLE_PLACES_API, null)?.trim().orEmpty()
         set(value) {
@@ -84,7 +91,7 @@ class MapsPrefs(context: Context) {
         set(value) = prefs.edit().putBoolean(KEY_SPEED_ALERTS, value).apply()
 
     var alwaysDarkOnCar: Boolean
-        get() = prefs.getBoolean(KEY_ALWAYS_DARK_ON_CAR, true)
+        get() = prefs.getBoolean(KEY_ALWAYS_DARK_ON_CAR, false)
         set(value) = prefs.edit().putBoolean(KEY_ALWAYS_DARK_ON_CAR, value).apply()
 
     var navAvatarStyle: NavAvatarStyle
@@ -110,7 +117,11 @@ class MapsPrefs(context: Context) {
     var vehiclePuckStyle: VehiclePuckStyle
         get() = VehiclePuckStyle.fromStorage(prefs.getString(KEY_VEHICLE_PUCK_STYLE, VehiclePuckStyle.SUV_3D.name))
         set(value) {
-            prefs.edit().putString(KEY_VEHICLE_PUCK_STYLE, value.name).apply()
+            prefs.edit()
+                .putString(KEY_VEHICLE_PUCK_STYLE, value.name)
+                .putString(KEY_AVATAR_STYLE, value.toNavAvatarStyle().name)
+                .putString(KEY_AVATAR_COLOR, value.toNavAvatarColor().name)
+                .apply()
         }
 
     companion object {

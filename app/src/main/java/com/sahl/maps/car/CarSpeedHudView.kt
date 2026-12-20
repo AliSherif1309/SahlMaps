@@ -38,6 +38,20 @@ internal class CarSpeedHudView(context: Context) : View(context) {
     private var speedKmh: Int = 0
     private var speedLimitKmh: Int? = null
     private var alertLevel: SpeedAlertLevel = SpeedAlertLevel.NORMAL
+    private var isDarkTheme: Boolean = true
+
+    fun setDarkTheme(isDark: Boolean) {
+        if (this.isDarkTheme == isDark) return
+        this.isDarkTheme = isDark
+        if (alertLevel == SpeedAlertLevel.NORMAL) {
+            bgPaint.color = if (isDark) COLOR_BG_OUTER else COLOR_LIGHT_BG_OUTER
+            innerPaint.color = if (isDark) COLOR_BG_INNER else COLOR_LIGHT_BG_INNER
+            borderPaint.color = if (isDark) COLOR_GOLD else COLOR_LIGHT_BORDER
+            speedTextPaint.color = if (isDark) COLOR_TEXT_PRIMARY else COLOR_LIGHT_TEXT
+            unitTextPaint.color = if (isDark) COLOR_GOLD else COLOR_LIGHT_UNIT
+            invalidate()
+        }
+    }
 
     private val cardRect = RectF()
     private val innerRect = RectF()
@@ -108,11 +122,11 @@ internal class CarSpeedHudView(context: Context) : View(context) {
 
         when (nextLevel) {
             SpeedAlertLevel.NORMAL -> {
-                bgPaint.color = COLOR_BG_OUTER
-                innerPaint.color = COLOR_BG_INNER
-                borderPaint.color = COLOR_GOLD
-                speedTextPaint.color = COLOR_TEXT_PRIMARY
-                unitTextPaint.color = COLOR_GOLD
+                bgPaint.color = if (isDarkTheme) COLOR_BG_OUTER else COLOR_LIGHT_BG_OUTER
+                innerPaint.color = if (isDarkTheme) COLOR_BG_INNER else COLOR_LIGHT_BG_INNER
+                borderPaint.color = if (isDarkTheme) COLOR_GOLD else COLOR_LIGHT_BORDER
+                speedTextPaint.color = if (isDarkTheme) COLOR_TEXT_PRIMARY else COLOR_LIGHT_TEXT
+                unitTextPaint.color = if (isDarkTheme) COLOR_GOLD else COLOR_LIGHT_UNIT
             }
             SpeedAlertLevel.WARNING_AMBER -> {
                 bgPaint.color = COLOR_AMBER_BG
@@ -196,9 +210,8 @@ internal class CarSpeedHudView(context: Context) : View(context) {
     private fun drawLimitSign(canvas: Canvas, cx: Float, cy: Float, radius: Float, limit: Int) {
         canvas.drawCircle(cx, cy, radius, limitFillPaint)
         canvas.drawCircle(cx, cy, radius - limitRingPaint.strokeWidth / 2f, limitRingPaint)
-        canvas.drawText("MAX", cx, cy - dp(8.5f), limitCaptionPaint)
         val fm = limitTextPaint.fontMetrics
-        val textY = cy + dp(4.5f) - (fm.ascent + fm.descent) / 2f
+        val textY = cy - (fm.ascent + fm.descent) / 2f
         canvas.drawText(limit.toString(), cx, textY, limitTextPaint)
     }
 
@@ -208,6 +221,12 @@ internal class CarSpeedHudView(context: Context) : View(context) {
         const val COLOR_BG_INNER = 0xF00E2A22.toInt()
         const val COLOR_GOLD = 0xFFE5BC54.toInt()
         const val COLOR_TEXT_PRIMARY = 0xFFF7FBF9.toInt()
+
+        const val COLOR_LIGHT_BG_OUTER = 0xF2FAF7F0.toInt()
+        const val COLOR_LIGHT_BG_INNER = 0xF5FFFFFF.toInt()
+        const val COLOR_LIGHT_BORDER = 0xFF0E4D3B.toInt()
+        const val COLOR_LIGHT_TEXT = 0xFF0F2620.toInt()
+        const val COLOR_LIGHT_UNIT = 0xFF0E6B53.toInt()
 
         const val COLOR_AMBER_BG = 0xEB2B1D06.toInt()
         const val COLOR_AMBER_INNER = 0xF03A2708.toInt()

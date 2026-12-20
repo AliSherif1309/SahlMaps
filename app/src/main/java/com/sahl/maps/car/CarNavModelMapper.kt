@@ -14,6 +14,7 @@ import com.sahl.maps.data.LaneArrow
 import com.sahl.maps.data.ManeuverKind
 import com.sahl.maps.data.NavState
 import com.sahl.maps.data.NavStep
+import com.sahl.maps.ui.Formatters
 import java.util.TimeZone
 
 /**
@@ -23,40 +24,61 @@ import java.util.TimeZone
 internal object CarNavModelMapper {
 
     fun buildCarStep(context: Context, step: NavStep?): Step =
-        buildCarStep(context.getString(R.string.car_navigate_title), step)
+        buildCarStep(context.getString(R.string.car_navigate_title), step, context = context)
 
-    internal fun buildCarStep(fallbackInstruction: String, step: NavStep?): Step {
-        val maneuver = buildManeuver(step?.maneuver, step?.roundaboutExitNumber)
+    internal fun buildCarStep(
+        fallbackInstruction: String,
+        step: NavStep?,
+        context: Context? = null
+    ): Step {
+        val maneuver = buildManeuver(step?.maneuver, step?.roundaboutExitNumber, context)
         val instruction = step?.instruction?.takeIf { it.isNotBlank() } ?: fallbackInstruction
         val builder = Step.Builder(instruction)
             .setManeuver(maneuver)
         if (!step?.street.isNullOrBlank()) {
             builder.setRoad(step!!.street)
         }
-        step?.lanes?.forEach { hint ->
-            if (hint.directions.isNotEmpty()) {
-                val laneBuilder = Lane.Builder()
-                hint.directions.forEach { dir ->
-                    laneBuilder.addDirection(
-                        LaneDirection.create(toCarLaneShape(dir), hint.recommended)
-                    )
+        val validLanes = step?.lanes?.filter { it.directions.isNotEmpty() }.orEmpty()
+        if (validLanes.isNotEmpty()) {
+            val lanesIcon = runCatching { CarLaneGuidanceRenderer.buildLanesIcon(validLanes) }.getOrNull()
+            if (lanesIcon != null) {
+                validLanes.forEach { hint ->
+                    val laneBuilder = Lane.Builder()
+                    hint.directions.forEach { dir ->
+                        laneBuilder.addDirection(
+                            LaneDirection.create(toCarLaneShape(dir), hint.recommended)
+                        )
+                    }
+                    builder.addLane(laneBuilder.build())
                 }
-                builder.addLane(laneBuilder.build())
+                // Car App Library 1.7.0 throws IllegalStateException if addLane is called without setLanesImage
+                builder.setLanesImage(lanesIcon)
             }
         }
         return builder.build()
     }
 
-    fun buildManeuver(kind: ManeuverKind?, exitNum: Int?): Maneuver {
-        val type = toCarManeuverType(kind)
+    fun buildManeuver(kind: ManeuverKind?, exitNum: Int?, context: Context? = null): Maneuver {
+        val hasExit = exitNum != null && exitNum > 0
+        // Car App Library throws IllegalArgumentException if TYPE_ROUNDABOUT_ENTER_AND_EXIT_CCW lacks exit number
+        val type = if (kind == ManeuverKind.ROUNDABOUT && !hasExit) {
+            Maneuver.TYPE_ROUNDABOUT_ENTER_CCW
+        } else {
+            toCarManeuverType(kind)
+        }
         val mb = Maneuver.Builder(type)
-        if (kind == ManeuverKind.ROUNDABOUT && exitNum != null && exitNum > 0) {
-            mb.setRoundaboutExitNumber(exitNum)
+        if (kind == ManeuverKind.ROUNDABOUT && hasExit) {
+            mb.setRoundaboutExitNumber(exitNum!!)
+        }
+        if (context != null) {
+            runCatching {
+                mb.setIcon(CarIconCache.get(context, Formatters.maneuverIconRes(kind)))
+            }
         }
         return mb.build()
     }
 
-    fun buildDestinationEstimate(st: NavState): TravelEstimate {
+    fun buildDestinationEstimate(st: NavState, tripText: String? = null): TravelEstimate {
         val etaMs = System.currentTimeMillis() + st.remainingTimeSeconds.coerceAtLeast(0) * 1000L
         val tz = TimeZone.getDefault()
         val arrival = DateTimeWithZone.create(
@@ -72,11 +94,24 @@ internal object CarNavModelMapper {
         return TravelEstimate.Builder(toCarDistance(st.remainingDistanceMeters), arrival)
             .setRemainingTimeSeconds(st.remainingTimeSeconds.toLong().coerceAtLeast(0L))
             .setRemainingTimeColor(trafficColor)
+            .apply {
+                if (!tripText.isNullOrBlank()) {
+                    setTripText(androidx.car.app.model.CarText.create(tripText))
+                }
+            }
             .build()
     }
 
     fun buildStepEstimate(st: NavState): TravelEstimate {
-        val stepSec = (st.distanceToNextStepMeters / 12.0).toLong().coerceAtLeast(5L)
+        val route = st.route
+        val curStep = st.currentStep
+        val stepSec = if (route != null && curStep != null && curStep.routeOffsetSeconds > 0 && route.travelTimeSeconds > 0) {
+            val elapsedSec = (route.travelTimeSeconds - st.remainingTimeSeconds).coerceAtLeast(0)
+            (curStep.routeOffsetSeconds - elapsedSec).toLong().coerceAtLeast(5L)
+        } else {
+            val speedMps = (st.speedKmh / 3.6).coerceIn(8.0, 34.0)
+            (st.distanceToNextStepMeters / speedMps).toLong().coerceAtLeast(5L)
+        }
         val etaMs = System.currentTimeMillis() + stepSec * 1000L
         val tz = TimeZone.getDefault()
         val arrival = DateTimeWithZone.create(
@@ -92,7 +127,12 @@ internal object CarNavModelMapper {
     fun toCarDistance(meters: Int): Distance {
         val m = meters.coerceAtLeast(0)
         return if (m < 1000) {
-            Distance.create(m.toDouble(), Distance.UNIT_METERS)
+            val rounded = when {
+                m >= 200 -> ((m + 25) / 50) * 50
+                m >= 20 -> ((m + 5) / 10) * 10
+                else -> m
+            }
+            Distance.create(rounded.toDouble(), Distance.UNIT_METERS)
         } else {
             Distance.create(m / 1000.0, Distance.UNIT_KILOMETERS_P1)
         }
@@ -109,15 +149,20 @@ internal object CarNavModelMapper {
 
     internal const val NEXT_STEP_LOOKAHEAD_M = 250
 
-    internal fun shouldIncludeNextStep(current: NavStep?, next: NavStep?): Boolean {
+    internal fun shouldIncludeNextStep(
+        current: NavStep?,
+        next: NavStep?,
+        speedKmh: Int = 0
+    ): Boolean {
         if (current == null || next == null) return false
         if (next.maneuver == ManeuverKind.DEPART) return false
+        val lookahead = if (speedKmh >= 80) 450.0 else NEXT_STEP_LOOKAHEAD_M.toDouble()
         val gapMeters = if (current.routeOffsetMeters >= 0 && next.routeOffsetMeters > current.routeOffsetMeters) {
             (next.routeOffsetMeters - current.routeOffsetMeters).toDouble()
         } else {
             com.sahl.maps.nav.GeoMath.distanceMeters(current.point, next.point)
         }
-        return gapMeters in 1.0..NEXT_STEP_LOOKAHEAD_M.toDouble()
+        return gapMeters in 1.0..lookahead
     }
 
     internal fun toCarManeuverType(kind: ManeuverKind?): Int = when (kind) {

@@ -11,10 +11,20 @@ import java.util.Date
 
 object Formatters {
 
+    private val timeFormatThreadLocal = ThreadLocal.withInitial {
+        DateFormat.getTimeInstance(DateFormat.SHORT)
+    }
+    @Volatile private var cachedPrayerMinuteKey: Long = -1L
+    @Volatile private var cachedPrayerHint: PrayerEtaHelper.PrayerArrivalHint? = null
+
     fun formatDistance(context: Context, meters: Int): String {
         val m = meters.coerceAtLeast(0)
         return if (m < 1000) {
-            val rounded = if (m >= 100) (m / 10) * 10 else m
+            val rounded = when {
+                m >= 200 -> ((m + 25) / 50) * 50
+                m >= 20 -> ((m + 5) / 10) * 10
+                else -> m
+            }
             context.getString(R.string.dist_m_fmt, rounded)
         } else {
             context.getString(R.string.dist_km_fmt, m / 1000.0)
@@ -22,11 +32,16 @@ object Formatters {
     }
 
     fun formatDuration(context: Context, seconds: Int): String {
-        val totalMin = (seconds / 60).coerceAtLeast(1)
+        val totalMin = ((seconds + 30) / 60).coerceAtLeast(1)
         val hours = totalMin / 60
         val mins = totalMin % 60
         return if (hours > 0) {
-            context.getString(R.string.eta_hr_min_fmt, hours, mins)
+            if (mins == 0) {
+                val isAr = context.resources.configuration.locales.get(0)?.language?.equals("ar", true) == true
+                if (isAr) "$hours س" else "$hours hr"
+            } else {
+                context.getString(R.string.eta_hr_min_fmt, hours, mins)
+            }
         } else {
             context.getString(R.string.eta_min_fmt, totalMin)
         }
@@ -34,12 +49,12 @@ object Formatters {
 
     fun formatArrivalClock(remainingSeconds: Int): String {
         val etaMs = System.currentTimeMillis() + remainingSeconds.coerceAtLeast(0) * 1000L
-        return DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(etaMs))
+        return (timeFormatThreadLocal.get() ?: DateFormat.getTimeInstance(DateFormat.SHORT)).format(Date(etaMs))
     }
 
     fun formatTrafficBadge(context: Context, delaySeconds: Int): String {
-        val delayMin = delaySeconds / 60
-        return if (delayMin >= 1) {
+        val delayMin = (delaySeconds + 30) / 60
+        return if (delaySeconds >= 60 && delayMin >= 1) {
             context.getString(R.string.traffic_delay_fmt, delayMin)
         } else {
             context.getString(R.string.traffic_clear)
@@ -49,10 +64,13 @@ object Formatters {
     fun formatStepInstruction(context: Context, step: NavStep?): String {
         if (step == null) return ""
         val exitNum = step.roundaboutExitNumber
-        return if (step.maneuver == ManeuverKind.ROUNDABOUT && exitNum != null && exitNum > 0) {
-            "${context.getString(R.string.roundabout_exit_fmt, exitNum)} · ${step.instruction}"
+        val raw = step.instruction.trim()
+        return if (step.maneuver == ManeuverKind.ROUNDABOUT && exitNum != null && exitNum > 0 &&
+            !raw.contains("exit", ignoreCase = true) && !raw.contains("مخرج")
+        ) {
+            "${context.getString(R.string.roundabout_exit_fmt, exitNum)} · $raw"
         } else {
-            step.instruction
+            raw
         }
     }
 
@@ -70,7 +88,15 @@ object Formatters {
     fun formatPrayerHint(context: Context, destination: GeoPoint, remainingSeconds: Int): String? =
         runCatching {
             val etaMs = System.currentTimeMillis() + remainingSeconds.coerceAtLeast(0) * 1000L
-            val hint = PrayerEtaHelper.computeHint(destination, etaMs) ?: return@runCatching null
+            val minuteKey = etaMs / 60_000L
+            val hint = if (minuteKey == cachedPrayerMinuteKey) {
+                cachedPrayerHint
+            } else {
+                PrayerEtaHelper.computeHint(destination, etaMs).also {
+                    cachedPrayerMinuteKey = minuteKey
+                    cachedPrayerHint = it
+                }
+            } ?: return@runCatching null
             val nameRes = when (hint.prayer) {
                 PrayerEtaHelper.Prayer.FAJR -> R.string.prayer_fajr
                 PrayerEtaHelper.Prayer.DHUHR -> R.string.prayer_dhuhr

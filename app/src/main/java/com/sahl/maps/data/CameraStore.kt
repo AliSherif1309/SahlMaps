@@ -46,6 +46,8 @@ class CameraStore(private val context: Context) {
     private val customFile: File get() = File(context.filesDir, "cameras_custom_pins.json")
     private val prefs get() = context.getSharedPreferences("sahl_cameras_meta", Context.MODE_PRIVATE)
 
+    private val fileLock = Any()
+
     @Volatile
     private var cachedOsm: List<CameraPin> = loadList(osmFile, isCustomDefault = false)
 
@@ -159,8 +161,15 @@ class CameraStore(private val context: Context) {
     }
 
     private fun persistList(file: File, list: List<CameraPin>) {
-        runCatching {
-            file.writeText(exportCustomCamerasJson(list))
+        synchronized(fileLock) {
+            runCatching {
+                val tmp = File(file.parentFile, "${file.name}.tmp")
+                tmp.writeText(exportCustomCamerasJson(list))
+                if (!tmp.renameTo(file)) {
+                    file.writeText(tmp.readText())
+                    tmp.delete()
+                }
+            }
         }
     }
 
@@ -189,7 +198,7 @@ class CameraStore(private val context: Context) {
         private const val KEY_LAST_OSM_REFRESH_MS = "last_osm_refresh_ms"
         const val OVERPASS_CONNECT_TIMEOUT_MS = 15_000
         const val OVERPASS_READ_TIMEOUT_MS = 30_000
-        const val OVERPASS_USER_AGENT = "SahlMaps/1.82 (Android)"
+        const val OVERPASS_USER_AGENT = "SahlMaps/1.84 (Android)"
 
         val OVERPASS_MIRRORS: List<String> = listOf(
             "https://overpass-api.de/api/interpreter",
@@ -221,6 +230,14 @@ class CameraStore(private val context: Context) {
 
         fun parseOverpassCameras(json: String): List<CameraPin> {
             val root = JSONObject(json)
+            val remark = root.optString("remark", "").trim()
+            if (remark.isNotEmpty() &&
+                (remark.contains("timeout", ignoreCase = true) ||
+                    remark.contains("runtime error", ignoreCase = true) ||
+                    remark.contains("out of memory", ignoreCase = true))
+            ) {
+                throw IllegalStateException("Overpass error: ${remark.take(120)}")
+            }
             val elements = root.optJSONArray("elements") ?: return emptyList()
             val raw = buildList {
                 for (i in 0 until elements.length()) {
@@ -246,9 +263,17 @@ class CameraStore(private val context: Context) {
                     val highwayTag = tags?.optString("highway")?.lowercase(Locale.ROOT).orEmpty()
                     val manMade = tags?.optString("man_made")?.lowercase(Locale.ROOT).orEmpty()
                     val enforcement = tags?.optString("enforcement")?.lowercase(Locale.ROOT).orEmpty()
+                    val survZone = tags?.optString("surveillance:zone")?.lowercase(Locale.ROOT).orEmpty()
                     val maxSpeed = tags?.optString("maxspeed")?.trim().orEmpty()
                     val dirRaw = tags?.optString("direction")?.trim().orEmpty()
                     val bearing = parseDirectionDegrees(dirRaw)
+                    // Skip non-traffic building/shop/indoor CCTV cameras
+                    val isExplicitTraffic = highwayTag == "speed_camera" || enforcement.isNotEmpty()
+                    if (!isExplicitTraffic && manMade == "surveillance" &&
+                        survZone in setOf("shop", "building", "indoor", "bank", "atm", "home")
+                    ) {
+                        continue
+                    }
                     val type = when {
                         enforcement.contains("traffic_signals") || enforcement.contains("red_light") -> CameraType.RED_LIGHT
                         highwayTag == "speed_camera" || enforcement.contains("maxspeed") -> CameraType.SPEED
@@ -285,8 +310,19 @@ class CameraStore(private val context: Context) {
             val result = ArrayList<CameraPin>(sorted.size)
             for (pin in sorted) {
                 val duplicate = result.any { existing ->
-                    existing.id == pin.id ||
-                        com.sahl.maps.nav.GeoMath.distanceMeters(existing.point, pin.point) < minDistanceMeters
+                    if (existing.id == pin.id) return@any true
+                    if (com.sahl.maps.nav.GeoMath.distanceMeters(existing.point, pin.point) >= minDistanceMeters) {
+                        return@any false
+                    }
+                    val b1 = existing.bearingDeg
+                    val b2 = pin.bearingDeg
+                    // Preserve opposite-carriageway cameras on divided highways
+                    if (b1 != null && b2 != null &&
+                        kotlin.math.abs(com.sahl.maps.nav.GeoMath.shortestAngleDelta(b1, b2)) > 90f
+                    ) {
+                        return@any false
+                    }
+                    true
                 }
                 if (!duplicate) {
                     result.add(pin)
