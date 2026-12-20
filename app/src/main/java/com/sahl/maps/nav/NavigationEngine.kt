@@ -1270,6 +1270,7 @@ class NavigationEngine(
         if (cur.mode != NavMode.NAVIGATING || cur.isSimulating || cur.isRerouting) return
         if (cur.waypoints.isNotEmpty()) return
         if (cur.remainingDistanceMeters < ALT_REFRESH_MIN_REMAINING_M) return
+        if (!shouldPollAlternatives(cur.speedKmh.toFloat())) return
         if (prefs.tomtomApiKey.isBlank()) return
 
         val origin = cur.displayLocation
@@ -1539,6 +1540,10 @@ class NavigationEngine(
         const val ALT_REFRESH_INTERVAL_MS = 150_000L // 2.5 minutes
         const val ALT_REFRESH_MIN_DRIVEN_M = 2_000.0 // 2.0 km driven
         const val ALT_REFRESH_MIN_REMAINING_M = 1_500.0 // > 1.5 km remaining
+        const val ALT_REFRESH_MIN_SPEED_KMH = 8f
+
+        internal fun shouldPollAlternatives(speedKmh: Float): Boolean =
+            speedKmh.isFinite() && speedKmh >= ALT_REFRESH_MIN_SPEED_KMH
         const val FASTER_ROUTE_MIN_SAVINGS_SEC = 180
         const val FASTER_ROUTE_MIN_REMAINING_SEC = 480
 

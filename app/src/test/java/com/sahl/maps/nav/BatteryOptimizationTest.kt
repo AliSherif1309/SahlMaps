@@ -1,0 +1,95 @@
+package com.sahl.maps.nav
+
+import com.sahl.maps.data.NavMode
+import com.sahl.maps.ui.NavFrameThrottlePolicy
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class BatteryOptimizationTest {
+
+    @Test
+    fun frameThrottlePolicy_enforcesPhoneAndCarFpsCaps() {
+        assertEquals(33L, NavFrameThrottlePolicy.PHONE_MIN_FRAME_INTERVAL_MS)
+        assertEquals(41L, NavFrameThrottlePolicy.CAR_MIN_FRAME_INTERVAL_MS)
+
+        // Phone 30 FPS (33ms min interval)
+        assertFalse(NavFrameThrottlePolicy.shouldDispatchFrame(16L, NavFrameThrottlePolicy.PHONE_MIN_FRAME_INTERVAL_MS))
+        assertFalse(NavFrameThrottlePolicy.shouldDispatchFrame(32L, NavFrameThrottlePolicy.PHONE_MIN_FRAME_INTERVAL_MS))
+        assertTrue(NavFrameThrottlePolicy.shouldDispatchFrame(33L, NavFrameThrottlePolicy.PHONE_MIN_FRAME_INTERVAL_MS))
+        assertTrue(NavFrameThrottlePolicy.shouldDispatchFrame(50L, NavFrameThrottlePolicy.PHONE_MIN_FRAME_INTERVAL_MS))
+
+        // Android Auto 24 FPS (41ms min interval)
+        assertFalse(NavFrameThrottlePolicy.shouldDispatchFrame(33L, NavFrameThrottlePolicy.CAR_MIN_FRAME_INTERVAL_MS))
+        assertFalse(NavFrameThrottlePolicy.shouldDispatchFrame(40L, NavFrameThrottlePolicy.CAR_MIN_FRAME_INTERVAL_MS))
+        assertTrue(NavFrameThrottlePolicy.shouldDispatchFrame(41L, NavFrameThrottlePolicy.CAR_MIN_FRAME_INTERVAL_MS))
+    }
+
+    @Test
+    fun frameThrottlePolicy_skipsSettledStationaryRedrawsAndWakesOnMoveOrTurn() {
+        // Stationary & settled & minimal move/turn -> skip redraw
+        assertTrue(
+            NavFrameThrottlePolicy.shouldSkipStationaryRedraw(
+                speedKmh = 0f,
+                interpFrac = 1f,
+                distanceMovedM = 0.8,
+                headingDeltaDeg = 1.0f
+            )
+        )
+        // Still interpolating -> must NOT skip
+        assertFalse(
+            NavFrameThrottlePolicy.shouldSkipStationaryRedraw(
+                speedKmh = 0f,
+                interpFrac = 0.6f,
+                distanceMovedM = 0.2,
+                headingDeltaDeg = 0.5f
+            )
+        )
+        // Moving >= 2 km/h -> must NOT skip
+        assertFalse(
+            NavFrameThrottlePolicy.shouldSkipStationaryRedraw(
+                speedKmh = 2.0f,
+                interpFrac = 1f,
+                distanceMovedM = 0.0,
+                headingDeltaDeg = 0.0f
+            )
+        )
+        // Position shifted > 1.5m -> wake up and redraw
+        assertFalse(
+            NavFrameThrottlePolicy.shouldSkipStationaryRedraw(
+                speedKmh = 0.5f,
+                interpFrac = 1f,
+                distanceMovedM = 1.6,
+                headingDeltaDeg = 0.0f
+            )
+        )
+        // Heading rotated > 2 deg -> wake up and redraw
+        assertFalse(
+            NavFrameThrottlePolicy.shouldSkipStationaryRedraw(
+                speedKmh = 0.5f,
+                interpFrac = 1f,
+                distanceMovedM = 0.0,
+                headingDeltaDeg = 2.5f
+            )
+        )
+    }
+
+    @Test
+    fun alternativeRoutePolling_skippedWhenStationaryAllowedWhenMoving() {
+        assertFalse(NavigationEngine.shouldPollAlternatives(0f))
+        assertFalse(NavigationEngine.shouldPollAlternatives(5f))
+        assertFalse(NavigationEngine.shouldPollAlternatives(7.9f))
+        assertTrue(NavigationEngine.shouldPollAlternatives(8f))
+        assertTrue(NavigationEngine.shouldPollAlternatives(60f))
+    }
+
+    @Test
+    fun navigationService_shouldStayRunning_falseWhenParkedAndIdle() {
+        assertFalse(NavigationService.shouldStayRunning(isCarSessionActive = false, mode = NavMode.EXPLORE))
+        assertFalse(NavigationService.shouldStayRunning(isCarSessionActive = false, mode = NavMode.PREVIEW))
+        assertFalse(NavigationService.shouldStayRunning(isCarSessionActive = false, mode = NavMode.ARRIVED))
+        assertTrue(NavigationService.shouldStayRunning(isCarSessionActive = false, mode = NavMode.NAVIGATING))
+        assertTrue(NavigationService.shouldStayRunning(isCarSessionActive = true, mode = NavMode.EXPLORE))
+    }
+}
