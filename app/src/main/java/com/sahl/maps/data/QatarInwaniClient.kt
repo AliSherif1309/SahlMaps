@@ -1,5 +1,6 @@
 package com.sahl.maps.data
 
+import com.sahl.maps.nav.GeoMath
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -38,7 +39,7 @@ object QatarInwaniClient {
 
     private const val TIMEOUT_MS = 4_000
     private const val OUT_FIELDS = "ZONE_NO,STREET_NO,BUILDING_NO,BUILDING_NO_SUFFIX,QARS"
-    private const val USER_AGENT = "SahlMaps/2.0 (Android)"
+    private const val USER_AGENT = "SahlMaps/1.84 (Android)"
 
     private const val QATAR_MIN_LAT = 24.4
     private const val QATAR_MAX_LAT = 26.3
@@ -86,7 +87,7 @@ object QatarInwaniClient {
             "&outFields=$OUT_FIELDS" +
             "&returnGeometry=true" +
             "&outSR=4326" +
-            "&resultRecordCount=1" +
+            "&resultRecordCount=10" +
             "&f=json"
     }
 
@@ -101,13 +102,14 @@ object QatarInwaniClient {
         if (!isInsideQatar(lat, lon)) return@withContext null
         runCatching {
             val json = httpGet(buildReverseLookupUrl(lat, lon))
-            parseFeaturesResponse(json, query = null)
+            parseFeaturesResponse(json, query = null, nearPoint = GeoPoint(lat, lon))
         }.getOrNull()
     }
 
     fun parseFeaturesResponse(
         json: String,
-        query: QatarBluePlateQuery? = null
+        query: QatarBluePlateQuery? = null,
+        nearPoint: GeoPoint? = null
     ): QatarBluePlateRecord? {
         val root = runCatching { JSONObject(json) }.getOrNull() ?: return null
         if (root.has("error")) return null
@@ -171,6 +173,9 @@ object QatarInwaniClient {
             parsed.firstOrNull {
                 it.buildingSuffix.equals(wantedSuffix, ignoreCase = true)
             }?.let { return it }
+        }
+        if (nearPoint != null) {
+            return parsed.minByOrNull { GeoMath.distanceMeters(nearPoint, it.point) }
         }
         return parsed.first()
     }

@@ -72,10 +72,14 @@ object SahlUnionSection {
         if (apps.isEmpty()) return null
 
         val dp = { v: Float -> (v * context.resources.displayMetrics.density).toInt() }
+        val isDark = (context.resources.configuration.uiMode and
+            android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
+            android.content.res.Configuration.UI_MODE_NIGHT_YES
         val emerald = ContextCompat.getColor(context, R.color.sahl_deep_emerald)
-        val gold = ContextCompat.getColor(context, R.color.sahl_warm_gold)
-        val surface = ContextCompat.getColor(context, R.color.sahl_surface_dark)
-        val textCol = ContextCompat.getColor(context, R.color.sahl_text_dark)
+        val gold = if (isDark) ContextCompat.getColor(context, R.color.sahl_warm_gold) else Color.parseColor("#0E4D3B")
+        val surface = if (isDark) ContextCompat.getColor(context, R.color.sahl_surface_dark) else Color.parseColor("#FAF7F0")
+        val textCol = if (isDark) ContextCompat.getColor(context, R.color.sahl_text_dark) else Color.parseColor("#182622")
+        val strokeCol = if (isDark) 0x40D4A359 else 0x330E4D3B
 
         fun rounded(color: Int, radiusDp: Float, strokeColor: Int? = null) = GradientDrawable().apply {
             setColor(color)
@@ -85,7 +89,7 @@ object SahlUnionSection {
 
         return LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
-            background = rounded(surface, 18f, 0x40D4A359)
+            background = rounded(surface, 18f, strokeCol)
             setPadding(dp(14f), dp(14f), dp(14f), dp(14f))
 
             addView(TextView(context).apply {

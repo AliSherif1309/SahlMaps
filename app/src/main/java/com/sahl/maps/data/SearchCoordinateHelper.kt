@@ -410,8 +410,26 @@ object SearchCoordinateHelper {
                     existing.address
                 }
                 val betterCategory = existing.category ?: candidate.category
-                if (betterAddress != existing.address || betterCategory != existing.category) {
-                    kept[dupIndex] = existing.copy(address = betterAddress, category = betterCategory)
+                val betterPhone = existing.phone ?: candidate.phone
+                val betterWebsite = existing.website ?: candidate.website
+                val betterHours = if (existing.openingHours.isNotEmpty()) existing.openingHours else candidate.openingHours
+                val betterBrand = existing.brand ?: candidate.brand
+                if (
+                    betterAddress != existing.address ||
+                    betterCategory != existing.category ||
+                    betterPhone != existing.phone ||
+                    betterWebsite != existing.website ||
+                    betterHours != existing.openingHours ||
+                    betterBrand != existing.brand
+                ) {
+                    kept[dupIndex] = existing.copy(
+                        address = betterAddress,
+                        category = betterCategory,
+                        phone = betterPhone,
+                        website = betterWebsite,
+                        openingHours = betterHours,
+                        brand = betterBrand
+                    )
                 }
             } else {
                 kept.add(candidate)

@@ -2,14 +2,17 @@ package com.sahl.maps.car
 
 import android.app.Presentation
 import android.content.Context
+import android.graphics.PointF
 import android.graphics.Rect
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
 import android.view.Gravity
+import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import androidx.car.app.AppManager
 import androidx.car.app.CarContext
+import androidx.car.app.CarToast
 import androidx.car.app.SurfaceCallback
 import androidx.car.app.SurfaceContainer
 import com.sahl.maps.R
@@ -35,6 +38,7 @@ import org.maplibre.android.camera.CameraUpdateFactory
 import org.maplibre.android.geometry.LatLng
 import org.maplibre.android.geometry.LatLngBounds
 import org.maplibre.android.maps.MapLibreMap
+import org.maplibre.android.maps.MapLibreMapOptions
 import org.maplibre.android.maps.MapView
 import org.maplibre.android.maps.Style
 import java.util.Locale
@@ -60,11 +64,16 @@ class CarMapSurfaceRenderer(
     private var map: MapLibreMap? = null
     private var lastStableArea: Rect? = null
     private var lastVisibleArea: Rect? = null
+    private var lastMode: NavMode = NavMode.EXPLORE
+    private var isOverviewMode: Boolean = false
+    private var isPanMode: Boolean = false
+    private var hostVisible: Boolean = true
     private val followController = FreeDriveCameraPolicy.FollowController()
     private var lastFramedPreviewRouteId: Long = -1L
 
     private val navFrameLoop = ChoreographerNavLoop { frame ->
         val mlMap = map ?: return@ChoreographerNavLoop
+        if (!hostVisible) return@ChoreographerNavLoop
         followController.checkAutoRecenter(System.currentTimeMillis())
         runCatching {
             mlMap.getStyle { style ->
@@ -84,7 +93,9 @@ class CarMapSurfaceRenderer(
                     )
                 }
             }
-            if (followController.isFollowing) {
+            // Strictly gate Choreographer moveCamera to active navigation so it never fights
+            // PREVIEW fitBounds() or EXPLORE FreeDriveCameraPolicy animateCamera()!
+            if (followController.isFollowing && lastMode == NavMode.NAVIGATING && !isOverviewMode && !isPanMode) {
                 val pos = CameraPosition.Builder()
                     .target(LatLng(frame.cameraTarget.lat, frame.cameraTarget.lon))
                     .zoom(frame.cameraZoom)
@@ -124,11 +135,11 @@ class CarMapSurfaceRenderer(
         virtualDisplay = vd
 
         val pres = Presentation(carContext, vd.display)
-        val container = FrameLayout(carContext)
-        val mv = MapView(carContext)
-        mv.onCreate(null)
-        mv.onStart()
-        mv.onResume()
+        val pCtx = pres.context
+        val container = FrameLayout(pCtx)
+        // textureMode(true) prevents SurfaceView Z-order / black-frame flicker inside VirtualDisplay Presentation
+        val mvOptions = MapLibreMapOptions.createFromAttributes(pCtx).textureMode(true)
+        val mv = MapView(pCtx, mvOptions)
         container.addView(
             mv,
             FrameLayout.LayoutParams(
@@ -137,15 +148,25 @@ class CarMapSurfaceRenderer(
             )
         )
 
-        val hud = CarSpeedHudView(carContext)
+        val hud = CarSpeedHudView(pCtx)
         val hudLp = FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.WRAP_CONTENT,
             ViewGroup.LayoutParams.WRAP_CONTENT,
-            Gravity.BOTTOM or Gravity.END
+            Gravity.BOTTOM or Gravity.RIGHT
         )
         container.addView(hud, hudLp)
+        container.addOnLayoutChangeListener { _, l, t, r, b, oldL, oldT, oldR, oldB ->
+            if ((r - l) != (oldR - oldL) || (b - t) != (oldB - oldT)) {
+                positionSpeedHudInsideSafeArea(r - l, b - t)
+            }
+        }
         pres.setContentView(container)
         pres.show()
+        mv.onCreate(null)
+        if (hostVisible) {
+            mv.onStart()
+            mv.onResume()
+        }
 
         presentation = pres
         rootFrame = container
@@ -153,27 +174,75 @@ class CarMapSurfaceRenderer(
         speedHudView = hud
 
         val curState = app.navEngine.state.value
+        hud.setDarkTheme(useDarkEmeraldOnCar())
         hud.update(curState.speedKmh, curState.currentSpeedLimitKmh)
         positionSpeedHudInsideSafeArea(width, height)
 
         mv.getMapAsync { mlMap ->
+            if (mapView !== mv) return@getMapAsync
             map = mlMap
             mlMap.uiSettings.isAttributionEnabled = false
             mlMap.uiSettings.isLogoEnabled = false
+            mlMap.uiSettings.isCompassEnabled = false
+            applyVisibleAreaPadding(mlMap, mv)
             refreshStyle()
             recenter()
         }
+    }
+
+    fun setHostVisible(visible: Boolean) {
+        if (hostVisible == visible) return
+        hostVisible = visible
+        val mv = mapView ?: return
+        if (visible) {
+            mv.onStart()
+            mv.onResume()
+            recenter()
+        } else {
+            navFrameLoop.cancel()
+            mv.onPause()
+            mv.onStop()
+        }
+    }
+
+    fun setPanMode(inPanMode: Boolean) {
+        isPanMode = inPanMode
+        if (inPanMode) {
+            followController.onManualPan(System.currentTimeMillis())
+        } else {
+            recenter()
+        }
+    }
+
+    fun toggleOverviewMode(): Boolean {
+        val mlMap = map ?: return isOverviewMode
+        val st = app.navEngine.state.value
+        isOverviewMode = !isOverviewMode
+        if (isOverviewMode && st.route != null) {
+            fitPreviewBounds(mlMap, st.route.points)
+        } else {
+            recenter()
+        }
+        return isOverviewMode
+    }
+
+    private fun applyVisibleAreaPadding(mlMap: MapLibreMap, mv: MapView) {
+        val va = lastVisibleArea ?: return
+        val left = va.left
+        val baseTop = va.top
+        val right = (mv.width - va.right).coerceAtLeast(0)
+        val bottom = (mv.height - va.bottom).coerceAtLeast(0)
+        val isNav = lastMode == NavMode.NAVIGATING && !isOverviewMode
+        val visibleH = (va.bottom - va.top).coerceAtLeast(0)
+        val navBias = if (isNav) (visibleH * 0.14).toInt() else 0
+        mlMap.setPadding(left, baseTop + navBias, right, bottom)
     }
 
     override fun onVisibleAreaChanged(visibleArea: Rect) {
         lastVisibleArea = Rect(visibleArea)
         val mv = mapView ?: return
         val mlMap = map ?: return
-        val left = visibleArea.left
-        val top = visibleArea.top
-        val right = (mv.width - visibleArea.right).coerceAtLeast(0)
-        val bottom = (mv.height - visibleArea.bottom).coerceAtLeast(0)
-        mlMap.setPadding(left, top, right, bottom)
+        applyVisibleAreaPadding(mlMap, mv)
         positionSpeedHudInsideSafeArea(mv.width, mv.height)
     }
 
@@ -191,13 +260,22 @@ class CarMapSurfaceRenderer(
         val h = surfaceHeight.takeIf { it > 0 } ?: rootFrame?.height ?: return
         if (w <= 0 || h <= 0) return
 
-        val marginPx = (12f * carContext.resources.displayMetrics.density).toInt()
+        val density = (presentation?.context ?: carContext).resources.displayMetrics.density
+        // Hide HUD in PREVIEW/ARRIVED or narrow Coolwalk split-screen tiles
+        val shouldShow = (lastMode == NavMode.NAVIGATING || lastMode == NavMode.EXPLORE) &&
+            safe.width() >= (220f * density)
+        hud.visibility = if (shouldShow) View.VISIBLE else View.GONE
+        if (!shouldShow) return
+
+        val marginPx = (12f * density).toInt()
         val rightInset = (w - safe.right).coerceAtLeast(0)
         val bottomInset = (h - safe.bottom).coerceAtLeast(0)
         val nextRight = rightInset + marginPx
         val nextBottom = bottomInset + marginPx
-        if (lp.rightMargin != nextRight || lp.bottomMargin != nextBottom) {
-            lp.gravity = Gravity.BOTTOM or Gravity.END
+        // Use explicit physical Gravity.RIGHT to match rightMargin even in Arabic RTL locales
+        if (lp.gravity != (Gravity.BOTTOM or Gravity.RIGHT) || lp.rightMargin != nextRight || lp.bottomMargin != nextBottom) {
+            lp.gravity = Gravity.BOTTOM or Gravity.RIGHT
+            lp.leftMargin = 0
             lp.rightMargin = nextRight
             lp.bottomMargin = nextBottom
             hud.layoutParams = lp
@@ -209,12 +287,51 @@ class CarMapSurfaceRenderer(
         map?.scrollBy(-distanceX, -distanceY)
     }
 
+    override fun onFling(velocityX: Float, velocityY: Float) {
+        followController.onManualPan(System.currentTimeMillis())
+        val mlMap = map ?: return
+        val dx = (velocityX * 0.14f).coerceIn(-600f, 600f)
+        val dy = (velocityY * 0.14f).coerceIn(-600f, 600f)
+        mlMap.scrollBy(dx, dy, 350L)
+    }
+
     override fun onScale(focusX: Float, focusY: Float, scaleFactor: Float) {
+        if (!scaleFactor.isFinite() || scaleFactor <= 0f) return
         val mlMap = map ?: return
         followController.onManualPan(System.currentTimeMillis())
         val curZoom = mlMap.cameraPosition.zoom
         val delta = kotlin.math.ln(scaleFactor.toDouble()) / kotlin.math.ln(2.0)
         mlMap.moveCamera(CameraUpdateFactory.zoomTo((curZoom + delta).coerceIn(3.0, 19.0)))
+    }
+
+    override fun onClick(x: Float, y: Float) {
+        val mlMap = map ?: return
+        runCatching {
+            val pt = PointF(x, y)
+            val pillHits = mlMap.queryRenderedFeatures(pt, MapRouteRenderer.LYR_ALT_ETA_PILLS)
+            val pillIdx = pillHits.firstOrNull()?.getNumberProperty("routeIndex")?.toInt()
+            if (pillIdx != null) {
+                app.navEngine.selectAlternativeRoute(pillIdx)
+                return@runCatching
+            }
+            val incHits = mlMap.queryRenderedFeatures(pt, MapRouteRenderer.LYR_INCIDENTS)
+            val incId = incHits.firstOrNull()?.getStringProperty("id")
+            if (incId != null) {
+                val inc = app.navEngine.state.value.incidents.firstOrNull { it.id == incId }
+                if (inc != null) {
+                    CarToast.makeText(carContext, inc.description, CarToast.LENGTH_SHORT).show()
+                    return@runCatching
+                }
+            }
+            val repHits = mlMap.queryRenderedFeatures(pt, MapRouteRenderer.LYR_REPORTS)
+            val repId = repHits.firstOrNull()?.getStringProperty("id")
+            if (repId != null) {
+                val rep = app.navEngine.state.value.roadReports.firstOrNull { it.id == repId }
+                if (rep != null) {
+                    CarToast.makeText(carContext, app.navEngine.hazardLabel(rep.kind), CarToast.LENGTH_SHORT).show()
+                }
+            }
+        }
     }
 
     override fun onSurfaceDestroyed(surfaceContainer: SurfaceContainer) {
@@ -240,13 +357,25 @@ class CarMapSurfaceRenderer(
         )
         val showAlts = st.mode == NavMode.PREVIEW || st.mode == NavMode.NAVIGATING
         val activeAlts = if (showAlts) st.alternatives else emptyList()
+        val mv = mapView
+        speedHudView?.setDarkTheme(useDark)
         mlMap.setStyle(Style.Builder().fromJson(styleJson)) { style ->
-            MapRouteRenderer.updateVehiclePuck(
+            if (mapView !== mv) return@setStyle
+            // Always honor user's unified NavAvatarStyle + NavAvatarColor
+            MapRouteRenderer.updateAvatarAppearance(
                 style,
-                app.prefs.vehiclePuckStyle
+                app.prefs.navAvatarStyle,
+                app.prefs.navAvatarColor
             )
             MapRouteRenderer.updateIncidents(style, st.incidents)
             MapRouteRenderer.updateRoadReports(style, st.roadReports)
+            MapRouteRenderer.updateCameras(style, app.cameraStore.getAllCameras())
+            MapRouteRenderer.updateSavedPins(
+                style,
+                app.savedPlaces.home,
+                app.savedPlaces.work,
+                app.savedPlaces.parkedCar
+            )
             MapRouteRenderer.updateUserLocation(style, st.displayLocation, st.bearingDegrees, st.accuracyMeters)
             MapRouteRenderer.updateRoute(
                 style = style,
@@ -264,10 +393,16 @@ class CarMapSurfaceRenderer(
             ) { alt, _, isSelected ->
                 formatCarEtaPill(st.alternatives, st.selectedRouteIndex, alt, isSelected)
             }
+            val turnPt = if (st.mode == NavMode.NAVIGATING) {
+                st.currentStep?.takeIf { it.maneuver != ManeuverKind.ARRIVE && it.maneuver != ManeuverKind.DEPART }?.point
+            } else null
+            MapRouteRenderer.updateTurnArrow(style, turnPt, st.distanceToNextStepMeters, st.traversedPointIndex)
         }
     }
 
     fun recenter() {
+        isOverviewMode = false
+        isPanMode = false
         followController.onRecenter()
         val st = app.navEngine.state.value
         animateCarCamera(st)
@@ -281,8 +416,17 @@ class CarMapSurfaceRenderer(
     }
 
     private fun renderNavState(st: NavState) {
+        val modeChanged = st.mode != lastMode
+        lastMode = st.mode
         speedHudView?.update(st.speedKmh, st.currentSpeedLimitKmh)
+        if (modeChanged) {
+            positionSpeedHudInsideSafeArea(rootFrame?.width ?: 0, rootFrame?.height ?: 0)
+            val mv = mapView
+            val ml = map
+            if (mv != null && ml != null) applyVisibleAreaPadding(ml, mv)
+        }
         val mlMap = map ?: return
+        if (!hostVisible) return
         val isNav = st.mode == NavMode.NAVIGATING
         val isPreview = st.mode == NavMode.PREVIEW
         val showAlts = isPreview || isNav
@@ -294,6 +438,13 @@ class CarMapSurfaceRenderer(
             }?.point
         } else null
         followController.checkAutoRecenter(System.currentTimeMillis())
+
+        // Refresh live traffic incidents periodically even when phone screen is locked on AA
+        if (st.showTraffic && st.hasLocationFix) {
+            val c = st.displayLocation
+            app.navEngine.refreshIncidentsIfDue(c.lon - 0.12, c.lat - 0.12, c.lon + 0.12, c.lat + 0.12)
+        }
+
         navFrameLoop.onLocationFix(
             target = st.displayLocation,
             targetBearing = st.bearingDegrees,
@@ -308,6 +459,13 @@ class CarMapSurfaceRenderer(
         mlMap.getStyle { style ->
             MapRouteRenderer.updateIncidents(style, st.incidents)
             MapRouteRenderer.updateRoadReports(style, st.roadReports)
+            MapRouteRenderer.updateCameras(style, app.cameraStore.getAllCameras())
+            MapRouteRenderer.updateSavedPins(
+                style,
+                app.savedPlaces.home,
+                app.savedPlaces.work,
+                app.savedPlaces.parkedCar
+            )
             MapRouteRenderer.updateRoute(
                 style = style,
                 route = st.route,
@@ -334,7 +492,7 @@ class CarMapSurfaceRenderer(
         if (isPreview && st.route != null && st.routeId != lastFramedPreviewRouteId) {
             lastFramedPreviewRouteId = st.routeId
             fitPreviewBounds(mlMap, st.route.points)
-        } else if (followController.isFollowing && !isPreview && !isNav) {
+        } else if (followController.isFollowing && !isPreview && !isNav && !isPanMode && st.mode != NavMode.ARRIVED) {
             animateCarCamera(st)
         }
     }
@@ -417,6 +575,7 @@ class CarMapSurfaceRenderer(
     }
 
     fun release() {
+        runCatching { carContext.getCarService(AppManager::class.java).setSurfaceCallback(null) }
         releaseSurface()
         scope.cancel()
     }

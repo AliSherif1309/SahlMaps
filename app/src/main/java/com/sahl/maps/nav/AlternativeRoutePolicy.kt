@@ -56,13 +56,17 @@ object AlternativeRoutePolicy {
             currentPos: GeoPoint,
             activeRouteDistMeters: Double,
             alternatives: List<RoutePlan>,
-            activeRouteIndex: Int
+            activeRouteIndex: Int,
+            currentBearingDeg: Float? = null,
+            accuracyMeters: Float = 10f
         ): Int? {
             if (alternatives.size < 2 || !currentPos.lat.isFinite() || !currentPos.lon.isFinite()) {
                 reset()
                 return null
             }
+            if (accuracyMeters > 35f) return null
 
+            val activeTravelSec = alternatives.getOrNull(activeRouteIndex)?.travelTimeSeconds ?: Int.MAX_VALUE
             var bestIdx = -1
             var bestDist = Double.POSITIVE_INFINITY
             var bestAlong = 0.0
@@ -71,7 +75,15 @@ object AlternativeRoutePolicy {
                 if (i == activeRouteIndex) continue
                 val alt = alternatives[i]
                 if (alt.points.size < 2) continue
+                // Never silently adopt a dramatically slower route (> +10 min)
+                if (activeTravelSec != Int.MAX_VALUE && alt.travelTimeSeconds - activeTravelSec > 600) continue
                 val snap = GeoMath.snapToPolyline(currentPos, alt.points, hintSegmentIndex = 0)
+                if (currentBearingDeg != null && currentBearingDeg.isFinite()) {
+                    val segBrng = GeoMath.segmentBearingDegrees(alt.points, snap.segmentIndex)
+                    if (segBrng != null && abs(GeoMath.shortestAngleDelta(currentBearingDeg, segBrng)) > 50f) {
+                        continue
+                    }
+                }
                 if (snap.distanceOffRouteMeters < bestDist) {
                     bestDist = snap.distanceOffRouteMeters
                     bestIdx = i

@@ -216,11 +216,12 @@ fun buildPlaceRow(
                 background = bluePlateBg
                 setPadding(dp(context, 2f), dp(context, 2f), dp(context, 2f), dp(context, 2f))
                 addView(TextView(context).apply {
-                    text = "QATAR"
+                    text = context.getString(R.string.qatar_badge)
                     setTextColor(0xD9FFFFFF.toInt())
                     textSize = 7.5f
                     setTypeface(typeface, Typeface.BOLD)
-                    letterSpacing = 0.08f
+                    val isAr = context.resources.configuration.locales.get(0)?.language?.equals("ar", true) == true
+                    if (!isAr) letterSpacing = 0.08f
                     gravity = Gravity.CENTER
                     includeFontPadding = false
                 })

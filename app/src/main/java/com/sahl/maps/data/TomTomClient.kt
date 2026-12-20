@@ -2,6 +2,9 @@ package com.sahl.maps.data
 
 import com.sahl.maps.nav.GeoMath
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.BufferedReader
@@ -13,6 +16,10 @@ import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneId
 import java.time.ZonedDateTime
+import java.util.Locale
+
+class TomTomQuotaException(message: String) : IllegalStateException(message)
+class TomTomAuthException(message: String) : IllegalStateException(message)
 
 /**
  * Lightweight zero-dependency TomTom REST client for:
@@ -88,11 +95,26 @@ class TomTomClient {
         }
 
         val combined = LinkedHashMap<String, PlaceResult>()
-        for (idx in sampleIndices) {
-            val anchor = remainingPoints[idx.coerceIn(0, remainingPoints.lastIndex)]
-            searchCategory(categoryQuery, anchor, language, apiKey, radiusMeters = 3500).onSuccess { list ->
-                list.forEach { p -> combined.putIfAbsent(p.id, p) }
+        var anySuccess = false
+        var lastError: Throwable? = null
+        coroutineScope {
+            val deferreds = sampleIndices.map { idx ->
+                async {
+                    val anchor = remainingPoints[idx.coerceIn(0, remainingPoints.lastIndex)]
+                    searchCategory(categoryQuery, anchor, language, apiKey, radiusMeters = 3500)
+                }
             }
+            deferreds.awaitAll().forEach { res ->
+                res.onSuccess { list ->
+                    anySuccess = true
+                    list.forEach { p -> combined.putIfAbsent(p.id, p) }
+                }.onFailure { err ->
+                    lastError = err
+                }
+            }
+        }
+        if (!anySuccess && lastError != null) {
+            return@withContext Result.failure(lastError!!)
         }
         val sorted = combined.values
             .map { p -> p to GeoMath.distanceToPolylineMeters(p.point, remainingPoints) }
@@ -150,14 +172,23 @@ class TomTomClient {
         apiKey: String
     ): Result<List<TrafficIncident>> = withContext(Dispatchers.IO) {
         if (apiKey.isBlank()) return@withContext Result.success(emptyList())
-        val bbox = "$minLon,$minLat,$maxLon,$maxLat"
+        val centerLat = (minLat + maxLat) * 0.5
+        val centerLon = (minLon + maxLon) * 0.5
+        val halfLat = ((maxLat - minLat) * 0.5).coerceIn(0.005, 0.375)
+        val halfLon = ((maxLon - minLon) * 0.5).coerceIn(0.005, 0.375)
+        val cMinLon = (centerLon - halfLon).coerceIn(-180.0, 180.0)
+        val cMaxLon = (centerLon + halfLon).coerceIn(-180.0, 180.0)
+        val cMinLat = (centerLat - halfLat).coerceIn(-90.0, 90.0)
+        val cMaxLat = (centerLat + halfLat).coerceIn(-90.0, 90.0)
+        val bbox = String.format(Locale.US, "%.5f,%.5f,%.5f,%.5f", cMinLon, cMinLat, cMaxLon, cMaxLat)
         val fields = URLEncoder.encode(
             "{incidents{type,geometry{type,coordinates},properties{id,iconCategory,delay,roadNumbers,events{description}}}}",
             "UTF-8"
         )
         val url = "https://api.tomtom.com/traffic/services/5/incidentDetails" +
             "?key=$apiKey&bbox=$bbox&fields=$fields&language=$language"
-        runCatching { parseIncidentsResponse(httpGet(url)) }
+        val isAr = language.startsWith("ar", ignoreCase = true)
+        runCatching { parseIncidentsResponse(httpGet(url), isArabic = isAr) }
     }
 
     suspend fun reverseGeocode(
@@ -178,7 +209,7 @@ class TomTomClient {
                 ReverseGeocodeDetails(
                     place = PlaceResult(
                         id = "pin:$lat,$lon",
-                        name = "${"%.5f".format(lat)}, ${"%.5f".format(lon)}",
+                        name = "${String.format(Locale.US, "%.5f", lat)}, ${String.format(Locale.US, "%.5f", lon)}",
                         address = "",
                         point = GeoPoint(lat, lon)
                     )
@@ -206,7 +237,11 @@ class TomTomClient {
             val stream = if (code in 200..299) conn.inputStream else conn.errorStream
             val body = stream?.use { BufferedReader(InputStreamReader(it)).readText() }.orEmpty()
             if (code !in 200..299) {
-                throw IllegalStateException("TomTom HTTP $code: ${body.take(160)}")
+                throw when (code) {
+                    401, 403 -> TomTomAuthException("TomTom API key rejected or unauthorized (HTTP $code)")
+                    429 -> TomTomQuotaException("Daily TomTom API quota reached (HTTP 429)")
+                    else -> IllegalStateException("TomTom service error (HTTP $code)")
+                }
             }
             return body
         } finally {
@@ -247,7 +282,7 @@ class TomTomClient {
                 "&maxAlternatives=${maxAlternatives.coerceAtMost(2)}"
             } else ""
             val trafficParam = if (isCar) "traffic=true" else "traffic=false"
-            val sectionParams = if (isCar) "&sectionType=traffic&sectionType=speedLimit" else ""
+            val sectionParams = if (isCar) "&sectionType=traffic&sectionType=speedLimit&sectionType=lanes&computeTravelTimeFor=all" else ""
             val modeParam = when (travelMode) {
                 TravelMode.CAR -> ""
                 TravelMode.WALK -> "&travelMode=pedestrian"
@@ -261,7 +296,7 @@ class TomTomClient {
                 "$sectionParams&language=$language$avoidParams$altParam$modeParam$headingParam"
         }
 
-        fun parseIncidentsResponse(json: String): List<TrafficIncident> {
+        fun parseIncidentsResponse(json: String, isArabic: Boolean = false): List<TrafficIncident> {
             val root = JSONObject(json)
             val arr = root.optJSONArray("incidents") ?: return emptyList()
             return buildList {
@@ -305,12 +340,29 @@ class TomTomClient {
                         events.optJSONObject(0)?.optString("description").orEmpty()
                     } else ""
 
+                    val fallbackDesc = if (isArabic) {
+                        when (kind) {
+                            IncidentKind.ACCIDENT -> "حادث مروري"
+                            IncidentKind.JAM -> "ازدحام مروري"
+                            IncidentKind.CLOSURE -> "إغلاق طريق"
+                            IncidentKind.ROADWORK -> "أعمال طريق"
+                            IncidentKind.OTHER -> "تنبيه مروري"
+                        }
+                    } else {
+                        when (kind) {
+                            IncidentKind.ACCIDENT -> "Accident"
+                            IncidentKind.JAM -> "Traffic jam"
+                            IncidentKind.CLOSURE -> "Road closed"
+                            IncidentKind.ROADWORK -> "Roadwork"
+                            IncidentKind.OTHER -> "Traffic alert"
+                        }
+                    }
                     add(
                         TrafficIncident(
                             id = id,
                             kind = kind,
                             point = pt,
-                            description = desc.ifBlank { kind.name.lowercase().replaceFirstChar { it.uppercase() } },
+                            description = desc.ifBlank { fallbackDesc },
                             delaySeconds = delay,
                             roadName = roadName
                         )
@@ -399,7 +451,7 @@ class TomTomClient {
             val street = addr?.optString("streetNameAndNumber")?.takeIf { it.isNotBlank() }
                 ?: addr?.optString("streetName")?.takeIf { it.isNotBlank() }
                 ?: addr?.optString("municipalitySubdivision")?.takeIf { it.isNotBlank() }
-            val name = street ?: freeform.ifBlank { "${"%.5f".format(lat)}, ${"%.5f".format(lon)}" }
+            val name = street ?: freeform.ifBlank { "${String.format(Locale.US, "%.5f", lat)}, ${String.format(Locale.US, "%.5f", lon)}" }
             val speedLimitKmh = parseSpeedLimitKmh(addr?.optString("speedLimit"))
                 ?: parseSpeedLimitKmh(first?.optString("speedLimit"))
             val countryCode = addr?.optString("countryCode")?.trim()?.uppercase(java.util.Locale.ROOT)
@@ -435,9 +487,9 @@ class TomTomClient {
                     val freeform = addr?.optString("freeformAddress").orEmpty()
                     val name = poi?.optString("name")?.takeIf { it.isNotBlank() }
                         ?: addr?.optString("municipalitySubdivision")?.takeIf { it.isNotBlank() }
-                        ?: freeform.ifBlank { "${"%.4f".format(lat)}, ${"%.4f".format(lon)}" }
+                        ?: freeform.ifBlank { "${String.format(Locale.US, "%.4f", lat)}, ${String.format(Locale.US, "%.4f", lon)}" }
                     val category = poi?.optJSONArray("categories")?.optString(0)?.takeIf { it.isNotBlank() }
-                    val dist = if (item.has("dist")) item.optDouble("dist") else null
+                    val dist = if (item.has("dist")) item.optDouble("dist").takeIf { !it.isNaN() && it >= 0.0 } else null
                     val phone = poi?.optString("phone")?.trim()?.takeIf { it.isNotBlank() }
                     val website = poi?.optString("url")?.trim()?.takeIf { it.isNotBlank() }?.let { raw ->
                         if (raw.startsWith("http://", ignoreCase = true) ||
@@ -524,16 +576,26 @@ class TomTomClient {
             val trafficDelaySeconds = summary.optInt("trafficDelayInSeconds", 0)
 
             val points = mutableListOf<GeoPoint>()
+            val indexRemap = ArrayList<Int>()
             val legs = route.optJSONArray("legs")
             if (legs != null) {
                 for (l in 0 until legs.length()) {
                     val legPoints = legs.getJSONObject(l).optJSONArray("points") ?: continue
                     for (p in 0 until legPoints.length()) {
                         val pt = legPoints.getJSONObject(p)
-                        points.add(GeoPoint(pt.getDouble("latitude"), pt.getDouble("longitude")))
+                        val gp = GeoPoint(pt.getDouble("latitude"), pt.getDouble("longitude"))
+                        val last = points.lastOrNull()
+                        if (last != null && GeoMath.distanceMeters(last, gp) < 0.25) {
+                            indexRemap.add(points.lastIndex)
+                        } else {
+                            points.add(gp)
+                            indexRemap.add(points.lastIndex)
+                        }
                     }
                 }
             }
+            fun remapIdx(rawIdx: Int): Int =
+                if (indexRemap.isEmpty()) 0 else indexRemap[rawIdx.coerceIn(0, indexRemap.lastIndex)]
 
             val steps = mutableListOf<NavStep>()
             val guidance = route.optJSONObject("guidance")
@@ -550,8 +612,16 @@ class TomTomClient {
                     val exitNum = if (ins.has("roundaboutExitNumber")) ins.optInt("roundaboutExitNumber") else null
                     val maneuver = mapManeuver(ins.optString("maneuver", ""))
                     val parsedLanes = parseLanes(ins.optJSONArray("lanes"))
-                    // Only show lanes the provider actually sent; never guess them.
-                    val lanes = parsedLanes
+                    val roadNumbersArr = ins.optJSONArray("roadNumbers")
+                    val roadNumbers = if (roadNumbersArr != null) {
+                        buildList {
+                            for (r in 0 until roadNumbersArr.length()) {
+                                roadNumbersArr.optString(r).trim().takeIf { it.isNotEmpty() }?.let { add(it) }
+                            }
+                        }
+                    } else emptyList()
+                    val signpostText = ins.optString("signpostText", "").trim()
+                    val exitNumber = ins.optString("exitNumber", "").trim()
                     steps.add(
                         NavStep(
                             point = pt,
@@ -560,8 +630,12 @@ class TomTomClient {
                             instruction = message,
                             street = street,
                             roundaboutExitNumber = exitNum,
-                            lanes = lanes,
-                            routeOffsetSeconds = if (ins.has("travelTimeInSeconds")) ins.optInt("travelTimeInSeconds", -1) else -1
+                            lanes = parsedLanes,
+                            routeOffsetSeconds = if (ins.has("routeOffsetInSeconds")) ins.optInt("routeOffsetInSeconds", -1)
+                            else if (ins.has("travelTimeInSeconds")) ins.optInt("travelTimeInSeconds", -1) else -1,
+                            roadNumbers = roadNumbers,
+                            signpostText = signpostText,
+                            exitNumber = exitNumber
                         )
                     )
                 }
@@ -574,13 +648,15 @@ class TomTomClient {
                 for (s in 0 until sections.length()) {
                     val sec = sections.getJSONObject(s)
                     val type = sec.optString("sectionType")
+                    val sIdx = remapIdx(sec.optInt("startPointIndex", 0))
+                    val eIdx = remapIdx(sec.optInt("endPointIndex", 0))
                     if (type.equals("TRAFFIC", ignoreCase = true)) {
                         val mag = sec.optInt("magnitudeOfDelay", 0)
                         val level = mapTrafficLevel(mag)
                         trafficSections.add(
                             TrafficSection(
-                                startPointIndex = sec.optInt("startPointIndex", 0),
-                                endPointIndex = sec.optInt("endPointIndex", 0),
+                                startPointIndex = sIdx,
+                                endPointIndex = eIdx,
                                 level = level,
                                 delaySeconds = sec.optInt("delayInSeconds", 0)
                             )
@@ -590,11 +666,28 @@ class TomTomClient {
                         if (maxSpeed > 0) {
                             speedLimitSections.add(
                                 SpeedLimitSection(
-                                    startPointIndex = sec.optInt("startPointIndex", 0),
-                                    endPointIndex = sec.optInt("endPointIndex", 0),
+                                    startPointIndex = sIdx,
+                                    endPointIndex = eIdx,
                                     maxSpeedKmh = maxSpeed
                                 )
                             )
+                        }
+                    } else if (type.equals("LANES", ignoreCase = true) && steps.isNotEmpty() && points.isNotEmpty()) {
+                        val laneHints = parseLanes(sec.optJSONArray("lanes"))
+                        if (laneHints.isNotEmpty()) {
+                            val endPt = points[eIdx.coerceIn(0, points.lastIndex)]
+                            var bestStepIdx = -1
+                            var bestDist = Double.MAX_VALUE
+                            for (si in steps.indices) {
+                                val d = GeoMath.distanceMeters(endPt, steps[si].point)
+                                if (d < bestDist) {
+                                    bestDist = d
+                                    bestStepIdx = si
+                                }
+                            }
+                            if (bestStepIdx >= 0 && bestDist <= 120.0 && steps[bestStepIdx].lanes.isEmpty()) {
+                                steps[bestStepIdx] = steps[bestStepIdx].copy(lanes = laneHints)
+                            }
                         }
                     }
                 }
@@ -619,18 +712,20 @@ class TomTomClient {
             else -> CongestionLevel.CLEAR
         }
 
-        fun mapManeuver(raw: String): ManeuverKind = when (raw.uppercase()) {
+        fun mapManeuver(raw: String): ManeuverKind = when (raw.uppercase(Locale.ROOT)) {
             "TURN_LEFT" -> ManeuverKind.TURN_LEFT
             "TURN_RIGHT" -> ManeuverKind.TURN_RIGHT
-            "BEAR_LEFT", "KEEP_LEFT" -> ManeuverKind.SLIGHT_LEFT
-            "BEAR_RIGHT", "KEEP_RIGHT" -> ManeuverKind.SLIGHT_RIGHT
+            "SLIGHT_LEFT", "BEAR_LEFT", "KEEP_LEFT", "FORK_LEFT", "MERGE_LEFT_LANE" -> ManeuverKind.SLIGHT_LEFT
+            "SLIGHT_RIGHT", "BEAR_RIGHT", "KEEP_RIGHT", "FORK_RIGHT", "MERGE_RIGHT_LANE" -> ManeuverKind.SLIGHT_RIGHT
             "SHARP_LEFT" -> ManeuverKind.SHARP_LEFT
             "SHARP_RIGHT" -> ManeuverKind.SHARP_RIGHT
-            "MAKE_UTURN" -> ManeuverKind.UTURN
-            "ROUNDABOUT_LEFT", "ROUNDABOUT_RIGHT", "ROUNDABOUT_STRAIGHT", "ROUNDABOUT_BACK" -> ManeuverKind.ROUNDABOUT
-            "TAKE_EXIT", "MOTORWAY_EXIT_RIGHT" -> ManeuverKind.EXIT_RIGHT
-            "MOTORWAY_EXIT_LEFT" -> ManeuverKind.EXIT_LEFT
-            "ARRIVE", "ARRIVE_LEFT", "ARRIVE_RIGHT" -> ManeuverKind.ARRIVE
+            "MAKE_UTURN", "TRY_MAKE_UTURN" -> ManeuverKind.UTURN
+            "ROUNDABOUT_LEFT", "ROUNDABOUT_RIGHT", "ROUNDABOUT_STRAIGHT", "ROUNDABOUT_BACK",
+            "ROUNDABOUT_CROSS", "EXIT_ROUNDABOUT" -> ManeuverKind.ROUNDABOUT
+            "TAKE_EXIT", "MOTORWAY_EXIT_RIGHT", "EXIT_MOTORWAY_RIGHT" -> ManeuverKind.EXIT_RIGHT
+            "MOTORWAY_EXIT_LEFT", "EXIT_MOTORWAY_LEFT" -> ManeuverKind.EXIT_LEFT
+            "ARRIVE", "ARRIVE_LEFT", "ARRIVE_RIGHT",
+            "WAYPOINT_REACHED", "WAYPOINT_LEFT", "WAYPOINT_RIGHT" -> ManeuverKind.ARRIVE
             "DEPART" -> ManeuverKind.DEPART
             else -> ManeuverKind.STRAIGHT
         }
@@ -647,7 +742,10 @@ class TomTomClient {
                         }
                     }
                     if (dirs.isNotEmpty()) {
-                        add(LaneHint(directions = dirs, recommended = obj.optBoolean("recommended", false)))
+                        val follow = obj.optString("follow", "").trim().uppercase(Locale.ROOT)
+                        val isRecommended = (follow.isNotEmpty() && follow != "NONE") ||
+                            obj.optBoolean("recommended", false)
+                        add(LaneHint(directions = dirs, recommended = isRecommended))
                     }
                 }
             }

@@ -26,7 +26,8 @@ object CarTemplateDeduplicator {
         val upcomingReportId: String?,
         val upcomingReportKind: HazardKind?,
         val upcomingReportDistBucket: Int?,
-        val upcomingIncidentId: String?
+        val upcomingIncidentId: String?,
+        val upcomingCameraId: String? = null
     )
 
     fun keyFor(st: NavState): Key {
@@ -52,7 +53,8 @@ object CarTemplateDeduplicator {
             upcomingReportId = st.upcomingReport?.id,
             upcomingReportKind = st.upcomingReport?.kind,
             upcomingReportDistBucket = repDistBucket,
-            upcomingIncidentId = st.upcomingIncident?.id
+            upcomingIncidentId = st.upcomingIncident?.id,
+            upcomingCameraId = st.upcomingCamera?.id
         )
     }
 

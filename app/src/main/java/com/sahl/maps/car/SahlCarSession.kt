@@ -20,58 +20,79 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 
-class SahlCarSession : Session() {
+class SahlCarSession(private val isCluster: Boolean = false) : Session() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var mapRenderer: CarMapSurfaceRenderer? = null
     private var navManager: NavigationManager? = null
     private var isCarNavStarted = false
+    private var observerRegistered = false
     private var lastTripKey: CarTemplateDeduplicator.Key? = null
 
     override fun onCreateScreen(intent: Intent): Screen {
         val app = carContext.applicationContext as SahlMapsApp
+        // Guard against Session.onCreateScreen re-entry leaking previous renderer/observers
+        mapRenderer?.release()
         val renderer = CarMapSurfaceRenderer(carContext, app)
         mapRenderer = renderer
 
         val nm = carContext.getCarService(NavigationManager::class.java)
         navManager = nm
-        nm.setNavigationManagerCallback(object : NavigationManagerCallback {
-            override fun onStopNavigation() {
-                app.navEngine.stopNavigation()
-            }
+        if (!isCluster) {
+            nm.setNavigationManagerCallback(object : NavigationManagerCallback {
+                override fun onStopNavigation() {
+                    app.navEngine.stopNavigation()
+                }
 
-            override fun onAutoDriveEnabled() {
-                // Allow car head-unit auto-drive / simulator testing cleanly
-            }
-        })
+                override fun onAutoDriveEnabled() {
+                    app.navEngine.startSimulatedDrive()
+                }
+            })
+        }
 
-        lifecycle.addObserver(object : DefaultLifecycleObserver {
-            override fun onCreate(owner: LifecycleOwner) {
-                // Start FOREGROUND_SERVICE_TYPE_LOCATION immediately so locking the phone
-                // on Honor/MagicOS never stalls Android Auto GPS even during free-drive.
-                com.sahl.maps.nav.NavigationService.onCarSessionConnected(carContext)
-                scope.launch {
-                    app.navEngine.state.collectLatest { st ->
-                        syncNavigationManager(st)
+        if (!observerRegistered) {
+            observerRegistered = true
+            lifecycle.addObserver(object : DefaultLifecycleObserver {
+                override fun onCreate(owner: LifecycleOwner) {
+                    if (!isCluster) {
+                        com.sahl.maps.nav.NavigationService.onCarSessionConnected(carContext)
+                    }
+                    scope.launch {
+                        app.navEngine.state.collectLatest { st ->
+                            syncNavigationManager(st)
+                        }
                     }
                 }
-            }
 
-            override fun onDestroy(owner: LifecycleOwner) {
-                if (isCarNavStarted) {
-                    runCatching { navManager?.navigationEnded() }
-                    isCarNavStarted = false
+                override fun onStart(owner: LifecycleOwner) {
+                    mapRenderer?.setHostVisible(true)
                 }
-                app.navEngine.saveParkedCarHere()
-                com.sahl.maps.nav.NavigationService.onCarSessionDisconnected(
-                    carContext,
-                    app.navEngine.state.value.mode
-                )
-                renderer.release()
-                mapRenderer = null
-                scope.cancel()
-            }
-        })
+
+                override fun onStop(owner: LifecycleOwner) {
+                    mapRenderer?.setHostVisible(false)
+                }
+
+                override fun onDestroy(owner: LifecycleOwner) {
+                    if (isCarNavStarted) {
+                        runCatching { navManager?.navigationEnded() }
+                        isCarNavStarted = false
+                    }
+                    if (!isCluster) {
+                        val st = app.navEngine.state.value
+                        if (st.hasLocationFix && !st.isSimulating) {
+                            app.navEngine.saveParkedCarHere()
+                        }
+                        com.sahl.maps.nav.NavigationService.onCarSessionDisconnected(
+                            carContext,
+                            st.mode
+                        )
+                    }
+                    mapRenderer?.release()
+                    mapRenderer = null
+                    scope.cancel()
+                }
+            })
+        }
 
         handleCarIntent(app, intent)
         return CarNavigationScreen(carContext, app, renderer)
@@ -129,7 +150,13 @@ class SahlCarSession : Session() {
         val step = CarNavModelMapper.buildCarStep(carContext, st.currentStep)
         val tripBuilder = Trip.Builder()
             .setLoading(st.isRerouting)
-            .addDestination(dest, CarNavModelMapper.buildDestinationEstimate(st))
+        st.waypoints.forEach { wp ->
+            val wpDest = Destination.Builder()
+                .setName(wp.name.ifBlank { carContext.getString(com.sahl.maps.R.string.car_navigate_title) })
+                .build()
+            tripBuilder.addDestination(wpDest, CarNavModelMapper.buildStepEstimate(st))
+        }
+        tripBuilder.addDestination(dest, CarNavModelMapper.buildDestinationEstimate(st))
 
         if (!st.isRerouting) {
             tripBuilder.addStep(step, CarNavModelMapper.buildStepEstimate(st))

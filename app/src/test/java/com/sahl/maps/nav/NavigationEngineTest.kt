@@ -50,8 +50,14 @@ class NavigationEngineTest {
 
     @Test
     fun offRouteFix_triggersReroute() {
-        // ~550 m north of the route, far beyond OFF_ROUTE_THRESHOLD_M
+        prefs.tomtomApiKey = "test-key"
+        // ~550 m north of the route: 1 single GPS spike is absorbed by hysteresis
         engine.onLocationUpdate(GeoPoint(25.2850, 51.5400), 0f, 10f)
+        assertFalse(engine.state.value.isRerouting)
+        // 3 consecutive off-route fixes trigger rerouting
+        engine.onLocationUpdate(GeoPoint(25.2850, 51.5405), 0f, 10f)
+        assertFalse(engine.state.value.isRerouting)
+        engine.onLocationUpdate(GeoPoint(25.2850, 51.5410), 0f, 10f)
         assertTrue(engine.state.value.isRerouting)
     }
 

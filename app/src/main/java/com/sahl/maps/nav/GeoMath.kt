@@ -22,20 +22,33 @@ data class PolylineSnap(
  */
 object GpsFilter {
     const val MAX_ACCURACY_WHEN_RECENT_GPS_M = 35f
+    const val MAX_ACCURACY_FALLBACK_M = 80f
+    const val MAX_ACCURACY_INITIAL_FIX_M = 120f
     const val RECENT_GPS_WINDOW_MS = 5_000L
 
     fun shouldAccept(
         isGpsProvider: Boolean,
         accuracyMeters: Float,
         timestampMs: Long,
-        lastGpsFixMs: Long
+        lastGpsFixMs: Long,
+        hasPriorFix: Boolean = true
     ): Boolean {
+        if (!accuracyMeters.isFinite() || accuracyMeters < 0f) return false
         val hasRecentGps = lastGpsFixMs > 0L && (timestampMs - lastGpsFixMs) < RECENT_GPS_WINDOW_MS
         if (!isGpsProvider && hasRecentGps) return false
         if (hasRecentGps && accuracyMeters > MAX_ACCURACY_WHEN_RECENT_GPS_M) return false
+        val maxAllowed = if (hasPriorFix) MAX_ACCURACY_FALLBACK_M else MAX_ACCURACY_INITIAL_FIX_M
+        if (!hasRecentGps && accuracyMeters > maxAllowed) return false
         return true
     }
 }
+
+data class PrecomputedRouteGeometry(
+    val points: List<GeoPoint>,
+    val cumulativeDistances: DoubleArray,
+    val segmentBearings: FloatArray,
+    val totalLengthMeters: Double
+)
 
 object GeoMath {
 
@@ -51,8 +64,160 @@ object GeoMath {
         val idx = segmentIndex.coerceIn(0, polyline.lastIndex - 1)
         val a = polyline[idx]
         val b = polyline[idx + 1]
-        if (distanceMeters(a, b) < 0.5) return null
-        return bearingDegrees(a, b)
+        if (distanceMeters(a, b) >= 0.5) return bearingDegrees(a, b)
+        // Walk adjacent vertices up to 3 steps to avoid returning null on duplicate waypoint boundaries
+        for (step in 1..3) {
+            val fwd = idx + 1 + step
+            if (fwd < polyline.size && distanceMeters(a, polyline[fwd]) >= 0.5) {
+                return bearingDegrees(a, polyline[fwd])
+            }
+            val back = idx - step
+            if (back >= 0 && distanceMeters(polyline[back], b) >= 0.5) {
+                return bearingDegrees(polyline[back], b)
+            }
+        }
+        return null
+    }
+
+    fun precomputeRoute(points: List<GeoPoint>): PrecomputedRouteGeometry {
+        if (points.size < 2) {
+            return PrecomputedRouteGeometry(points, DoubleArray(points.size), FloatArray(0), 0.0)
+        }
+        val segCount = points.size - 1
+        val cumDist = DoubleArray(points.size)
+        val segBearings = FloatArray(segCount)
+        for (i in 0 until segCount) {
+            val d = distanceMeters(points[i], points[i + 1])
+            cumDist[i + 1] = cumDist[i] + d
+            segBearings[i] = if (d >= 0.5) bearingDegrees(points[i], points[i + 1]) else Float.NaN
+        }
+        // Backfill degenerate zero-length segment bearings from nearest valid neighbor
+        for (i in 0 until segCount) {
+            if (segBearings[i].isNaN()) {
+                segBearings[i] = segmentBearingDegrees(points, i) ?: Float.NaN
+            }
+        }
+        return PrecomputedRouteGeometry(points, cumDist, segBearings, cumDist[segCount])
+    }
+
+    /**
+     * Distance-bounded, bearing-aware map-matching onto a precomputed route polyline.
+     * Prevents U-turn, roundabout, and overpass return-leg snapping jumps by scoring
+     * candidate segments with off-route distance + heading mismatch + backward penalty.
+     */
+    fun snapToPolylineBearingAware(
+        point: GeoPoint,
+        geom: PrecomputedRouteGeometry,
+        hintSegmentIndex: Int?,
+        bearingDeg: Float,
+        hasValidBearing: Boolean
+    ): PolylineSnap {
+        val polyline = geom.points
+        if (polyline.isEmpty()) return PolylineSnap(point, 0, Double.MAX_VALUE, 0.0, 0.0)
+        if (polyline.size == 1) return PolylineSnap(polyline[0], 0, distanceMeters(point, polyline[0]), 0.0, 0.0)
+
+        val segCount = polyline.size - 1
+        val cumDist = geom.cumulativeDistances
+        val totalLen = geom.totalLengthMeters
+
+        if (hintSegmentIndex != null) {
+            val clampedHint = hintSegmentIndex.coerceIn(0, segCount - 1)
+            val hintAlong = cumDist[clampedHint]
+            var startSeg = clampedHint
+            while (startSeg > 0 && hintAlong - cumDist[startSeg] < 35.0) startSeg--
+            var endSeg = clampedHint
+            while (endSeg < segCount - 1 && cumDist[endSeg + 1] - hintAlong < 260.0) endSeg++
+
+            val localSnap = scanRangeWeighted(point, geom, startSeg, endSeg, hintAlong, bearingDeg, hasValidBearing)
+            if (localSnap.distanceOffRouteMeters <= 65.0) {
+                return localSnap
+            }
+        }
+        val hintAlong = hintSegmentIndex?.let { cumDist[it.coerceIn(0, segCount - 1)] }
+        return scanRangeWeighted(point, geom, 0, segCount - 1, hintAlong, bearingDeg, hasValidBearing)
+    }
+
+    private fun scanRangeWeighted(
+        point: GeoPoint,
+        geom: PrecomputedRouteGeometry,
+        startSeg: Int,
+        endSeg: Int,
+        hintAlongMeters: Double?,
+        bearingDeg: Float,
+        hasValidBearing: Boolean
+    ): PolylineSnap {
+        val polyline = geom.points
+        val cumDist = geom.cumulativeDistances
+        val segBearings = geom.segmentBearings
+        val totalLen = geom.totalLengthMeters
+
+        var bestCost = Double.MAX_VALUE
+        var bestDist = Double.MAX_VALUE
+        var bestPoint = polyline[startSeg]
+        var bestSegIdx = startSeg
+        var bestAlong = cumDist[startSeg]
+
+        val cosLat = cos(Math.toRadians(point.lat))
+        val px = point.lon * cosLat
+        val py = point.lat
+        val validBrng = hasValidBearing && bearingDeg.isFinite()
+
+        for (i in startSeg..endSeg) {
+            val a = polyline[i]
+            val b = polyline[i + 1]
+            val segLen = cumDist[i + 1] - cumDist[i]
+
+            val ax = a.lon * cosLat
+            val ay = a.lat
+            val bx = b.lon * cosLat
+            val by = b.lat
+            val dx = bx - ax
+            val dy = by - ay
+            val lenSq = dx * dx + dy * dy
+            val t = if (lenSq == 0.0) 0.0 else (((px - ax) * dx + (py - ay) * dy) / lenSq).coerceIn(0.0, 1.0)
+            val projLat = a.lat + t * (b.lat - a.lat)
+            val projLon = a.lon + t * (b.lon - a.lon)
+            // Fast equirectangular distance in meters for inner loop
+            val dLatM = (projLat - point.lat) * 111_195.0
+            val dLonM = (projLon - point.lon) * 111_195.0 * cosLat
+            val dApprox = sqrt(dLatM * dLatM + dLonM * dLonM)
+
+            var cost = dApprox
+            if (validBrng && i < segBearings.size) {
+                val sb = segBearings[i]
+                if (sb.isFinite()) {
+                    val diff = abs(shortestAngleDelta(bearingDeg, sb)).toDouble()
+                    if (diff > 35.0) {
+                        cost += (diff - 35.0) * 0.45
+                    }
+                    if (diff > 110.0) {
+                        cost += 28.0
+                    }
+                }
+            }
+            val along = cumDist[i] + segLen * t
+            if (hintAlongMeters != null && along < hintAlongMeters - 8.0) {
+                cost += ((hintAlongMeters - along) * 0.25).coerceAtMost(35.0)
+            }
+
+            if (cost < bestCost) {
+                bestCost = cost
+                bestDist = dApprox
+                bestPoint = GeoPoint(projLat, projLon)
+                bestSegIdx = i
+                bestAlong = along
+            }
+        }
+
+        // Refine exact Haversine distance only once for the winning segment
+        val exactDist = distanceMeters(point, bestPoint)
+        return PolylineSnap(
+            snappedPoint = bestPoint,
+            segmentIndex = bestSegIdx,
+            distanceOffRouteMeters = exactDist,
+            distanceAlongRouteMeters = bestAlong,
+            totalRouteLengthMeters = totalLen
+        )
     }
 
     /**

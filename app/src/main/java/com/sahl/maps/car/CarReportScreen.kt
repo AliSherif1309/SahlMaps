@@ -3,14 +3,13 @@ package com.sahl.maps.car
 import androidx.car.app.CarContext
 import androidx.car.app.CarToast
 import androidx.car.app.Screen
+import androidx.car.app.constraints.ConstraintManager
 import androidx.car.app.model.Action
 import androidx.car.app.model.ActionStrip
-import androidx.car.app.model.CarIcon
 import androidx.car.app.model.GridItem
 import androidx.car.app.model.GridTemplate
 import androidx.car.app.model.ItemList
 import androidx.car.app.model.Template
-import androidx.core.graphics.drawable.IconCompat
 import com.sahl.maps.R
 import com.sahl.maps.SahlMapsApp
 import com.sahl.maps.data.CameraType
@@ -26,6 +25,10 @@ class CarReportScreen(
 ) : Screen(carContext) {
 
     override fun onGetTemplate(): Template {
+        val gridLimit = runCatching {
+            carContext.getCarService(ConstraintManager::class.java)
+                .getContentLimit(ConstraintManager.CONTENT_LIMIT_TYPE_GRID)
+        }.getOrDefault(6).coerceIn(1, 6)
         val listBuilder = ItemList.Builder()
         val items = listOf(
             Triple(HazardKind.ACCIDENT, R.string.hazard_accident, R.drawable.ic_warning),
@@ -36,11 +39,11 @@ class CarReportScreen(
             Triple(HazardKind.ROADWORK, R.string.hazard_roadwork, R.drawable.ic_roadwork)
         )
 
-        items.forEach { (kind, labelRes, iconRes) ->
+        items.take(gridLimit).forEach { (kind, labelRes, iconRes) ->
             listBuilder.addItem(
                 GridItem.Builder()
                     .setTitle(carContext.getString(labelRes))
-                    .setImage(CarIcon.Builder(IconCompat.createWithResource(carContext, iconRes)).build())
+                    .setImage(CarIconCache.get(carContext, iconRes))
                     .setOnClickListener {
                         app.navEngine.reportHazard(kind)
                         CarToast.makeText(carContext, R.string.report_thanks, CarToast.LENGTH_SHORT).show()
@@ -77,17 +80,22 @@ class CarCameraPinScreen(
 ) : Screen(carContext) {
 
     override fun onGetTemplate(): Template {
+        val gridLimit = runCatching {
+            carContext.getCarService(ConstraintManager::class.java)
+                .getContentLimit(ConstraintManager.CONTENT_LIMIT_TYPE_GRID)
+        }.getOrDefault(6).coerceIn(1, 6)
         val listBuilder = ItemList.Builder()
         val types = listOf(
-            CameraType.SPEED to R.string.camera_speed,
-            CameraType.SEATBELT_PHONE to R.string.camera_seatbelt_phone,
-            CameraType.RED_LIGHT to R.string.camera_red_light
+            Triple(CameraType.SPEED, R.string.camera_speed, R.drawable.ic_speed_camera),
+            Triple(CameraType.SEATBELT_PHONE, R.string.camera_seatbelt_phone, R.drawable.ic_warning),
+            Triple(CameraType.RED_LIGHT, R.string.camera_red_light, R.drawable.ic_traffic),
+            Triple(CameraType.SURVEILLANCE, R.string.camera_surveillance, R.drawable.ic_report)
         )
-        types.forEach { (type, labelRes) ->
+        types.take(gridLimit).forEach { (type, labelRes, iconRes) ->
             listBuilder.addItem(
                 GridItem.Builder()
                     .setTitle(carContext.getString(labelRes))
-                    .setImage(CarIcon.Builder(IconCompat.createWithResource(carContext, R.drawable.ic_speed_camera)).build())
+                    .setImage(CarIconCache.get(carContext, iconRes))
                     .setOnClickListener {
                         app.navEngine.saveCustomCameraHere(type)
                         val msg = carContext.getString(R.string.camera_saved_toast, carContext.getString(labelRes))

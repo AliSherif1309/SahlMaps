@@ -41,9 +41,9 @@ class CarQuickStopsScreen(
                         Row.Builder()
                             .setTitle(carContext.getString(R.string.chip_home))
                             .apply { if (home.name.isNotBlank()) addText(home.name) }
-                            .setImage(CarIcon.Builder(IconCompat.createWithResource(carContext, R.drawable.ic_home)).build())
+                            .setImage(CarIconCache.get(carContext, R.drawable.ic_home))
                             .setOnClickListener {
-                                app.navEngine.previewRouteTo(home, autoStart = true, travelModeOverride = TravelMode.CAR)
+                                app.navEngine.previewRouteTo(home, autoStart = false, travelModeOverride = TravelMode.CAR)
                                 screenManager.pop()
                             }
                             .build()
@@ -57,9 +57,9 @@ class CarQuickStopsScreen(
                         Row.Builder()
                             .setTitle(carContext.getString(R.string.chip_work))
                             .apply { if (work.name.isNotBlank()) addText(work.name) }
-                            .setImage(CarIcon.Builder(IconCompat.createWithResource(carContext, R.drawable.ic_work)).build())
+                            .setImage(CarIconCache.get(carContext, R.drawable.ic_work))
                             .setOnClickListener {
-                                app.navEngine.previewRouteTo(work, autoStart = true, travelModeOverride = TravelMode.CAR)
+                                app.navEngine.previewRouteTo(work, autoStart = false, travelModeOverride = TravelMode.CAR)
                                 screenManager.pop()
                             }
                             .build()
@@ -68,11 +68,25 @@ class CarQuickStopsScreen(
             }
         }
 
+        if (asWaypoint && count < limit) {
+            count++
+            listBuilder.addItem(
+                Row.Builder()
+                    .setTitle(carContext.getString(R.string.turns_list_action))
+                    .setImage(CarIconCache.get(carContext, R.drawable.ic_maneuver_straight))
+                    .setOnClickListener {
+                        screenManager.push(CarTurnsListScreen(carContext, app))
+                    }
+                    .build()
+            )
+        }
+
         val categories = listOf(
             Triple(R.string.chip_mosque, "mosque", R.drawable.ic_mosque),
             Triple(R.string.chip_fuel, "gas station", R.drawable.ic_fuel),
             Triple(R.string.stop_coffee, "coffee shop", R.drawable.ic_coffee),
-            Triple(R.string.stop_pharmacy, "pharmacy", R.drawable.ic_pharmacy)
+            Triple(R.string.stop_pharmacy, "pharmacy", R.drawable.ic_pharmacy),
+            Triple(R.string.car_parking_label, "parking", R.drawable.ic_parking)
         )
 
         for ((titleRes, query, iconRes) in categories) {
@@ -81,10 +95,17 @@ class CarQuickStopsScreen(
             listBuilder.addItem(
                 Row.Builder()
                     .setTitle(carContext.getString(titleRes))
-                    .setImage(CarIcon.Builder(IconCompat.createWithResource(carContext, iconRes)).build())
+                    .setImage(CarIconCache.get(carContext, iconRes))
                     .setOnClickListener {
+                        // Use driving-safe PlaceListNavigationTemplate (works with keyboard locked!)
                         screenManager.push(
-                            CarSearchScreen(carContext, app, initialCategory = query, asWaypoint = asWaypoint)
+                            CarPlaceListScreen(
+                                carContext = carContext,
+                                app = app,
+                                title = carContext.getString(titleRes),
+                                categoryQuery = query,
+                                asWaypointStop = asWaypoint
+                            )
                         )
                     }
                     .build()
@@ -95,7 +116,7 @@ class CarQuickStopsScreen(
             listBuilder.addItem(
                 Row.Builder()
                     .setTitle(carContext.getString(R.string.car_search_action))
-                    .setImage(CarIcon.Builder(IconCompat.createWithResource(carContext, R.drawable.ic_search)).build())
+                    .setImage(CarIconCache.get(carContext, R.drawable.ic_search))
                     .setOnClickListener {
                         screenManager.push(CarSearchScreen(carContext, app, asWaypoint = asWaypoint))
                     }

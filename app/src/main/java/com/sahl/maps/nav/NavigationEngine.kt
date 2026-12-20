@@ -7,6 +7,7 @@ import com.sahl.maps.R
 import com.sahl.maps.data.*
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.Channel
@@ -17,10 +18,14 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import java.net.URLDecoder
 import java.util.Locale
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
+import kotlin.math.abs
 import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.roundToInt
 
 /**
@@ -39,13 +44,23 @@ class NavigationEngine(
     private val roadReports: RoadReportsStore? = null,
     private val cameraStore: CameraStore? = null
 ) {
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private val navDispatcher = Dispatchers.Default.limitedParallelism(1)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private val computeScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val computeScope = CoroutineScope(SupervisorJob() + navDispatcher)
     private val voice: VoiceGuidance? = if (enableVoice) runCatching { VoiceGuidance(appContext) }.getOrNull() else null
     private val routeIdCounter = AtomicLong(1L)
+    private val routingGeneration = AtomicLong(0L)
+    private var routingJob: Job? = null
+    private var fasterRouteJob: Job? = null
 
-    private fun speakSafely(text: String) {
-        runCatching { voice?.speak(text) }
+    private fun isArabicLocale(): Boolean =
+        appContext.resources.configuration.locales.get(0)?.language?.equals("ar", ignoreCase = true)
+            ?: Locale.getDefault().language.equals("ar", ignoreCase = true)
+
+    private fun speakSafely(text: String, priority: VoiceGuidance.Priority = VoiceGuidance.Priority.NORMAL) {
+        val isAr = isArabicLocale()
+        runCatching { voice?.speak(text, isArabic = isAr, priority = priority) }
     }
 
     private val _state = MutableStateFlow(
@@ -59,34 +74,49 @@ class NavigationEngine(
     val state: StateFlow<NavState> = _state.asStateFlow()
 
     // Tracks which distance tiers have already been spoken for the current step index
-    private var lastPromptStepIndex: Int = -1
-    private val spokenTiersForStep = HashSet<Int>()
-    private val announcedIncidentIds = HashSet<String>()
-    private val announcedReportIds = HashSet<String>()
-    private val dismissedReportIds = HashSet<String>()
-    private val cameraAlertCooldowns = HashMap<String, Long>()
+    @Volatile private var lastPromptStepIndex: Int = -1
+    private val spokenTiersForStep = ConcurrentHashMap.newKeySet<Int>()
+    private val announcedIncidentIds = ConcurrentHashMap.newKeySet<String>()
+    private val announcedReportIds = ConcurrentHashMap.newKeySet<String>()
+    private val dismissedReportIds = ConcurrentHashMap.newKeySet<String>()
+    private val cameraAlertCooldowns = ConcurrentHashMap<String, Long>()
     private val altRouteTracker = AlternativeRoutePolicy.AutoAdoptTracker()
-    private var lastIncidentsFetchMs: Long = 0L
-    private var lastRerouteTimeMs: Long = 0L
-    private var lastSpeedAlertTimeMs: Long = 0L
-    private var lastFasterRouteCheckMs: Long = 0L
-    private var navigationStartTimeMs: Long = 0L
+    private val precomputedGeoms = ConcurrentHashMap<Long, PrecomputedRouteGeometry>()
+    @Volatile private var lastIncidentsFetchMs: Long = 0L
+    @Volatile private var lastRerouteTimeMs: Long = 0L
+    @Volatile private var rerouteFailureCount: Int = 0
+    @Volatile private var lastSpeedAlertTimeMs: Long = 0L
+    @Volatile private var wasOverSpeedLimit: Boolean = false
+    @Volatile private var underLimitSinceMs: Long = 0L
+    @Volatile private var lastFasterRouteCheckMs: Long = 0L
+    @Volatile private var fasterRouteOfferedAtMs: Long = 0L
+    @Volatile private var navigationStartTimeMs: Long = 0L
+    @Volatile private var consecutiveOffRouteFixes: Int = 0
+    @Volatile private var consecutiveWrongWayFixes: Int = 0
+    @Volatile private var cachedActiveReports: List<RoadReport> = roadReports?.getActiveReports().orEmpty()
     private var simulationJob: Job? = null
 
-    private data class RealFix(val point: GeoPoint, val bearingDeg: Float, val accuracyMeters: Float)
+    private data class RealFix(
+        val point: GeoPoint,
+        val bearingDeg: Float,
+        val hasBearing: Boolean,
+        val accuracyMeters: Float
+    )
     private data class PendingLocationFix(
         val point: GeoPoint,
         val bearingDeg: Float,
+        val hasBearing: Boolean,
         val speedMps: Float,
         val accuracyMeters: Float,
         val fromSimulation: Boolean
     )
 
-    private var lastRealFix: RealFix? = null
-    private var smoothedSpeedKmh: Float? = null
-    private var lastFreeDriveSpeedLookupMs: Long = 0L
-    private var lastFreeDriveSpeedLookupPoint: GeoPoint? = null
-    private var lastCountryDetectPoint: GeoPoint? = null
+    @Volatile private var lastRealFix: RealFix? = null
+    @Volatile private var smoothedSpeedKmh: Float? = null
+    @Volatile private var lastFreeDriveSpeedLookupMs: Long = 0L
+    @Volatile private var lastFreeDriveSpeedLookupPoint: GeoPoint? = null
+    @Volatile private var lastCountryDetectPoint: GeoPoint? = null
+    @Volatile private var lastCountryDetectFailMs: Long = 0L
 
     @Volatile
     var currentCountryCode: String? = null
@@ -102,7 +132,8 @@ class NavigationEngine(
                     bearingDeg = fix.bearingDeg,
                     speedMps = fix.speedMps,
                     accuracyMeters = fix.accuracyMeters,
-                    fromSimulation = fix.fromSimulation
+                    fromSimulation = fix.fromSimulation,
+                    hasBearing = fix.hasBearing
                 )
             }
         }
@@ -110,22 +141,23 @@ class NavigationEngine(
 
     /**
      * Coalesces rapid GPS updates and runs snapping/corridor calculations off the main thread
-     * on [Dispatchers.Default].
+     * on the serialized navigation dispatcher.
      */
     fun submitLocationUpdate(
         point: GeoPoint,
         bearingDeg: Float,
         speedMps: Float,
         accuracyMeters: Float = 15f,
-        fromSimulation: Boolean = false
+        fromSimulation: Boolean = false,
+        hasBearing: Boolean = bearingDeg.isFinite() && bearingDeg != 0f
     ) {
         locationChannel.trySend(
-            PendingLocationFix(point, bearingDeg, speedMps, accuracyMeters, fromSimulation)
+            PendingLocationFix(point, bearingDeg, hasBearing, speedMps, accuracyMeters, fromSimulation)
         )
     }
 
     fun apiLanguageTag(): String {
-        return if (Locale.getDefault().language.equals("ar", ignoreCase = true)) "ar-SA" else "en-US"
+        return if (isArabicLocale()) "ar-SA" else "en-US"
     }
 
     fun setTravelMode(mode: TravelMode) {
@@ -133,17 +165,31 @@ class NavigationEngine(
         _state.update { it.copy(travelMode = mode) }
     }
 
+    fun setTrafficVisible(visible: Boolean) {
+        prefs.showTraffic = visible
+        _state.update {
+            it.copy(
+                showTraffic = visible,
+                incidents = if (visible) it.incidents else emptyList(),
+                upcomingIncident = if (visible) it.upcomingIncident else null
+            )
+        }
+    }
+
     fun toggleTraffic(): Boolean {
         val next = !_state.value.showTraffic
-        prefs.showTraffic = next
-        _state.update { it.copy(showTraffic = next, incidents = if (next) it.incidents else emptyList(), upcomingIncident = if (next) it.upcomingIncident else null) }
+        setTrafficVisible(next)
         return next
+    }
+
+    fun setVoiceMuted(muted: Boolean) {
+        prefs.voiceEnabled = !muted
+        _state.update { it.copy(voiceMuted = muted) }
     }
 
     fun toggleVoiceMute(): Boolean {
         val nextMuted = !_state.value.voiceMuted
-        prefs.voiceEnabled = !nextMuted
-        _state.update { it.copy(voiceMuted = nextMuted) }
+        setVoiceMuted(nextMuted)
         return nextMuted
     }
 
@@ -166,7 +212,7 @@ class NavigationEngine(
     fun saveCustomCameraHere(type: CameraType, label: String = ""): CameraPin? {
         val store = cameraStore ?: return null
         val cur = _state.value
-        val bearing = cur.bearingDegrees.takeIf { it.isFinite() && it != 0f }
+        val bearing = cur.bearingDegrees.takeIf { cur.hasValidBearing && it.isFinite() }
         val pin = store.saveCustomCamera(type, cur.displayLocation, bearing, label)
         // Avoid immediately alerting for the camera we just pinned
         cameraAlertCooldowns[pin.id] = System.currentTimeMillis()
@@ -188,6 +234,7 @@ class NavigationEngine(
         )
         announcedReportIds.add(saved.id)
         val updatedList = roadReports?.getActiveReports(now) ?: (cur.roadReports.filterNot { it.id == saved.id } + saved)
+        cachedActiveReports = updatedList
         _state.update { st ->
             val upcomingPair = if (st.mode == NavMode.NAVIGATING && st.route != null) {
                 GeoMath.findUpcomingReport(
@@ -211,6 +258,7 @@ class NavigationEngine(
     fun confirmUpcomingReport(reportId: String) {
         val updated = roadReports?.confirmReport(reportId)
             ?: _state.value.roadReports.map { if (it.id == reportId) it.copy(confirmations = it.confirmations + 1) else it }
+        cachedActiveReports = updated
         announcedReportIds.add(reportId)
         dismissedReportIds.add(reportId)
         _state.update { st ->
@@ -225,6 +273,7 @@ class NavigationEngine(
     fun dismissUpcomingReport(reportId: String) {
         val updated = roadReports?.dismissReport(reportId)
             ?: _state.value.roadReports.filterNot { it.id == reportId }
+        cachedActiveReports = updated
         dismissedReportIds.add(reportId)
         _state.update { st ->
             st.copy(
@@ -241,7 +290,8 @@ class NavigationEngine(
         val wasSimulating = cur.isSimulating
         if (wasSimulating) stopSimulation()
         val withWp = suggestion.route.copy(waypoints = cur.waypoints)
-        applySelectedRoute(listOf(withWp), 0, autoStart = true, waypoints = cur.waypoints)
+        fasterRouteOfferedAtMs = 0L
+        applySelectedRoute(listOf(withWp), 0, autoStart = true, waypoints = cur.waypoints, preserveTripStart = true)
         _state.update { it.copy(fasterRoute = null) }
         lastFasterRouteCheckMs = System.currentTimeMillis()
         announceTieredPromptIfNeeded()
@@ -249,6 +299,7 @@ class NavigationEngine(
     }
 
     fun dismissFasterRoute() {
+        fasterRouteOfferedAtMs = 0L
         lastFasterRouteCheckMs = System.currentTimeMillis()
         _state.update { it.copy(fasterRoute = null) }
     }
@@ -263,39 +314,22 @@ class NavigationEngine(
     }
 
     fun navigateToGeoUri(uri: Uri, autoStart: Boolean = true) {
-        val ssp = uri.schemeSpecificPart ?: return
-        val coordsPart = ssp.substringBefore("?")
-        val queryPart = uri.getQueryParameter("q")
-        val latLon = coordsPart.split(",").mapNotNull { it.trim().toDoubleOrNull() }
-
-        if (latLon.size >= 2 && (latLon[0] != 0.0 || latLon[1] != 0.0)) {
-            val label = queryPart?.substringAfter("(", "")?.substringBefore(")")
-                ?.takeIf { it.isNotBlank() } ?: appContext.getString(R.string.dropped_pin_title)
-            val dest = PlaceResult(
-                id = "geo:${latLon[0]},${latLon[1]}",
-                name = label,
-                address = "",
-                point = GeoPoint(latLon[0], latLon[1])
-            )
-            previewRouteTo(dest, autoStart = autoStart)
-            return
-        }
-
-        if (!queryPart.isNullOrBlank()) {
-            val qCoords = queryPart.substringBefore("(").split(",").mapNotNull { it.trim().toDoubleOrNull() }
-            if (qCoords.size >= 2) {
-                val label = queryPart.substringAfter("(", "").substringBefore(")")
-                    .takeIf { it.isNotBlank() } ?: appContext.getString(R.string.dropped_pin_title)
+        val parsed = parseGeoUri(uri) ?: return
+        when (parsed) {
+            is ParsedGeoTarget.Coordinates -> {
+                val label = parsed.label?.takeIf { it.isNotBlank() }
+                    ?: appContext.getString(R.string.dropped_pin_title)
                 val dest = PlaceResult(
-                    id = "geo:${qCoords[0]},${qCoords[1]}",
+                    id = "geo:${parsed.point.lat},${parsed.point.lon}",
                     name = label,
                     address = "",
-                    point = GeoPoint(qCoords[0], qCoords[1])
+                    point = parsed.point
                 )
                 previewRouteTo(dest, autoStart = autoStart)
-            } else {
+            }
+            is ParsedGeoTarget.Query -> {
                 scope.launch {
-                    searchPlaces(queryPart).onSuccess { list ->
+                    searchPlaces(parsed.text).onSuccess { list ->
                         list.firstOrNull()?.let { previewRouteTo(it, autoStart = autoStart) }
                     }
                 }
@@ -312,16 +346,13 @@ class NavigationEngine(
         }
         _state.update { it.copy(isSimulating = true) }
 
-        simulationJob = scope.launch {
+        simulationJob = computeScope.launch {
             val pts = route.points
             var segIdx = _state.value.traversedPointIndex.coerceIn(0, pts.lastIndex - 1)
             var segOffsetM = 0.0
             val tickMs = 400L
 
             while (isActive && _state.value.mode == NavMode.NAVIGATING && segIdx < pts.lastIndex) {
-                val a = pts[segIdx]
-                val b = pts[segIdx + 1]
-                val segLen = GeoMath.distanceMeters(a, b).coerceAtLeast(1.0)
                 val limitKmh = route.speedLimitSections
                     .firstOrNull { segIdx in it.startPointIndex..it.endPointIndex }
                     ?.maxSpeedKmh ?: 70
@@ -330,9 +361,14 @@ class NavigationEngine(
                 val stepM = speedMps * (tickMs / 1000.0)
 
                 segOffsetM += stepM
-                while (segOffsetM >= segLen && segIdx < pts.lastIndex - 1) {
-                    segOffsetM -= segLen
-                    segIdx++
+                while (segIdx < pts.lastIndex - 1) {
+                    val segLen = GeoMath.distanceMeters(pts[segIdx], pts[segIdx + 1]).coerceAtLeast(1.0)
+                    if (segOffsetM >= segLen) {
+                        segOffsetM -= segLen
+                        segIdx++
+                    } else {
+                        break
+                    }
                 }
                 val curA = pts[segIdx]
                 val curB = pts[segIdx + 1]
@@ -343,10 +379,10 @@ class NavigationEngine(
                     lon = curA.lon + (curB.lon - curA.lon) * t
                 )
                 val bearing = GeoMath.bearingDegrees(curA, curB)
-                onLocationUpdate(pos, bearing, speedMps, accuracyMeters = 4f, fromSimulation = true)
+                onLocationUpdate(pos, bearing, speedMps, accuracyMeters = 4f, fromSimulation = true, hasBearing = true)
 
                 if (segIdx >= pts.lastIndex - 1 && t >= 0.98) {
-                    onLocationUpdate(route.destination.point, bearing, speedMps, accuracyMeters = 4f, fromSimulation = true)
+                    onLocationUpdate(route.destination.point, bearing, speedMps, accuracyMeters = 4f, fromSimulation = true, hasBearing = true)
                     break
                 }
                 delay(tickMs)
@@ -454,16 +490,27 @@ class NavigationEngine(
         autoStart: Boolean = false,
         waypoints: List<PlaceResult> = emptyList(),
         vehicleHeadingDeg: Int? = null,
-        travelModeOverride: TravelMode? = null
+        travelModeOverride: TravelMode? = null,
+        isReroute: Boolean = false
     ) {
         val key = prefs.tomtomApiKey
         if (key.isBlank()) {
-            _state.update { it.copy(errorMessage = appContext.getString(R.string.missing_api_key)) }
+            _state.update {
+                it.copy(
+                    isRerouting = false,
+                    errorMessage = appContext.getString(R.string.missing_api_key)
+                )
+            }
             return
         }
         val mode = travelModeOverride ?: prefs.travelMode
-        savedPlaces.addRecent(destination)
-        scope.launch {
+        if (!isReroute) {
+            savedPlaces.addRecent(destination)
+        }
+        routingJob?.cancel()
+        val reqGen = routingGeneration.incrementAndGet()
+        val prevRouteId = _state.value.routeId
+        routingJob = scope.launch {
             val result = client.calculateRoutes(
                 origin = _state.value.currentLocation,
                 destination = destination,
@@ -477,25 +524,37 @@ class NavigationEngine(
                 waypoints = waypoints.map { it.point },
                 vehicleHeadingDeg = vehicleHeadingDeg
             )
+            // Drop stale response if a newer route request or stopNavigation() occurred
+            if (reqGen != routingGeneration.get()) return@launch
+            if (isReroute && (_state.value.mode != NavMode.NAVIGATING || _state.value.routeId != prevRouteId)) {
+                return@launch
+            }
             result.onSuccess { plans ->
+                rerouteFailureCount = 0
                 val withWp = plans.map { it.copy(waypoints = waypoints) }
-                applySelectedRoute(withWp, 0, autoStart, waypoints, mode)
+                applySelectedRoute(withWp, 0, autoStart, waypoints, mode, preserveTripStart = isReroute)
                 if (autoStart) {
-                    runCatching { NavigationService.start(appContext) }
+                    if (!isReroute) runCatching { NavigationService.start(appContext) }
                     runCatching { announceTieredPromptIfNeeded() }
                 }
             }.onFailure { err ->
+                if (isReroute) rerouteFailureCount = (rerouteFailureCount + 1).coerceAtMost(4)
+                val friendlyMsg = when (err) {
+                    is TomTomQuotaException -> appContext.getString(R.string.route_error_quota)
+                    is TomTomAuthException -> appContext.getString(R.string.route_error_auth)
+                    else -> err.message ?: appContext.getString(R.string.route_error)
+                }
                 _state.update {
                     it.copy(
                         isRerouting = false,
-                        errorMessage = err.message ?: appContext.getString(R.string.route_error)
+                        errorMessage = friendlyMsg
                     )
                 }
             }
         }
     }
 
-    fun selectAlternativeRoute(index: Int) {
+    fun selectAlternativeRoute(index: Int, silentAutoAdopt: Boolean = false) {
         val cur = _state.value
         if (index !in cur.alternatives.indices) return
         val keepNavigating = cur.mode == NavMode.NAVIGATING
@@ -505,8 +564,13 @@ class NavigationEngine(
             index,
             autoStart = keepNavigating,
             waypoints = cur.waypoints,
-            travelMode = cur.travelMode
+            travelMode = cur.travelMode,
+            preserveTripStart = keepNavigating,
+            snapImmediatelyPoint = if (silentAutoAdopt) cur.currentLocation else null
         )
+        if (silentAutoAdopt && !cur.voiceMuted) {
+            speakSafely(appContext.getString(R.string.route_switched_spoken), VoiceGuidance.Priority.NORMAL)
+        }
     }
 
     fun cycleAlternativeRoute() {
@@ -521,43 +585,72 @@ class NavigationEngine(
         index: Int,
         autoStart: Boolean,
         waypoints: List<PlaceResult>,
-        travelMode: TravelMode = _state.value.travelMode
+        travelMode: TravelMode = _state.value.travelMode,
+        preserveTripStart: Boolean = false,
+        snapImmediatelyPoint: GeoPoint? = null
     ) {
         val plan = plans.getOrNull(index) ?: return
         resetPromptTracking()
-        val firstStepIdx = if (plan.steps.size > 1 && plan.steps[0].maneuver == ManeuverKind.DEPART) 1 else 0
-        val distToStep = plan.steps.getOrNull(firstStepIdx)?.routeOffsetMeters
-            ?.takeIf { it > 0 }
-            ?: plan.steps.getOrNull(firstStepIdx)?.let {
-                GeoMath.distanceMeters(_state.value.currentLocation, it.point).roundToInt()
-            } ?: plan.lengthMeters
+        consecutiveOffRouteFixes = 0
+        consecutiveWrongWayFixes = 0
+        val newRouteId = routeIdCounter.incrementAndGet()
+        val geom = GeoMath.precomputeRoute(plan.points)
+        precomputedGeoms.clear()
+        precomputedGeoms[newRouteId] = geom
 
-        if (autoStart) {
+        var initialTraversed = 0
+        var initialSnapped: GeoPoint? = null
+        var firstStepIdx = if (plan.steps.size > 1 && plan.steps[0].maneuver == ManeuverKind.DEPART) 1 else 0
+        var remainingDist = plan.lengthMeters
+        var remainingSec = plan.travelTimeSeconds
+        if (snapImmediatelyPoint != null && plan.points.size >= 2) {
+            val snap = GeoMath.snapToPolylineBearingAware(
+                snapImmediatelyPoint, geom, 0, _state.value.bearingDegrees, _state.value.hasValidBearing
+            )
+            initialTraversed = snap.segmentIndex
+            initialSnapped = snap.snappedPoint
+            val scale = if (geom.totalLengthMeters > 1.0) plan.lengthMeters / geom.totalLengthMeters else 1.0
+            val scaledAlong = snap.distanceAlongRouteMeters * scale
+            remainingDist = snap.remainingDistanceMeters.roundToInt()
+            remainingSec = EtaMath.remainingSeconds(plan.steps, scaledAlong, plan.lengthMeters.toDouble(), plan.travelTimeSeconds)
+            while (firstStepIdx < plan.steps.lastIndex && plan.steps[firstStepIdx].routeOffsetMeters > 0 &&
+                scaledAlong > plan.steps[firstStepIdx].routeOffsetMeters + 12.0
+            ) {
+                firstStepIdx++
+            }
+        }
+        val distToStep = plan.steps.getOrNull(firstStepIdx)?.routeOffsetMeters
+            ?.takeIf { it > 0 && snapImmediatelyPoint == null }
+            ?: plan.steps.getOrNull(firstStepIdx)?.let {
+                GeoMath.distanceMeters(snapImmediatelyPoint ?: _state.value.currentLocation, it.point).roundToInt()
+            } ?: remainingDist
+
+        if (autoStart && !preserveTripStart) {
             navigationStartTimeMs = System.currentTimeMillis()
             lastFasterRouteCheckMs = navigationStartTimeMs
         }
         _state.update {
-            val upcoming = if (autoStart) GeoMath.findUpcomingIncident(it.incidents, plan.points, 0) else null
-            val activeReports = roadReports?.getActiveReports() ?: it.roadReports
+            val upcoming = if (autoStart) GeoMath.findUpcomingIncident(it.incidents, plan.points, initialTraversed) else null
+            val activeReports = cachedActiveReports
             val upcomingRep = if (autoStart) {
-                GeoMath.findUpcomingReport(activeReports.filterNot { r -> r.id in dismissedReportIds }, plan.points, 0)
+                GeoMath.findUpcomingReport(activeReports.filterNot { r -> r.id in dismissedReportIds }, plan.points, initialTraversed)
             } else null
             it.copy(
                 mode = if (autoStart) NavMode.NAVIGATING else NavMode.PREVIEW,
-                routeId = routeIdCounter.incrementAndGet(),
+                routeId = newRouteId,
                 route = plan,
                 alternatives = plans,
                 selectedRouteIndex = index,
                 waypoints = waypoints,
-                traversedPointIndex = 0,
-                snappedLocation = null,
+                traversedPointIndex = initialTraversed,
+                snappedLocation = initialSnapped,
                 currentStepIndex = firstStepIdx,
                 distanceToNextStepMeters = distToStep,
-                remainingDistanceMeters = plan.lengthMeters,
-                remainingTimeSeconds = plan.travelTimeSeconds,
+                remainingDistanceMeters = remainingDist,
+                remainingTimeSeconds = remainingSec,
                 trafficDelaySeconds = plan.trafficDelaySeconds,
                 currentSpeedLimitKmh = if (travelMode == TravelMode.CAR) {
-                    plan.speedLimitSections.firstOrNull()?.maxSpeedKmh
+                    plan.speedLimitSections.firstOrNull { initialTraversed in it.startPointIndex..it.endPointIndex }?.maxSpeedKmh
                 } else null,
                 travelMode = travelMode,
                 upcomingIncident = upcoming,
@@ -567,6 +660,7 @@ class NavigationEngine(
                 fasterRoute = null,
                 tripSummary = null,
                 isOverSpeedLimit = false,
+                speedAlertLevel = SpeedAlertLevel.NORMAL,
                 isRerouting = false,
                 errorMessage = null
             )
@@ -609,11 +703,23 @@ class NavigationEngine(
     }
 
     fun stopNavigation() {
+        routingGeneration.incrementAndGet()
+        routingJob?.cancel()
+        routingJob = null
+        fasterRouteJob?.cancel()
+        fasterRouteJob = null
         stopSimulation()
         resetPromptTracking()
         announcedIncidentIds.clear()
         announcedReportIds.clear()
         altRouteTracker.reset()
+        precomputedGeoms.clear()
+        consecutiveOffRouteFixes = 0
+        consecutiveWrongWayFixes = 0
+        rerouteFailureCount = 0
+        wasOverSpeedLimit = false
+        underLimitSinceMs = 0L
+        fasterRouteOfferedAtMs = 0L
         _state.update {
             it.copy(
                 mode = NavMode.EXPLORE,
@@ -638,6 +744,7 @@ class NavigationEngine(
                 isSimulating = false,
                 tripSummary = null,
                 isOverSpeedLimit = false,
+                speedAlertLevel = SpeedAlertLevel.NORMAL,
                 isRerouting = false,
                 errorMessage = null
             )
@@ -651,44 +758,57 @@ class NavigationEngine(
         bearingDeg: Float,
         speedMps: Float,
         accuracyMeters: Float = 15f,
-        fromSimulation: Boolean = false
+        fromSimulation: Boolean = false,
+        hasBearing: Boolean = bearingDeg.isFinite() && bearingDeg != 0f
     ) {
         if (!point.lat.isFinite() || !point.lon.isFinite()) return
-        // Remember where the phone really is, even while a simulation hides real fixes,
-        // so stopping the simulation can return the user to their true position.
         if (!fromSimulation) {
             lastRealFix = RealFix(
                 point = point,
                 bearingDeg = if (bearingDeg.isFinite()) bearingDeg else 0f,
+                hasBearing = hasBearing && bearingDeg.isFinite(),
                 accuracyMeters = if (accuracyMeters.isFinite()) accuracyMeters else 15f
             )
             detectCountryCodeIfNeeded(point)
         }
-        // While a simulated drive runs, real GPS fixes (phone, car, foreground service) must not
-        // mix with simulated ones: they made the car jump, read 0 km/h and trigger false reroutes.
         if (_state.value.isSimulating && !fromSimulation) return
         val safeBearing = if (bearingDeg.isFinite()) bearingDeg else 0f
-        val safeSpeedMps = if (speedMps.isFinite() && speedMps >= 0f) speedMps else 0f
         val safeAccuracy = if (accuracyMeters.isFinite()) accuracyMeters else 15f
 
         val speedKmh = if (fromSimulation) {
+            val safeSpeedMps = if (speedMps.isFinite() && speedMps >= 0f) speedMps else 0f
             max(0, (safeSpeedMps * 3.6f).roundToInt())
+        } else if (speedMps < 0f || !speedMps.isFinite()) {
+            // Preserve last smoothed speed when provider reports no speed rather than halving to 0
+            (smoothedSpeedKmh ?: 0f).roundToInt().coerceAtLeast(0)
         } else {
-            val smoothed = SpeedHudPolicy.smoothSpeedKmh(smoothedSpeedKmh, safeSpeedMps)
+            val smoothed = SpeedHudPolicy.smoothSpeedKmh(smoothedSpeedKmh, speedMps)
             smoothedSpeedKmh = smoothed
             smoothed.roundToInt().coerceAtLeast(0)
         }
         val cur = _state.value
-        val hasValidBearing = speedKmh >= MIN_BEARING_SPEED_KMH && safeBearing > 0f
+        val curRouteId = cur.routeId
+        // Due-North (0.0f) is valid when the Location explicitly reports hasBearing == true
+        val hasValidBearing = speedKmh >= MIN_BEARING_SPEED_KMH && hasBearing && safeBearing.isFinite()
 
         if (cur.mode != NavMode.NAVIGATING || cur.route == null) {
             val isCarMode = cur.travelMode == TravelMode.CAR
             val freeLimit = if (isCarMode) cur.currentSpeedLimitKmh else null
-            val freeOverLimit = if (isCarMode) SpeedHudPolicy.isOverSpeedLimit(speedKmh, freeLimit) else false
+            val freeLevel = if (isCarMode) SpeedHudPolicy.alertLevel(speedKmh, freeLimit) else SpeedAlertLevel.NORMAL
+            val freeOverLimit = freeLevel == SpeedAlertLevel.OVER_RED
             val effectiveFreeBearing = if (hasValidBearing) safeBearing else cur.bearingDegrees
             val nowMs = System.currentTimeMillis()
             val camAlert = if (isCarMode && !fromSimulation && prefs.speedAlertsEnabled) {
-                evaluateApproachingCamera(point, effectiveFreeBearing, hasValidBearing, nowMs, cur.voiceMuted)
+                evaluateApproachingCamera(
+                    point = point,
+                    bearingDeg = effectiveFreeBearing,
+                    hasReliableBearing = hasValidBearing || cur.hasValidBearing,
+                    speedKmh = speedKmh.toFloat(),
+                    nowMs = nowMs,
+                    voiceMuted = cur.voiceMuted,
+                    routePoints = null,
+                    traversedIndex = 0
+                )
             } else null
             _state.update {
                 it.copy(
@@ -696,48 +816,61 @@ class NavigationEngine(
                     snappedLocation = null,
                     accuracyMeters = safeAccuracy,
                     bearingDegrees = effectiveFreeBearing,
+                    hasValidBearing = hasValidBearing || it.hasValidBearing,
+                    hasLocationFix = if (fromSimulation) it.hasLocationFix else true,
                     speedKmh = speedKmh,
                     isOverSpeedLimit = freeOverLimit,
+                    speedAlertLevel = freeLevel,
                     upcomingCamera = camAlert?.camera,
                     distanceToUpcomingCameraMeters = camAlert?.distanceMeters
                 )
             }
             if (isCarMode && !fromSimulation) {
-                refreshFreeDriveSpeedLimitIfDue(point, nowMs)
+                refreshFreeDriveSpeedLimitIfDue(point, speedKmh, nowMs)
             }
             return
         }
 
         val route = cur.route
+        val geom = precomputedGeoms.getOrPut(curRouteId) { GeoMath.precomputeRoute(route.points) }
         // Drop stops already reached so a reroute never sends the driver back to them.
         var pendingStops = cur.waypoints
         while (pendingStops.isNotEmpty() &&
             GeoMath.distanceMeters(point, pendingStops.first().point) <= STOP_REACHED_M
         ) {
             pendingStops = pendingStops.drop(1)
+            if (!cur.voiceMuted) speakSafely(appContext.getString(R.string.arrived_at_stop), VoiceGuidance.Priority.HIGH)
         }
-        val distToDest = GeoMath.distanceMeters(point, route.destination.point)
-        if (distToDest <= ARRIVAL_THRESHOLD_M) {
+        val distToDestCentroid = GeoMath.distanceMeters(point, route.destination.point)
+        val distToRouteEnd = route.points.lastOrNull()?.let { GeoMath.distanceMeters(point, it) } ?: distToDestCentroid
+        val effectiveDestDist = min(distToDestCentroid, distToRouteEnd)
+        if (effectiveDestDist <= ARRIVAL_THRESHOLD_M ||
+            (cur.remainingDistanceMeters in 1..35 && cur.currentStepIndex >= max(0, route.steps.lastIndex))
+        ) {
             stopSimulation()
             val now = System.currentTimeMillis()
             val elapsedSec = if (navigationStartTimeMs > 0L) {
                 ((now - navigationStartTimeMs) / 1000L).toInt().coerceAtLeast(1)
             } else route.travelTimeSeconds
-            // Auto-save parked car pin on arrival
-            savedPlaces.parkedCar = ParkedCar(
-                point = point,
-                savedAtMillis = now,
-                address = route.destination.name
-            )
+            if (cur.travelMode == TravelMode.CAR && !fromSimulation && !cur.isSimulating) {
+                savedPlaces.parkedCar = ParkedCar(
+                    point = point,
+                    savedAtMillis = now,
+                    address = route.destination.name
+                )
+            }
             _state.update {
+                if (it.mode != NavMode.NAVIGATING || it.routeId != curRouteId) return@update it
                 it.copy(
                     mode = NavMode.ARRIVED,
                     currentLocation = point,
-                    snappedLocation = route.destination.point,
+                    snappedLocation = route.points.lastOrNull() ?: route.destination.point,
                     accuracyMeters = safeAccuracy,
+                    hasLocationFix = if (fromSimulation) it.hasLocationFix else true,
                     traversedPointIndex = route.points.lastIndex.coerceAtLeast(0),
                     speedKmh = speedKmh,
                     isOverSpeedLimit = false,
+                    speedAlertLevel = SpeedAlertLevel.NORMAL,
                     upcomingIncident = null,
                     upcomingReport = null,
                     distanceToUpcomingReportMeters = null,
@@ -756,18 +889,25 @@ class NavigationEngine(
                     remainingTimeSeconds = 0
                 )
             }
-            if (!cur.voiceMuted) speakSafely(appContext.getString(R.string.arrived))
+            if (!cur.voiceMuted) speakSafely(appContext.getString(R.string.arrived), VoiceGuidance.Priority.HIGH)
             NavigationService.stopIfIdle(appContext, NavMode.ARRIVED)
             return
         }
 
-        // Forward-biased polyline snap prevents backward jumps on U-turns / cloverleafs
-        val snap = GeoMath.snapToPolyline(point, route.points, hintSegmentIndex = cur.traversedPointIndex)
-        // A weak GPS fix (towers, tunnels, parking) widens the margin to avoid false reroutes.
+        // Distance-bounded, bearing-aware polyline snap prevents U-turn/roundabout/return-leg jumps
+        val snap = GeoMath.snapToPolylineBearingAware(
+            point = point,
+            geom = geom,
+            hintSegmentIndex = cur.traversedPointIndex,
+            bearingDeg = safeBearing,
+            hasValidBearing = hasValidBearing
+        )
         val offRouteLimit = (safeAccuracy * 1.5).coerceIn(OFF_ROUTE_THRESHOLD_M, MAX_OFF_ROUTE_THRESHOLD_M)
         val isOnRoute = snap.distanceOffRouteMeters <= offRouteLimit
-        // Strict road-snap: only snap when within 18m AND GPS bearing is within 45 deg of segment.
-        // Otherwise show the driver's real filtered GPS position and heading immediately.
+        val segBearing = geom.segmentBearings.getOrNull(snap.segmentIndex)?.takeIf { it.isFinite() }
+        val isWrongWay = isOnRoute && hasValidBearing && speedKmh >= 15 && segBearing != null &&
+            abs(GeoMath.shortestAngleDelta(safeBearing, segBearing)) > WRONG_WAY_ANGLE_DEG
+
         val snapAligned = GeoMath.isSnapAligned(
             snap = snap,
             polyline = route.points,
@@ -777,98 +917,147 @@ class NavigationEngine(
         val snappedPos = if (snapAligned) snap.snappedPoint else point
         val alongDist = snap.distanceAlongRouteMeters
         val totalLen = snap.totalRouteLengthMeters.takeIf { it > 1.0 } ?: route.lengthMeters.toDouble().coerceAtLeast(1.0)
+        val offsetScale = route.lengthMeters.toDouble() / totalLen
+        val scaledAlong = alongDist * offsetScale
         val remainingDist = snap.remainingDistanceMeters.roundToInt()
         val remainingSec = EtaMath.remainingSeconds(
             steps = route.steps,
-            alongMeters = alongDist * (route.lengthMeters / totalLen),
+            alongMeters = scaledAlong,
             routeLengthMeters = route.lengthMeters.toDouble(),
             routeTravelSeconds = route.travelTimeSeconds
         )
 
-        // Reliable along-route step progression
+        // Advance steps only when aligned with route (prevents skipping turns on loops/overpasses)
         var stepIdx = cur.currentStepIndex.coerceIn(0, max(0, route.steps.lastIndex))
-        while (stepIdx < route.steps.lastIndex) {
-            val step = route.steps[stepIdx]
-            val passedByOffset = step.routeOffsetMeters > 0 && alongDist >= (step.routeOffsetMeters - STEP_ADVANCE_THRESHOLD_M)
-            val passedByProximity = GeoMath.distanceMeters(snappedPos, step.point) <= STEP_ADVANCE_THRESHOLD_M
-            if (passedByOffset || passedByProximity) {
-                stepIdx++
-            } else {
-                break
+        if (snapAligned || isOnRoute) {
+            while (stepIdx < route.steps.lastIndex) {
+                val step = route.steps[stepIdx]
+                val passedDepart = stepIdx == 0 && step.maneuver == ManeuverKind.DEPART && scaledAlong > 25.0
+                val passedByOffset = step.routeOffsetMeters > 0 && scaledAlong >= (step.routeOffsetMeters + STEP_ADVANCE_AFTER_M)
+                val passedByProximity = abs(scaledAlong - step.routeOffsetMeters) <= 75.0 &&
+                    GeoMath.distanceMeters(snappedPos, step.point) <= STEP_PROXIMITY_ADVANCE_M
+                if (passedDepart || passedByOffset || passedByProximity) {
+                    stepIdx++
+                } else {
+                    break
+                }
             }
         }
 
         val activeStep = route.steps.getOrNull(stepIdx)
         val distToStep = if (activeStep != null && activeStep.routeOffsetMeters > 0) {
-            (activeStep.routeOffsetMeters - alongDist).roundToInt().coerceAtLeast(0)
+            (activeStep.routeOffsetMeters - scaledAlong).roundToInt().coerceAtLeast(0)
         } else {
             activeStep?.let { GeoMath.distanceMeters(snappedPos, it.point).roundToInt() } ?: remainingDist
         }
 
-        // Ignore low-speed GPS bearing noise (< 3 km/h); never snap bearing if misaligned
         val effectiveBearing = when {
             hasValidBearing -> safeBearing
             speedKmh < MIN_BEARING_SPEED_KMH -> cur.bearingDegrees
-            snapAligned && snap.segmentIndex < route.points.lastIndex ->
-                GeoMath.bearingDegrees(route.points[snap.segmentIndex], route.points[snap.segmentIndex + 1])
+            snapAligned && segBearing != null -> segBearing
             else -> cur.bearingDegrees
         }
 
-        // Live speed limit lookup from snapped segment index
         val routeSpeedLimit = route.speedLimitSections
             .firstOrNull { snap.segmentIndex in it.startPointIndex..it.endPointIndex }
             ?.maxSpeedKmh
         val speedLimit = routeSpeedLimit ?: cur.currentSpeedLimitKmh
+        val speedLevel = SpeedHudPolicy.alertLevel(speedKmh, speedLimit)
         val overLimit = SpeedHudPolicy.isOverSpeedLimit(speedKmh, speedLimit, SPEED_ALERT_TOLERANCE_KMH)
 
         val now = System.currentTimeMillis()
-        if (overLimit && speedLimit != null && prefs.speedAlertsEnabled && !cur.voiceMuted &&
-            (now - lastSpeedAlertTimeMs) > SPEED_ALERT_COOLDOWN_MS
-        ) {
-            lastSpeedAlertTimeMs = now
-            speakSafely(appContext.getString(R.string.speed_alert_spoken, speedLimit))
+        // Per-episode hysteresis for speed limit voice alert (no repetitive 25s nagging)
+        if (overLimit) {
+            underLimitSinceMs = 0L
+            if (!wasOverSpeedLimit && speedLimit != null && prefs.speedAlertsEnabled && !cur.voiceMuted &&
+                (now - lastSpeedAlertTimeMs) > SPEED_ALERT_COOLDOWN_MS
+            ) {
+                wasOverSpeedLimit = true
+                lastSpeedAlertTimeMs = now
+                speakSafely(appContext.getString(R.string.speed_alert_spoken, speedLimit), VoiceGuidance.Priority.LOW)
+            }
+        } else if (speedLimit != null && speedKmh <= speedLimit + 2) {
+            if (underLimitSinceMs == 0L) underLimitSinceMs = now
+            if (now - underLimitSinceMs > 10_000L) {
+                wasOverSpeedLimit = false
+            }
         }
 
-        // Auto-adopt a displayed alternative route when the driver physically turns onto it (~45m)
+        // Auto-adopt a displayed alternative route when driver physically turns onto it (~45m)
         if (!fromSimulation && cur.alternatives.size > 1) {
             val adoptedIdx = altRouteTracker.update(
                 currentPos = point,
                 activeRouteDistMeters = snap.distanceOffRouteMeters,
                 alternatives = cur.alternatives,
-                activeRouteIndex = cur.selectedRouteIndex
+                activeRouteIndex = cur.selectedRouteIndex,
+                currentBearingDeg = if (hasValidBearing) safeBearing else null,
+                accuracyMeters = safeAccuracy
             )
             if (adoptedIdx != null) {
-                selectAlternativeRoute(adoptedIdx)
+                selectAlternativeRoute(adoptedIdx, silentAutoAdopt = true)
                 return
             }
         }
 
-        val shouldReroute = !isOnRoute &&
+        // Off-route hysteresis (3 consecutive fixes) + wrong-way detection
+        if (!isOnRoute) {
+            consecutiveOffRouteFixes++
+        } else {
+            consecutiveOffRouteFixes = 0
+        }
+        if (isWrongWay) {
+            consecutiveWrongWayFixes++
+        } else {
+            consecutiveWrongWayFixes = 0
+        }
+        val rerouteCooldownMs = (REROUTE_COOLDOWN_MS * (1L shl rerouteFailureCount.coerceAtMost(2))).coerceAtMost(60_000L)
+        val shouldReroute = (consecutiveOffRouteFixes >= OFF_ROUTE_CONSECUTIVE_FIXES ||
+            consecutiveWrongWayFixes >= OFF_ROUTE_CONSECUTIVE_FIXES) &&
             !cur.isRerouting &&
-            (now - lastRerouteTimeMs) > REROUTE_COOLDOWN_MS
+            (now - lastRerouteTimeMs) > rerouteCooldownMs
 
-        val upcomingIncident = GeoMath.findUpcomingIncident(cur.incidents, route.points, snap.segmentIndex)
-        val activeReports = roadReports?.getActiveReports(now) ?: cur.roadReports
+        val effectiveTraversed = if (snapAligned) snap.segmentIndex else cur.traversedPointIndex
+        val upcomingIncident = GeoMath.findUpcomingIncident(cur.incidents, route.points, effectiveTraversed)
+        val activeReports = cachedActiveReports
         val upcomingReportPair = GeoMath.findUpcomingReport(
             activeReports.filterNot { it.id in dismissedReportIds },
             route.points,
-            snap.segmentIndex
+            effectiveTraversed
         )
 
         val isCarMode = cur.travelMode == TravelMode.CAR
         val camAlert = if (isCarMode && !fromSimulation && prefs.speedAlertsEnabled) {
-            evaluateApproachingCamera(snappedPos, effectiveBearing, hasValidBearing, now, cur.voiceMuted)
+            evaluateApproachingCamera(
+                point = snappedPos,
+                bearingDeg = effectiveBearing,
+                hasReliableBearing = hasValidBearing || cur.hasValidBearing,
+                speedKmh = speedKmh.toFloat(),
+                nowMs = now,
+                voiceMuted = cur.voiceMuted,
+                routePoints = route.points,
+                traversedIndex = effectiveTraversed
+            )
         } else null
+
+        // Auto-dismiss stale faster-route suggestion after 90s
+        val clearStaleFasterRoute = cur.fasterRoute != null &&
+            fasterRouteOfferedAtMs > 0L && (now - fasterRouteOfferedAtMs) > 90_000L
+
         _state.update {
+            // Guard against overwriting stopNavigation() or a newer route switch!
+            if (it.mode != NavMode.NAVIGATING || it.routeId != curRouteId) return@update it
             it.copy(
                 currentLocation = point,
                 snappedLocation = snappedPos,
                 accuracyMeters = safeAccuracy,
                 bearingDegrees = effectiveBearing,
+                hasValidBearing = hasValidBearing || it.hasValidBearing,
+                hasLocationFix = if (fromSimulation) it.hasLocationFix else true,
                 speedKmh = speedKmh,
                 currentSpeedLimitKmh = if (isCarMode) speedLimit else null,
                 isOverSpeedLimit = if (isCarMode) overLimit else false,
-                traversedPointIndex = snap.segmentIndex,
+                speedAlertLevel = if (isCarMode) speedLevel else SpeedAlertLevel.NORMAL,
+                traversedPointIndex = effectiveTraversed,
                 waypoints = pendingStops,
                 currentStepIndex = stepIdx,
                 distanceToNextStepMeters = distToStep,
@@ -880,23 +1069,27 @@ class NavigationEngine(
                 distanceToUpcomingReportMeters = upcomingReportPair?.second,
                 upcomingCamera = camAlert?.camera,
                 distanceToUpcomingCameraMeters = camAlert?.distanceMeters,
+                fasterRoute = if (clearStaleFasterRoute) null else it.fasterRoute,
                 isRerouting = it.isRerouting || shouldReroute
             )
         }
 
         if (isCarMode && routeSpeedLimit == null && !fromSimulation) {
-            refreshFreeDriveSpeedLimitIfDue(point, now)
+            refreshFreeDriveSpeedLimitIfDue(point, speedKmh, now)
         }
 
         if (shouldReroute) {
             lastRerouteTimeMs = now
-            if (!cur.voiceMuted) speakSafely(appContext.getString(R.string.rerouting))
+            consecutiveOffRouteFixes = 0
+            consecutiveWrongWayFixes = 0
+            if (!cur.voiceMuted) speakSafely(appContext.getString(R.string.rerouting), VoiceGuidance.Priority.HIGH)
             previewRouteTo(
                 route.destination,
                 autoStart = true,
                 waypoints = pendingStops,
                 vehicleHeadingDeg = if (hasValidBearing) safeBearing.roundToInt() else null,
-                travelModeOverride = cur.travelMode
+                travelModeOverride = cur.travelMode,
+                isReroute = true
             )
         } else {
             announceTieredPromptIfNeeded()
@@ -910,34 +1103,54 @@ class NavigationEngine(
         point: GeoPoint,
         bearingDeg: Float,
         hasReliableBearing: Boolean,
+        speedKmh: Float,
         nowMs: Long,
-        voiceMuted: Boolean
+        voiceMuted: Boolean,
+        routePoints: List<GeoPoint>?,
+        traversedIndex: Int
     ): CameraAlertState? {
         val store = cameraStore ?: return null
         val allCameras = store.getAllCameras()
         if (allCameras.isEmpty()) return null
-        val alert = CameraAlertEngine.findApproachingCamera(
+        // 1. Visual HUD tracking (no cooldown suppression -> banner stays visible & counts down smoothly!)
+        val visibleAlert = CameraAlertEngine.findVisibleApproachingCamera(
             cameras = allCameras,
             currentPos = point,
             currentBearingDeg = bearingDeg,
             hasReliableBearing = hasReliableBearing,
-            cooldownMap = cameraAlertCooldowns,
-            nowMs = nowMs
+            speedKmh = speedKmh,
+            routePoints = routePoints,
+            traversedPointIndex = traversedIndex
         ) ?: return null
-        cameraAlertCooldowns[alert.camera.id] = nowMs
-        if (!voiceMuted) {
-            speakSafely(
-                appContext.getString(
-                    R.string.camera_ahead_spoken,
-                    cameraTypeLabel(alert.camera.type),
-                    alert.distanceMeters
+
+        // 2. Voice cooldown gated separately so TTS speaks once per 90s while banner counts down
+        val lastSpoken = cameraAlertCooldowns[visibleAlert.camera.id]
+        if (lastSpoken == null || (nowMs - lastSpoken) >= CameraAlertEngine.DEFAULT_COOLDOWN_MS) {
+            cameraAlertCooldowns[visibleAlert.camera.id] = nowMs
+            // Prune stale cooldown entries to prevent unbounded growth
+            if (cameraAlertCooldowns.size > 200) {
+                cameraAlertCooldowns.entries.removeIf { (nowMs - it.value) > CameraAlertEngine.DEFAULT_COOLDOWN_MS * 2 }
+            }
+            if (!voiceMuted) {
+                val roundedDist = roundVoiceDistance(visibleAlert.distanceMeters)
+                speakSafely(
+                    appContext.getString(
+                        R.string.camera_ahead_spoken,
+                        cameraTypeLabel(visibleAlert.camera.type),
+                        roundedDist
+                    ),
+                    VoiceGuidance.Priority.HIGH
                 )
-            )
+            }
         }
-        return alert
+        return visibleAlert
     }
 
     private fun detectCountryCodeIfNeeded(point: GeoPoint) {
+        val now = System.currentTimeMillis()
+        if (currentCountryCode == null && (now - lastCountryDetectFailMs) < COUNTRY_DETECT_FAIL_COOLDOWN_MS) {
+            return
+        }
         val prev = lastCountryDetectPoint
         if (prev != null && currentCountryCode != null && GeoMath.distanceMeters(prev, point) < COUNTRY_DETECT_MIN_MOVE_M) {
             return
@@ -953,20 +1166,22 @@ class NavigationEngine(
             }.getOrNull()
             if (code != null) {
                 currentCountryCode = code
+            } else {
+                lastCountryDetectFailMs = System.currentTimeMillis()
             }
         }
     }
 
-    private fun refreshFreeDriveSpeedLimitIfDue(point: GeoPoint, nowMs: Long) {
+    private fun refreshFreeDriveSpeedLimitIfDue(point: GeoPoint, speedKmh: Int, nowMs: Long) {
         val apiKey = prefs.tomtomApiKey
         if (apiKey.isBlank()) return
+        // Protect TomTom daily quota: never query speed limits while parked or barely moving
+        if (speedKmh < 12) return
         val elapsed = nowMs - lastFreeDriveSpeedLookupMs
         val prevPt = lastFreeDriveSpeedLookupPoint
         val movedM = if (prevPt != null) GeoMath.distanceMeters(prevPt, point) else Double.MAX_VALUE
         if (elapsed < FREE_DRIVE_SPEED_LIMIT_MIN_INTERVAL_MS) return
-        if (prevPt != null && movedM < FREE_DRIVE_SPEED_LIMIT_MIN_MOVE_M && elapsed < FREE_DRIVE_SPEED_LIMIT_MAX_AGE_MS) {
-            return
-        }
+        if (prevPt != null && movedM < FREE_DRIVE_SPEED_LIMIT_MIN_MOVE_M) return
         lastFreeDriveSpeedLookupMs = nowMs
         lastFreeDriveSpeedLookupPoint = point
         computeScope.launch(Dispatchers.IO) {
@@ -983,13 +1198,11 @@ class NavigationEngine(
                                     ?.maxSpeedKmh
                             } else null
                             val effectiveLimit = activeRouteLimit ?: limit
+                            val lvl = SpeedHudPolicy.alertLevel(st.speedKmh, effectiveLimit)
                             st.copy(
                                 currentSpeedLimitKmh = effectiveLimit,
-                                isOverSpeedLimit = SpeedHudPolicy.isOverSpeedLimit(
-                                    st.speedKmh,
-                                    effectiveLimit,
-                                    SPEED_ALERT_TOLERANCE_KMH
-                                )
+                                isOverSpeedLimit = lvl == SpeedAlertLevel.OVER_RED,
+                                speedAlertLevel = lvl
                             )
                         }
                     }
@@ -1003,7 +1216,10 @@ class NavigationEngine(
         val rep = st.upcomingReport ?: return
         val dist = st.distanceToUpcomingReportMeters ?: return
         if (announcedReportIds.add(rep.id)) {
-            speakSafely(appContext.getString(R.string.report_ahead_spoken, hazardLabel(rep.kind), dist))
+            speakSafely(
+                appContext.getString(R.string.report_ahead_spoken, hazardLabel(rep.kind), roundVoiceDistance(dist)),
+                VoiceGuidance.Priority.NORMAL
+            )
         }
     }
 
@@ -1016,10 +1232,13 @@ class NavigationEngine(
         if (prefs.tomtomApiKey.isBlank()) return
         if ((nowMs - lastFasterRouteCheckMs) < FASTER_ROUTE_CHECK_INTERVAL_MS) return
 
-        lastFasterRouteCheckMs = nowMs
+        val checkRouteId = cur.routeId
         val origin = cur.displayLocation
         val currentRemainingSec = cur.remainingTimeSeconds
-        scope.launch {
+        val heading = if (cur.hasValidBearing) cur.bearingDegrees.roundToInt() else null
+        lastFasterRouteCheckMs = nowMs - (FASTER_ROUTE_CHECK_INTERVAL_MS - 45_000L)
+        fasterRouteJob?.cancel()
+        fasterRouteJob = scope.launch {
             client.calculateRoutes(
                 origin = origin,
                 destination = route.destination,
@@ -1030,19 +1249,27 @@ class NavigationEngine(
                 avoidFerries = prefs.avoidFerries,
                 travelMode = TravelMode.CAR,
                 maxAlternatives = 2,
-                waypoints = cur.waypoints.map { it.point }
+                waypoints = cur.waypoints.map { it.point },
+                vehicleHeadingDeg = heading
             ).onSuccess { plans ->
-                val best = pickFasterRouteCandidate(currentRemainingSec, plans) ?: return@onSuccess
+                lastFasterRouteCheckMs = System.currentTimeMillis()
+                val live = _state.value
+                if (live.mode != NavMode.NAVIGATING || live.routeId != checkRouteId) return@onSuccess
+                // Reject routes that follow essentially the same path as the current route
+                val diverging = plans.filter { candidate ->
+                    routeDivergesFrom(candidate.points, route.points, cur.traversedPointIndex)
+                }
+                val best = pickFasterRouteCandidate(currentRemainingSec, diverging) ?: return@onSuccess
                 val (candidate, savedSec) = best
-                if (_state.value.mode == NavMode.NAVIGATING) {
-                    val savedMin = (savedSec / 60).coerceAtLeast(1)
-                    val label = appContext.getString(R.string.faster_route_saved_fmt, savedMin)
-                    _state.update {
-                        it.copy(fasterRoute = FasterRouteSuggestion(candidate, savedSec, label))
-                    }
-                    if (!_state.value.voiceMuted) {
-                        speakSafely(appContext.getString(R.string.faster_route_spoken, savedMin))
-                    }
+                val savedMin = (savedSec / 60).coerceAtLeast(1)
+                val label = appContext.getString(R.string.faster_route_saved_fmt, savedMin)
+                fasterRouteOfferedAtMs = System.currentTimeMillis()
+                _state.update {
+                    if (it.mode != NavMode.NAVIGATING || it.routeId != checkRouteId) return@update it
+                    it.copy(fasterRoute = FasterRouteSuggestion(candidate, savedSec, label))
+                }
+                if (!_state.value.voiceMuted) {
+                    speakSafely(appContext.getString(R.string.faster_route_spoken, savedMin), VoiceGuidance.Priority.NORMAL)
                 }
             }
         }
@@ -1054,7 +1281,7 @@ class NavigationEngine(
         if (st.voiceMuted || st.mode != NavMode.NAVIGATING) return
         val inc = st.upcomingIncident ?: return
         if (announcedIncidentIds.add(inc.id)) {
-            speakSafely(appContext.getString(R.string.incident_ahead_spoken, inc.description))
+            speakSafely(appContext.getString(R.string.incident_ahead_spoken, inc.description), VoiceGuidance.Priority.NORMAL)
         }
     }
 
@@ -1072,28 +1299,135 @@ class NavigationEngine(
             spokenTiersForStep.clear()
         }
         val d = st.distanceToNextStepMeters
+        val isHighway = st.speedKmh >= 75
+        val tierNow = if (isHighway) 85 else 55
+        val tierNear = if (isHighway) 250 else 180
+        val tierMid = if (isHighway) 600 else 500
+        val tierFar = if (isHighway) 1500 else 900
+
         val tier = when {
-            d <= TIER_NOW_M -> TIER_NOW_M
-            d <= TIER_150_M -> TIER_150_M
-            d <= TIER_500_M -> TIER_500_M
+            d <= tierNow -> TIER_NOW_M
+            d <= tierNear -> TIER_150_M
+            d <= tierMid -> TIER_500_M
+            isHighway && d <= tierFar -> TIER_FAR_M
             spokenTiersForStep.isEmpty() -> TIER_INITIAL
             else -> return
         }
         if (spokenTiersForStep.add(tier)) {
-            val isArabic = Locale.getDefault().language.equals("ar", ignoreCase = true)
+            val isArabic = isArabicLocale()
             val spoken = formatSpokenStep(step, isArabic)
+            val rounded = roundVoiceDistance(d)
             val prompt = when (tier) {
-                TIER_500_M -> appContext.getString(R.string.voice_in_meters_fmt, 500, spoken)
-                TIER_150_M -> appContext.getString(R.string.voice_in_meters_fmt, 150, spoken)
+                TIER_NOW_M -> spoken
+                TIER_150_M, TIER_500_M, TIER_FAR_M -> {
+                    if (rounded >= 1000) {
+                        val kmText = String.format(Locale.US, "%.1f", rounded / 1000.0)
+                        if (isArabic) "بعد $kmText كيلومتر، $spoken" else "In $kmText kilometers, $spoken"
+                    } else {
+                        appContext.getString(R.string.voice_in_meters_fmt, rounded, spoken)
+                    }
+                }
+                TIER_INITIAL -> {
+                    if (rounded >= 1000) {
+                        val kmText = String.format(Locale.US, "%.1f", rounded / 1000.0)
+                        if (isArabic) "واصل السير لمسافة $kmText كيلومتر، ثم $spoken" else "Continue for $kmText kilometers, then $spoken"
+                    } else if (rounded >= 150) {
+                        appContext.getString(R.string.voice_in_meters_fmt, rounded, spoken)
+                    } else spoken
+                }
                 else -> spoken
             }
-            speakSafely(prompt)
+            val prio = if (tier == TIER_NOW_M) VoiceGuidance.Priority.CRITICAL else VoiceGuidance.Priority.NORMAL
+            speakSafely(prompt, prio)
         }
     }
 
+    sealed class ParsedGeoTarget {
+        data class Coordinates(val point: GeoPoint, val label: String?) : ParsedGeoTarget()
+        data class Query(val text: String) : ParsedGeoTarget()
+    }
+
     companion object {
+        /**
+         * Safely parses opaque `geo:` URIs without calling `Uri.getQueryParameter()`
+         * (which throws UnsupportedOperationException on non-hierarchical URIs).
+         */
+        internal fun parseGeoUri(uri: Uri?): ParsedGeoTarget? {
+            if (uri == null) return null
+            val ssp = uri.schemeSpecificPart ?: return null
+            return parseGeoSsp(ssp)
+        }
+
+        internal fun parseGeoSsp(rawSsp: String): ParsedGeoTarget? {
+            val ssp = SearchCoordinateHelper.normalizeDigitsAndSeparators(rawSsp.trim())
+            if (ssp.isEmpty()) return null
+            val coordsPart = ssp.substringBefore("?")
+            val queryPart = if (ssp.contains("?")) ssp.substringAfter("?") else ""
+            val params = queryPart.split("&").mapNotNull { pair ->
+                val idx = pair.indexOf('=')
+                if (idx <= 0) null else {
+                    val k = pair.substring(0, idx).trim().lowercase(Locale.ROOT)
+                    val v = runCatching {
+                        URLDecoder.decode(pair.substring(idx + 1), "UTF-8")
+                    }.getOrDefault(pair.substring(idx + 1))
+                    k to v
+                }
+            }.toMap()
+            val qVal = params["q"]?.let { SearchCoordinateHelper.normalizeDigitsAndSeparators(it).trim() }.orEmpty()
+
+            val latLon = coordsPart.split(",").mapNotNull { s -> s.trim().toDoubleOrNull() }
+            if (latLon.size >= 2) {
+                val lat = latLon[0]
+                val lon = latLon[1]
+                if (lat.isFinite() && lon.isFinite() && lat in -90.0..90.0 && lon in -180.0..180.0 &&
+                    (lat != 0.0 || lon != 0.0)
+                ) {
+                    val label = qVal.substringAfter("(", "").substringBefore(")").trim().ifBlank { null }
+                    return ParsedGeoTarget.Coordinates(GeoPoint(lat, lon), label)
+                }
+            }
+            if (qVal.isNotBlank()) {
+                val qCoords = qVal.substringBefore("(").split(",").mapNotNull { s -> s.trim().toDoubleOrNull() }
+                if (qCoords.size >= 2 && qCoords[0] in -90.0..90.0 && qCoords[1] in -180.0..180.0 &&
+                    (qCoords[0] != 0.0 || qCoords[1] != 0.0)
+                ) {
+                    val label = qVal.substringAfter("(", "").substringBefore(")").trim().ifBlank { null }
+                    return ParsedGeoTarget.Coordinates(GeoPoint(qCoords[0], qCoords[1]), label)
+                }
+                return ParsedGeoTarget.Query(qVal)
+            }
+            return null
+        }
+
+        internal fun roundVoiceDistance(meters: Int): Int {
+            val d = meters.coerceAtLeast(0)
+            return when {
+                d < 100 -> ((d + 5) / 10) * 10
+                d < 1000 -> ((d + 25) / 50) * 50
+                else -> ((d + 50) / 100) * 100
+            }
+        }
+
+        internal fun routeDivergesFrom(
+            candidate: List<GeoPoint>,
+            current: List<GeoPoint>,
+            traversedIndex: Int,
+            minSeparationMeters: Double = 120.0
+        ): Boolean {
+            if (candidate.size < 2 || current.size < 2) return false
+            val rem = current.subList(traversedIndex.coerceIn(0, current.lastIndex - 1), current.size)
+            val samples = 6
+            for (i in 1 until samples) {
+                val idx = ((candidate.size - 1) * i / samples).coerceIn(0, candidate.lastIndex)
+                val dist = GeoMath.distanceToPolylineMeters(candidate[idx], rem)
+                if (dist >= minSeparationMeters) return true
+            }
+            return false
+        }
+
         internal fun formatSpokenStep(step: NavStep, isArabic: Boolean): String {
             val base = step.instruction.trim()
+            val sep = if (isArabic) "، " else ", "
             if (step.maneuver == ManeuverKind.ROUNDABOUT) {
                 val exit = step.roundaboutExitNumber
                 if (exit != null && exit > 0) {
@@ -1101,29 +1435,31 @@ class NavigationEngine(
                         base.contains("مخرج")
                     if (!hasExitWord) {
                         val suffix = if (isArabic) "خذ المخرج $exit" else "Take exit $exit"
-                        return if (base.isNotBlank()) "$base، $suffix" else suffix
+                        return if (base.isNotBlank()) "$base$sep$suffix" else suffix
                     }
                 }
             }
-            if (step.maneuver == ManeuverKind.SLIGHT_RIGHT) {
-                val hasCue = base.contains("right", ignoreCase = true) || base.contains("اليمين") || base.contains("يمين")
-                if (!hasCue) return if (isArabic) "الزم اليمين" else "Keep right"
+            if (step.maneuver == ManeuverKind.SLIGHT_RIGHT && base.isBlank()) {
+                return if (isArabic) "الزم اليمين" else "Keep right"
             }
-            if (step.maneuver == ManeuverKind.SLIGHT_LEFT) {
-                val hasCue = base.contains("left", ignoreCase = true) || base.contains("اليسار") || base.contains("يسار")
-                if (!hasCue) return if (isArabic) "الزم اليسار" else "Keep left"
+            if (step.maneuver == ManeuverKind.SLIGHT_LEFT && base.isBlank()) {
+                return if (isArabic) "الزم اليسار" else "Keep left"
             }
             return base
         }
 
-        const val ARRIVAL_THRESHOLD_M = 35.0
+        const val ARRIVAL_THRESHOLD_M = 40.0
         const val STEP_ADVANCE_THRESHOLD_M = 28.0
+        const val STEP_ADVANCE_AFTER_M = 12.0
+        const val STEP_PROXIMITY_ADVANCE_M = 22.0
         const val OFF_ROUTE_THRESHOLD_M = 70.0
         const val MAX_OFF_ROUTE_THRESHOLD_M = 150.0
+        const val OFF_ROUTE_CONSECUTIVE_FIXES = 3
+        const val WRONG_WAY_ANGLE_DEG = 110f
         const val STOP_REACHED_M = 80.0
         const val REROUTE_COOLDOWN_MS = 12_000L
         const val SPEED_ALERT_TOLERANCE_KMH = 5
-        const val SPEED_ALERT_COOLDOWN_MS = 25_000L
+        const val SPEED_ALERT_COOLDOWN_MS = 90_000L
         const val MIN_BEARING_SPEED_KMH = 3
         const val INCIDENTS_REFRESH_MS = 90_000L
         const val FASTER_ROUTE_CHECK_INTERVAL_MS = 210_000L // ~3.5 minutes
@@ -1142,12 +1478,14 @@ class NavigationEngine(
             val savedSec = currentRemainingSec - best.travelTimeSeconds
             return if (savedSec >= minSavingsSec) best to savedSec else null
         }
-        const val FREE_DRIVE_SPEED_LIMIT_MIN_INTERVAL_MS = 15_000L
-        const val FREE_DRIVE_SPEED_LIMIT_MAX_AGE_MS = 35_000L
-        const val FREE_DRIVE_SPEED_LIMIT_MIN_MOVE_M = 150.0
+        const val FREE_DRIVE_SPEED_LIMIT_MIN_INTERVAL_MS = 45_000L
+        const val FREE_DRIVE_SPEED_LIMIT_MAX_AGE_MS = 60_000L
+        const val FREE_DRIVE_SPEED_LIMIT_MIN_MOVE_M = 250.0
         const val COUNTRY_DETECT_MIN_MOVE_M = 5_000.0
+        const val COUNTRY_DETECT_FAIL_COOLDOWN_MS = 60_000L
 
         private const val TIER_INITIAL = 1000
+        private const val TIER_FAR_M = 1500
         private const val TIER_500_M = 500
         private const val TIER_150_M = 150
         private const val TIER_NOW_M = 45

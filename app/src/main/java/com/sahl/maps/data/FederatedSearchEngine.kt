@@ -27,9 +27,19 @@ data class SearchContext(
     val exactCoordTitle: String = "Pinned Location",
     val isOnline: Boolean = true,
     val isArabicUi: Boolean = false,
-    val countryCode: String? = null
+    val countryCode: String? = null,
+    val isTypeahead: Boolean = false
 ) {
-    val biasPoint: GeoPoint? get() = userLocation ?: mapCenter
+    val biasPoint: GeoPoint?
+        get() = if (
+            mapCenter != null &&
+            userLocation != null &&
+            GeoMath.distanceMeters(userLocation, mapCenter) > 2_000.0
+        ) {
+            mapCenter
+        } else {
+            userLocation ?: mapCenter
+        }
 }
 
 data class FederatedSearchUpdate(
@@ -224,13 +234,24 @@ class FederatedSearchEngine(
         }
 
         val nominatimDeferred = async(Dispatchers.IO) {
-            runCatching {
+            if (context.isTypeahead) emptyList()
+            else runCatching {
                 nominatimLocalProvider?.invoke(query, biasPoint, context.countryCode)
                     ?: nominatimProvider(query, biasPoint)
             }.getOrDefault(emptyList())
         }
 
         val tomTomHits = tomTomDeferred.await()
+        if (onPartialUpdate != null && (tomTomHits.isNotEmpty() || localMatches.isNotEmpty())) {
+            val partialList = buildFinalList(
+                exactPlace = null,
+                localMatches = localMatches,
+                remoteResults = tomTomHits,
+                query = query,
+                biasPoint = biasPoint
+            )
+            onPartialUpdate(FederatedSearchUpdate(results = partialList, isLoading = true, exactPlace = null))
+        }
         val photonHits = photonDeferred.await()
         val nominatimHits = nominatimDeferred.await()
 
@@ -319,7 +340,7 @@ class FederatedSearchEngine(
 
     companion object {
         private const val NETWORK_TIMEOUT_MS = 4_000
-        private const val USER_AGENT = "SahlMaps/1.83 (Android)"
+        private const val USER_AGENT = "SahlMaps/1.84 (Android)"
 
         fun scriptLanguage(query: String): String =
             if (SearchCoordinateHelper.containsArabic(query)) "ar" else "en-US"

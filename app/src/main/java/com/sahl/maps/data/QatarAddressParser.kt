@@ -27,12 +27,12 @@ data class QatarBluePlateQuery(
 object QatarAddressParser {
 
     private val LABELED_TOKEN_REGEX = Regex(
-        """(?:^|(?<=[\s,;:/\-|]))(building|bldg|bld|villa|street|zone|str|zn|st|z|s|b|منطقه|شارع|مبني|عماره|فيلا|م|ش|ب)(?:\s*[:\-#.]\s*|\s+(?:رقم|no\.?)\s*|\s*)(\d{1,3})([A-Za-z])?(?!\d)(?=$|[\s,;:/\-|])""",
+        """(?:^|(?<=[\s,;:/\-|]))(?:ال)?(building|bldg|bld|villa|street|zone|str|zn|st|z|s|b|منطقه|شارع|مبني|عماره|فيلا|م|ش|ب)(?:\s*[:\-#.]\s*|\s+(?:رقم|no\.?)\s*|\s*)(\d{1,4})([A-Za-zأ-ي])?(?!\d)(?=$|[\s,;:/\-|])""",
         RegexOption.IGNORE_CASE
     )
 
     private val SHORTHAND_REGEX = Regex(
-        """^(\d{1,2})(?:\s*[/,\-·|]\s*|\s+)(\d{1,3})(?:\s*[/,\-·|]\s*|\s+)(\d{1,3})([A-Za-z])?$"""
+        """^(\d{1,2})(?:\s*[/,\-·|]\s*|\s+)(\d{1,3})(?:\s*[/,\-·|]\s*|\s+)(\d{1,3})([A-Za-zأ-ي])?$"""
     )
 
     private val SEPARATORS_AND_SPACE = Regex("""[\s,;:/\-·.|#]+""")
@@ -82,11 +82,11 @@ object QatarAddressParser {
                     zone = value
                 }
                 FieldKind.STREET -> {
-                    if (street != null || suffix != null || value !in 1..999) return null
+                    if (street != null || suffix != null || value !in 1..9999) return null
                     street = value
                 }
                 FieldKind.BUILDING -> {
-                    if (building != null || value !in 1..999) return null
+                    if (building != null || value !in 1..9999) return null
                     building = value
                     buildingSuffix = suffix
                 }
@@ -132,7 +132,7 @@ object QatarAddressParser {
         val building = match.groupValues[3].toIntOrNull() ?: return null
         val suffix = match.groupValues[4].uppercase(Locale.ROOT).takeIf { it.isNotEmpty() }
 
-        if (zone !in 1..99 || street !in 1..999 || building !in 1..999) return null
+        if (zone !in 1..99 || street !in 1..9999 || building !in 1..9999) return null
 
         return QatarBluePlateQuery(
             zone = zone,

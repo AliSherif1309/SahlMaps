@@ -1,6 +1,7 @@
 package com.sahl.maps.car
 
 import android.text.SpannableString
+import android.text.SpannableStringBuilder
 import android.text.Spanned
 import androidx.car.app.CarContext
 import androidx.car.app.Screen
@@ -36,6 +37,8 @@ class CarRoutePreviewScreen(
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var currentState: NavState = app.navEngine.state.value
+    private var lastPreviewSig: String = ""
+    private var popped = false
 
     init {
         lifecycle.addObserver(object : DefaultLifecycleObserver {
@@ -44,9 +47,16 @@ class CarRoutePreviewScreen(
                     app.navEngine.state.collectLatest { st ->
                         currentState = st
                         if (st.mode != NavMode.PREVIEW) {
-                            screenManager.pop()
+                            if (!popped) {
+                                popped = true
+                                screenManager.pop()
+                            }
                         } else {
-                            invalidate()
+                            val sig = "${st.routeId}|${st.selectedRouteIndex}|${st.alternatives.size}"
+                            if (sig != lastPreviewSig) {
+                                lastPreviewSig = sig
+                                invalidate()
+                            }
                         }
                     }
                 }
@@ -67,7 +77,10 @@ class CarRoutePreviewScreen(
             onSelectRoute = { index -> app.navEngine.selectAlternativeRoute(index) },
             onStartNavigation = {
                 app.navEngine.startNavigation()
-                screenManager.pop()
+                if (!popped) {
+                    popped = true
+                    screenManager.pop()
+                }
             },
             rowBuilderFactory = { idx, plan, fastestSec ->
                 val durationText = SpannableString(" ").apply {
@@ -79,10 +92,6 @@ class CarRoutePreviewScreen(
                     )
                 }
                 val dist = CarNavModelMapper.toCarDistance(plan.lengthMeters)
-                val distSpan = SpannableString(" ").apply {
-                    setSpan(DistanceSpan.create(dist), 0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                }
-
                 val diffMin = ((plan.travelTimeSeconds - fastestSec) / 60).coerceAtLeast(0)
                 val badge = when {
                     idx == 0 && diffMin == 0 -> carContext.getString(R.string.route_fastest)
@@ -90,10 +99,13 @@ class CarRoutePreviewScreen(
                     else -> carContext.getString(R.string.route_alternative_fmt, idx + 1)
                 }
                 val delayMin = plan.trafficDelaySeconds / 60
-                val subtitle = if (delayMin > 0) {
-                    "$distSpan · $badge · +$delayMin ${carContext.getString(R.string.traffic_delay_short)}"
-                } else {
-                    "$distSpan · $badge"
+                // Use SpannableStringBuilder so DistanceSpan is preserved (string interpolation strips spans!)
+                val subtitle = SpannableStringBuilder(" ")
+                subtitle.setSpan(DistanceSpan.create(dist), 0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                subtitle.append(" · ").append(badge)
+                if (delayMin > 0) {
+                    subtitle.append(" · +").append(delayMin.toString()).append(" ")
+                        .append(carContext.getString(R.string.traffic_delay_short))
                 }
 
                 Row.Builder()

@@ -28,7 +28,8 @@ object OfflineRegionManager {
 
     const val DEFAULT_STYLE_URL = "https://tiles.openfreemap.org/styles/liberty"
     const val DEFAULT_MIN_ZOOM = 9.0
-    const val DEFAULT_MAX_ZOOM = 15.0
+    // OpenFreeMap OpenMapTiles vector tiles max out at native z14 (GPU overzooms cleanly beyond z14)
+    const val DEFAULT_MAX_ZOOM = 14.0
     const val MAX_TILES_PER_REGION = 2_500L
     private const val DEFAULT_FALLBACK_DELTA = 0.12
 

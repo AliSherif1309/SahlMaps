@@ -17,23 +17,29 @@ internal object CarIconCache {
     private val icons = ConcurrentHashMap<Int, CarIcon>()
 
     val EMERALD_BG: CarColor = CarColor.createCustom(
-        Color.parseColor("#091E18"),
+        Color.parseColor("#0A4D3C"),
         Color.parseColor("#091E18")
     )
 
     val GOLD_ACCENT: CarColor = CarColor.createCustom(
-        Color.parseColor("#E5BC54"),
+        Color.parseColor("#B8891F"),
         Color.parseColor("#E5BC54")
     )
 
     val EMERALD_ACCENT: CarColor = CarColor.createCustom(
-        Color.parseColor("#10B981"),
+        Color.parseColor("#059669"),
         Color.parseColor("#10B981")
     )
 
+    /**
+     * Returns a cached [CarIcon] with [CarColor.DEFAULT] tint so monochrome vector drawables
+     * remain crisp and visible in BOTH Android Auto Light (daytime) and Dark modes.
+     */
     fun get(context: Context, @DrawableRes resId: Int): CarIcon =
         icons.computeIfAbsent(resId) {
-            CarIcon.Builder(IconCompat.createWithResource(context.applicationContext, resId)).build()
+            CarIcon.Builder(IconCompat.createWithResource(context.applicationContext, resId))
+                .setTint(CarColor.DEFAULT)
+                .build()
         }
 
     fun clear() {

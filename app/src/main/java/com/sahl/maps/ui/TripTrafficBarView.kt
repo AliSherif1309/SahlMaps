@@ -21,6 +21,8 @@ class TripTrafficBarView @JvmOverloads constructor(
 ) : View(context, attrs) {
 
     private var route: RoutePlan? = null
+    private var cumDist: DoubleArray = DoubleArray(0)
+    private var totalDistM: Double = 1.0
     private var traversedIndex: Int = 0
     private var isDarkTheme: Boolean = true
 
@@ -74,14 +76,37 @@ class TripTrafficBarView @JvmOverloads constructor(
         this.isDarkTheme = isDark
         pillBgPaint.color = Color.parseColor(if (isDark) "#CC141F1C" else "#E6FAF7F0")
         pillStrokePaint.color = Color.parseColor(if (isDark) "#4DD4A359" else "#330E4D3B")
+        trackPaint.color = Color.parseColor(if (isDark) "#559AB0A8" else "#441E3A32")
         invalidate()
     }
 
     fun update(route: RoutePlan?, traversedPointIndex: Int) {
         if (this.route === route && this.traversedIndex == traversedPointIndex) return
-        this.route = route
+        if (this.route !== route) {
+            this.route = route
+            val pts = route?.points.orEmpty()
+            if (pts.size >= 2) {
+                val arr = DoubleArray(pts.size)
+                for (i in 0 until pts.lastIndex) {
+                    arr[i + 1] = arr[i] + com.sahl.maps.nav.GeoMath.distanceMeters(pts[i], pts[i + 1])
+                }
+                cumDist = arr
+                totalDistM = arr.last().coerceAtLeast(1.0)
+            } else {
+                cumDist = DoubleArray(0)
+                totalDistM = 1.0
+            }
+        }
         this.traversedIndex = traversedPointIndex
         invalidate()
+    }
+
+    private fun fracForIndex(idx: Int, totalPts: Int): Float {
+        if (cumDist.isNotEmpty()) {
+            val safe = idx.coerceIn(0, cumDist.lastIndex)
+            return (cumDist[safe] / totalDistM).toFloat().coerceIn(0f, 1f)
+        }
+        return (idx.toFloat() / totalPts.toFloat()).coerceIn(0f, 1f)
     }
 
     override fun onDraw(canvas: Canvas) {
@@ -111,8 +136,8 @@ class TripTrafficBarView @JvmOverloads constructor(
         rect.set(left, topPad, right, height - bottomPad)
         canvas.drawRoundRect(rect, radius, radius, trackPaint)
 
-        // Progress fraction [0..1] from bottom (start) to top (destination)
-        val progress = (traversedIndex.toFloat() / totalPts.toFloat()).coerceIn(0f, 1f)
+        // Distance-proportional progress fraction [0..1] from bottom (start) to top (destination)
+        val progress = fracForIndex(traversedIndex, totalPts)
         val curY = (height - bottomPad) - progress * trackHeight
 
         // Draw remaining route base in emerald green (from curY up to topPad)
@@ -132,12 +157,14 @@ class TripTrafficBarView @JvmOverloads constructor(
                 CongestionLevel.HEAVY -> heavyPaint
                 CongestionLevel.CLEAR -> continue
             }
-            val startFrac = (sIdx.toFloat() / totalPts.toFloat()).coerceIn(0f, 1f)
-            val endFrac = (eIdx.toFloat() / totalPts.toFloat()).coerceIn(0f, 1f)
-            val yBottom = (height - bottomPad) - startFrac * trackHeight
-            val yTop = (height - bottomPad) - endFrac * trackHeight
-            rect.set(left, yTop, right, yBottom)
-            canvas.drawRoundRect(rect, radius, radius, paint)
+            val startFrac = fracForIndex(sIdx, totalPts)
+            val endFrac = fracForIndex(eIdx, totalPts)
+            val yBottom = ((height - bottomPad) - startFrac * trackHeight).coerceIn(topPad, height - bottomPad)
+            val yTop = ((height - bottomPad) - endFrac * trackHeight).coerceIn(topPad, height - bottomPad)
+            if (yBottom > yTop) {
+                rect.set(left, yTop, right, yBottom)
+                canvas.drawRoundRect(rect, radius, radius, paint)
+            }
         }
 
         // Destination target dot at top
