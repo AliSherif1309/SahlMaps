@@ -1,5 +1,6 @@
 package com.sahl.maps.data
 
+import com.sahl.maps.nav.GeoMath
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.BufferedReader

@@ -3216,7 +3216,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
                         if (top != null && SearchLinkResolver.shouldAutoRouteFallback(resolved.query, top, ctx.biasPoint)) {
                             openOrRouteSharedPlace(top)
                         } else if (update.results.isNotEmpty() || resolved.query.isNotBlank()) {
-                            openSearchOverlay(SearchOverlayMode.DESTINATION)
+                            openSearchOverlay(SearchOverlayMode.NAVIGATE)
                             searchOverlayInput.setText(resolved.query)
                             searchOverlayInput.setSelection(resolved.query.length)
                             runOverlaySearch(resolved.query, showErrorToast = false)
@@ -3231,7 +3231,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
                         if (top != null && SearchLinkResolver.shouldAutoRouteFallback(q, top, ctx.biasPoint)) {
                             openOrRouteSharedPlace(top)
                         } else if (q.isNotBlank()) {
-                            openSearchOverlay(SearchOverlayMode.DESTINATION)
+                            openSearchOverlay(SearchOverlayMode.NAVIGATE)
                             searchOverlayInput.setText(q)
                             searchOverlayInput.setSelection(q.length)
                             runOverlaySearch(q, showErrorToast = false)
