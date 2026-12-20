@@ -2204,18 +2204,20 @@ class MainActivity : AppCompatActivity(), LocationListener {
             setPadding(0, 0, 0, dp(this@MainActivity, 12f))
         })
         root.addView(
-            NavAvatarPickerUi.buildNavAvatarPickerContent(
+            NavAvatarPickerUi.buildVehiclePuckPickerContent(
                 context = this,
                 pal = pal,
-                initialStyle = app.prefs.navAvatarStyle,
-                initialColor = app.prefs.navAvatarColor
-            ) { avatarStyle, avatarColor ->
-                app.prefs.navAvatarStyle = avatarStyle
-                app.prefs.navAvatarColor = avatarColor
-                lastAppliedAvatarStyle = avatarStyle
-                lastAppliedAvatarColor = avatarColor
+                initialPuckStyle = app.prefs.vehiclePuckStyle
+            ) { puckStyle ->
+                app.prefs.vehiclePuckStyle = puckStyle
+                val avStyle = puckStyle.toNavAvatarStyle()
+                val avColor = puckStyle.toNavAvatarColor()
+                app.prefs.navAvatarStyle = avStyle
+                app.prefs.navAvatarColor = avColor
+                lastAppliedAvatarStyle = avStyle
+                lastAppliedAvatarColor = avColor
                 map?.getStyle { style ->
-                    MapRouteRenderer.updateAvatarAppearance(style, avatarStyle, avatarColor)
+                    MapRouteRenderer.updateVehiclePuck(style, puckStyle, isCarSurface = false)
                 }
             }
         )
@@ -3033,11 +3035,12 @@ class MainActivity : AppCompatActivity(), LocationListener {
                 if (isFinishing || isDestroyed || !style.isFullyLoaded) return@setStyle
                 runCatching {
                     val st = app.navEngine.state.value
-                    val avStyle = app.prefs.navAvatarStyle
-                    val avColor = app.prefs.navAvatarColor
+                    val puckStyle = app.prefs.vehiclePuckStyle
+                    val avStyle = puckStyle.toNavAvatarStyle()
+                    val avColor = puckStyle.toNavAvatarColor()
                     lastAppliedAvatarStyle = avStyle
                     lastAppliedAvatarColor = avColor
-                    MapRouteRenderer.updateAvatarAppearance(style, avStyle, avColor)
+                    MapRouteRenderer.updateVehiclePuck(style, puckStyle, isCarSurface = false)
                     MapRouteRenderer.updateIncidents(style, st.incidents)
                     MapRouteRenderer.updateRoadReports(style, st.roadReports)
                     MapRouteRenderer.updateCameras(style, app.cameraStore.getAllCameras())
@@ -3439,12 +3442,13 @@ class MainActivity : AppCompatActivity(), LocationListener {
         chipPreviewAvoidHighways.isChecked = app.prefs.avoidHighways
         syncTravelModeChips(app.prefs.travelMode)
         applyMapStyle()
-        val avStyle = app.prefs.navAvatarStyle
-        val avColor = app.prefs.navAvatarColor
+        val puckStyle = app.prefs.vehiclePuckStyle
+        val avStyle = puckStyle.toNavAvatarStyle()
+        val avColor = puckStyle.toNavAvatarColor()
         lastAppliedAvatarStyle = avStyle
         lastAppliedAvatarColor = avColor
         map?.getStyle { style ->
-            MapRouteRenderer.updateAvatarAppearance(style, avStyle, avColor)
+            MapRouteRenderer.updateVehiclePuck(style, puckStyle, isCarSurface = false)
             MapRouteRenderer.updateCameras(style, app.cameraStore.getAllCameras())
             MapRouteRenderer.updateSavedPins(
                 style,
