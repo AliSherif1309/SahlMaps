@@ -374,7 +374,11 @@ class SettingsActivity : AppCompatActivity() {
                 NavAvatarPickerUi.buildVehiclePuckPickerContent(
                     context = this@SettingsActivity,
                     pal = pal,
-                    initialPuckStyle = prefs.vehiclePuckStyle
+                    initialPuckStyle = prefs.vehiclePuckStyle,
+                    initialSizeScale = prefs.puckSizeScale,
+                    onSizeScaleChanged = { scale ->
+                        prefs.puckSizeScale = scale
+                    }
                 ) { puckStyle ->
                     prefs.vehiclePuckStyle = puckStyle
                     prefs.navAvatarStyle = puckStyle.toNavAvatarStyle()

@@ -2207,7 +2207,20 @@ class MainActivity : AppCompatActivity(), LocationListener {
             NavAvatarPickerUi.buildVehiclePuckPickerContent(
                 context = this,
                 pal = pal,
-                initialPuckStyle = app.prefs.vehiclePuckStyle
+                initialPuckStyle = app.prefs.vehiclePuckStyle,
+                initialSizeScale = app.prefs.puckSizeScale,
+                onSizeScaleChanged = { scale ->
+                    app.prefs.puckSizeScale = scale
+                    map?.getStyle { style ->
+                        MapRouteRenderer.updateVehiclePuck(
+                            style = style,
+                            puckStyle = app.prefs.vehiclePuckStyle,
+                            isCarSurface = false,
+                            isNavigating = app.navEngine.state.value.mode == NavMode.NAVIGATING,
+                            sizeScale = scale
+                        )
+                    }
+                }
             ) { puckStyle ->
                 app.prefs.vehiclePuckStyle = puckStyle
                 val avStyle = puckStyle.toNavAvatarStyle()
@@ -2217,7 +2230,13 @@ class MainActivity : AppCompatActivity(), LocationListener {
                 lastAppliedAvatarStyle = avStyle
                 lastAppliedAvatarColor = avColor
                 map?.getStyle { style ->
-                    MapRouteRenderer.updateVehiclePuck(style, puckStyle, isCarSurface = false)
+                    MapRouteRenderer.updateVehiclePuck(
+                        style = style,
+                        puckStyle = puckStyle,
+                        isCarSurface = false,
+                        isNavigating = app.navEngine.state.value.mode == NavMode.NAVIGATING,
+                        sizeScale = app.prefs.puckSizeScale
+                    )
                 }
             }
         )
@@ -2901,11 +2920,20 @@ class MainActivity : AppCompatActivity(), LocationListener {
                     traversedPointIndex = st.traversedPointIndex,
                     snappedPoint = if (isNav) st.displayLocation else null
                 )
+                MapRouteRenderer.updateVehiclePuck(
+                    style = style,
+                    puckStyle = app.prefs.vehiclePuckStyle,
+                    isCarSurface = false,
+                    isNavigating = isNav,
+                    sizeScale = app.prefs.puckSizeScale
+                )
                 MapRouteRenderer.updateAlternativeEtaPills(
                     style = style,
                     alternatives = if (isPreview || isNav) st.alternatives else emptyList(),
                     selectedIndex = st.selectedRouteIndex,
-                    isDark = palette().isDark
+                    isDark = palette().isDark,
+                    activeTraversedIndex = st.traversedPointIndex,
+                    isNavigating = isNav
                 ) { alt, _, isSelected ->
                     formatEtaPillLabel(st.alternatives, alt, isSelected)
                 }
@@ -3040,7 +3068,13 @@ class MainActivity : AppCompatActivity(), LocationListener {
                     val avColor = puckStyle.toNavAvatarColor()
                     lastAppliedAvatarStyle = avStyle
                     lastAppliedAvatarColor = avColor
-                    MapRouteRenderer.updateVehiclePuck(style, puckStyle, isCarSurface = false)
+                    MapRouteRenderer.updateVehiclePuck(
+                        style = style,
+                        puckStyle = puckStyle,
+                        isCarSurface = false,
+                        isNavigating = st.mode == NavMode.NAVIGATING,
+                        sizeScale = app.prefs.puckSizeScale
+                    )
                     MapRouteRenderer.updateIncidents(style, st.incidents)
                     MapRouteRenderer.updateRoadReports(style, st.roadReports)
                     MapRouteRenderer.updateCameras(style, app.cameraStore.getAllCameras())
@@ -3063,7 +3097,9 @@ class MainActivity : AppCompatActivity(), LocationListener {
                         style = style,
                         alternatives = if (st.mode == NavMode.PREVIEW || st.mode == NavMode.NAVIGATING) st.alternatives else emptyList(),
                         selectedIndex = st.selectedRouteIndex,
-                        isDark = palette().isDark
+                        isDark = palette().isDark,
+                        activeTraversedIndex = st.traversedPointIndex,
+                        isNavigating = st.mode == NavMode.NAVIGATING
                     ) { alt, _, isSelected ->
                         formatEtaPillLabel(st.alternatives, alt, isSelected)
                     }
@@ -3448,7 +3484,13 @@ class MainActivity : AppCompatActivity(), LocationListener {
         lastAppliedAvatarStyle = avStyle
         lastAppliedAvatarColor = avColor
         map?.getStyle { style ->
-            MapRouteRenderer.updateVehiclePuck(style, puckStyle, isCarSurface = false)
+            MapRouteRenderer.updateVehiclePuck(
+                style = style,
+                puckStyle = puckStyle,
+                isCarSurface = false,
+                isNavigating = app.navEngine.state.value.mode == NavMode.NAVIGATING,
+                sizeScale = app.prefs.puckSizeScale
+            )
             MapRouteRenderer.updateCameras(style, app.cameraStore.getAllCameras())
             MapRouteRenderer.updateSavedPins(
                 style,

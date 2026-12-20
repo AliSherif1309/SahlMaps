@@ -365,7 +365,9 @@ class CarMapSurfaceRenderer(
             MapRouteRenderer.updateVehiclePuck(
                 style = style,
                 puckStyle = app.prefs.vehiclePuckStyle,
-                isCarSurface = true
+                isCarSurface = true,
+                isNavigating = st.mode == NavMode.NAVIGATING,
+                sizeScale = app.prefs.puckSizeScale
             )
             MapRouteRenderer.updateIncidents(style, st.incidents)
             MapRouteRenderer.updateRoadReports(style, st.roadReports)
@@ -389,7 +391,9 @@ class CarMapSurfaceRenderer(
                 style = style,
                 alternatives = activeAlts,
                 selectedIndex = st.selectedRouteIndex,
-                isDark = useDark
+                isDark = useDark,
+                activeTraversedIndex = st.traversedPointIndex,
+                isNavigating = st.mode == NavMode.NAVIGATING
             ) { alt, _, isSelected ->
                 formatCarEtaPill(st.alternatives, st.selectedRouteIndex, alt, isSelected)
             }
@@ -457,6 +461,15 @@ class CarMapSurfaceRenderer(
             upcomingManeuver = st.currentStep?.maneuver
         )
         mlMap.getStyle { style ->
+            if (modeChanged) {
+                MapRouteRenderer.updateVehiclePuck(
+                    style = style,
+                    puckStyle = app.prefs.vehiclePuckStyle,
+                    isCarSurface = true,
+                    isNavigating = isNav,
+                    sizeScale = app.prefs.puckSizeScale
+                )
+            }
             MapRouteRenderer.updateIncidents(style, st.incidents)
             MapRouteRenderer.updateRoadReports(style, st.roadReports)
             MapRouteRenderer.updateCameras(style, app.cameraStore.getAllCameras())
@@ -478,7 +491,9 @@ class CarMapSurfaceRenderer(
                 style = style,
                 alternatives = activeAlts,
                 selectedIndex = st.selectedRouteIndex,
-                isDark = useDark
+                isDark = useDark,
+                activeTraversedIndex = st.traversedPointIndex,
+                isNavigating = isNav
             ) { alt, _, isSelected ->
                 formatCarEtaPill(st.alternatives, st.selectedRouteIndex, alt, isSelected)
             }

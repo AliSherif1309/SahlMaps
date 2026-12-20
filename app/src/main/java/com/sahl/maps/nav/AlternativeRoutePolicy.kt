@@ -34,6 +34,66 @@ object AlternativeRoutePolicy {
         }
     }
 
+    const val FORK_DIVERGENCE_THRESHOLD_M = 30.0
+    const val FORK_PILL_MIN_OFFSET_M = 180.0
+    const val FORK_PILL_TARGET_OFFSET_M = 260.0
+    const val FORK_PILL_MAX_OFFSET_M = 350.0
+
+    /**
+     * Places an alternative route's time-delta pill ~180–350m past the first divergence (fork)
+     * point ahead of the driver so it remains visible on screen at 3D navigation zoom.
+     */
+    fun findForkPillAnchor(
+        altPoints: List<GeoPoint>,
+        activePoints: List<GeoPoint>,
+        activeTraversedIndex: Int = 0,
+        minOffsetPastForkMeters: Double = FORK_PILL_MIN_OFFSET_M,
+        targetOffsetPastForkMeters: Double = FORK_PILL_TARGET_OFFSET_M,
+        maxOffsetPastForkMeters: Double = FORK_PILL_MAX_OFFSET_M,
+        divergenceThresholdMeters: Double = FORK_DIVERGENCE_THRESHOLD_M
+    ): GeoPoint? {
+        if (altPoints.size < 2) return altPoints.firstOrNull()
+        if (activePoints.size < 2) return altPoints[altPoints.size / 2]
+
+        val clampedStart = activeTraversedIndex.coerceIn(0, activePoints.lastIndex)
+        val remainingActive = if (clampedStart > 0) activePoints.subList(clampedStart, activePoints.size) else activePoints
+        if (remainingActive.size < 2) return altPoints[altPoints.size / 2]
+
+        // Find the first index on altPoints that diverges clearly from the remaining active route.
+        var forkIdx = -1
+        for (i in altPoints.indices) {
+            val pt = altPoints[i]
+            val distToActive = GeoMath.distanceToPolylineMeters(pt, remainingActive)
+            if (distToActive >= divergenceThresholdMeters) {
+                forkIdx = i
+                break
+            }
+        }
+
+        if (forkIdx < 0) {
+            return altPoints[altPoints.size / 2]
+        }
+
+        val targetOffset = targetOffsetPastForkMeters.coerceIn(minOffsetPastForkMeters, maxOffsetPastForkMeters)
+        val anchorStart = (forkIdx - 1).coerceAtLeast(0)
+        var walked = 0.0
+        for (i in anchorStart until altPoints.lastIndex) {
+            val a = altPoints[i]
+            val b = altPoints[i + 1]
+            val segLen = GeoMath.distanceMeters(a, b)
+            if (segLen <= 1e-4) continue
+            if (walked + segLen >= targetOffset) {
+                val frac = ((targetOffset - walked) / segLen).coerceIn(0.0, 1.0)
+                return GeoPoint(
+                    lat = a.lat + (b.lat - a.lat) * frac,
+                    lon = a.lon + (b.lon - a.lon) * frac
+                )
+            }
+            walked += segLen
+        }
+        return altPoints.last()
+    }
+
     /**
      * Tracks whether the driver has physically turned onto one of the displayed alternative routes
      * and driven along it for at least [minProgressMeters], so we can silently promote it without
