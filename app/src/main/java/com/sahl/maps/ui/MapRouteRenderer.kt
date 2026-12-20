@@ -30,6 +30,7 @@ import com.sahl.maps.data.ParkedCar
 import com.sahl.maps.data.PlaceResult
 import com.sahl.maps.data.RoadReport
 import com.sahl.maps.data.RoutePlan
+import com.sahl.maps.nav.AlternativeRoutePolicy
 import com.sahl.maps.nav.GeoMath
 import org.maplibre.android.maps.Style
 import org.maplibre.android.style.expressions.Expression
@@ -102,6 +103,7 @@ object MapRouteRenderer {
     private const val SRC_DEST = "sahl-dest-src"
     private const val SRC_DROPPED_PIN = "sahl-dropped-pin-src"
 
+    private const val LYR_ALT_ROUTES_CASING = "sahl-alt-routes-casing"
     private const val LYR_ALT_ROUTES = "sahl-alt-routes"
     private const val LYR_ROUTE_TRAVERSED = "sahl-route-traversed"
     private const val LYR_ROUTE_SHADOW = "sahl-route-shadow"
@@ -133,13 +135,32 @@ object MapRouteRenderer {
     private val mainHandler: Handler by lazy { Handler(Looper.getMainLooper()) }
     private val badgeCache = ConcurrentHashMap<String, Bitmap>()
     private val etaPillCache = object : LruCache<String, Bitmap>(64) {}
-    private const val PUCK_ICON_SIZE_PHONE = 0.26f
-    private const val PUCK_ICON_SIZE_CAR = 0.32f
+    internal const val PUCK_ICON_SIZE_PHONE_EXPLORE = 0.48f
+    internal const val PUCK_ICON_SIZE_PHONE_NAV = 0.62f
+    internal const val PUCK_ICON_SIZE_CAR_EXPLORE = 0.58f
+    internal const val PUCK_ICON_SIZE_CAR_NAV = 0.70f
     private var currentVehiclePuckStyle: com.sahl.maps.data.VehiclePuckStyle = com.sahl.maps.data.VehiclePuckStyle.SUV_3D
+    private var currentPuckIsCarSurface: Boolean = false
+    private var currentPuckIsNavigating: Boolean = false
+    private var currentPuckSizeScale: Float = 1.0f
     private var useStudioVehiclePuck: Boolean = true
     private var currentAvatarStyle: NavAvatarStyle = NavAvatarStyle.FLOATING_ARROW_3D
     private var currentAvatarColor: NavAvatarColor = NavAvatarColor.PEARL_WHITE
     private var droppedPinAnimator: ValueAnimator? = null
+
+    internal fun studioPuckIconSize(
+        isCarSurface: Boolean,
+        isNavigating: Boolean,
+        userScale: Float
+    ): Float {
+        val base = when {
+            isCarSurface && isNavigating -> PUCK_ICON_SIZE_CAR_NAV
+            isCarSurface -> PUCK_ICON_SIZE_CAR_EXPLORE
+            isNavigating -> PUCK_ICON_SIZE_PHONE_NAV
+            else -> PUCK_ICON_SIZE_PHONE_EXPLORE
+        }
+        return base * com.sahl.maps.data.MapsPrefs.clampPuckSizeScale(userScale)
+    }
 
     private data class CachedTrafficSection(
         val startIdx: Int,
@@ -1013,12 +1034,18 @@ object MapRouteRenderer {
     fun updateVehiclePuck(
         style: Style,
         puckStyle: com.sahl.maps.data.VehiclePuckStyle,
-        isCarSurface: Boolean = false
+        isCarSurface: Boolean = false,
+        isNavigating: Boolean = false,
+        sizeScale: Float = 1.0f
     ) {
         currentVehiclePuckStyle = puckStyle
+        currentPuckIsCarSurface = isCarSurface
+        currentPuckIsNavigating = isNavigating
+        currentPuckSizeScale = com.sahl.maps.data.MapsPrefs.clampPuckSizeScale(sizeScale)
         useStudioVehiclePuck = true
         currentAvatarStyle = puckStyle.toNavAvatarStyle()
         currentAvatarColor = puckStyle.toNavAvatarColor()
+        val resolvedSize = studioPuckIconSize(isCarSurface, isNavigating, currentPuckSizeScale)
         runOnMainIfLoaded(style) {
             ensureLayers(style)
             val bmp = NavAvatarRenderer.renderVehiclePuck(puckStyle)
@@ -1030,7 +1057,7 @@ object MapRouteRenderer {
                 visibility(Property.NONE)
             )
             style.getLayerAs<SymbolLayer>(LYR_USER_CHEVRON)?.setProperties(
-                iconSize(if (isCarSurface) PUCK_ICON_SIZE_CAR else PUCK_ICON_SIZE_PHONE),
+                iconSize(resolvedSize),
                 iconAllowOverlap(true),
                 iconIgnorePlacement(true),
                 iconRotationAlignment(Property.ICON_ROTATION_ALIGNMENT_MAP),
@@ -1128,12 +1155,23 @@ object MapRouteRenderer {
                 else -> "road-labels"
             }
 
-            // Inactive alternative routes (muted emerald/slate) — layered cleanly under road labels
+            // Inactive alternative routes (crisp muted teal-sage #5B8F82 with #15332B casing)
+            addLayerBelowIfMissing(
+                style,
+                LineLayer(LYR_ALT_ROUTES_CASING, SRC_ALT_ROUTES).withProperties(
+                    lineColor("#15332B"),
+                    lineOpacity(0.85f),
+                    lineWidth(zoomWidthExpr(1.4f, 8 to 7.0f, 13 to 11.5f, 17 to 15.5f)),
+                    lineCap(Property.LINE_CAP_ROUND),
+                    lineJoin(Property.LINE_JOIN_ROUND)
+                ),
+                labelAnchor
+            )
             addLayerBelowIfMissing(
                 style,
                 LineLayer(LYR_ALT_ROUTES, SRC_ALT_ROUTES).withProperties(
-                    lineColor("#4F7B70"),
-                    lineOpacity(0.75f),
+                    lineColor("#5B8F82"),
+                    lineOpacity(0.85f),
                     lineWidth(zoomWidthExpr(1.4f, 8 to 4.5f, 13 to 8f, 17 to 11.5f)),
                     lineCap(Property.LINE_CAP_ROUND),
                     lineJoin(Property.LINE_JOIN_ROUND)
@@ -1435,7 +1473,15 @@ object MapRouteRenderer {
                 style,
                 SymbolLayer(LYR_USER_CHEVRON, SRC_USER).withProperties(
                     iconImage(IMG_PUCK_CHEVRON),
-                    iconSize(if (useStudioVehiclePuck) Expression.literal(PUCK_ICON_SIZE_PHONE) else puckZoomScaleExpr()),
+                    iconSize(
+                        if (useStudioVehiclePuck) {
+                            Expression.literal(
+                                studioPuckIconSize(currentPuckIsCarSurface, currentPuckIsNavigating, currentPuckSizeScale)
+                            )
+                        } else {
+                            puckZoomScaleExpr()
+                        }
+                    ),
                     iconRotate(Expression.coalesce(Expression.get("bearing"), Expression.literal(0.0))),
                     iconRotationAlignment(Property.ICON_ROTATION_ALIGNMENT_MAP),
                     iconPitchAlignment(
@@ -1903,6 +1949,8 @@ object MapRouteRenderer {
         alternatives: List<RoutePlan>,
         selectedIndex: Int,
         isDark: Boolean,
+        activeTraversedIndex: Int = 0,
+        isNavigating: Boolean = false,
         formatEta: (RoutePlan, Int, Boolean) -> String
     ) {
         if (!style.isFullyLoaded) return
@@ -1918,18 +1966,28 @@ object MapRouteRenderer {
             return
         }
         val labels = alternatives.mapIndexed { idx, alt -> formatEta(alt, idx, idx == selectedIndex) }
-        val sig = "$selectedIndex|$isDark|${alternatives.size}|${labels.joinToString("|")}|${alternatives.first().lengthMeters}"
+        val forkBucket = if (isNavigating) activeTraversedIndex / 10 else -1
+        val sig = "$selectedIndex|$isDark|$isNavigating|$forkBucket|${alternatives.size}|${labels.joinToString("|")}|${alternatives.first().lengthMeters}"
         if (sig == st.lastAltPillsSig) return
         st.lastAltPillsSig = sig
 
+        val activeRoutePts = alternatives.getOrNull(selectedIndex)?.points
         st.etaPillJob?.cancel()
         st.etaPillJob = computeScope.launch {
             val entries = ArrayList<Triple<Int, GeoPoint, String>>(alternatives.size)
             alternatives.forEachIndexed { idx, alt ->
-                val otherPts = alternatives.mapIndexedNotNull { oIdx, other ->
-                    if (oIdx == idx) null else other.points
-                }
-                val anchor = pickEtaPillAnchor(alt.points, otherPts) ?: return@forEachIndexed
+                val anchor = if (isNavigating && idx != selectedIndex && !activeRoutePts.isNullOrEmpty()) {
+                    AlternativeRoutePolicy.findForkPillAnchor(
+                        altPoints = alt.points,
+                        activePoints = activeRoutePts,
+                        activeTraversedIndex = activeTraversedIndex
+                    )
+                } else {
+                    val otherPts = alternatives.mapIndexedNotNull { oIdx, other ->
+                        if (oIdx == idx) null else other.points
+                    }
+                    pickEtaPillAnchor(alt.points, otherPts)
+                } ?: return@forEachIndexed
                 entries.add(Triple(idx, anchor, labels[idx]))
             }
             runOnMainIfLoaded(style) {

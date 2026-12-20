@@ -91,6 +91,7 @@ class NavigationEngine(
     @Volatile private var wasOverSpeedLimit: Boolean = false
     @Volatile private var underLimitSinceMs: Long = 0L
     @Volatile private var lastFasterRouteCheckMs: Long = 0L
+    @Volatile private var lastAltRefreshPos: GeoPoint? = null
     @Volatile private var fasterRouteOfferedAtMs: Long = 0L
     @Volatile private var navigationStartTimeMs: Long = 0L
     @Volatile private var consecutiveOffRouteFixes: Int = 0
@@ -1247,16 +1248,23 @@ class NavigationEngine(
         val cur = _state.value
         if (cur.travelMode != TravelMode.CAR) return
         val route = cur.route ?: return
-        if (cur.mode != NavMode.NAVIGATING || cur.isSimulating || cur.isRerouting || cur.fasterRoute != null) return
-        if (cur.remainingTimeSeconds < FASTER_ROUTE_MIN_REMAINING_SEC) return
+        if (cur.mode != NavMode.NAVIGATING || cur.isSimulating || cur.isRerouting) return
+        if (cur.waypoints.isNotEmpty()) return
+        if (cur.remainingDistanceMeters < ALT_REFRESH_MIN_REMAINING_M) return
         if (prefs.tomtomApiKey.isBlank()) return
-        if ((nowMs - lastFasterRouteCheckMs) < FASTER_ROUTE_CHECK_INTERVAL_MS) return
+
+        val origin = cur.displayLocation
+        val elapsedMs = nowMs - lastFasterRouteCheckMs
+        val drivenSinceLastM = lastAltRefreshPos?.let { GeoMath.distanceMeters(it, origin) } ?: Double.POSITIVE_INFINITY
+        val dueByTime = elapsedMs >= ALT_REFRESH_INTERVAL_MS
+        val dueByDist = drivenSinceLastM >= ALT_REFRESH_MIN_DRIVEN_M
+        if (!dueByTime && !dueByDist) return
 
         val checkRouteId = cur.routeId
-        val origin = cur.displayLocation
         val currentRemainingSec = cur.remainingTimeSeconds
         val heading = if (cur.hasValidBearing) cur.bearingDegrees.roundToInt() else null
-        lastFasterRouteCheckMs = nowMs - (FASTER_ROUTE_CHECK_INTERVAL_MS - 45_000L)
+        lastFasterRouteCheckMs = nowMs - (ALT_REFRESH_INTERVAL_MS - 45_000L)
+        lastAltRefreshPos = origin
         fasterRouteJob?.cancel()
         fasterRouteJob = scope.launch {
             client.calculateRoutes(
@@ -1269,27 +1277,53 @@ class NavigationEngine(
                 avoidFerries = prefs.avoidFerries,
                 travelMode = TravelMode.CAR,
                 maxAlternatives = 2,
-                waypoints = cur.waypoints.map { it.point },
+                waypoints = emptyList(),
                 vehicleHeadingDeg = heading
             ).onSuccess { plans ->
-                lastFasterRouteCheckMs = System.currentTimeMillis()
+                val doneAt = System.currentTimeMillis()
+                lastFasterRouteCheckMs = doneAt
+                lastAltRefreshPos = origin
                 val live = _state.value
                 if (live.mode != NavMode.NAVIGATING || live.routeId != checkRouteId) return@onSuccess
-                // Reject routes that follow essentially the same path as the current route
+                val activeRoute = live.route ?: return@onSuccess
+
+                // Keep active route intact while smoothly updating live upcoming alternative forks.
                 val diverging = plans.filter { candidate ->
-                    routeDivergesFrom(candidate.points, route.points, cur.traversedPointIndex)
+                    routeDivergesFrom(candidate.points, activeRoute.points, live.traversedPointIndex)
                 }
-                val best = pickFasterRouteCandidate(currentRemainingSec, diverging) ?: return@onSuccess
-                val (candidate, savedSec) = best
-                val savedMin = (savedSec / 60).coerceAtLeast(1)
-                val label = appContext.getString(R.string.faster_route_saved_fmt, savedMin)
-                fasterRouteOfferedAtMs = System.currentTimeMillis()
-                _state.update {
-                    if (it.mode != NavMode.NAVIGATING || it.routeId != checkRouteId) return@update it
-                    it.copy(fasterRoute = FasterRouteSuggestion(candidate, savedSec, label))
-                }
-                if (!_state.value.voiceMuted) {
-                    speakSafely(appContext.getString(R.string.faster_route_spoken, savedMin), VoiceGuidance.Priority.NORMAL)
+                val (mergedAlts, keptIdx) = mergeLiveAlternatives(
+                    activeRoute = activeRoute,
+                    divergingCandidates = diverging,
+                    maxAlternatives = 2
+                )
+                val shouldSuggestFaster = live.fasterRoute == null &&
+                    live.remainingTimeSeconds >= FASTER_ROUTE_MIN_REMAINING_SEC
+                val best = if (shouldSuggestFaster) pickFasterRouteCandidate(currentRemainingSec, diverging) else null
+
+                if (best != null) {
+                    val (candidate, savedSec) = best
+                    val savedMin = (savedSec / 60).coerceAtLeast(1)
+                    val label = appContext.getString(R.string.faster_route_saved_fmt, savedMin)
+                    fasterRouteOfferedAtMs = doneAt
+                    _state.update {
+                        if (it.mode != NavMode.NAVIGATING || it.routeId != checkRouteId) return@update it
+                        it.copy(
+                            alternatives = mergedAlts,
+                            selectedRouteIndex = keptIdx,
+                            fasterRoute = FasterRouteSuggestion(candidate, savedSec, label)
+                        )
+                    }
+                    if (!_state.value.voiceMuted) {
+                        speakSafely(appContext.getString(R.string.faster_route_spoken, savedMin), VoiceGuidance.Priority.NORMAL)
+                    }
+                } else {
+                    _state.update {
+                        if (it.mode != NavMode.NAVIGATING || it.routeId != checkRouteId) return@update it
+                        it.copy(
+                            alternatives = mergedAlts,
+                            selectedRouteIndex = keptIdx
+                        )
+                    }
                 }
             }
         }
@@ -1483,8 +1517,23 @@ class NavigationEngine(
         const val MIN_BEARING_SPEED_KMH = 3
         const val INCIDENTS_REFRESH_MS = 90_000L
         const val FASTER_ROUTE_CHECK_INTERVAL_MS = 210_000L // ~3.5 minutes
+        const val ALT_REFRESH_INTERVAL_MS = 150_000L // 2.5 minutes
+        const val ALT_REFRESH_MIN_DRIVEN_M = 2_000.0 // 2.0 km driven
+        const val ALT_REFRESH_MIN_REMAINING_M = 1_500.0 // > 1.5 km remaining
         const val FASTER_ROUTE_MIN_SAVINGS_SEC = 180
         const val FASTER_ROUTE_MIN_REMAINING_SEC = 480
+
+        internal fun mergeLiveAlternatives(
+            activeRoute: RoutePlan,
+            divergingCandidates: List<RoutePlan>,
+            maxAlternatives: Int = 2
+        ): Pair<List<RoutePlan>, Int> {
+            val safeMax = maxAlternatives.coerceAtLeast(0)
+            val extras = divergingCandidates
+                .filter { it.points.size >= 2 }
+                .take(safeMax)
+            return (listOf(activeRoute) + extras) to 0
+        }
 
         internal fun pickFasterRouteCandidate(
             currentRemainingSec: Int,

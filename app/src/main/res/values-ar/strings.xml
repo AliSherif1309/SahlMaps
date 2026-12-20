@@ -282,6 +282,7 @@
     <string name="puck_style_suv_3d">دفع رباعي 3D</string>
     <string name="puck_style_gold_chevron">سهم ذهبي</string>
     <string name="puck_style_stealth">كوبيه رياضي</string>
+    <string name="puck_size_label">حجم المؤشر</string>
     <string name="camera_surveillance">كاميرا مراقبة</string>
     <string name="settings_cameras_import_csv_json">استيراد CSV/JSON</string>
     <string name="open_in_sahl_maps">فتح في سهل مابس</string>

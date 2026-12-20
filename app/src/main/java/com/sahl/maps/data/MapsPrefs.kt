@@ -124,6 +124,12 @@ class MapsPrefs(context: Context) {
                 .apply()
         }
 
+    var puckSizeScale: Float
+        get() = clampPuckSizeScale(prefs.getFloat(KEY_PUCK_SIZE_SCALE, DEFAULT_PUCK_SIZE_SCALE))
+        set(value) {
+            prefs.edit().putFloat(KEY_PUCK_SIZE_SCALE, clampPuckSizeScale(value)).apply()
+        }
+
     companion object {
         private const val KEY_TOMTOM_API = "tomtom_api_key"
         private const val KEY_GOOGLE_PLACES_API = "google_places_api_key"
@@ -141,5 +147,15 @@ class MapsPrefs(context: Context) {
         private const val KEY_AVATAR_STYLE = "nav_avatar_style"
         private const val KEY_AVATAR_COLOR = "nav_avatar_color"
         private const val KEY_VEHICLE_PUCK_STYLE = "vehicle_puck_style"
+        private const val KEY_PUCK_SIZE_SCALE = "puck_size_scale"
+
+        const val DEFAULT_PUCK_SIZE_SCALE = 1.0f
+        const val MIN_PUCK_SIZE_SCALE = 0.7f
+        const val MAX_PUCK_SIZE_SCALE = 1.6f
+
+        fun clampPuckSizeScale(value: Float): Float {
+            if (!value.isFinite()) return DEFAULT_PUCK_SIZE_SCALE
+            return value.coerceIn(MIN_PUCK_SIZE_SCALE, MAX_PUCK_SIZE_SCALE)
+        }
     }
 }

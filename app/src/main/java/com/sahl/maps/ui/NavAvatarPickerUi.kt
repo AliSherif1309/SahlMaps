@@ -34,15 +34,18 @@ object NavAvatarPickerUi {
 
     /**
      * Compact high-contrast picker for the 3 studio-rendered 256x256 transparent 3D PNG sprites
-     * shared across Phone and Android Auto.
+     * shared across Phone and Android Auto, with a live puck size slider (70%–160%, step 10%).
      */
     fun buildVehiclePuckPickerContent(
         context: Context,
         pal: SahlUiPalette,
         initialPuckStyle: VehiclePuckStyle,
+        initialSizeScale: Float = 1.0f,
+        onSizeScaleChanged: ((Float) -> Unit)? = null,
         onPuckSelected: (VehiclePuckStyle) -> Unit
     ): View {
         var selectedPuck = initialPuckStyle
+        var selectedScale = com.sahl.maps.data.MapsPrefs.clampPuckSizeScale(initialSizeScale)
 
         val root = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
@@ -64,15 +67,17 @@ object NavAvatarPickerUi {
         ))
         val previewImage = ImageView(context).apply {
             scaleType = ImageView.ScaleType.FIT_CENTER
+            scaleX = selectedScale
+            scaleY = selectedScale
         }
         previewStage.addView(previewImage, FrameLayout.LayoutParams(
-            dp(context, 92f),
-            dp(context, 92f),
+            dp(context, 84f),
+            dp(context, 84f),
             Gravity.CENTER
         ))
         root.addView(previewStage, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT,
-            dp(context, 120f)
+            dp(context, 132f)
         ).apply { bottomMargin = dp(context, 12f) })
 
         val labelTitle = TextView(context).apply {
@@ -93,6 +98,8 @@ object NavAvatarPickerUi {
 
         fun refreshPucks() {
             previewImage.setImageBitmap(NavAvatarRenderer.renderVehiclePuck(selectedPuck))
+            previewImage.scaleX = selectedScale
+            previewImage.scaleY = selectedScale
             cards.forEach { (st, card, pair) ->
                 val sel = st == selectedPuck
                 card.setCardBackgroundColor(if (sel) pal.emerald else pal.innerBg)
@@ -142,6 +149,58 @@ object NavAvatarPickerUi {
         }
 
         root.addView(row)
+
+        // Sahl-styled Puck Size Slider (70%..160%, step 10%, default 100%)
+        val sliderHeader = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(context, 14f), 0, dp(context, 4f))
+        }
+        val sliderTitle = TextView(context).apply {
+            text = context.getString(R.string.puck_size_label)
+            setTextColor(pal.textSecondary)
+            textSize = 12f
+            setTypeface(typeface, Typeface.BOLD)
+            textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+        }
+        val pctLabel = TextView(context).apply {
+            text = "${kotlin.math.round(selectedScale * 100f).toInt()}%"
+            setTextColor(if (pal.isDark) pal.gold else pal.emerald)
+            textSize = 13f
+            setTypeface(typeface, Typeface.BOLD)
+        }
+        sliderHeader.addView(sliderTitle, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        sliderHeader.addView(pctLabel)
+        root.addView(sliderHeader)
+
+        val seekBar = android.widget.SeekBar(context).apply {
+            max = 9 // 70% + step * 10% -> 70..160%
+            progress = kotlin.math.round((selectedScale - 0.7f) / 0.1f).toInt().coerceIn(0, 9)
+            progressTintList = android.content.res.ColorStateList.valueOf(pal.gold)
+            thumbTintList = android.content.res.ColorStateList.valueOf(pal.gold)
+            progressBackgroundTintList = android.content.res.ColorStateList.valueOf(pal.hairline)
+            setOnSeekBarChangeListener(object : android.widget.SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(sb: android.widget.SeekBar?, p: Int, fromUser: Boolean) {
+                    val stepScale = com.sahl.maps.data.MapsPrefs.clampPuckSizeScale(0.7f + p * 0.1f)
+                    selectedScale = stepScale
+                    pctLabel.text = "${kotlin.math.round(stepScale * 100f).toInt()}%"
+                    previewImage.scaleX = stepScale
+                    previewImage.scaleY = stepScale
+                    if (fromUser) {
+                        onSizeScaleChanged?.invoke(stepScale)
+                    }
+                }
+                override fun onStartTrackingTouch(sb: android.widget.SeekBar?) = Unit
+                override fun onStopTrackingTouch(sb: android.widget.SeekBar?) {
+                    performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                }
+            })
+        }
+        root.addView(seekBar, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ))
+
         refreshPucks()
         return root
     }
