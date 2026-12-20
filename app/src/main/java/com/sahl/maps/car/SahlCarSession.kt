@@ -97,16 +97,18 @@ class SahlCarSession : Session() {
 
     private fun syncNavigationManager(st: NavState) {
         val nm = navManager ?: return
-        if (st.mode == NavMode.NAVIGATING && st.route != null) {
+        if (st.mode == NavMode.NAVIGATING) {
             if (!isCarNavStarted) {
                 runCatching { nm.navigationStarted() }
                 isCarNavStarted = true
                 lastTripKey = null
             }
-            val key = CarTemplateDeduplicator.keyFor(st)
-            if (key != lastTripKey) {
-                lastTripKey = key
-                runCatching { nm.updateTrip(buildCarTrip(st)) }
+            if (st.route != null) {
+                val key = CarTemplateDeduplicator.keyFor(st)
+                if (key != lastTripKey) {
+                    lastTripKey = key
+                    runCatching { nm.updateTrip(buildCarTrip(st)) }
+                }
             }
         } else if (isCarNavStarted) {
             runCatching { nm.navigationEnded() }

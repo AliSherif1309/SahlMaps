@@ -964,8 +964,8 @@ object MapRouteRenderer {
             addLayerBelowIfMissing(
                 style,
                 LineLayer(LYR_ALT_ROUTES, SRC_ALT_ROUTES).withProperties(
-                    lineColor("#4D6E64"),
-                    lineOpacity(0.68f),
+                    lineColor("#4F7B70"),
+                    lineOpacity(0.75f),
                     lineWidth(zoomWidthExpr(1.4f, 8 to 4.5f, 13 to 8f, 17 to 11.5f)),
                     lineCap(Property.LINE_CAP_ROUND),
                     lineJoin(Property.LINE_JOIN_ROUND)
@@ -2003,61 +2003,26 @@ class ChoreographerNavLoop(
         val elapsedMs = (System.currentTimeMillis() - fixStartMs).coerceAtLeast(0L)
         val frac = (elapsedMs.toFloat() / interpDurationMs.toFloat()).coerceIn(0f, 1f)
 
-        var puckPt: GeoPoint
-        if (isActiveNav && routePoints.size >= 2) {
-            val totalStepDist = GeoMath.distanceMeters(sp, tp)
-            val interpArc = if (totalStepDist in 0.5..160.0) {
-                MapRouteRenderer.advanceAlongPolyline(routePoints, sp, totalStepDist * frac, hintSegmentIndex)
-            } else null
-            puckPt = interpArc?.first ?: GeoPoint(
-                lat = sp.lat + (tp.lat - sp.lat) * frac,
-                lon = sp.lon + (tp.lon - sp.lon) * frac
-            )
-            if (elapsedMs > interpDurationMs && speedKmh >= 5f) {
-                val extraSec = ((elapsedMs - interpDurationMs).coerceAtMost(900L)) / 1000.0
-                // Smooth exponential velocity decay so 1Hz GPS gaps glide continuously without abrupt stops
-                val dampedExtraSec = 0.9 * (1.0 - kotlin.math.exp(-extraSec / 0.55)) * 0.55
-                val extDist = (speedKmh / 3.6) * dampedExtraSec
-                if (extDist > 0.05) {
-                    puckPt = MapRouteRenderer.advanceAlongPolyline(routePoints, puckPt, extDist, hintSegmentIndex)?.first
-                        ?: GeoMath.projectPoint(puckPt, targetBearing.toDouble(), extDist)
-                }
-            }
-        } else {
-            puckPt = GeoPoint(
-                lat = sp.lat + (tp.lat - sp.lat) * frac,
-                lon = sp.lon + (tp.lon - sp.lon) * frac
-            )
-            if (isActiveNav && elapsedMs > interpDurationMs && speedKmh >= 5f) {
-                val extraSec = ((elapsedMs - interpDurationMs).coerceAtMost(500L)) / 1000.0
-                val dampedExtraSec = extraSec * (1.0 - 0.35 * (extraSec / 0.5))
-                val extDist = (speedKmh / 3.6) * dampedExtraSec
-                if (extDist > 0.0) {
-                    puckPt = GeoMath.projectPoint(puckPt, targetBearing.toDouble(), extDist)
-                }
-            }
-        }
-        var snappedToRoute = false
+        // Interpolate strictly from previousRealFix (sp) -> latestRealFix (tp); NEVER extrapolate past tp
+        // so the puck never predicts turns ahead of the driver's real GPS position.
+        var puckPt = GeoPoint(
+            lat = sp.lat + (tp.lat - sp.lat) * frac,
+            lon = sp.lon + (tp.lon - sp.lon) * frac
+        )
+        val rawPuckB = ((startBearing + bearingDelta * frac) % 360f + 360f) % 360f
         if (isActiveNav && routePoints.size >= 2) {
             val snap = GeoMath.snapToPolyline(puckPt, routePoints, hintSegmentIndex)
-            if (snap.distanceOffRouteMeters <= 35.0) {
+            if (GeoMath.isSnapAligned(
+                    snap = snap,
+                    polyline = routePoints,
+                    actualBearingDeg = rawPuckB,
+                    hasValidBearing = speedKmh >= 3f
+                )
+            ) {
                 puckPt = snap.snappedPoint
-                snappedToRoute = true
             }
         }
-        val rawPuckB = ((startBearing + bearingDelta * frac) % 360f + 360f) % 360f
-        val puckB = if (snappedToRoute) {
-            val tangent = MapRouteRenderer.computePredictiveBearing(
-                currentPos = puckPt,
-                fallbackBearing = rawPuckB,
-                routePoints = routePoints,
-                hintSegmentIndex = hintSegmentIndex,
-                lookAheadMeters = 8.0
-            )
-            MapRouteRenderer.smoothBearingCircular(currentPuckBearing, tangent, dtSec, tauSec = 0.12f)
-        } else {
-            rawPuckB
-        }
+        val puckB = rawPuckB
         val puckAcc = startAccuracy + (targetAccuracy - startAccuracy) * frac
 
         currentPuckPoint = puckPt

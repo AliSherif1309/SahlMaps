@@ -284,4 +284,5 @@
     <string name="puck_style_stealth">ستيلث</string>
     <string name="camera_surveillance">كاميرا مراقبة</string>
     <string name="settings_cameras_import_csv_json">استيراد CSV/JSON</string>
+    <string name="open_in_sahl_maps">فتح في سهل مابس</string>
 </resources>

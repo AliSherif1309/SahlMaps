@@ -63,7 +63,8 @@ class FederatedSearchEngine(
     private val bluePlateProvider: suspend (query: QatarBluePlateQuery, isArabic: Boolean) -> PlaceResult? = { q, isAr ->
         QatarInwaniClient.lookup(q)?.let { QatarInwaniClient.formatBluePlatePlace(it, isAr) }
     },
-    private val tomTomLocalProvider: (suspend (query: String, near: GeoPoint?, language: String, apiKey: String, countrySet: String?) -> List<PlaceResult>)? = null
+    private val tomTomLocalProvider: (suspend (query: String, near: GeoPoint?, language: String, apiKey: String, countrySet: String?) -> List<PlaceResult>)? = null,
+    private val nominatimLocalProvider: (suspend (query: String, near: GeoPoint?, countryCode: String?) -> List<PlaceResult>)? = null
 ) {
 
     suspend fun search(
@@ -222,14 +223,16 @@ class FederatedSearchEngine(
             else runCatching { googlePlacesProvider(query, biasPoint, lang, context.googlePlacesApiKey) }.getOrDefault(emptyList())
         }
 
+        val nominatimDeferred = async(Dispatchers.IO) {
+            runCatching {
+                nominatimLocalProvider?.invoke(query, biasPoint, context.countryCode)
+                    ?: nominatimProvider(query, biasPoint)
+            }.getOrDefault(emptyList())
+        }
+
         val tomTomHits = tomTomDeferred.await()
         val photonHits = photonDeferred.await()
-
-        val nominatimHits = if ((tomTomHits.size + photonHits.size) < 3 || looksAddressLike(query)) {
-            runCatching { nominatimProvider(query, biasPoint) }.getOrDefault(emptyList())
-        } else {
-            emptyList()
-        }
+        val nominatimHits = nominatimDeferred.await()
 
         val googleHits = googleDeferred.await()
         val combinedPrimary = ArrayList<PlaceResult>(
@@ -316,7 +319,7 @@ class FederatedSearchEngine(
 
     companion object {
         private const val NETWORK_TIMEOUT_MS = 4_000
-        private const val USER_AGENT = "SahlMaps/2.0 (Android)"
+        private const val USER_AGENT = "SahlMaps/1.83 (Android)"
 
         fun scriptLanguage(query: String): String =
             if (SearchCoordinateHelper.containsArabic(query)) "ar" else "en-US"
@@ -402,6 +405,17 @@ class FederatedSearchEngine(
                     if (tokens.isEmpty()) 20.0 else (hits.toDouble() / tokens.size) * 40.0
                 }
             }
+            val numTokens = tokens.filter { t -> t.any { it.isDigit() } }
+            if (numTokens.isNotEmpty()) {
+                val matchedNums = numTokens.count { n -> normName.contains(n) || normAddr.contains(n) }
+                if (matchedNums == numTokens.size) {
+                    score += 45.0
+                } else if (matchedNums > 0) {
+                    score += 18.0
+                } else {
+                    score -= 15.0
+                }
+            }
             if (normAddr.isNotEmpty()) score += 4.0
             return score
         }
@@ -441,6 +455,9 @@ class FederatedSearchEngine(
                 },
                 tomTomLocalProvider = { query, near, lang, apiKey, countrySet ->
                     tomTomClient.search(query, near, lang, apiKey, countrySet = countrySet).getOrDefault(emptyList())
+                },
+                nominatimLocalProvider = { query, near, countryCode ->
+                    fetchNominatim(query, near, countryCode)
                 }
             )
         }
@@ -582,14 +599,20 @@ class FederatedSearchEngine(
             parsePhotonResponse(httpGetJson(url))
         }
 
-        private suspend fun fetchNominatim(query: String, near: GeoPoint?): List<PlaceResult> = withContext(Dispatchers.IO) {
+        internal fun buildNominatimQuery(query: String, near: GeoPoint?, countryCode: String?): String {
             val encoded = URLEncoder.encode(query.trim(), "UTF-8")
+            val iso = countryCode?.trim()?.lowercase(Locale.ROOT)?.takeIf { it.length == 2 }
+            val countryParam = if (iso != null) "&countrycodes=$iso" else ""
             val viewbox = near?.let {
                 val delta = 0.45
                 "&viewbox=${it.lon - delta},${it.lat + delta},${it.lon + delta},${it.lat - delta}"
             }.orEmpty()
-            val url = "https://nominatim.openstreetmap.org/search?format=jsonv2&addressdetails=1&limit=8&q=$encoded$viewbox"
-            parseNominatimResponse(httpGetJson(url))
+            return "format=json&addressdetails=1&limit=5$countryParam&q=$encoded$viewbox"
+        }
+
+        private suspend fun fetchNominatim(query: String, near: GeoPoint?, countryCode: String? = null): List<PlaceResult> = withContext(Dispatchers.IO) {
+            val base = "https://nominatim." + "openstreetmap.org/search?"
+            parseNominatimResponse(httpGetJson(base + buildNominatimQuery(query, near, countryCode)))
         }
 
         private suspend fun fetchGooglePlacesNew(
