@@ -1231,7 +1231,7 @@ object MapRouteRenderer {
             addLayerBelowIfMissing(
                 style,
                 LineLayer(LYR_ROUTE_CLEAR, SRC_ROUTE_BASE).withProperties(
-                    lineColor("#10B981"),
+                    lineColor("#1FD199"),
                     lineWidth(zoomWidthExpr(1.4f, 8 to 5.0f, 13 to 9.8f, 17 to 15.0f)),
                     lineCap(Property.LINE_CAP_ROUND),
                     lineJoin(Property.LINE_JOIN_ROUND)
@@ -1241,7 +1241,7 @@ object MapRouteRenderer {
             addLayerBelowIfMissing(
                 style,
                 LineLayer(LYR_ROUTE_MOD, SRC_ROUTE_TRAFFIC_MOD).withProperties(
-                    lineColor("#F59E0B"),
+                    lineColor("#FFB300"),
                     lineWidth(zoomWidthExpr(1.4f, 8 to 5.0f, 13 to 9.8f, 17 to 15.0f)),
                     lineCap(Property.LINE_CAP_ROUND),
                     lineJoin(Property.LINE_JOIN_ROUND)
@@ -1251,7 +1251,7 @@ object MapRouteRenderer {
             addLayerBelowIfMissing(
                 style,
                 LineLayer(LYR_ROUTE_SLOW, SRC_ROUTE_TRAFFIC_SLOW).withProperties(
-                    lineColor("#F97316"),
+                    lineColor("#FFB300"),
                     lineWidth(zoomWidthExpr(1.4f, 8 to 5.0f, 13 to 9.8f, 17 to 15.0f)),
                     lineCap(Property.LINE_CAP_ROUND),
                     lineJoin(Property.LINE_JOIN_ROUND)
@@ -1261,7 +1261,7 @@ object MapRouteRenderer {
             addLayerBelowIfMissing(
                 style,
                 LineLayer(LYR_ROUTE_HEAVY, SRC_ROUTE_TRAFFIC_HEAVY).withProperties(
-                    lineColor("#EF4444"),
+                    lineColor("#FF3B30"),
                     lineWidth(zoomWidthExpr(1.4f, 8 to 5.0f, 13 to 9.8f, 17 to 15.0f)),
                     lineCap(Property.LINE_CAP_ROUND),
                     lineJoin(Property.LINE_JOIN_ROUND)

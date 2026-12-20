@@ -283,6 +283,7 @@
     <string name="puck_style_gold_chevron">Gold Chevron</string>
     <string name="puck_style_stealth">Stealth Coupe</string>
     <string name="puck_size_label">Puck Size</string>
+    <string name="jam_ahead_fmt">Jam in %1$s · +%2$d min</string>
     <string name="camera_surveillance">Surveillance Camera</string>
     <string name="settings_cameras_import_csv_json">Import CSV/JSON</string>
     <string name="open_in_sahl_maps">Open in Sahl Maps</string>

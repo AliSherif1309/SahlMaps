@@ -663,7 +663,7 @@ object SahlMapStyles {
                     put("id", "tomtom-traffic-layer")
                     put("type", "raster")
                     put("source", "tomtom-traffic")
-                    put("paint", JSONObject().put("raster-opacity", 0.65))
+                    put("paint", JSONObject().put("raster-opacity", 0.88))
                 })
             }
             // Selective landmark POIs (clean, uncluttered)

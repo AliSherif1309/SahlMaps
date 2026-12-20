@@ -244,6 +244,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
     private lateinit var btnFasterRouteSwitch: MaterialButton
     private lateinit var btnFasterRouteKeep: MaterialButton
     private lateinit var tripTrafficBar: TripTrafficBarView
+    private var jamAheadPill: android.widget.TextView? = null
     private lateinit var chipParking: Chip
     private lateinit var arrivedSummaryGroup: View
     private lateinit var arrivedDistCard: MaterialCardView
@@ -1334,6 +1335,68 @@ class MainActivity : AppCompatActivity(), LocationListener {
         } else {
             centerOn(st.displayLocation, zoom = 15.0, bearing = 0f)
         }
+    }
+
+    private fun ensureJamAheadPill(): android.widget.TextView {
+        jamAheadPill?.let { return it }
+        val pill = android.widget.TextView(this).apply {
+            textSize = 13f
+            setTypeface(typeface, Typeface.BOLD)
+            setTextColor(android.graphics.Color.WHITE)
+            gravity = Gravity.CENTER
+            visibility = View.GONE
+            isClickable = false
+            isFocusable = false
+            val padH = dp(this@MainActivity, 14f)
+            val padV = dp(this@MainActivity, 7f)
+            setPadding(padH, padV, padH, padV)
+            elevation = dp(this@MainActivity, 8f).toFloat()
+        }
+        val parent = findViewById<android.view.ViewGroup>(android.R.id.content)
+        val lp = android.widget.FrameLayout.LayoutParams(
+            android.view.ViewGroup.LayoutParams.WRAP_CONTENT,
+            android.view.ViewGroup.LayoutParams.WRAP_CONTENT,
+            Gravity.TOP or Gravity.CENTER_HORIZONTAL
+        ).apply {
+            topMargin = dp(this@MainActivity, 128f)
+        }
+        parent.addView(pill, lp)
+        jamAheadPill = pill
+        return pill
+    }
+
+    private fun updateJamAheadPill(st: NavState) {
+        val jam = if (st.mode == NavMode.NAVIGATING && st.upcomingCamera == null) {
+            com.sahl.maps.nav.TrafficAheadPolicy.findJamAhead(st.route, st.traversedPointIndex)
+        } else null
+        if (jam == null) {
+            jamAheadPill?.visibility = View.GONE
+            return
+        }
+        val pill = ensureJamAheadPill()
+        val isArabic = resources.configuration.locales.get(0)?.language?.equals("ar", ignoreCase = true) == true
+        pill.text = com.sahl.maps.nav.TrafficAheadPolicy.formatJamAheadMessage(
+            distanceMeters = jam.distanceMeters,
+            delaySeconds = jam.delaySeconds,
+            isArabic = isArabic
+        )
+        val fillColor = when {
+            jam.isSevere -> android.graphics.Color.parseColor("#E6D50000")
+            jam.severity == com.sahl.maps.data.CongestionLevel.HEAVY -> android.graphics.Color.parseColor("#E6FF3B30")
+            else -> android.graphics.Color.parseColor("#E6B45309")
+        }
+        val strokeColor = when {
+            jam.isSevere || jam.severity == com.sahl.maps.data.CongestionLevel.HEAVY -> android.graphics.Color.parseColor("#FFFFA39E")
+            else -> android.graphics.Color.parseColor("#FFFFD54F")
+        }
+        pill.background = roundedDrawable(
+            fillColor = fillColor,
+            radiusDp = 999f,
+            context = this,
+            strokeColor = strokeColor,
+            strokeDp = 1.4f
+        )
+        pill.visibility = View.VISIBLE
     }
 
     private fun updateRecenterPillVisibility() {
@@ -2619,6 +2682,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
         divDock5.visibility = if (btnReportHazard.visibility == View.VISIBLE) View.VISIBLE else View.GONE
 
         tripTrafficBar.visibility = if (st.mode == NavMode.NAVIGATING) View.VISIBLE else View.GONE
+        updateJamAheadPill(st)
         btnSimulateRoute.visibility = if (isPreview) View.VISIBLE else View.GONE
         btnShareEta.visibility = if (st.mode == NavMode.NAVIGATING) View.VISIBLE else View.GONE
         val showSpeedHud = isNav || (st.travelMode == TravelMode.CAR && (st.speedKmh >= 5 || st.currentSpeedLimitKmh != null))

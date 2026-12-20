@@ -23,6 +23,7 @@ import com.sahl.maps.R
 import com.sahl.maps.SahlMapsApp
 import com.sahl.maps.data.NavMode
 import com.sahl.maps.data.NavState
+import com.sahl.maps.nav.TrafficAheadPolicy
 import com.sahl.maps.ui.Formatters
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -194,6 +195,9 @@ class CarNavigationScreen(
             return
         }
 
+        val jamAhead = if (st.mode == NavMode.NAVIGATING) {
+            TrafficAheadPolicy.findJamAhead(st.route, st.traversedPointIndex)
+        } else null
         val (sig, alert) = when {
             st.fasterRoute != null && st.mode == NavMode.NAVIGATING ->
                 "faster:${st.routeId}:${st.fasterRoute.savedSeconds}" to buildActiveAlert(st)
@@ -205,6 +209,10 @@ class CarNavigationScreen(
             }
             st.upcomingReport != null && st.mode == NavMode.NAVIGATING ->
                 "rep:${st.upcomingReport.id}" to buildActiveAlert(st)
+            jamAhead != null && st.mode == NavMode.NAVIGATING -> {
+                val bucket = TrafficAheadPolicy.bucketJamDistance(jamAhead.distanceMeters)
+                "jam:${st.routeId}:${jamAhead.startPointIndex}:$bucket" to buildJamAlert(jamAhead)
+            }
             st.upcomingIncident != null && st.mode == NavMode.NAVIGATING ->
                 "inc:${st.upcomingIncident.id}" to buildActiveAlert(st)
             else -> null to null
@@ -483,6 +491,28 @@ class CarNavigationScreen(
         return null
     }
 
+    private fun buildJamAlert(jam: TrafficAheadPolicy.JamAheadAlert): Alert {
+        val isArabic = carContext.resources.configuration.locales.get(0)?.language?.equals("ar", ignoreCase = true) == true
+        val title = TrafficAheadPolicy.formatJamAheadMessage(jam.distanceMeters, jam.delaySeconds, isArabic)
+        return Alert.Builder(
+            ALERT_ID_JAM,
+            CarText.create(title),
+            20_000L
+        )
+            .setIcon(CarIconCache.get(carContext, R.drawable.ic_traffic))
+            .setCallback(object : AlertCallback {
+                override fun onCancel(reason: Int) {
+                    lastShownAlertId = null
+                    lastShownAlertSig = null
+                }
+                override fun onDismiss() {
+                    lastShownAlertId = null
+                    lastShownAlertSig = null
+                }
+            })
+            .build()
+    }
+
     internal companion object {
         internal fun shouldShowAltRouteActionInNav(st: NavState): Boolean =
             st.mode == NavMode.NAVIGATING && st.alternatives.size > 1
@@ -491,6 +521,7 @@ class CarNavigationScreen(
         private const val ALERT_ID_REPORT = 102
         private const val ALERT_ID_INCIDENT = 103
         private const val ALERT_ID_CAMERA = 104
+        private const val ALERT_ID_JAM = 105
 
         internal fun buildRoutingInfo(
             st: NavState,
