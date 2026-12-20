@@ -121,6 +121,7 @@ class SahlCarSession(private val isCluster: Boolean = false) : Session() {
         if (st.mode == NavMode.NAVIGATING) {
             if (!isCarNavStarted) {
                 runCatching { nm.navigationStarted() }
+                    .onFailure { android.util.Log.w("SahlCarSession", "navigationStarted failed", it) }
                 isCarNavStarted = true
                 lastTripKey = null
             }
@@ -129,10 +130,12 @@ class SahlCarSession(private val isCluster: Boolean = false) : Session() {
                 if (key != lastTripKey) {
                     lastTripKey = key
                     runCatching { nm.updateTrip(buildCarTrip(st)) }
+                        .onFailure { android.util.Log.w("SahlCarSession", "updateTrip failed", it) }
                 }
             }
         } else if (isCarNavStarted) {
             runCatching { nm.navigationEnded() }
+                .onFailure { android.util.Log.w("SahlCarSession", "navigationEnded failed", it) }
             isCarNavStarted = false
             lastTripKey = null
         }
@@ -154,7 +157,7 @@ class SahlCarSession(private val isCluster: Boolean = false) : Session() {
             val wpDest = Destination.Builder()
                 .setName(wp.name.ifBlank { carContext.getString(com.sahl.maps.R.string.car_navigate_title) })
                 .build()
-            tripBuilder.addDestination(wpDest, CarNavModelMapper.buildStepEstimate(st))
+            tripBuilder.addDestination(wpDest, CarNavModelMapper.buildDestinationEstimate(st))
         }
         tripBuilder.addDestination(dest, CarNavModelMapper.buildDestinationEstimate(st))
 

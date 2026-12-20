@@ -91,7 +91,7 @@ class MapsPrefs(context: Context) {
         set(value) = prefs.edit().putBoolean(KEY_SPEED_ALERTS, value).apply()
 
     var alwaysDarkOnCar: Boolean
-        get() = prefs.getBoolean(KEY_ALWAYS_DARK_ON_CAR, false)
+        get() = prefs.getBoolean(KEY_ALWAYS_DARK_ON_CAR, true)
         set(value) = prefs.edit().putBoolean(KEY_ALWAYS_DARK_ON_CAR, value).apply()
 
     var navAvatarStyle: NavAvatarStyle

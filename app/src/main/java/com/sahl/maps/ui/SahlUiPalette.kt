@@ -273,13 +273,16 @@ fun buildPlaceRow(
 
         val textColWrap = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
+            setPadding(0, dp(context, 2f), 0, dp(context, 2f))
             addView(TextView(context).apply {
                 text = place.name
                 setTextColor(palette.textPrimary)
                 textSize = 14.5f
                 setTypeface(typeface, Typeface.BOLD)
-                maxLines = 1
+                isSingleLine = false
+                maxLines = 2
                 ellipsize = TextUtils.TruncateAt.END
+                setLineSpacing(0f, 1.08f)
                 textAlignment = View.TEXT_ALIGNMENT_VIEW_START
             })
             if (place.address.isNotBlank() &&
@@ -289,8 +292,11 @@ fun buildPlaceRow(
                     text = place.address
                     setTextColor(palette.textSecondary)
                     textSize = 12f
-                    maxLines = 1
+                    isSingleLine = false
+                    maxLines = 2
                     ellipsize = TextUtils.TruncateAt.END
+                    setLineSpacing(0f, 1.06f)
+                    setPadding(0, dp(context, 2f), 0, 0)
                     textAlignment = View.TEXT_ALIGNMENT_VIEW_START
                 })
             }

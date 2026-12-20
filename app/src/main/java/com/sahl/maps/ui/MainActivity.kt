@@ -679,7 +679,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
         searchBarCard.strokeColor = focusStroke
 
         val hazeColors = if (isDark) {
-            intArrayOf(0xE80B1117.toInt(), 0x780B1117.toInt(), 0x000B1117)
+            intArrayOf(0xE8091E18.toInt(), 0x78091E18.toInt(), 0x00091E18)
         } else {
             intArrayOf(0xE8F3EFE6.toInt(), 0x78F3EFE6.toInt(), 0x00F3EFE6)
         }
