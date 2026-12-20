@@ -133,6 +133,10 @@ object MapRouteRenderer {
     private val mainHandler: Handler by lazy { Handler(Looper.getMainLooper()) }
     private val badgeCache = ConcurrentHashMap<String, Bitmap>()
     private val etaPillCache = object : LruCache<String, Bitmap>(64) {}
+    private const val PUCK_ICON_SIZE_PHONE = 0.26f
+    private const val PUCK_ICON_SIZE_CAR = 0.32f
+    private var currentVehiclePuckStyle: com.sahl.maps.data.VehiclePuckStyle = com.sahl.maps.data.VehiclePuckStyle.SUV_3D
+    private var useStudioVehiclePuck: Boolean = true
     private var currentAvatarStyle: NavAvatarStyle = NavAvatarStyle.FLOATING_ARROW_3D
     private var currentAvatarColor: NavAvatarColor = NavAvatarColor.PEARL_WHITE
     private var droppedPinAnimator: ValueAnimator? = null
@@ -958,6 +962,23 @@ object MapRouteRenderer {
         }
     }
 
+    /**
+     * Registers a full-resolution 256x256 studio RGBA sprite directly with MapLibre
+     * without downscaling or mutating density so 4x supersampling stays razor-sharp.
+     */
+    private fun addRawImageIfValid(style: Style, id: String, bitmap: Bitmap) {
+        if (id.isNotBlank() && !bitmap.isRecycled && bitmap.width > 0 && bitmap.height > 0 && style.isFullyLoaded) {
+            runCatching { style.addImage(id, bitmap, false) }
+        }
+    }
+
+    private fun studioPuckPitchAlignment(puckStyle: com.sahl.maps.data.VehiclePuckStyle): String =
+        if (puckStyle == com.sahl.maps.data.VehiclePuckStyle.GOLD_CHEVRON) {
+            Property.ICON_PITCH_ALIGNMENT_MAP
+        } else {
+            Property.ICON_PITCH_ALIGNMENT_VIEWPORT
+        }
+
     private fun addSourceIfMissing(style: Style, source: Source) {
         if (!style.isFullyLoaded) return
         runCatching {
@@ -991,14 +1012,30 @@ object MapRouteRenderer {
 
     fun updateVehiclePuck(
         style: Style,
-        puckStyle: com.sahl.maps.data.VehiclePuckStyle
+        puckStyle: com.sahl.maps.data.VehiclePuckStyle,
+        isCarSurface: Boolean = false
     ) {
+        currentVehiclePuckStyle = puckStyle
+        useStudioVehiclePuck = true
         currentAvatarStyle = puckStyle.toNavAvatarStyle()
         currentAvatarColor = puckStyle.toNavAvatarColor()
         runOnMainIfLoaded(style) {
             ensureLayers(style)
             val bmp = NavAvatarRenderer.renderVehiclePuck(puckStyle)
-            addImageIfValid(style, IMG_PUCK_CHEVRON, bmp)
+            addRawImageIfValid(style, IMG_PUCK_CHEVRON, bmp)
+            style.getLayerAs<CircleLayer>(LYR_USER_HALO)?.setProperties(
+                visibility(Property.NONE)
+            )
+            style.getLayerAs<SymbolLayer>(LYR_USER_CONE)?.setProperties(
+                visibility(Property.NONE)
+            )
+            style.getLayerAs<SymbolLayer>(LYR_USER_CHEVRON)?.setProperties(
+                iconSize(if (isCarSurface) PUCK_ICON_SIZE_CAR else PUCK_ICON_SIZE_PHONE),
+                iconAllowOverlap(true),
+                iconIgnorePlacement(true),
+                iconRotationAlignment(Property.ICON_ROTATION_ALIGNMENT_MAP),
+                iconPitchAlignment(studioPuckPitchAlignment(puckStyle))
+            )
         }
     }
 
@@ -1007,16 +1044,24 @@ object MapRouteRenderer {
         avatarStyle: NavAvatarStyle,
         avatarColor: NavAvatarColor
     ) {
+        useStudioVehiclePuck = false
         currentAvatarStyle = avatarStyle
         currentAvatarColor = avatarColor
         runOnMainIfLoaded(style) {
             ensureLayers(style)
             val bmp = NavAvatarRenderer.renderPuckBitmap(avatarStyle, avatarColor)
             addImageIfValid(style, IMG_PUCK_CHEVRON, bmp)
+            style.getLayerAs<CircleLayer>(LYR_USER_HALO)?.setProperties(
+                visibility(Property.VISIBLE)
+            )
             // Hide MapLibre's duplicate heading cone for 3D vehicle avatars that already have headlights
             val showCone = avatarStyle == NavAvatarStyle.CLASSIC_RING || avatarStyle == NavAvatarStyle.SHARP_GOLD_ARROW
             style.getLayerAs<SymbolLayer>(LYR_USER_CONE)?.setProperties(
                 visibility(if (showCone) Property.VISIBLE else Property.NONE)
+            )
+            style.getLayerAs<SymbolLayer>(LYR_USER_CHEVRON)?.setProperties(
+                iconSize(puckZoomScaleExpr()),
+                iconPitchAlignment(Property.ICON_PITCH_ALIGNMENT_MAP)
             )
         }
     }
@@ -1025,11 +1070,19 @@ object MapRouteRenderer {
         runOnMainIfLoaded(style) {
             if (style.getSource(SRC_ROUTE_BASE) != null && style.getLayer(LYR_USER_CHEVRON) != null) return@runOnMainIfLoaded
 
-            addImageIfValid(
-                style,
-                IMG_PUCK_CHEVRON,
-                NavAvatarRenderer.renderPuckBitmap(currentAvatarStyle, currentAvatarColor)
-            )
+            if (useStudioVehiclePuck) {
+                addRawImageIfValid(
+                    style,
+                    IMG_PUCK_CHEVRON,
+                    NavAvatarRenderer.renderVehiclePuck(currentVehiclePuckStyle)
+                )
+            } else {
+                addImageIfValid(
+                    style,
+                    IMG_PUCK_CHEVRON,
+                    NavAvatarRenderer.renderPuckBitmap(currentAvatarStyle, currentAvatarColor)
+                )
+            }
             addImageIfValid(style, IMG_HEADING_CONE, renderHeadingConeBitmap())
             addImageIfValid(style, IMG_INC_ACCIDENT, incidentBadgeBitmap(IMG_INC_ACCIDENT, "#EF4444", "!"))
             addImageIfValid(style, IMG_INC_ROADWORK, incidentBadgeBitmap(IMG_INC_ROADWORK, "#F59E0B", "▲"))
@@ -1356,7 +1409,8 @@ object MapRouteRenderer {
                     circleStrokeColor("#D8B46A"),
                     circleStrokeWidth(1.3f),
                     circleStrokeOpacity(0.38f),
-                    circlePitchAlignment(Property.CIRCLE_PITCH_ALIGNMENT_MAP)
+                    circlePitchAlignment(Property.CIRCLE_PITCH_ALIGNMENT_MAP),
+                    visibility(if (useStudioVehiclePuck) Property.NONE else Property.VISIBLE)
                 )
             )
             addLayerIfMissing(
@@ -1371,8 +1425,8 @@ object MapRouteRenderer {
                     iconAllowOverlap(true),
                     iconIgnorePlacement(true),
                     visibility(
-                        if (currentAvatarStyle == NavAvatarStyle.CLASSIC_RING ||
-                            currentAvatarStyle == NavAvatarStyle.SHARP_GOLD_ARROW
+                        if (!useStudioVehiclePuck && (currentAvatarStyle == NavAvatarStyle.CLASSIC_RING ||
+                            currentAvatarStyle == NavAvatarStyle.SHARP_GOLD_ARROW)
                         ) Property.VISIBLE else Property.NONE
                     )
                 )
@@ -1381,10 +1435,13 @@ object MapRouteRenderer {
                 style,
                 SymbolLayer(LYR_USER_CHEVRON, SRC_USER).withProperties(
                     iconImage(IMG_PUCK_CHEVRON),
-                    iconSize(puckZoomScaleExpr()),
+                    iconSize(if (useStudioVehiclePuck) Expression.literal(PUCK_ICON_SIZE_PHONE) else puckZoomScaleExpr()),
                     iconRotate(Expression.coalesce(Expression.get("bearing"), Expression.literal(0.0))),
                     iconRotationAlignment(Property.ICON_ROTATION_ALIGNMENT_MAP),
-                    iconPitchAlignment(Property.ICON_PITCH_ALIGNMENT_MAP),
+                    iconPitchAlignment(
+                        if (useStudioVehiclePuck) studioPuckPitchAlignment(currentVehiclePuckStyle)
+                        else Property.ICON_PITCH_ALIGNMENT_MAP
+                    ),
                     iconAllowOverlap(true),
                     iconIgnorePlacement(true)
                 )

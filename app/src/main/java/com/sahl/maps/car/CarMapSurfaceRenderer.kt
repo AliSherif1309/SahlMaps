@@ -361,11 +361,11 @@ class CarMapSurfaceRenderer(
         speedHudView?.setDarkTheme(useDark)
         mlMap.setStyle(Style.Builder().fromJson(styleJson)) { style ->
             if (mapView !== mv) return@setStyle
-            // Always honor user's unified NavAvatarStyle + NavAvatarColor
-            MapRouteRenderer.updateAvatarAppearance(
-                style,
-                app.prefs.navAvatarStyle,
-                app.prefs.navAvatarColor
+            // Render full-resolution 256x256 studio 3D puck sprite on Android Auto
+            MapRouteRenderer.updateVehiclePuck(
+                style = style,
+                puckStyle = app.prefs.vehiclePuckStyle,
+                isCarSurface = true
             )
             MapRouteRenderer.updateIncidents(style, st.incidents)
             MapRouteRenderer.updateRoadReports(style, st.roadReports)

@@ -368,17 +368,17 @@ class SettingsActivity : AppCompatActivity() {
             addView(swatchRow)
         })
 
-        // Navigation Avatar & Color Picker Card
+        // Studio 3D Vehicle Puck Picker Card (Phone & Android Auto)
         addCard(card(getString(R.string.settings_nav_avatar_title)) {
             addView(
-                NavAvatarPickerUi.buildNavAvatarPickerContent(
+                NavAvatarPickerUi.buildVehiclePuckPickerContent(
                     context = this@SettingsActivity,
                     pal = pal,
-                    initialStyle = prefs.navAvatarStyle,
-                    initialColor = prefs.navAvatarColor
-                ) { style, color ->
-                    prefs.navAvatarStyle = style
-                    prefs.navAvatarColor = color
+                    initialPuckStyle = prefs.vehiclePuckStyle
+                ) { puckStyle ->
+                    prefs.vehiclePuckStyle = puckStyle
+                    prefs.navAvatarStyle = puckStyle.toNavAvatarStyle()
+                    prefs.navAvatarColor = puckStyle.toNavAvatarColor()
                 }
             )
         })

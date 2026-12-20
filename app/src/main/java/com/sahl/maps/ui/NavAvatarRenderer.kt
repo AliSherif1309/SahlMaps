@@ -41,15 +41,42 @@ object NavAvatarRenderer {
     fun renderVehiclePuck(style: com.sahl.maps.data.VehiclePuckStyle): Bitmap {
         val cached = puckCache[style]
         if (cached != null && !cached.isRecycled) return cached
-        val bmp = Bitmap.createBitmap(BITMAP_SIZE, BITMAP_SIZE, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(bmp)
-        when (style) {
-            com.sahl.maps.data.VehiclePuckStyle.SUV_3D -> drawLuxurySuv3D(canvas)
-            com.sahl.maps.data.VehiclePuckStyle.GOLD_CHEVRON -> drawGoldChevronPuck(canvas)
-            com.sahl.maps.data.VehiclePuckStyle.STEALTH -> drawStealthDeltaPuck(canvas)
+        val spriteResId = when (style) {
+            com.sahl.maps.data.VehiclePuckStyle.SUV_3D -> com.sahl.maps.R.drawable.puck_suv_3d
+            com.sahl.maps.data.VehiclePuckStyle.GOLD_CHEVRON -> com.sahl.maps.R.drawable.puck_gold_chevron
+            com.sahl.maps.data.VehiclePuckStyle.STEALTH -> com.sahl.maps.R.drawable.puck_stealth_coupe
+        }
+        val decoded = decodeStudioSprite(spriteResId)
+        val bmp = decoded ?: run {
+            val fallback = Bitmap.createBitmap(BITMAP_SIZE, BITMAP_SIZE, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(fallback)
+            when (style) {
+                com.sahl.maps.data.VehiclePuckStyle.SUV_3D -> drawLuxurySuv3D(canvas)
+                com.sahl.maps.data.VehiclePuckStyle.GOLD_CHEVRON -> drawGoldChevronPuck(canvas)
+                com.sahl.maps.data.VehiclePuckStyle.STEALTH -> drawStealthDeltaPuck(canvas)
+            }
+            fallback
         }
         puckCache[style] = bmp
         return bmp
+    }
+
+    private fun decodeStudioSprite(resId: Int): Bitmap? {
+        val ctx = appContext ?: return null
+        val opts = BitmapFactory.Options().apply {
+            inScaled = false
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+        }
+        val src = runCatching { BitmapFactory.decodeResource(ctx.resources, resId, opts) }.getOrNull()
+            ?: return null
+        if (src.width <= 0 || src.height <= 0 || src.isRecycled) return null
+        return if (src.config == Bitmap.Config.ARGB_8888) {
+            src
+        } else {
+            val converted = src.copy(Bitmap.Config.ARGB_8888, false)
+            if (converted != null && converted !== src && !src.isRecycled) src.recycle()
+            converted ?: src
+        }
     }
 
     private fun drawGoldHaloRing(canvas: Canvas, cx: Float, cy: Float, radius: Float) {
@@ -72,7 +99,6 @@ object NavAvatarRenderer {
     private fun drawLuxurySuv3D(canvas: Canvas) {
         val cx = 128f
         val cy = 132f
-        drawGoldHaloRing(canvas, cx, cy, 102f)
 
         // Realistic soft offset drop shadow underneath sleek ~1:2.05 SUV
         drawMultiLayerGroundShadow(canvas, cx, cy + 4f, 44f, 88f)

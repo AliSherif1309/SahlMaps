@@ -24,12 +24,127 @@ import com.google.android.material.card.MaterialCardView
 import com.sahl.maps.R
 import com.sahl.maps.data.NavAvatarColor
 import com.sahl.maps.data.NavAvatarStyle
+import com.sahl.maps.data.VehiclePuckStyle
 
 /**
- * Shared Navigation Avatar & Body Color picker used both in SettingsActivity
+ * Shared Navigation Avatar & Studio 3D Vehicle Puck picker used both in SettingsActivity
  * and in the quick map-puck BottomSheetDialog.
  */
 object NavAvatarPickerUi {
+
+    /**
+     * Compact high-contrast picker for the 3 studio-rendered 256x256 transparent 3D PNG sprites
+     * shared across Phone and Android Auto.
+     */
+    fun buildVehiclePuckPickerContent(
+        context: Context,
+        pal: SahlUiPalette,
+        initialPuckStyle: VehiclePuckStyle,
+        onPuckSelected: (VehiclePuckStyle) -> Unit
+    ): View {
+        var selectedPuck = initialPuckStyle
+
+        val root = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+
+        val previewStage = FrameLayout(context).apply {
+            background = roundedDrawable(
+                fillColor = if (pal.isDark) 0xFF0A1B16.toInt() else 0xFFEBE5D8.toInt(),
+                radiusDp = 16f,
+                context = context,
+                strokeColor = pal.hairline,
+                strokeDp = 1f
+            )
+            clipToOutline = true
+        }
+        previewStage.addView(RoadStageBackdropView(context, pal.isDark), FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT,
+            FrameLayout.LayoutParams.MATCH_PARENT
+        ))
+        val previewImage = ImageView(context).apply {
+            scaleType = ImageView.ScaleType.FIT_CENTER
+        }
+        previewStage.addView(previewImage, FrameLayout.LayoutParams(
+            dp(context, 92f),
+            dp(context, 92f),
+            Gravity.CENTER
+        ))
+        root.addView(previewStage, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            dp(context, 120f)
+        ).apply { bottomMargin = dp(context, 12f) })
+
+        val labelTitle = TextView(context).apply {
+            text = context.getString(R.string.puck_style_label)
+            setTextColor(pal.textSecondary)
+            textSize = 12f
+            setTypeface(typeface, Typeface.BOLD)
+            textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+            setPadding(0, 0, 0, dp(context, 8f))
+        }
+        root.addView(labelTitle)
+
+        val row = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val cards = mutableListOf<Triple<VehiclePuckStyle, MaterialCardView, Pair<ImageView, TextView>>>()
+
+        fun refreshPucks() {
+            previewImage.setImageBitmap(NavAvatarRenderer.renderVehiclePuck(selectedPuck))
+            cards.forEach { (st, card, pair) ->
+                val sel = st == selectedPuck
+                card.setCardBackgroundColor(if (sel) pal.emerald else pal.innerBg)
+                card.strokeColor = if (sel) pal.gold else pal.hairline
+                card.strokeWidth = dp(context, if (sel) 2f else 1f)
+                pair.first.setImageBitmap(NavAvatarRenderer.renderVehiclePuck(st))
+                pair.second.setTextColor(if (sel) Color.parseColor("#FFF8DC") else pal.textPrimary)
+                pair.second.setTypeface(pair.second.typeface, if (sel) Typeface.BOLD else Typeface.NORMAL)
+            }
+        }
+
+        VehiclePuckStyle.entries.forEachIndexed { idx, puck ->
+            val icon = ImageView(context).apply {
+                scaleType = ImageView.ScaleType.FIT_CENTER
+            }
+            val label = TextView(context).apply {
+                text = context.getString(puck.labelRes)
+                textSize = 12f
+                gravity = Gravity.CENTER
+                maxLines = 2
+            }
+            val card = MaterialCardView(context).apply {
+                radius = dp(context, 14f).toFloat()
+                cardElevation = 0f
+                attachSahlPressSpring()
+                setOnClickListener {
+                    it.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+                    selectedPuck = puck
+                    refreshPucks()
+                    onPuckSelected(selectedPuck)
+                }
+            }
+            card.addView(LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER_HORIZONTAL
+                setPadding(dp(context, 8f), dp(context, 10f), dp(context, 8f), dp(context, 10f))
+                addView(icon, LinearLayout.LayoutParams(dp(context, 56f), dp(context, 56f)))
+                addView(label, LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { topMargin = dp(context, 6f) })
+            })
+            cards.add(Triple(puck, card, icon to label))
+            row.addView(card, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                if (idx < VehiclePuckStyle.entries.lastIndex) marginEnd = dp(context, 8f)
+            })
+        }
+
+        root.addView(row)
+        refreshPucks()
+        return root
+    }
 
     fun buildNavAvatarPickerContent(
         context: Context,
