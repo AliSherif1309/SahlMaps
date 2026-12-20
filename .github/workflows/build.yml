@@ -72,18 +72,29 @@ jobs:
           KEYSTORE_PASS: ${{ secrets.KEYSTORE_PASS }}
           TOMTOM_API_KEY: ${{ secrets.TOMTOM_API_KEY }}
       - name: Name the APK and notes
+        id: version
         env:
           MSG: ${{ github.event.head_commit.message }}
         run: |
+          VERSION=$(grep -m1 -E '^\s*versionName\s*=' app/build.gradle.kts | sed -E 's/.*"([^"]+)".*/\1/')
+          if [ -z "$VERSION" ]; then
+            echo "::error::Failed to parse versionName from app/build.gradle.kts"
+            exit 1
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           ls app/build/outputs/apk/release/*.apk
-          cp app/build/outputs/apk/release/*.apk SahlMaps-v1.${{ github.run_number }}.apk
-          python3 tools/prepare_thmanyah.py --check-apk SahlMaps-v1.${{ github.run_number }}.apk
+          cp app/build/outputs/apk/release/*.apk "SahlMaps-v${VERSION}.apk"
+          python3 tools/prepare_thmanyah.py --check-apk "SahlMaps-v${VERSION}.apk"
           sha256sum SahlMaps-*.apk > SHA256SUMS.txt
-          printf '%s\n' "$MSG" | head -n 1 > notes.txt
+          if [ -n "$MSG" ]; then
+            printf '%s\n' "$MSG" | head -n 1 > notes.txt
+          else
+            git log -1 --pretty=%s > notes.txt
+          fi
       - uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.${{ github.run_number }}
-          name: Sahl Maps v1.${{ github.run_number }}
+          tag_name: v${{ steps.version.outputs.version }}
+          name: Sahl Maps v${{ steps.version.outputs.version }}
           body_path: notes.txt
           files: |
             SahlMaps-*.apk
