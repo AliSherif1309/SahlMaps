@@ -3165,7 +3165,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
                 return
             }
             val urlText = data.toString()
-            if (SearchLinkResolver.looksLikeMapLink(urlText)) {
+            if (data.scheme.equals("waze", ignoreCase = true) || SearchLinkResolver.looksLikeMapLink(urlText)) {
                 resolveAndOpenSharedLocation(urlText)
                 return
             }
@@ -3202,24 +3202,43 @@ class MainActivity : AppCompatActivity(), LocationListener {
             Toast.makeText(this, R.string.shared_link_resolving, Toast.LENGTH_SHORT).show()
             lifecycleScope.launch {
                 val resolved = SearchLinkResolver.resolve(rawText, ctx.biasPoint)
-                val targetPlace = when (resolved) {
-                    is LinkResolution.ExactCoordinate -> SearchCoordinateHelper.buildExactCoordPlace(
-                        point = resolved.point,
-                        title = resolved.label ?: ctx.exactCoordTitle
-                    )
+                when (resolved) {
+                    is LinkResolution.ExactCoordinate -> {
+                        val exact = SearchCoordinateHelper.buildExactCoordPlace(
+                            point = resolved.point,
+                            title = resolved.label ?: ctx.exactCoordTitle
+                        )
+                        openOrRouteSharedPlace(exact)
+                    }
                     is LinkResolution.FallbackQuery -> {
                         val update = federatedSearch.search(resolved.query, ctx)
-                        update.results.firstOrNull()
+                        val top = update.results.firstOrNull()
+                        if (top != null && SearchLinkResolver.shouldAutoRouteFallback(resolved.query, top, ctx.biasPoint)) {
+                            openOrRouteSharedPlace(top)
+                        } else if (update.results.isNotEmpty() || resolved.query.isNotBlank()) {
+                            openSearchOverlay(SearchOverlayMode.DESTINATION)
+                            searchOverlayInput.setText(resolved.query)
+                            searchOverlayInput.setSelection(resolved.query.length)
+                            runOverlaySearch(resolved.query, showErrorToast = false)
+                        } else {
+                            Toast.makeText(this@MainActivity, R.string.shared_link_unresolved, Toast.LENGTH_SHORT).show()
+                        }
                     }
                     null -> {
-                        val update = federatedSearch.search(rawText.trim(), ctx)
-                        update.results.firstOrNull()
+                        val q = rawText.trim()
+                        val update = federatedSearch.search(q, ctx)
+                        val top = update.results.firstOrNull()
+                        if (top != null && SearchLinkResolver.shouldAutoRouteFallback(q, top, ctx.biasPoint)) {
+                            openOrRouteSharedPlace(top)
+                        } else if (q.isNotBlank()) {
+                            openSearchOverlay(SearchOverlayMode.DESTINATION)
+                            searchOverlayInput.setText(q)
+                            searchOverlayInput.setSelection(q.length)
+                            runOverlaySearch(q, showErrorToast = false)
+                        } else {
+                            Toast.makeText(this@MainActivity, R.string.shared_link_unresolved, Toast.LENGTH_SHORT).show()
+                        }
                     }
-                }
-                if (targetPlace != null) {
-                    openOrRouteSharedPlace(targetPlace)
-                } else {
-                    Toast.makeText(this@MainActivity, R.string.shared_link_unresolved, Toast.LENGTH_SHORT).show()
                 }
             }
         }

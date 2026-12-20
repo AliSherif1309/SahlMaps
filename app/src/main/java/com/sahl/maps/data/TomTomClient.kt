@@ -385,7 +385,7 @@ class TomTomClient {
                 ?.takeIf { it.length == 2 && it.all(Char::isLetter) }
             val countryParam = cleanCountry?.let { "&countrySet=$it" }.orEmpty()
             return "https://api.tomtom.com/search/2/search/$encoded.json" +
-                "?key=$apiKey&limit=$limit&typeahead=true&openingHours=nextSevenDays&language=$language$nearParams$countryParam"
+                "?key=$apiKey&limit=$limit&typeahead=true&idxSet=POI,PAD,Addr,Str,Geo&openingHours=nextSevenDays&language=$language$nearParams$countryParam"
         }
 
         /**

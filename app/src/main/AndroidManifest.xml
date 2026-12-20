@@ -76,8 +76,39 @@
                 <data android:scheme="https" android:host="google.com" android:pathPrefix="/maps" />
                 <data android:scheme="http" android:host="google.com" android:pathPrefix="/maps" />
                 <data android:scheme="https" android:host="www.google.com.qa" android:pathPrefix="/maps" />
+                <data android:scheme="http" android:host="www.google.com.qa" android:pathPrefix="/maps" />
                 <data android:scheme="https" android:host="www.google.com.sa" android:pathPrefix="/maps" />
+                <data android:scheme="http" android:host="www.google.com.sa" android:pathPrefix="/maps" />
                 <data android:scheme="https" android:host="www.google.ae" android:pathPrefix="/maps" />
+                <data android:scheme="http" android:host="www.google.ae" android:pathPrefix="/maps" />
+                <data android:scheme="https" android:host="maps.google.com.qa" />
+                <data android:scheme="http" android:host="maps.google.com.qa" />
+                <data android:scheme="https" android:host="maps.google.com.sa" />
+                <data android:scheme="http" android:host="maps.google.com.sa" />
+                <data android:scheme="https" android:host="maps.google.ae" />
+                <data android:scheme="http" android:host="maps.google.ae" />
+                <data android:scheme="https" android:host="www.google.co.uk" android:pathPrefix="/maps" />
+                <data android:scheme="http" android:host="www.google.co.uk" android:pathPrefix="/maps" />
+                <data android:scheme="https" android:host="www.google.de" android:pathPrefix="/maps" />
+                <data android:scheme="http" android:host="www.google.de" android:pathPrefix="/maps" />
+                <data android:scheme="https" android:host="www.google.fr" android:pathPrefix="/maps" />
+                <data android:scheme="http" android:host="www.google.fr" android:pathPrefix="/maps" />
+                <data android:scheme="https" android:host="www.google.com.eg" android:pathPrefix="/maps" />
+                <data android:scheme="http" android:host="www.google.com.eg" android:pathPrefix="/maps" />
+                <data android:scheme="https" android:host="google.qa" android:pathPrefix="/maps" />
+                <data android:scheme="http" android:host="google.qa" android:pathPrefix="/maps" />
+                <data android:scheme="https" android:host="google.sa" android:pathPrefix="/maps" />
+                <data android:scheme="http" android:host="google.sa" android:pathPrefix="/maps" />
+                <data android:scheme="https" android:host="google.ae" android:pathPrefix="/maps" />
+                <data android:scheme="http" android:host="google.ae" android:pathPrefix="/maps" />
+                <data android:scheme="https" android:host="google.co.uk" android:pathPrefix="/maps" />
+                <data android:scheme="http" android:host="google.co.uk" android:pathPrefix="/maps" />
+                <data android:scheme="https" android:host="google.de" android:pathPrefix="/maps" />
+                <data android:scheme="http" android:host="google.de" android:pathPrefix="/maps" />
+                <data android:scheme="https" android:host="google.fr" android:pathPrefix="/maps" />
+                <data android:scheme="http" android:host="google.fr" android:pathPrefix="/maps" />
+                <data android:scheme="https" android:host="google.eg" android:pathPrefix="/maps" />
+                <data android:scheme="http" android:host="google.eg" android:pathPrefix="/maps" />
                 <data android:scheme="https" android:host="goo.gl" android:pathPrefix="/maps" />
                 <data android:scheme="http" android:host="goo.gl" android:pathPrefix="/maps" />
                 <data android:scheme="https" android:host="maps.apple.com" />
@@ -87,6 +118,7 @@
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="waze" />
                 <data android:scheme="https" android:host="waze.com" />
                 <data android:scheme="http" android:host="waze.com" />
                 <data android:scheme="https" android:host="www.waze.com" />

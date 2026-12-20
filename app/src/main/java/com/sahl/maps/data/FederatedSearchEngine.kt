@@ -340,7 +340,7 @@ class FederatedSearchEngine(
 
     companion object {
         private const val NETWORK_TIMEOUT_MS = 4_000
-        private const val USER_AGENT = "SahlMaps/1.84 (Android)"
+        private const val USER_AGENT = "SahlMaps/1.86 (Android)"
 
         fun scriptLanguage(query: String): String =
             if (SearchCoordinateHelper.containsArabic(query)) "ar" else "en-US"
@@ -430,11 +430,11 @@ class FederatedSearchEngine(
             if (numTokens.isNotEmpty()) {
                 val matchedNums = numTokens.count { n -> normName.contains(n) || normAddr.contains(n) }
                 if (matchedNums == numTokens.size) {
-                    score += 45.0
+                    score += 55.0
                 } else if (matchedNums > 0) {
-                    score += 18.0
+                    score += 20.0
                 } else {
-                    score -= 15.0
+                    score -= 20.0
                 }
             }
             if (normAddr.isNotEmpty()) score += 4.0
