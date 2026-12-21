@@ -212,4 +212,25 @@ class SahlMapStylesTest {
         assertEquals("#FFFFFF", roadLabels.getJSONObject("paint").getString("text-color"))
         assertEquals(2.4, roadLabels.getJSONObject("paint").getDouble("text-halo-width"), 0.01)
     }
+
+    @Test
+    fun bridgeOverpassCasings_areCrispDarkInBothDaylightAndDarkThemes() {
+        val darkObj = JSONObject(
+            SahlMapStyles.buildStyleJson(SahlMapStyles.MapTheme.DOHA_DUSK, showTraffic = false, tomtomApiKey = "")
+        )
+        val darkCasing = (0 until darkObj.getJSONArray("layers").length())
+            .map { darkObj.getJSONArray("layers").getJSONObject(it) }
+            .first { it.getString("id") == "road-bridge-casing" }
+        assertEquals("#030D09", darkCasing.getJSONObject("paint").getString("line-color"))
+        assertTrue(darkCasing.getJSONArray("filter").toString().contains("\"service\""))
+
+        val dayObj = JSONObject(
+            SahlMapStyles.buildStyleJson(SahlMapStyles.MapTheme.DAYLIGHT_CREAM, showTraffic = false, tomtomApiKey = "")
+        )
+        val dayCasing = (0 until dayObj.getJSONArray("layers").length())
+            .map { dayObj.getJSONArray("layers").getJSONObject(it) }
+            .first { it.getString("id") == "road-bridge-casing" }
+        assertEquals("#1E332D", dayCasing.getJSONObject("paint").getString("line-color"))
+        assertTrue(dayCasing.getJSONArray("filter").toString().contains("\"service\""))
+    }
 }

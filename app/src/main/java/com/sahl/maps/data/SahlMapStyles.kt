@@ -643,21 +643,27 @@ object SahlMapStyles {
                     put("line-width", carExpZoomWidth(1.5, 6 to 1.0, 11 to 3.0, 14 to 7.0, 18 to 18.0))
                 })
             })
-            // Bridge / overpass tier (drawn above surface roads with crisp drop shadow)
+            // Bridge / overpass tier (drawn above surface roads with crisp outer dark casings & drop shadow)
+            val bridgeCasingColor = when {
+                isDark -> "#030D09"
+                else -> "#1E332D"
+            }
+            val bridgeClasses = JSONArray().put("in").put("class")
+                .put("motorway").put("trunk").put("primary").put("secondary").put("tertiary").put("minor").put("service")
             put(JSONObject().apply {
                 put("id", "road-bridge-shadow")
                 put("type", "line")
                 put("source", "openmaptiles")
                 put("source-layer", "transportation")
                 put("minzoom", 12)
-                put("filter", bridgeFilter(JSONArray().put("in").put("class").put("motorway").put("trunk").put("primary").put("secondary").put("tertiary").put("minor")))
+                put("filter", bridgeFilter(bridgeClasses))
                 put("layout", JSONObject().put("line-cap", "butt").put("line-join", "round"))
                 put("paint", JSONObject().apply {
-                    put("line-color", if (isDark) "#060A0F" else "#9E9580")
-                    put("line-opacity", if (isDark) 0.55 else 0.35)
-                    put("line-blur", 2.5)
-                    put("line-translate", JSONArray().put(0).put(2.5))
-                    put("line-width", expZoomWidth(1.5, 12 to 6.0, 14 to 12.5, 18 to 27.0))
+                    put("line-color", if (isDark) "#020806" else "#1A2B26")
+                    put("line-opacity", if (isDark) 0.68 else 0.42)
+                    put("line-blur", 2.8)
+                    put("line-translate", JSONArray().put(0).put(3.0))
+                    put("line-width", expZoomWidth(1.5, 12 to 6.8, 14 to 13.8, 18 to 29.0))
                 })
             })
             put(JSONObject().apply {
@@ -665,11 +671,11 @@ object SahlMapStyles {
                 put("type", "line")
                 put("source", "openmaptiles")
                 put("source-layer", "transportation")
-                put("filter", bridgeFilter(JSONArray().put("in").put("class").put("motorway").put("trunk").put("primary").put("secondary").put("tertiary").put("minor")))
+                put("filter", bridgeFilter(bridgeClasses))
                 put("layout", JSONObject().put("line-cap", "butt").put("line-join", "round"))
                 put("paint", JSONObject().apply {
-                    put("line-color", roadOutline)
-                    put("line-width", expZoomWidth(1.5, 8 to 1.8, 12 to 5.4, 14 to 11.4, 18 to 25.0))
+                    put("line-color", bridgeCasingColor)
+                    put("line-width", expZoomWidth(1.5, 8 to 2.2, 12 to 6.2, 14 to 12.6, 18 to 27.0))
                 })
             })
             put(JSONObject().apply {
