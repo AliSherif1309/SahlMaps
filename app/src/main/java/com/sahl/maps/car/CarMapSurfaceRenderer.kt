@@ -318,16 +318,54 @@ class CarMapSurfaceRenderer(
         val mlMap = map ?: return
         runCatching {
             val pt = PointF(x, y)
-            val pillHits = mlMap.queryRenderedFeatures(pt, MapRouteRenderer.LYR_ALT_ETA_PILLS)
-            val pillIdx = pillHits.firstOrNull()?.getNumberProperty("routeIndex")?.toInt()
-            if (pillIdx != null) {
-                app.navEngine.selectAlternativeRoute(pillIdx)
-                return@runCatching
+            val density = (presentation?.context ?: carContext).resources.displayMetrics.density
+            val tolPx = AlternativeRoutePolicy.TAP_TOLERANCE_DP * density
+            val tapBox = android.graphics.RectF(x - tolPx, y - tolPx, x + tolPx, y + tolPx)
+            val st = app.navEngine.state.value
+
+            if ((st.mode == NavMode.PREVIEW || st.mode == NavMode.NAVIGATING) && st.alternatives.size > 1) {
+                val pillHits = mlMap.queryRenderedFeatures(tapBox, MapRouteRenderer.LYR_ALT_ETA_PILLS)
+                val pillIdx = pillHits.firstOrNull()?.getNumberProperty("routeIndex")?.toInt()
+                if (pillIdx != null && pillIdx in st.alternatives.indices && pillIdx != st.selectedRouteIndex) {
+                    app.navEngine.selectAlternativeRoute(pillIdx)
+                    return@runCatching
+                }
+
+                val lineHits = mlMap.queryRenderedFeatures(
+                    tapBox,
+                    MapRouteRenderer.LYR_ALT_ROUTES,
+                    MapRouteRenderer.LYR_ALT_ROUTES_CASING
+                )
+                val lineIdx = lineHits.firstOrNull()?.getNumberProperty("routeIndex")?.toInt()
+                if (lineIdx != null && lineIdx in st.alternatives.indices && lineIdx != st.selectedRouteIndex) {
+                    app.navEngine.selectAlternativeRoute(lineIdx)
+                    return@runCatching
+                }
+
+                val latLng = mlMap.projection.fromScreenLocation(pt)
+                val tapGeo = com.sahl.maps.data.GeoPoint(latLng.latitude, latLng.longitude)
+                val metersPerPx = mlMap.projection.getMetersPerPixelAtLatitude(latLng.latitude)
+                val maxDistMeters = AlternativeRoutePolicy.screenMetersTolerance(
+                    metersPerPixel = metersPerPx,
+                    tolerancePx = tolPx.toDouble(),
+                    minMeters = 140.0
+                )
+                val bestIdx = AlternativeRoutePolicy.findTappedAlternativeIndex(
+                    tapPoint = tapGeo,
+                    alternatives = st.alternatives,
+                    selectedIndex = st.selectedRouteIndex,
+                    maxDistanceMeters = maxDistMeters
+                )
+                if (bestIdx >= 0) {
+                    app.navEngine.selectAlternativeRoute(bestIdx)
+                    return@runCatching
+                }
             }
+
             val incHits = mlMap.queryRenderedFeatures(pt, MapRouteRenderer.LYR_INCIDENTS)
             val incId = incHits.firstOrNull()?.getStringProperty("id")
             if (incId != null) {
-                val inc = app.navEngine.state.value.incidents.firstOrNull { it.id == incId }
+                val inc = st.incidents.firstOrNull { it.id == incId }
                 if (inc != null) {
                     CarToast.makeText(carContext, inc.description, CarToast.LENGTH_SHORT).show()
                     return@runCatching
@@ -336,7 +374,7 @@ class CarMapSurfaceRenderer(
             val repHits = mlMap.queryRenderedFeatures(pt, MapRouteRenderer.LYR_REPORTS)
             val repId = repHits.firstOrNull()?.getStringProperty("id")
             if (repId != null) {
-                val rep = app.navEngine.state.value.roadReports.firstOrNull { it.id == repId }
+                val rep = st.roadReports.firstOrNull { it.id == repId }
                 if (rep != null) {
                     CarToast.makeText(carContext, app.navEngine.hazardLabel(rep.kind), CarToast.LENGTH_SHORT).show()
                 }

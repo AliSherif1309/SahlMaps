@@ -103,8 +103,8 @@ object MapRouteRenderer {
     private const val SRC_DEST = "sahl-dest-src"
     private const val SRC_DROPPED_PIN = "sahl-dropped-pin-src"
 
-    private const val LYR_ALT_ROUTES_CASING = "sahl-alt-routes-casing"
-    private const val LYR_ALT_ROUTES = "sahl-alt-routes"
+    const val LYR_ALT_ROUTES_CASING = "sahl-alt-routes-casing"
+    const val LYR_ALT_ROUTES = "sahl-alt-routes"
     private const val LYR_ROUTE_TRAVERSED = "sahl-route-traversed"
     private const val LYR_ROUTE_SHADOW = "sahl-route-shadow"
     private const val LYR_ROUTE_GLOW = "sahl-route-glow"
@@ -1795,7 +1795,9 @@ object MapRouteRenderer {
                 if (idx == selectedIndex) return@mapIndexedNotNull null
                 val validAltPts = alt.points.filter { it.lat.isFinite() && it.lon.isFinite() }
                 if (validAltPts.size < 2) return@mapIndexedNotNull null
-                Feature.fromGeometry(LineString.fromLngLats(validAltPts.map { Point.fromLngLat(it.lon, it.lat) }))
+                Feature.fromGeometry(LineString.fromLngLats(validAltPts.map { Point.fromLngLat(it.lon, it.lat) })).apply {
+                    addNumberProperty("routeIndex", idx)
+                }
             }
 
             val proj = if (snappedPoint != null && snappedPoint.lat.isFinite() && snappedPoint.lon.isFinite()) {

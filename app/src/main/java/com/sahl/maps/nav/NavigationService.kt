@@ -34,6 +34,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 
@@ -218,19 +221,27 @@ class NavigationService : Service(), LocationListener {
         return try {
             ServiceCompat.startForeground(this, NOTIF_ID, notification, fgType)
             isForegroundStarted = true
+            _backgroundLocationBlocked.value = false
             true
         } catch (_: SecurityException) {
             isForegroundStarted = false
+            _backgroundLocationBlocked.value = true
             false
         } catch (_: IllegalStateException) {
             isForegroundStarted = false
+            _backgroundLocationBlocked.value = !hasBackgroundLocationPermission(this)
             false
         } catch (_: RuntimeException) {
             if (fallbackNotification != null) {
                 try {
                     ServiceCompat.startForeground(this, NOTIF_ID, fallbackNotification, fgType)
                     isForegroundStarted = true
+                    _backgroundLocationBlocked.value = false
                     true
+                } catch (_: SecurityException) {
+                    isForegroundStarted = false
+                    _backgroundLocationBlocked.value = true
+                    false
                 } catch (_: Exception) {
                     isForegroundStarted = false
                     false
@@ -476,6 +487,9 @@ class NavigationService : Service(), LocationListener {
 
         private val activeMainCarSessions = AtomicInteger(0)
 
+        private val _backgroundLocationBlocked = MutableStateFlow(false)
+        val backgroundLocationBlockedFlow: StateFlow<Boolean> = _backgroundLocationBlocked.asStateFlow()
+
         val carSessionActive: Boolean
             get() = activeMainCarSessions.get() > 0
 
@@ -496,21 +510,50 @@ class NavigationService : Service(), LocationListener {
                 postLocationErrorNotification(context)
                 return false
             }
-            activeMainCarSessions.incrementAndGet()
-            return runCatching {
+            if (activeMainCarSessions.get() == 0) {
+                activeMainCarSessions.incrementAndGet()
+            }
+            return try {
                 val intent = Intent(context, NavigationService::class.java).setAction(ACTION_CAR_CONNECTED)
                 ContextCompat.startForegroundService(context, intent)
+                _backgroundLocationBlocked.value = false
                 true
-            }.getOrElse {
-                activeMainCarSessions.updateAndGet { if (it > 0) it - 1 else 0 }
+            } catch (_: SecurityException) {
+                _backgroundLocationBlocked.value = true
                 postLocationErrorNotification(context)
                 false
+            } catch (_: IllegalStateException) {
+                _backgroundLocationBlocked.value = !hasBackgroundLocationPermission(context)
+                postLocationErrorNotification(context)
+                false
+            } catch (_: RuntimeException) {
+                _backgroundLocationBlocked.value = !hasBackgroundLocationPermission(context)
+                postLocationErrorNotification(context)
+                false
+            }
+        }
+
+        /**
+         * Called when the phone app enters foreground or permission is granted so a waiting
+         * Android Auto session resumes live GPS and foreground service automatically.
+         */
+        fun resumeIfCarSessionPending(context: Context): Boolean {
+            if (!carSessionActive) return false
+            if (serviceRunning && !_backgroundLocationBlocked.value) return true
+            if (!canStartForegroundLocation(context)) return false
+            return onCarSessionConnected(context)
+        }
+
+        fun clearBackgroundLocationBlockedIfGranted(context: Context) {
+            if (hasBackgroundLocationPermission(context)) {
+                _backgroundLocationBlocked.value = false
             }
         }
 
         fun onCarSessionDisconnected(context: Context, currentMode: com.sahl.maps.data.NavMode? = null) {
             val remaining = activeMainCarSessions.updateAndGet { if (it > 0) it - 1 else 0 }
             if (!shouldStayRunning(remaining > 0, currentMode)) {
+                _backgroundLocationBlocked.value = false
                 stop(context)
             }
         }
@@ -527,6 +570,12 @@ class NavigationService : Service(), LocationListener {
             val hasCoarse = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) ==
                 PackageManager.PERMISSION_GRANTED
             return hasFine || hasCoarse
+        }
+
+        fun hasBackgroundLocationPermission(context: Context): Boolean {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return true
+            return ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_BACKGROUND_LOCATION) ==
+                PackageManager.PERMISSION_GRANTED
         }
 
         fun canStartForegroundLocation(context: Context): Boolean {
@@ -584,10 +633,19 @@ class NavigationService : Service(), LocationListener {
                 postLocationErrorNotification(context)
                 return false
             }
-            return runCatching {
+            return try {
                 ContextCompat.startForegroundService(context, Intent(context, NavigationService::class.java))
+                _backgroundLocationBlocked.value = false
                 true
-            }.getOrElse {
+            } catch (_: SecurityException) {
+                _backgroundLocationBlocked.value = true
+                postLocationErrorNotification(context)
+                false
+            } catch (_: IllegalStateException) {
+                _backgroundLocationBlocked.value = !hasBackgroundLocationPermission(context)
+                postLocationErrorNotification(context)
+                false
+            } catch (_: RuntimeException) {
                 postLocationErrorNotification(context)
                 false
             }
