@@ -1,5 +1,6 @@
 package com.sahl.maps.data
 
+import android.app.Application
 import android.content.Context
 import android.content.SharedPreferences
 import org.junit.Assert.assertEquals
@@ -11,8 +12,10 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
+@Config(application = Application::class)
 class SavedPlacesStoreTest {
 
     private fun freshStore(): Pair<SavedPlacesStore, SharedPreferences> {
