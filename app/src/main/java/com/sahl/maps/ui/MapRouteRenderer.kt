@@ -1367,15 +1367,15 @@ object MapRouteRenderer {
                 )
             )
 
-            // Offline OSM & personal enforcement cameras
+            // Offline OSM & personal enforcement cameras (non-overlapping at explore/city zoom)
             addLayerIfMissing(
                 style,
                 SymbolLayer(LYR_CAMERAS, SRC_CAMERAS).withProperties(
                     iconImage(Expression.coalesce(Expression.get("icon"), Expression.literal(IMG_CAM_SPEED))),
-                    iconSize(zoomWidthExpr(1.2f, 11 to 0.42f, 14 to 0.56f, 17 to 0.68f)),
-                    iconAllowOverlap(true),
-                    iconIgnorePlacement(true)
-                ).apply { minZoom = 11.5f }
+                    iconSize(zoomWidthExpr(1.2f, 11 to 0.36f, 14 to 0.48f, 17 to 0.60f)),
+                    iconAllowOverlap(false),
+                    iconIgnorePlacement(false)
+                ).apply { minZoom = 12.0f }
             )
 
             // Home, Work & Parked Car map pins

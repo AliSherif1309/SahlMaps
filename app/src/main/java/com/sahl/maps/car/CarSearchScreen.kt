@@ -106,10 +106,11 @@ class CarSearchScreen(
             }
             app.savedPlaces.getFavorites().forEach { fav ->
                 if (seen.add(fav.id)) {
-                    val addr = fav.address.ifBlank { carContext.getString(R.string.favorites_section) }
+                    val catLabel = carContext.getString(com.sahl.maps.ui.placeCategoryLabelRes(fav.savedCategory))
+                    val addr = fav.address.ifBlank { catLabel }
                     add(ShortcutItem(
-                        title = fav.name,
-                        subtitle = formatShortcutSubtitle(distanceTextFor(fav), addr),
+                        title = fav.displayTitle,
+                        subtitle = formatShortcutSubtitle(distanceTextFor(fav), "$catLabel · $addr"),
                         place = fav
                     ))
                 }
@@ -117,7 +118,7 @@ class CarSearchScreen(
             app.savedPlaces.getRecents().forEach { rec ->
                 if (seen.add(rec.id)) {
                     add(ShortcutItem(
-                        title = rec.name,
+                        title = rec.displayTitle,
                         subtitle = formatShortcutSubtitle(distanceTextFor(rec), rec.address),
                         place = rec
                     ))

@@ -308,6 +308,10 @@ class MainActivity : AppCompatActivity(), LocationListener {
     private lateinit var searchOverlayRecentsList: LinearLayout
     private lateinit var searchOverlayResultsList: LinearLayout
 
+    private enum class PlacesTab { RECENT, FAVORITES, CATEGORIES }
+    private var activePlacesTab: PlacesTab = PlacesTab.RECENT
+    private var selectedCategoryFilter: PlaceCategory? = null
+
     private val voiceSearchLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) { result ->
@@ -1438,7 +1442,8 @@ class MainActivity : AppCompatActivity(), LocationListener {
         }
         btnClearAllRecents.setOnClickListener {
             it.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
-            app.savedPlaces.clearRecents()
+            app.savedPlaces.clearHistory()
+            Toast.makeText(this, R.string.history_cleared, Toast.LENGTH_SHORT).show()
             refreshOverlayRecents()
             refreshRecents()
         }
@@ -1570,43 +1575,23 @@ class MainActivity : AppCompatActivity(), LocationListener {
 
     private fun refreshOverlayRecents() {
         searchOverlayRecentsList.removeAllViews()
-        val pal = palette()
-        val recents = app.savedPlaces.getRecents()
-        searchOverlayRecentsHeader.visibility = if (recents.isEmpty()) View.GONE else View.VISIBLE
+        val hasRecents = app.savedPlaces.getRecents().isNotEmpty()
+        searchOverlayRecentsHeader.visibility =
+            if (activePlacesTab == PlacesTab.RECENT && hasRecents) View.VISIBLE else View.GONE
+        btnClearAllRecents.text = getString(R.string.clear_history_short)
         searchOverlayRecentsList.visibility = View.VISIBLE
-        if (recents.isEmpty()) {
-            searchOverlayRecentsList.addView(TextView(this).apply {
-                text = getString(R.string.no_recent_places)
-                setTextColor(pal.textSecondary)
-                textSize = 13f
-                textAlignment = View.TEXT_ALIGNMENT_VIEW_START
-                setPadding(dp(this@MainActivity, 6f), dp(this@MainActivity, 12f), dp(this@MainActivity, 6f), dp(this@MainActivity, 8f))
-            })
-            return
-        }
-        recents.forEachIndexed { idx, place ->
-            val row = buildPlaceRow(
-                place = place,
-                isFav = app.savedPlaces.isFavorite(place),
-                onQuickRoute = {
-                    closeSearchOverlay()
-                    handleOverlayPlaceSelected(place)
-                },
-                onRemove = {
-                    app.savedPlaces.removeRecent(place)
-                    refreshOverlayRecents()
-                    refreshRecents()
-                }
-            )
-            row.setOnClickListener {
+        populatePlacesPanel(
+            container = searchOverlayRecentsList,
+            inOverlay = true,
+            onSelectPlace = { place ->
+                closeSearchOverlay()
+                handleOverlayPlaceSelected(place)
+            },
+            onQuickRoute = { place ->
                 closeSearchOverlay()
                 handleOverlayPlaceSelected(place)
             }
-            searchOverlayRecentsList.addView(row)
-            if (idx < recents.lastIndex) {
-                searchOverlayRecentsList.addView(buildHairlineDivider(this, pal, startMarginDp = 60f))
-            }
-        }
+        )
     }
 
     private fun currentSearchBiasPoint(): GeoPoint {
@@ -1950,81 +1935,636 @@ class MainActivity : AppCompatActivity(), LocationListener {
 
     private fun refreshRecents() {
         recentsContainer.removeAllViews()
-        val pal = palette()
-        val favorites = app.savedPlaces.getFavorites()
-        val recents = app.savedPlaces.getRecents()
-            .filterNot { r -> favorites.any { it.id == r.id } }
-
-        if (favorites.isEmpty() && recents.isEmpty()) {
-            val ctx = this
-            val empty = LinearLayout(ctx).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                background = roundedDrawable(pal.innerBg, 18f, ctx, pal.hairline, 1f)
-                setPadding(dp(ctx, 14f), dp(ctx, 14f), dp(ctx, 14f), dp(ctx, 14f))
-                addView(ImageView(ctx).apply {
-                    setImageResource(R.drawable.ic_pin)
-                    imageTintList = ColorStateList.valueOf(if (pal.isDark) pal.gold else pal.emerald)
-                    scaleType = ImageView.ScaleType.CENTER_INSIDE
-                    background = roundedDrawable(
-                        if (pal.isDark) 0x26D4A359 else 0x140E4D3B, 22f, ctx, pal.hairline, 1f
-                    )
-                    val p = dp(ctx, 11f)
-                    setPadding(p, p, p, p)
-                }, LinearLayout.LayoutParams(dp(ctx, 44f), dp(ctx, 44f)).apply { marginEnd = dp(ctx, 14f) })
-                addView(TextView(ctx).apply {
-                    text = getString(R.string.no_recent_places)
-                    setTextColor(pal.textSecondary)
-                    textSize = 13.5f
-                    textAlignment = View.TEXT_ALIGNMENT_VIEW_START
-                }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-            }
-            recentsContainer.addView(empty, LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = dp(ctx, 6f) })
-            return
-        }
-
-        val combined = favorites.take(4).map { it to true } + recents.take(6).map { it to false }
-        combined.forEachIndexed { idx, (place, isFav) ->
-            val row = buildPlaceRow(
-                place = place,
-                isFav = isFav,
-                onQuickRoute = {
-                    app.navEngine.previewRouteTo(place)
-                },
-                onRemove = if (!isFav) {
-                    {
-                        app.savedPlaces.removeRecent(place)
-                        refreshRecents()
-                    }
-                } else null
-            )
-            row.setOnClickListener {
+        populatePlacesPanel(
+            container = recentsContainer,
+            inOverlay = false,
+            onSelectPlace = { place ->
                 exploreSheetBehavior?.state = BottomSheetBehavior.STATE_COLLAPSED
                 followUser = false
                 updateRecenterPillVisibility()
                 centerOn(place.point, zoom = 15.5)
                 map?.getStyle { style -> MapRouteRenderer.animateDroppedPin(style, place.point) }
                 showPlaceActionSheet(place)
+            },
+            onQuickRoute = { place ->
+                app.navEngine.previewRouteTo(place)
             }
-            row.setOnLongClickListener { showPlaceActionSheet(place); true }
-            recentsContainer.addView(row)
-            if (idx < combined.lastIndex) {
-                recentsContainer.addView(buildHairlineDivider(this, pal, startMarginDp = 60f))
+        )
+    }
+
+    private fun populatePlacesPanel(
+        container: LinearLayout,
+        inOverlay: Boolean,
+        onSelectPlace: (PlaceResult) -> Unit,
+        onQuickRoute: (PlaceResult) -> Unit
+    ) {
+        val pal = palette()
+        container.addView(buildSegmentedTabBar(pal, inOverlay))
+
+        when (activePlacesTab) {
+            PlacesTab.RECENT -> {
+                val recents = app.savedPlaces.getRecents()
+                if (recents.isEmpty()) {
+                    container.addView(buildPlacesEmptyCard(pal, R.drawable.ic_pin, R.string.no_recent_places))
+                    return
+                }
+                if (!inOverlay) {
+                    val clearRow = LinearLayout(this).apply {
+                        orientation = LinearLayout.HORIZONTAL
+                        gravity = Gravity.END or Gravity.CENTER_VERTICAL
+                        setPadding(dp(this@MainActivity, 6f), dp(this@MainActivity, 2f), dp(this@MainActivity, 4f), dp(this@MainActivity, 2f))
+                        addView(TextView(this@MainActivity).apply {
+                            text = getString(R.string.clear_history_short)
+                            setTextColor(pal.textSecondary)
+                            textSize = 12f
+                            setTypeface(typeface, Typeface.BOLD)
+                            setPadding(dp(this@MainActivity, 8f), dp(this@MainActivity, 4f), dp(this@MainActivity, 8f), dp(this@MainActivity, 4f))
+                            attachSahlPressSpring()
+                            setOnClickListener {
+                                it.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+                                app.savedPlaces.clearHistory()
+                                Toast.makeText(this@MainActivity, R.string.history_cleared, Toast.LENGTH_SHORT).show()
+                                refreshRecents()
+                                if (searchOverlay.visibility == View.VISIBLE) refreshOverlayRecents()
+                            }
+                        })
+                    }
+                    container.addView(clearRow)
+                }
+                recents.forEachIndexed { idx, place ->
+                    val saved = app.savedPlaces.findFavorite(place)
+                    val displayPlace = saved ?: place
+                    val row = buildPlaceRow(
+                        place = displayPlace,
+                        isFav = saved != null,
+                        onQuickRoute = { onQuickRoute(displayPlace) },
+                        onRemove = {
+                            app.savedPlaces.removeRecent(place)
+                            refreshRecents()
+                            if (searchOverlay.visibility == View.VISIBLE) refreshOverlayRecents()
+                        },
+                        timestampLabel = formatRelativeTimestamp(place.lastVisitedAt),
+                        onSaveToggle = {
+                            showSaveEditPlaceSheet(displayPlace) {
+                                refreshRecents()
+                                if (searchOverlay.visibility == View.VISIBLE) refreshOverlayRecents()
+                            }
+                        }
+                    )
+                    row.setOnClickListener { onSelectPlace(displayPlace) }
+                    row.setOnLongClickListener { showPlaceActionSheet(displayPlace); true }
+                    container.addView(row)
+                    if (idx < recents.lastIndex) {
+                        container.addView(buildHairlineDivider(this, pal, startMarginDp = 60f))
+                    }
+                }
+            }
+
+            PlacesTab.FAVORITES -> {
+                container.addView(buildHomeWorkPinnedRow(pal, onSelectPlace))
+                val favorites = app.savedPlaces.getFavorites()
+                if (favorites.isEmpty()) {
+                    container.addView(buildPlacesEmptyCard(pal, R.drawable.ic_star, R.string.no_favorites_yet))
+                    return
+                }
+                favorites.forEachIndexed { idx, place ->
+                    val row = buildPlaceRow(
+                        place = place,
+                        isFav = true,
+                        onQuickRoute = { onQuickRoute(place) },
+                        categoryIconRes = placeCategoryIconRes(place.savedCategory),
+                        categoryLabel = getString(placeCategoryLabelRes(place.savedCategory)),
+                        onEdit = {
+                            showSaveEditPlaceSheet(place) {
+                                refreshRecents()
+                                if (searchOverlay.visibility == View.VISIBLE) refreshOverlayRecents()
+                            }
+                        }
+                    )
+                    row.setOnClickListener { onSelectPlace(place) }
+                    row.setOnLongClickListener { showPlaceActionSheet(place); true }
+                    container.addView(row)
+                    if (idx < favorites.lastIndex) {
+                        container.addView(buildHairlineDivider(this, pal, startMarginDp = 60f))
+                    }
+                }
+            }
+
+            PlacesTab.CATEGORIES -> {
+                container.addView(buildCategoryFilterStrip(pal, inOverlay))
+                val filtered = app.savedPlaces.getFavoritesByCategory(selectedCategoryFilter)
+                if (filtered.isEmpty()) {
+                    container.addView(buildPlacesEmptyCard(pal, R.drawable.ic_pin, R.string.no_category_places))
+                    return
+                }
+                filtered.forEachIndexed { idx, place ->
+                    val row = buildPlaceRow(
+                        place = place,
+                        isFav = true,
+                        onQuickRoute = { onQuickRoute(place) },
+                        categoryIconRes = placeCategoryIconRes(place.savedCategory),
+                        categoryLabel = getString(placeCategoryLabelRes(place.savedCategory)),
+                        onEdit = {
+                            showSaveEditPlaceSheet(place) {
+                                refreshRecents()
+                                if (searchOverlay.visibility == View.VISIBLE) refreshOverlayRecents()
+                            }
+                        }
+                    )
+                    row.setOnClickListener { onSelectPlace(place) }
+                    row.setOnLongClickListener { showPlaceActionSheet(place); true }
+                    container.addView(row)
+                    if (idx < filtered.lastIndex) {
+                        container.addView(buildHairlineDivider(this, pal, startMarginDp = 60f))
+                    }
+                }
             }
         }
+    }
+
+    private fun buildSegmentedTabBar(pal: SahlUiPalette, inOverlay: Boolean): View {
+        val bar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = roundedDrawable(
+                fillColor = if (pal.isDark) 0xFF091E18.toInt() else pal.innerBg,
+                radiusDp = 16f,
+                context = this@MainActivity,
+                strokeColor = pal.hairline,
+                strokeDp = 1f
+            )
+            val pad = dp(this@MainActivity, 4f)
+            setPadding(pad, pad, pad, pad)
+        }
+        val tabs = listOf(
+            PlacesTab.RECENT to R.string.tab_recent,
+            PlacesTab.FAVORITES to R.string.tab_favorites,
+            PlacesTab.CATEGORIES to R.string.tab_categories
+        )
+        tabs.forEach { (tab, labelRes) ->
+            val selected = activePlacesTab == tab
+            val tabView = TextView(this).apply {
+                text = getString(labelRes)
+                gravity = Gravity.CENTER
+                textSize = 12.5f
+                maxLines = 1
+                setTypeface(typeface, Typeface.BOLD)
+                setTextColor(
+                    when {
+                        selected && pal.isDark -> 0xFF091E18.toInt()
+                        selected -> 0xFFFFFFFF.toInt()
+                        else -> pal.textSecondary
+                    }
+                )
+                background = if (selected) {
+                    roundedDrawable(
+                        fillColor = if (pal.isDark) 0xFFE5BC54.toInt() else 0xFF0B5D4B.toInt(),
+                        radiusDp = 12f,
+                        context = this@MainActivity
+                    )
+                } else {
+                    null
+                }
+                setPadding(dp(this@MainActivity, 8f), dp(this@MainActivity, 8f), dp(this@MainActivity, 8f), dp(this@MainActivity, 8f))
+                attachSahlPressSpring()
+                setOnClickListener {
+                    if (activePlacesTab != tab) {
+                        it.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                        activePlacesTab = tab
+                        refreshRecents()
+                        if (inOverlay || searchOverlay.visibility == View.VISIBLE) {
+                            refreshOverlayRecents()
+                        }
+                    }
+                }
+            }
+            bar.addView(tabView, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        }
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(bar, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = dp(this@MainActivity, 4f)
+                bottomMargin = dp(this@MainActivity, 8f)
+            })
+        }
+    }
+
+    private fun buildHomeWorkPinnedRow(
+        pal: SahlUiPalette,
+        onSelectPlace: (PlaceResult) -> Unit
+    ): View {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        fun pinnedCard(isHome: Boolean, place: PlaceResult?): View {
+            val label = getString(if (isHome) R.string.chip_home else R.string.chip_work)
+            val subtitle = place?.displayTitle ?: getString(if (isHome) R.string.set_home_prompt else R.string.set_work_prompt)
+            val iconRes = if (isHome) R.drawable.ic_home else R.drawable.ic_work
+            return LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                background = roundedDrawable(
+                    fillColor = if (pal.isDark) 0xFF0E2A22.toInt() else pal.innerBg,
+                    radiusDp = 14f,
+                    context = this@MainActivity,
+                    strokeColor = if (place != null) 0x66E5BC54 else pal.hairline,
+                    strokeDp = 1f
+                )
+                setPadding(dp(this@MainActivity, 10f), dp(this@MainActivity, 10f), dp(this@MainActivity, 10f), dp(this@MainActivity, 10f))
+                attachSahlPressSpring()
+                addView(ImageView(this@MainActivity).apply {
+                    setImageResource(iconRes)
+                    imageTintList = ColorStateList.valueOf(if (pal.isDark) 0xFFE5BC54.toInt() else 0xFF0B5D4B.toInt())
+                    scaleType = ImageView.ScaleType.CENTER_INSIDE
+                }, LinearLayout.LayoutParams(dp(this@MainActivity, 20f), dp(this@MainActivity, 20f)).apply {
+                    marginEnd = dp(this@MainActivity, 8f)
+                })
+                addView(LinearLayout(this@MainActivity).apply {
+                    orientation = LinearLayout.VERTICAL
+                    addView(TextView(this@MainActivity).apply {
+                        text = label
+                        setTextColor(pal.textPrimary)
+                        textSize = 12.5f
+                        setTypeface(typeface, Typeface.BOLD)
+                        maxLines = 1
+                        textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+                    })
+                    addView(TextView(this@MainActivity).apply {
+                        text = subtitle
+                        setTextColor(pal.textSecondary)
+                        textSize = 11f
+                        maxLines = 1
+                        textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+                    })
+                }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+                setOnClickListener {
+                    if (place != null) onSelectPlace(place)
+                    else openSearchOverlay(if (isHome) SearchOverlayMode.PICK_HOME else SearchOverlayMode.PICK_WORK)
+                }
+                setOnLongClickListener {
+                    openSearchOverlay(if (isHome) SearchOverlayMode.PICK_HOME else SearchOverlayMode.PICK_WORK)
+                    true
+                }
+            }
+        }
+        row.addView(pinnedCard(true, app.savedPlaces.home), LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+            marginEnd = dp(this@MainActivity, 6f)
+        })
+        row.addView(pinnedCard(false, app.savedPlaces.work), LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+            marginStart = dp(this@MainActivity, 6f)
+        })
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(row, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                bottomMargin = dp(this@MainActivity, 8f)
+            })
+        }
+    }
+
+    private fun buildCategoryFilterStrip(pal: SahlUiPalette, inOverlay: Boolean): View {
+        val counts = app.savedPlaces.countByCategory()
+        val total = counts.values.sum()
+        val scroll = android.widget.HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            overScrollMode = View.OVER_SCROLL_NEVER
+        }
+        val strip = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(this@MainActivity, 2f), 0, dp(this@MainActivity, 8f))
+        }
+        fun addChip(category: PlaceCategory?, label: String, count: Int, iconRes: Int?) {
+            val selected = selectedCategoryFilter == category
+            val chip = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                background = roundedDrawable(
+                    fillColor = when {
+                        selected && pal.isDark -> 0xFFE5BC54.toInt()
+                        selected -> 0xFF0B5D4B.toInt()
+                        pal.isDark -> 0xFF0E2A22.toInt()
+                        else -> pal.innerBg
+                    },
+                    radiusDp = 18f,
+                    context = this@MainActivity,
+                    strokeColor = if (selected) 0x00000000 else pal.hairline,
+                    strokeDp = 1f
+                )
+                setPadding(dp(this@MainActivity, 10f), dp(this@MainActivity, 7f), dp(this@MainActivity, 10f), dp(this@MainActivity, 7f))
+                attachSahlPressSpring()
+                val fg = when {
+                    selected && pal.isDark -> 0xFF091E18.toInt()
+                    selected -> 0xFFFFFFFF.toInt()
+                    else -> pal.textPrimary
+                }
+                if (iconRes != null) {
+                    addView(ImageView(this@MainActivity).apply {
+                        setImageResource(iconRes)
+                        imageTintList = ColorStateList.valueOf(fg)
+                        scaleType = ImageView.ScaleType.CENTER_INSIDE
+                    }, LinearLayout.LayoutParams(dp(this@MainActivity, 14f), dp(this@MainActivity, 14f)).apply {
+                        marginEnd = dp(this@MainActivity, 5f)
+                    })
+                }
+                addView(TextView(this@MainActivity).apply {
+                    text = "$label ($count)"
+                    setTextColor(fg)
+                    textSize = 12f
+                    setTypeface(typeface, Typeface.BOLD)
+                    maxLines = 1
+                })
+                setOnClickListener {
+                    it.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                    selectedCategoryFilter = category
+                    refreshRecents()
+                    if (inOverlay || searchOverlay.visibility == View.VISIBLE) {
+                        refreshOverlayRecents()
+                    }
+                }
+            }
+            strip.addView(chip, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                marginEnd = dp(this@MainActivity, 6f)
+            })
+        }
+        addChip(null, getString(R.string.cat_all), total, null)
+        PlaceCategory.entries.forEach { cat ->
+            addChip(cat, getString(placeCategoryLabelRes(cat)), counts[cat] ?: 0, placeCategoryIconRes(cat))
+        }
+        scroll.addView(strip)
+        return scroll
+    }
+
+    private fun buildPlacesEmptyCard(pal: SahlUiPalette, iconRes: Int, messageRes: Int): View {
+        val ctx = this
+        return LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = roundedDrawable(pal.innerBg, 18f, ctx, pal.hairline, 1f)
+            setPadding(dp(ctx, 14f), dp(ctx, 14f), dp(ctx, 14f), dp(ctx, 14f))
+            addView(ImageView(ctx).apply {
+                setImageResource(iconRes)
+                imageTintList = ColorStateList.valueOf(if (pal.isDark) pal.gold else pal.emerald)
+                scaleType = ImageView.ScaleType.CENTER_INSIDE
+                background = roundedDrawable(
+                    if (pal.isDark) 0x26D4A359 else 0x140E4D3B, 22f, ctx, pal.hairline, 1f
+                )
+                val p = dp(ctx, 11f)
+                setPadding(p, p, p, p)
+            }, LinearLayout.LayoutParams(dp(ctx, 44f), dp(ctx, 44f)).apply { marginEnd = dp(ctx, 14f) })
+            addView(TextView(ctx).apply {
+                text = getString(messageRes)
+                setTextColor(pal.textSecondary)
+                textSize = 13.5f
+                textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+            }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        }
+    }
+
+    private fun formatRelativeTimestamp(millis: Long): String? {
+        if (millis <= 0L) return null
+        val now = java.util.Calendar.getInstance()
+        val then = java.util.Calendar.getInstance().apply { timeInMillis = millis }
+        val sameYear = now.get(java.util.Calendar.YEAR) == then.get(java.util.Calendar.YEAR)
+        val dayDiff = now.get(java.util.Calendar.DAY_OF_YEAR) - then.get(java.util.Calendar.DAY_OF_YEAR)
+        return when {
+            sameYear && dayDiff == 0 -> getString(R.string.time_today)
+            sameYear && dayDiff == 1 -> getString(R.string.time_yesterday)
+            else -> SimpleDateFormat("MMM d", Locale.getDefault()).format(Date(millis))
+        }
+    }
+
+    /**
+     * Sleek Sahl Bottom Sheet to save or edit a Favorite place with custom nickname,
+     * category icon chips, and optional note. Never uses AlertDialog.
+     */
+    private fun showSaveEditPlaceSheet(place: PlaceResult, onSaved: (() -> Unit)? = null) {
+        val sheet = BottomSheetDialog(this)
+        val pal = palette()
+        val existing = app.savedPlaces.findFavorite(place)
+        val initial = existing ?: place
+        var pickedCategory = initial.savedCategory
+
+        val nameInput = EditText(this).apply {
+            setText(initial.customName ?: "")
+            hint = getString(R.string.custom_name_hint)
+            setTextColor(pal.textPrimary)
+            setHintTextColor(pal.textSecondary)
+            textSize = 14.5f
+            maxLines = 1
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_WORDS
+            background = roundedDrawable(pal.innerBg, 12f, this@MainActivity, pal.hairline, 1f)
+            setPadding(dp(this@MainActivity, 12f), dp(this@MainActivity, 11f), dp(this@MainActivity, 12f), dp(this@MainActivity, 11f))
+            textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+        }
+
+        val noteInput = EditText(this).apply {
+            setText(initial.note ?: "")
+            hint = getString(R.string.note_hint)
+            setTextColor(pal.textPrimary)
+            setHintTextColor(pal.textSecondary)
+            textSize = 14f
+            maxLines = 2
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+            background = roundedDrawable(pal.innerBg, 12f, this@MainActivity, pal.hairline, 1f)
+            setPadding(dp(this@MainActivity, 12f), dp(this@MainActivity, 10f), dp(this@MainActivity, 12f), dp(this@MainActivity, 10f))
+            textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+        }
+
+        val categoryStrip = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(this@MainActivity, 4f), 0, dp(this@MainActivity, 6f))
+        }
+
+        fun renderCategoryChips() {
+            categoryStrip.removeAllViews()
+            PlaceCategory.entries.forEach { cat ->
+                val selected = pickedCategory == cat
+                val fg = when {
+                    selected && pal.isDark -> 0xFF091E18.toInt()
+                    selected -> 0xFFFFFFFF.toInt()
+                    else -> pal.textPrimary
+                }
+                val chip = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    background = roundedDrawable(
+                        fillColor = when {
+                            selected && pal.isDark -> 0xFFE5BC54.toInt()
+                            selected -> 0xFF0B5D4B.toInt()
+                            pal.isDark -> 0xFF0E2A22.toInt()
+                            else -> pal.innerBg
+                        },
+                        radiusDp = 16f,
+                        context = this@MainActivity,
+                        strokeColor = if (selected) 0x00000000 else pal.hairline,
+                        strokeDp = 1f
+                    )
+                    setPadding(dp(this@MainActivity, 10f), dp(this@MainActivity, 8f), dp(this@MainActivity, 10f), dp(this@MainActivity, 8f))
+                    attachSahlPressSpring()
+                    addView(ImageView(this@MainActivity).apply {
+                        setImageResource(placeCategoryIconRes(cat))
+                        imageTintList = ColorStateList.valueOf(fg)
+                        scaleType = ImageView.ScaleType.CENTER_INSIDE
+                    }, LinearLayout.LayoutParams(dp(this@MainActivity, 15f), dp(this@MainActivity, 15f)).apply {
+                        marginEnd = dp(this@MainActivity, 5f)
+                    })
+                    addView(TextView(this@MainActivity).apply {
+                        text = getString(placeCategoryLabelRes(cat))
+                        setTextColor(fg)
+                        textSize = 12f
+                        setTypeface(typeface, Typeface.BOLD)
+                        maxLines = 1
+                    })
+                    setOnClickListener {
+                        it.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                        pickedCategory = cat
+                        renderCategoryChips()
+                    }
+                }
+                categoryStrip.addView(chip, LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    marginEnd = dp(this@MainActivity, 6f)
+                })
+            }
+        }
+        renderCategoryChips()
+
+        val root = createSheetRoot(this, pal).apply {
+            addView(TextView(this@MainActivity).apply {
+                text = getString(if (existing != null) R.string.edit_place_title else R.string.save_place_title)
+                setTextColor(if (pal.isDark) 0xFFE5BC54.toInt() else 0xFF0B5D4B.toInt())
+                textSize = 18f
+                setTypeface(typeface, Typeface.BOLD)
+                textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+            })
+            addView(TextView(this@MainActivity).apply {
+                text = place.name
+                setTextColor(pal.textSecondary)
+                textSize = 12.5f
+                maxLines = 2
+                textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+                setPadding(0, dp(this@MainActivity, 2f), 0, dp(this@MainActivity, 12f))
+            })
+            addView(TextView(this@MainActivity).apply {
+                text = getString(R.string.custom_name_label)
+                setTextColor(pal.textPrimary)
+                textSize = 12.5f
+                setTypeface(typeface, Typeface.BOLD)
+                textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+                setPadding(0, 0, 0, dp(this@MainActivity, 4f))
+            })
+            addView(nameInput, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(this@MainActivity, 12f)
+            })
+            addView(TextView(this@MainActivity).apply {
+                text = getString(R.string.category_label)
+                setTextColor(pal.textPrimary)
+                textSize = 12.5f
+                setTypeface(typeface, Typeface.BOLD)
+                textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+                setPadding(0, 0, 0, dp(this@MainActivity, 4f))
+            })
+            addView(android.widget.HorizontalScrollView(this@MainActivity).apply {
+                isHorizontalScrollBarEnabled = false
+                overScrollMode = View.OVER_SCROLL_NEVER
+                addView(categoryStrip)
+            }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(this@MainActivity, 12f)
+            })
+            addView(TextView(this@MainActivity).apply {
+                text = getString(R.string.note_label)
+                setTextColor(pal.textPrimary)
+                textSize = 12.5f
+                setTypeface(typeface, Typeface.BOLD)
+                textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+                setPadding(0, 0, 0, dp(this@MainActivity, 4f))
+            })
+            addView(noteInput, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(this@MainActivity, 16f)
+            })
+            addView(MaterialButton(this@MainActivity).apply {
+                text = getString(R.string.action_save)
+                setBackgroundColor(if (pal.isDark) 0xFFE5BC54.toInt() else 0xFF0B5D4B.toInt())
+                setTextColor(if (pal.isDark) 0xFF091E18.toInt() else 0xFFFFFFFF.toInt())
+                cornerRadius = dp(this@MainActivity, 14f)
+                minHeight = dp(this@MainActivity, 48f)
+                attachSahlPressSpring()
+                setOnClickListener {
+                    app.savedPlaces.saveOrUpdateFavorite(
+                        place = initial,
+                        customName = nameInput.text?.toString(),
+                        category = pickedCategory,
+                        note = noteInput.text?.toString()
+                    )
+                    Toast.makeText(this@MainActivity, R.string.saved_to_favorites, Toast.LENGTH_SHORT).show()
+                    sheet.dismiss()
+                    onSaved?.invoke()
+                }
+            }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+            if (existing != null) {
+                addView(MaterialButton(this@MainActivity).apply {
+                    text = getString(R.string.action_delete)
+                    setBackgroundColor(pal.innerBg)
+                    setTextColor(ContextCompat.getColor(this@MainActivity, R.color.sahl_traffic_red))
+                    strokeColor = ColorStateList.valueOf(pal.hairline)
+                    strokeWidth = dp(this@MainActivity, 1f)
+                    cornerRadius = dp(this@MainActivity, 14f)
+                    minHeight = dp(this@MainActivity, 44f)
+                    attachSahlPressSpring()
+                    setOnClickListener {
+                        app.savedPlaces.removeFavorite(existing)
+                        Toast.makeText(this@MainActivity, R.string.removed_from_favorites, Toast.LENGTH_SHORT).show()
+                        sheet.dismiss()
+                        onSaved?.invoke()
+                    }
+                }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                    topMargin = dp(this@MainActivity, 8f)
+                })
+            }
+        }
+        sheet.setContentView(root)
+        sheet.show()
     }
 
     private fun buildPlaceRow(
         place: PlaceResult,
         isFav: Boolean,
         onQuickRoute: (() -> Unit)? = null,
-        onRemove: (() -> Unit)? = null
+        onRemove: (() -> Unit)? = null,
+        timestampLabel: String? = null,
+        categoryIconRes: Int? = null,
+        categoryLabel: String? = null,
+        onSaveToggle: (() -> Unit)? = null,
+        onEdit: (() -> Unit)? = null
     ): View {
         val distMeters = GeoMath.distanceMeters(app.navEngine.state.value.displayLocation, place.point).toInt()
-        return buildPlaceRow(this, palette(), place, distMeters, isFav, onQuickRoute, onRemove)
+        return buildPlaceRow(
+            context = this,
+            palette = palette(),
+            place = place,
+            distanceMeters = distMeters,
+            isFav = isFav,
+            onQuickRoute = onQuickRoute,
+            onRemove = onRemove,
+            timestampLabel = timestampLabel,
+            categoryIconRes = categoryIconRes,
+            categoryLabel = categoryLabel,
+            onSaveToggle = onSaveToggle,
+            onEdit = onEdit
+        )
     }
 
     /**
@@ -2046,7 +2586,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
 
         val root = createSheetRoot(this, pal).apply {
             addView(TextView(this@MainActivity).apply {
-                text = place.name
+                text = place.displayTitle
                 setTextColor(if (pal.isDark) pal.gold else pal.emerald)
                 textSize = 18f
                 setTypeface(typeface, Typeface.BOLD)
@@ -2138,7 +2678,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
                 setPadding(0, dp(this@MainActivity, 10f), 0, dp(this@MainActivity, 6f))
             }
             row.addView(MaterialButton(this@MainActivity).apply {
-                text = getString(if (isFav) R.string.action_remove_favorite else R.string.action_save_favorite)
+                text = getString(if (isFav) R.string.action_edit else R.string.action_save_favorite)
                 setBackgroundColor(pal.innerBg)
                 setTextColor(if (pal.isDark) pal.gold else pal.emerald)
                 strokeColor = ColorStateList.valueOf(pal.hairline)
@@ -2146,14 +2686,11 @@ class MainActivity : AppCompatActivity(), LocationListener {
                 cornerRadius = dp(this@MainActivity, 14f)
                 attachSahlPressSpring()
                 setOnClickListener {
-                    val added = app.savedPlaces.toggleFavorite(place)
-                    Toast.makeText(
-                        this@MainActivity,
-                        if (added) R.string.saved_to_favorites else R.string.removed_from_favorites,
-                        Toast.LENGTH_SHORT
-                    ).show()
-                    refreshRecents()
                     sheet.dismiss()
+                    showSaveEditPlaceSheet(place) {
+                        refreshRecents()
+                        if (searchOverlay.visibility == View.VISIBLE) refreshOverlayRecents()
+                    }
                 }
             }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(this@MainActivity, 6f) })
 
