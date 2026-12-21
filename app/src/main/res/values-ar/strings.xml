@@ -30,6 +30,10 @@
     <string name="prayer_asr">العصر</string>
     <string name="prayer_maghrib">المغرب</string>
     <string name="prayer_isha">العشاء</string>
+    <string name="mosque_on_route_action">مسجد على الطريق</string>
+    <string name="mosque_stop_added_fmt">تمت إضافة محطة: %1$s</string>
+    <string name="mosque_on_route_none">لم يُعثر على مسجد على مسارك</string>
+    <string name="mosque_on_route_searching">جارٍ البحث عن مسجد على الطريق...</string>
     <string name="missing_api_key">أضف مفتاح TomTom المجاني من الإعدادات لتفعيل حركة المرور والبحث والتوجيه.</string>
     <string name="location_permission_needed">يلزم إذن الموقع لتحديد موقعك وبدء الملاحة.</string>
     <string name="route_error">تعذّر حساب المسار. تحقّق من الاتصال أو مفتاح API.</string>

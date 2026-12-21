@@ -510,6 +510,28 @@ class NavigationEngine(
         previewRouteTo(dest, autoStart = keepNavigating, waypoints = updatedWaypoints)
     }
 
+    /**
+     * Queries mosques along the remaining route corridor using the active search provider,
+     * scores them by minimal lateral detour, and inserts the best match as an intermediate
+     * waypoint stop while preserving the original final destination.
+     */
+    suspend fun addBestMosqueStopOnRoute(): Result<PlaceResult> {
+        val st = _state.value
+        val route = st.route
+            ?: return Result.failure(IllegalStateException("No active route"))
+        if (st.mode != NavMode.NAVIGATING || route.points.size < 2) {
+            return Result.failure(IllegalStateException("Not navigating"))
+        }
+        val startIdx = st.traversedPointIndex.coerceIn(0, route.points.lastIndex)
+        val remaining = route.points.subList(startIdx, route.points.size)
+        val candidatesResult = searchStopsAlongRoute("mosque")
+        val candidates = candidatesResult.getOrElse { return Result.failure(it) }
+        val best = MosqueOnRoutePolicy.pickBestMosque(candidates, remaining)
+            ?: return Result.failure(NoSuchElementException(appContext.getString(R.string.mosque_on_route_none)))
+        addWaypointStop(best.place)
+        return Result.success(best.place)
+    }
+
     fun previewRouteTo(
         destination: PlaceResult,
         autoStart: Boolean = false,
@@ -858,7 +880,9 @@ class NavigationEngine(
             val freeOverLimit = freeLevel == SpeedAlertLevel.OVER_RED
             val effectiveFreeBearing = if (hasValidBearing) safeBearing else cur.bearingDegrees
             val nowMs = System.currentTimeMillis()
-            val camAlert = if (isCarMode && !fromSimulation && prefs.speedAlertsEnabled) {
+            val camAlert = if (isCarMode && !fromSimulation && prefs.speedAlertsEnabled &&
+                (CameraAlertEngine.isFreeDriveCoPilotSpeed(speedKmh) || activeCameraId != null)
+            ) {
                 evaluateApproachingCamera(
                     point = point,
                     bearingDeg = effectiveFreeBearing,

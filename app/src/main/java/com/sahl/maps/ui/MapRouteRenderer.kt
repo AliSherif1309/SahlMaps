@@ -194,6 +194,7 @@ object MapRouteRenderer {
         var lastReportsSig: Int = 0
         var lastCamerasSig: Int = 0
         var lastSavedPinsSig: Int = 0
+        var lastRouteThemeIsDark: Boolean? = null
         var lastAltPillsSig: String = ""
         var lastTurnArrowSig: String = ""
         var lastTurnArrowVisible: Boolean = false

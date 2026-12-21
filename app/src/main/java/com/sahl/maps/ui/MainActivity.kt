@@ -252,6 +252,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
     private lateinit var tvThenInstruction: TextView
     private lateinit var prayerEtaPillCard: MaterialCardView
     private lateinit var tvPrayerEtaPill: TextView
+    private lateinit var mosqueOnRouteCard: MaterialCardView
     private lateinit var incidentBannerCard: MaterialCardView
     private lateinit var tvIncidentBanner: TextView
     private lateinit var reportAlertCard: MaterialCardView
@@ -516,6 +517,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
         ivThenManeuverIcon = findViewById(R.id.ivThenManeuverIcon)
         tvThenInstruction = findViewById(R.id.tvThenInstruction)
         prayerEtaPillCard = findViewById(R.id.prayerEtaPillCard)
+        mosqueOnRouteCard = findViewById(R.id.mosqueOnRouteCard)
         cameraAlertCard = findViewById(R.id.cameraAlertCard)
         tvCameraAlertTitle = findViewById(R.id.tvCameraAlertTitle)
         tvCameraAlertDist = findViewById(R.id.tvCameraAlertDist)
@@ -1163,6 +1165,25 @@ class MainActivity : AppCompatActivity(), LocationListener {
         // Tappable Prayer-Aware ETA pill immediately opens Mosques along the active route
         prayerEtaPillCard.setOnClickListener {
             showAddStopSheet(initialCategory = "mosque")
+        }
+
+        // One-tap "Mosque on route" stop button adds minimal-detour mosque as an intermediate waypoint
+        mosqueOnRouteCard.setOnClickListener {
+            mosqueOnRouteCard.isEnabled = false
+            Snackbar.make(rootContainer, R.string.mosque_on_route_searching, Snackbar.LENGTH_SHORT).show()
+            lifecycleScope.launch {
+                val res = app.navEngine.addBestMosqueStopOnRoute()
+                mosqueOnRouteCard.isEnabled = true
+                res.onSuccess { place ->
+                    Snackbar.make(
+                        rootContainer,
+                        getString(R.string.mosque_stop_added_fmt, place.name),
+                        Snackbar.LENGTH_SHORT
+                    ).show()
+                }.onFailure {
+                    Snackbar.make(rootContainer, R.string.mosque_on_route_none, Snackbar.LENGTH_SHORT).show()
+                }
+            }
         }
 
         incidentBannerCard.setOnClickListener {
@@ -3621,6 +3642,12 @@ class MainActivity : AppCompatActivity(), LocationListener {
                 prayerEtaPillCard.visibility = View.GONE
             }
 
+            val showMosquePrompt = app.prefs.prayerEtaEnabled &&
+                dest != null &&
+                st.mode == NavMode.NAVIGATING &&
+                Formatters.shouldOfferMosqueOnRoute(dest, st.remainingTimeSeconds)
+            mosqueOnRouteCard.visibility = if (showMosquePrompt) View.VISIBLE else View.GONE
+
             val inc = st.upcomingIncident
             if (inc != null && st.mode == NavMode.NAVIGATING) {
                 incidentBannerCard.visibility = View.VISIBLE
@@ -3841,7 +3868,11 @@ class MainActivity : AppCompatActivity(), LocationListener {
         val theme = app.prefs.mapTheme
         val resolvedDark = SahlMapStyles.resolveIsDark(themeMode, isSystemDarkMode())
         val labelLang = app.prefs.labelLanguage
-        val showTraffic = app.navEngine.state.value.showTraffic
+        val navState = app.navEngine.state.value
+        val freeDriveTraffic = navState.mode == NavMode.EXPLORE &&
+            navState.travelMode == TravelMode.CAR &&
+            com.sahl.maps.nav.CameraAlertEngine.isFreeDriveCoPilotSpeed(navState.speedKmh)
+        val showTraffic = navState.showTraffic || freeDriveTraffic
         val key = app.prefs.tomtomApiKey
         val mapBaseEngine = app.prefs.mapBaseEngine
         if (!force && themeMode == lastAppliedThemeMode && theme == lastAppliedTheme &&

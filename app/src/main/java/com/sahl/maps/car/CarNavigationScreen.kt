@@ -273,6 +273,14 @@ class CarNavigationScreen(
                             .setOnClickListener { app.navEngine.cycleAlternativeRoute() }
                             .build()
                     )
+                } else if (shouldShowMosqueOnRouteAction(st)) {
+                    builder.addAction(
+                        Action.Builder()
+                            .setIcon(CarIconCache.get(carContext, R.drawable.ic_mosque))
+                            .setTitle(carContext.getString(R.string.mosque_on_route_action))
+                            .setOnClickListener { handleOneTapMosqueOnRoute() }
+                            .build()
+                    )
                 } else {
                     builder.addAction(
                         Action.Builder()
@@ -393,6 +401,30 @@ class CarNavigationScreen(
             }
         }
         return builder.build()
+    }
+
+    private fun shouldShowMosqueOnRouteAction(st: NavState): Boolean {
+        val dest = st.route?.destination?.point ?: return false
+        return st.mode == NavMode.NAVIGATING &&
+            app.prefs.prayerEtaEnabled &&
+            Formatters.shouldOfferMosqueOnRoute(dest, st.remainingTimeSeconds)
+    }
+
+    private fun handleOneTapMosqueOnRoute() {
+        val scope = collectScope ?: return
+        CarToast.makeText(carContext, R.string.mosque_on_route_searching, CarToast.LENGTH_SHORT).show()
+        scope.launch {
+            val res = app.navEngine.addBestMosqueStopOnRoute()
+            res.onSuccess { place ->
+                CarToast.makeText(
+                    carContext,
+                    carContext.getString(R.string.mosque_stop_added_fmt, place.name),
+                    CarToast.LENGTH_SHORT
+                ).show()
+            }.onFailure {
+                CarToast.makeText(carContext, R.string.mosque_on_route_none, CarToast.LENGTH_SHORT).show()
+            }
+        }
     }
 
     private fun toggleTrafficWithToast() {

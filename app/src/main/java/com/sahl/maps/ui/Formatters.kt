@@ -16,6 +16,8 @@ object Formatters {
     }
     @Volatile private var cachedPrayerMinuteKey: Long = -1L
     @Volatile private var cachedPrayerHint: PrayerEtaHelper.PrayerArrivalHint? = null
+    @Volatile private var cachedMosquePromptMinuteKey: Long = -1L
+    @Volatile private var cachedMosquePrompt: PrayerEtaHelper.PrayerUrgency? = null
 
     fun formatDistance(context: Context, meters: Int): String {
         val m = meters.coerceAtLeast(0)
@@ -112,4 +114,19 @@ object Formatters {
             }
             context.getString(R.string.prayer_eta_fmt, hint.minutesBeforePrayer, context.getString(nameRes))
         }.getOrNull()
+
+    fun shouldOfferMosqueOnRoute(destination: GeoPoint, remainingSeconds: Int): Boolean =
+        runCatching {
+            val nowMs = System.currentTimeMillis()
+            val minuteKey = nowMs / 60_000L
+            val urgency = if (minuteKey == cachedMosquePromptMinuteKey) {
+                cachedMosquePrompt
+            } else {
+                PrayerEtaHelper.computeMosquePrompt(destination, nowMs, remainingSeconds).also {
+                    cachedMosquePromptMinuteKey = minuteKey
+                    cachedMosquePrompt = it
+                }
+            }
+            urgency != null
+        }.getOrDefault(false)
 }

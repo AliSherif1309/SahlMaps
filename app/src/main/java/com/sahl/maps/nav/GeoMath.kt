@@ -504,16 +504,22 @@ object PrayerEtaHelper {
         val minutesBeforePrayer: Int
     )
 
-    fun computeHint(
+    data class PrayerUrgency(
+        val prayer: Prayer,
+        val minutesUntilPrayer: Int,
+        val arrivesAfterAdhan: Boolean
+    )
+
+    const val MOSQUE_PROMPT_WINDOW_MIN = 20
+
+    private fun computeScheduleHours(
         location: GeoPoint,
-        etaMillis: Long,
-        timeZone: TimeZone = TimeZone.getDefault()
-    ): PrayerArrivalHint? {
-        if (!location.lat.isFinite() || !location.lon.isFinite()) return null
-        val cal = Calendar.getInstance(timeZone).apply { timeInMillis = etaMillis }
+        millis: Long,
+        timeZone: TimeZone
+    ): List<Pair<Prayer, Double>> {
+        val cal = Calendar.getInstance(timeZone).apply { timeInMillis = millis }
         val dayOfYear = cal.get(Calendar.DAY_OF_YEAR)
-        val tzHours = timeZone.getOffset(etaMillis) / 3_600_000.0
-        val arrivalHour = cal.get(Calendar.HOUR_OF_DAY) + cal.get(Calendar.MINUTE) / 60.0
+        val tzHours = timeZone.getOffset(millis) / 3_600_000.0
 
         val b = Math.toRadians((360.0 / 365.0) * (dayOfYear - 81))
         val eotMinutes = 9.87 * sin(2 * b) - 7.53 * cos(b) - 1.5 * sin(b)
@@ -536,20 +542,65 @@ object PrayerEtaHelper {
         val maghribH = hourAngle(-0.833)?.let { solarNoon + it }
         val ishaH = maghribH?.plus(1.5) // Umm al-Qura 90 min after Maghrib
 
-        val schedule = listOfNotNull(
+        return listOfNotNull(
             fajrH?.let { Prayer.FAJR to it },
             Prayer.DHUHR to dhuhrH,
             asrH?.let { Prayer.ASR to it },
             maghribH?.let { Prayer.MAGHRIB to it },
             ishaH?.let { Prayer.ISHA to it }
-        )
+        ).filter { (_, h) -> h.isFinite() }
+    }
+
+    fun computeHint(
+        location: GeoPoint,
+        etaMillis: Long,
+        timeZone: TimeZone = TimeZone.getDefault()
+    ): PrayerArrivalHint? {
+        if (!location.lat.isFinite() || !location.lon.isFinite()) return null
+        val cal = Calendar.getInstance(timeZone).apply { timeInMillis = etaMillis }
+        val arrivalHour = cal.get(Calendar.HOUR_OF_DAY) + cal.get(Calendar.MINUTE) / 60.0
+        val schedule = computeScheduleHours(location, etaMillis, timeZone)
 
         val upcoming = schedule
-            .filter { (_, h) -> h.isFinite() }
             .map { (p, h) -> p to ((h - arrivalHour) * 60.0).roundToInt() }
             .firstOrNull { (_, diffMin) -> diffMin in 5..60 }
             ?: return null
 
         return PrayerArrivalHint(upcoming.first, upcoming.second)
+    }
+
+    /**
+     * Triggers the one-tap "Mosque on route" prompt during active navigation when:
+     * - the next prayer is within [MOSQUE_PROMPT_WINDOW_MIN] (20 min) of [nowMillis], OR
+     * - arrival ETA ([nowMillis] + [remainingSeconds]) is after the next prayer adhan.
+     */
+    fun computeMosquePrompt(
+        location: GeoPoint,
+        nowMillis: Long,
+        remainingSeconds: Int,
+        timeZone: TimeZone = TimeZone.getDefault()
+    ): PrayerUrgency? {
+        if (!location.lat.isFinite() || !location.lon.isFinite()) return null
+        val safeRemSec = remainingSeconds.coerceAtLeast(0)
+        val calNow = Calendar.getInstance(timeZone).apply { timeInMillis = nowMillis }
+        val nowHour = calNow.get(Calendar.HOUR_OF_DAY) +
+            calNow.get(Calendar.MINUTE) / 60.0 +
+            calNow.get(Calendar.SECOND) / 3600.0
+        val arrivalHour = nowHour + safeRemSec / 3600.0
+
+        val schedule = computeScheduleHours(location, nowMillis, timeZone)
+        val next = schedule.firstOrNull { (_, h) -> h >= nowHour } ?: return null
+        val minUntil = ((next.second - nowHour) * 60.0).roundToInt().coerceAtLeast(0)
+        val arrivesAfter = arrivalHour >= next.second
+
+        return if (minUntil <= MOSQUE_PROMPT_WINDOW_MIN || arrivesAfter) {
+            PrayerUrgency(
+                prayer = next.first,
+                minutesUntilPrayer = minUntil,
+                arrivesAfterAdhan = arrivesAfter
+            )
+        } else {
+            null
+        }
     }
 }

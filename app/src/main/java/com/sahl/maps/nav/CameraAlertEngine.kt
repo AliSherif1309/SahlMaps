@@ -26,9 +26,27 @@ object CameraAlertEngine {
     const val PASS_ARM_DISTANCE_M = 40
     const val MAX_AHEAD_ANGLE_DEG = 55f
     const val FREE_DRIVE_CONE_DEG = 40f
+    const val FREE_DRIVE_MIN_SPEED_KMH = 15f
+    const val FREE_DRIVE_MAX_LATERAL_M = 35.0
+    const val FREE_DRIVE_MAX_DIR_DELTA_DEG = 50f
     const val NAV_CORRIDOR_CONE_DEG = 45f
     const val MAX_OPPOSITE_DIR_ANGLE_DEG = 70f
     const val DEFAULT_COOLDOWN_MS = 90_000L
+
+    fun isFreeDriveCoPilotSpeed(speedKmh: Int): Boolean =
+        speedKmh >= FREE_DRIVE_MIN_SPEED_KMH.toInt()
+
+    /**
+     * Perpendicular lateral distance (meters) of a camera from the driver's forward heading ray.
+     */
+    fun lateralOffsetMeters(
+        distanceMeters: Double,
+        currentBearingDeg: Float,
+        bearingToCameraDeg: Float
+    ): Double {
+        val deltaRad = Math.toRadians(GeoMath.shortestAngleDelta(currentBearingDeg, bearingToCameraDeg).toDouble())
+        return abs(distanceMeters * kotlin.math.sin(deltaRad))
+    }
 
     fun leadDistanceMetersForSpeed(speedKmh: Float): Double = when {
         !speedKmh.isFinite() || speedKmh < 50f -> LEAD_DIST_LOW_SPEED_M
@@ -143,10 +161,17 @@ object CameraAlertEngine {
                 val maxCone = if (upcomingSlice != null) NAV_CORRIDOR_CONE_DEG else FREE_DRIVE_CONE_DEG
                 if (!isAheadDotProduct(currentBearingDeg, bearingToCam, maxCone)) continue
 
+                // In free-drive, enforce tight lateral corridor (<= 35m) to suppress parallel/service-road cameras
+                if (upcomingSlice == null) {
+                    val lateral = lateralOffsetMeters(dist, currentBearingDeg, bearingToCam)
+                    if (lateral > FREE_DRIVE_MAX_LATERAL_M) continue
+                }
+
                 val camHeading = cam.bearingDeg
                 if (camHeading != null && camHeading.isFinite()) {
+                    val maxDirDelta = if (upcomingSlice != null) MAX_OPPOSITE_DIR_ANGLE_DEG else FREE_DRIVE_MAX_DIR_DELTA_DEG
                     val dirDelta = abs(GeoMath.shortestAngleDelta(currentBearingDeg, camHeading))
-                    if (dirDelta > MAX_OPPOSITE_DIR_ANGLE_DEG) continue
+                    if (dirDelta > maxDirDelta) continue
                 }
             }
 

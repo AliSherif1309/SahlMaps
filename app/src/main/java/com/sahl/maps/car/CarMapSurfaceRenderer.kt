@@ -24,6 +24,7 @@ import com.sahl.maps.data.NavState
 import com.sahl.maps.data.RoutePlan
 import com.sahl.maps.data.SahlMapStyles
 import com.sahl.maps.nav.AlternativeRoutePolicy
+import com.sahl.maps.nav.CameraAlertEngine
 import com.sahl.maps.nav.FreeDriveCameraPolicy
 import com.sahl.maps.ui.ChoreographerNavLoop
 import com.sahl.maps.ui.Formatters
@@ -406,15 +407,26 @@ class CarMapSurfaceRenderer(
     private fun useDarkEmeraldOnCar(): Boolean =
         SahlMapStyles.resolveIsDark(app.prefs.mapThemeMode, carContext.isDarkMode)
 
+    private fun effectiveShowTraffic(st: NavState): Boolean =
+        st.showTraffic || (
+            st.mode == NavMode.EXPLORE &&
+                st.travelMode == com.sahl.maps.data.TravelMode.CAR &&
+                CameraAlertEngine.isFreeDriveCoPilotSpeed(st.speedKmh)
+            )
+
+    private var lastEffectiveTraffic: Boolean? = null
+
     fun refreshStyle() {
         val mlMap = map ?: return
         val useDark = useDarkEmeraldOnCar()
         val theme = if (useDark) SahlMapStyles.MapTheme.DOHA_DUSK
             else SahlMapStyles.MapTheme.DAYLIGHT_CREAM
         val st = app.navEngine.state.value
+        val showTrafficNow = effectiveShowTraffic(st)
+        lastEffectiveTraffic = showTrafficNow
         val styleJson = SahlMapStyles.buildStyleJson(
             theme = theme,
-            showTraffic = st.showTraffic,
+            showTraffic = showTrafficNow,
             tomtomApiKey = app.prefs.tomtomApiKey,
             labelLanguage = app.prefs.labelLanguage,
             systemDarkMode = useDark,
@@ -517,7 +529,11 @@ class CarMapSurfaceRenderer(
         followController.checkAutoRecenter(System.currentTimeMillis())
 
         // Refresh live traffic incidents periodically even when phone screen is locked on AA
-        if (st.showTraffic && st.hasLocationFix) {
+        val showTrafficNow = effectiveShowTraffic(st)
+        if (lastEffectiveTraffic != null && lastEffectiveTraffic != showTrafficNow) {
+            refreshStyle()
+        }
+        if (showTrafficNow && st.hasLocationFix) {
             val c = st.displayLocation
             app.navEngine.refreshIncidentsIfDue(c.lon - 0.12, c.lat - 0.12, c.lon + 0.12, c.lat + 0.12)
         }

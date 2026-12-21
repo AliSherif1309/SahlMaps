@@ -30,6 +30,10 @@
     <string name="prayer_asr">Asr</string>
     <string name="prayer_maghrib">Maghrib</string>
     <string name="prayer_isha">Isha</string>
+    <string name="mosque_on_route_action">Mosque on route</string>
+    <string name="mosque_stop_added_fmt">Stop added: %1$s</string>
+    <string name="mosque_on_route_none">No mosque found along your route</string>
+    <string name="mosque_on_route_searching">Finding mosque on route...</string>
     <string name="missing_api_key">Add a free TomTom API key in Settings for live traffic, search &amp; routing.</string>
     <string name="location_permission_needed">Location permission is needed to center the map and navigate.</string>
     <string name="route_error">Could not calculate route. Check connection or API key.</string>

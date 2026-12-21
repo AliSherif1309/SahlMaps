@@ -16,7 +16,8 @@ class AlternativeRouteTapHitTest {
             steps = emptyList(),
             lengthMeters = 1000,
             travelTimeSeconds = 120,
-            trafficDelaySeconds = 0
+            trafficDelaySeconds = 0,
+            trafficSections = emptyList()
         )
     }
 
