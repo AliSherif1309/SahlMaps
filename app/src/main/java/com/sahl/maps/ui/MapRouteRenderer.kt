@@ -582,6 +582,82 @@ object MapRouteRenderer {
         return ((currentDeg + delta * alpha) % 360f + 360f) % 360f
     }
 
+    internal const val PUCK_BEARING_SMOOTH_TAU_SEC = 0.11f
+    internal const val CURVE_LOOKAHEAD_BLEND_WEIGHT = 0.30f
+    internal const val DEFAULT_SWOOP_DURATION_MS = 800L
+
+    internal data class CameraPose(
+        val target: GeoPoint,
+        val bearing: Float,
+        val zoom: Double,
+        val pitch: Double
+    )
+
+    internal fun cubicEaseOut(t: Double): Double {
+        if (!t.isFinite()) return 1.0
+        val u = t.coerceIn(0.0, 1.0)
+        val inv = 1.0 - u
+        return 1.0 - inv * inv * inv
+    }
+
+    internal fun interpolateCameraSwoop(
+        from: CameraPose,
+        to: CameraPose,
+        progress: Double
+    ): CameraPose {
+        if (!from.target.lat.isFinite() || !from.target.lon.isFinite() ||
+            !from.bearing.isFinite() || !from.zoom.isFinite() || !from.pitch.isFinite()
+        ) {
+            return to
+        }
+        val e = cubicEaseOut(progress)
+        val lat = from.target.lat + (to.target.lat - from.target.lat) * e
+        val lon = from.target.lon + (to.target.lon - from.target.lon) * e
+        val bDelta = GeoMath.shortestAngleDelta(from.bearing, to.bearing)
+        val bearing = ((from.bearing + bDelta * e.toFloat()) % 360f + 360f) % 360f
+        val zoom = from.zoom + (to.zoom - from.zoom) * e
+        val pitch = from.pitch + (to.pitch - from.pitch) * e
+        return CameraPose(
+            target = GeoPoint(lat, lon),
+            bearing = bearing,
+            zoom = zoom,
+            pitch = pitch
+        )
+    }
+
+    /**
+     * Fast circular damping for the navigation puck heading so vertex crossings on curves
+     * and roundabouts glide cleanly instead of snapping discontinuously in one frame.
+     */
+    internal fun smoothPuckBearing(
+        currentDeg: Float,
+        targetDeg: Float,
+        dtSec: Float,
+        tauSec: Float = PUCK_BEARING_SMOOTH_TAU_SEC
+    ): Float = smoothBearingCircular(currentDeg, targetDeg, dtSec, tauSec)
+
+    /**
+     * Blends the active puck bearing with a clamped fraction of the predictive ahead tangent
+     * so the 3D camera sweeps smoothly into highway curves while respecting the 80m turn hold.
+     */
+    internal fun blendCurveCameraBearing(
+        puckBearing: Float,
+        predictiveBearing: Float,
+        distanceToNextStepMeters: Int,
+        blendWeight: Float = CURVE_LOOKAHEAD_BLEND_WEIGHT
+    ): Float {
+        if (!puckBearing.isFinite()) {
+            return if (predictiveBearing.isFinite()) ((predictiveBearing % 360f) + 360f) % 360f else 0f
+        }
+        val normPuck = ((puckBearing % 360f) + 360f) % 360f
+        if (!predictiveBearing.isFinite() || distanceToNextStepMeters in 1..80) {
+            return normPuck
+        }
+        val delta = GeoMath.shortestAngleDelta(normPuck, predictiveBearing).coerceIn(-25f, 25f)
+        val w = blendWeight.coerceIn(0f, 1f)
+        return ((normPuck + delta * w) % 360f + 360f) % 360f
+    }
+
     /**
      * Returns the heading for the navigation car puck. When actively navigating and snapped
      * onto the route polyline, locks the puck heading tightly to the active route segment
@@ -2599,15 +2675,41 @@ class SmoothPuckAnimator(
 }
 
 /**
- * Pure-JVM battery & frame-rate throttle policy shared between Phone (30 FPS)
- * and Android Auto (24 FPS) ChoreographerNavLoop instances.
+ * Pure-JVM battery & frame-rate throttle policy shared between Phone (30 FPS cruise / 60 FPS turns & swoops)
+ * and Android Auto (24 FPS cruise / 30 FPS turns & swoops) ChoreographerNavLoop instances.
  */
 object NavFrameThrottlePolicy {
-    const val PHONE_MIN_FRAME_INTERVAL_MS = 33L // 30 FPS
-    const val CAR_MIN_FRAME_INTERVAL_MS = 41L   // 24 FPS
+    const val PHONE_MIN_FRAME_INTERVAL_MS = 33L // 30 FPS straight cruise
+    const val CAR_MIN_FRAME_INTERVAL_MS = 41L   // 24 FPS straight cruise
+    const val PHONE_ACTIVE_MOTION_INTERVAL_MS = 16L // ~60 FPS during swoop / active turns
+    const val CAR_ACTIVE_MOTION_INTERVAL_MS = 33L   // ~30 FPS during swoop / active turns
+    const val TURN_BOOST_BEARING_RATE_DEG_PER_SEC = 4.0f
+    const val TURN_BOOST_BEARING_DELTA_DEG = 2.0f
+    const val TURN_BOOST_HOLDOVER_MS = 350L
     const val STATIONARY_SPEED_KMH = 2f
     const val STATIONARY_MOVE_THRESHOLD_M = 1.5
     const val STATIONARY_HEADING_THRESHOLD_DEG = 2f
+
+    fun effectiveMinFrameIntervalMs(
+        baseMinIntervalMs: Long,
+        isSwooping: Boolean,
+        bearingDeltaDeg: Float,
+        dtSec: Float
+    ): Long {
+        val safeBase = baseMinIntervalMs.coerceAtLeast(PHONE_ACTIVE_MOTION_INTERVAL_MS)
+        val absDelta = if (bearingDeltaDeg.isFinite()) kotlin.math.abs(bearingDeltaDeg) else 0f
+        val safeDt = if (dtSec.isFinite() && dtSec > 0.001f) dtSec else (safeBase / 1000f)
+        val bearingRate = absDelta / safeDt
+        val isTurning = absDelta >= TURN_BOOST_BEARING_DELTA_DEG ||
+            bearingRate >= TURN_BOOST_BEARING_RATE_DEG_PER_SEC
+        if (!isSwooping && !isTurning) return safeBase
+        val boosted = if (safeBase <= PHONE_MIN_FRAME_INTERVAL_MS) {
+            PHONE_ACTIVE_MOTION_INTERVAL_MS
+        } else {
+            CAR_ACTIVE_MOTION_INTERVAL_MS
+        }
+        return minOf(safeBase, boosted)
+    }
 
     fun shouldDispatchFrame(elapsedMsSinceLastDispatch: Long, minIntervalMs: Long): Boolean {
         if (elapsedMsSinceLastDispatch < 0L) return true
@@ -2628,8 +2730,9 @@ object NavFrameThrottlePolicy {
 }
 
 /**
- * Throttled Choreographer loop driving puck interpolation, fractional route trimming,
- * and predictive look-ahead camera movement from a single frame callback.
+ * Throttled Choreographer loop driving puck interpolation (with arc-length polyline glide and
+ * circular heading smoothing), fractional route trimming, cinematic camera swoops,
+ * adaptive turn/swoop frame-rate boost, and predictive look-ahead camera movement.
  */
 class ChoreographerNavLoop(
     private val minFrameIntervalMs: Long = NavFrameThrottlePolicy.PHONE_MIN_FRAME_INTERVAL_MS,
@@ -2664,6 +2767,10 @@ class ChoreographerNavLoop(
     private var startAccuracy = 15f
     private var targetAccuracy = 15f
 
+    private var hasArcGlide = false
+    private var startAlongM = 0.0
+    private var targetAlongM = 0.0
+
     private var currentPuckPoint: GeoPoint? = null
     private var currentPuckBearing = 0f
     private var currentPuckAccuracy = 15f
@@ -2688,6 +2795,16 @@ class ChoreographerNavLoop(
     private var cameraTargetLat = Double.NaN
     private var cameraTargetLon = Double.NaN
     private var smoothedLookAheadM = 0.0
+
+    private var swoopFromPose: MapRouteRenderer.CameraPose? = null
+    private var swoopStartElapsedMs = 0L
+    private var swoopDurationMs = MapRouteRenderer.DEFAULT_SWOOP_DURATION_MS
+    private var turnBoostUntilElapsedMs = 0L
+    private var lastMotionBearingDeltaDeg = 0f
+    private var lastMotionDtSec = 1f / 30f
+
+    internal val isSwoopActive: Boolean
+        get() = swoopFromPose != null
 
     fun onLocationFix(
         target: GeoPoint,
@@ -2727,6 +2844,7 @@ class ChoreographerNavLoop(
         if (incomingRoute !== cachedRouteRef) {
             cachedRouteRef = incomingRoute
             cachedGeom = if (incomingRoute.size >= 2) GeoMath.precomputeRoute(incomingRoute) else null
+            hasArcGlide = false
         }
         this.routePoints = incomingRoute
         this.hintSegmentIndex = hintSegmentIndex
@@ -2747,6 +2865,7 @@ class ChoreographerNavLoop(
             bearingDelta = 0f
             startAccuracy = safeAcc
             this.targetAccuracy = safeAcc
+            hasArcGlide = false
             lastFixArrivalElapsedMs = now
             fixStartElapsedMs = now
 
@@ -2763,20 +2882,29 @@ class ChoreographerNavLoop(
             } else target
             cameraTargetLat = camTarget.lat
             cameraTargetLon = camTarget.lon
+            val initialPose = swoopFromPose?.let { from ->
+                val elapsed = (now - swoopStartElapsedMs).coerceAtLeast(0L)
+                val t = (elapsed.toDouble() / swoopDurationMs.toDouble()).coerceIn(0.0, 1.0)
+                MapRouteRenderer.interpolateCameraSwoop(
+                    from = from,
+                    to = MapRouteRenderer.CameraPose(camTarget, cameraBearing, cameraZoom, cameraPitch),
+                    progress = t
+                )
+            }
             onFrame(
                 FrameState(
                     puckPoint = target,
                     puckBearing = safeBearing,
                     puckAccuracy = safeAcc,
-                    cameraTarget = camTarget,
-                    cameraBearing = cameraBearing,
-                    cameraZoom = cameraZoom,
-                    cameraPitch = cameraPitch,
+                    cameraTarget = initialPose?.target ?: camTarget,
+                    cameraBearing = initialPose?.bearing ?: cameraBearing,
+                    cameraZoom = initialPose?.zoom ?: cameraZoom,
+                    cameraPitch = initialPose?.pitch ?: cameraPitch,
                     isActiveNav = isActiveNav,
                     hintSegmentIndex = hintSegmentIndex
                 )
             )
-            if (isActiveNav) startLoopIfNeeded()
+            if (isActiveNav || swoopFromPose != null) startLoopIfNeeded()
             return
         }
 
@@ -2790,10 +2918,47 @@ class ChoreographerNavLoop(
         startBearing = currentPuckBearing
         this.targetBearing = safeBearing
         bearingDelta = GeoMath.shortestAngleDelta(currentPuckBearing, safeBearing)
+        if (kotlin.math.abs(bearingDelta) >= NavFrameThrottlePolicy.TURN_BOOST_BEARING_DELTA_DEG) {
+            turnBoostUntilElapsedMs = now + NavFrameThrottlePolicy.TURN_BOOST_HOLDOVER_MS
+            lastMotionBearingDeltaDeg = bearingDelta
+        }
         startAccuracy = currentPuckAccuracy
         this.targetAccuracy = safeAcc
         fixStartElapsedMs = now
         interpDurationMs = adaptiveDuration
+
+        // Prepare arc-length glide along the snapped route polyline so curves & roundabouts
+        // glide at constant speed instead of cutting straight chords between GPS fixes.
+        val geom = cachedGeom
+        val hasValidBrng = safeSpeed >= 3f
+        if (isActiveNav && geom != null && incomingRoute.size >= 2) {
+            val startSnap = GeoMath.snapToPolylineBearingAware(
+                point = prev,
+                geom = geom,
+                hintSegmentIndex = hintSegmentIndex,
+                bearingDeg = currentPuckBearing,
+                hasValidBearing = hasValidBrng
+            )
+            val targetSnap = GeoMath.snapToPolylineBearingAware(
+                point = target,
+                geom = geom,
+                hintSegmentIndex = startSnap.segmentIndex,
+                bearingDeg = safeBearing,
+                hasValidBearing = hasValidBrng
+            )
+            val startAligned = GeoMath.isSnapAligned(startSnap, incomingRoute, currentPuckBearing, hasValidBrng)
+            val targetAligned = GeoMath.isSnapAligned(targetSnap, incomingRoute, safeBearing, hasValidBrng)
+            val alongDelta = targetSnap.distanceAlongRouteMeters - startSnap.distanceAlongRouteMeters
+            if (startAligned && targetAligned && alongDelta >= -1.5 && alongDelta <= 250.0) {
+                startAlongM = startSnap.distanceAlongRouteMeters
+                targetAlongM = maxOf(startSnap.distanceAlongRouteMeters, targetSnap.distanceAlongRouteMeters)
+                hasArcGlide = true
+            } else {
+                hasArcGlide = false
+            }
+        } else {
+            hasArcGlide = false
+        }
 
         if (!cameraInitialized) {
             val (z, p) = MapRouteRenderer.navAdaptiveCamera(safeSpeed)
@@ -2802,6 +2967,42 @@ class ChoreographerNavLoop(
             cameraPitch = p
             cameraInitialized = true
         }
+        startLoopIfNeeded()
+    }
+
+    /**
+     * Begins a cinematic cubic ease-out camera swoop from the live map camera pose into the
+     * active driving camera target (tracking any moving vehicle seamlessly during the swoop).
+     */
+    fun startCameraSwoopFrom(
+        currentTarget: GeoPoint,
+        currentBearing: Float,
+        currentZoom: Double,
+        currentPitch: Double,
+        durationMs: Long = MapRouteRenderer.DEFAULT_SWOOP_DURATION_MS
+    ) {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            mainHandler.post {
+                startCameraSwoopFrom(currentTarget, currentBearing, currentZoom, currentPitch, durationMs)
+            }
+            return
+        }
+        if (!currentTarget.lat.isFinite() || !currentTarget.lon.isFinite() ||
+            !currentBearing.isFinite() || !currentZoom.isFinite() || !currentPitch.isFinite()
+        ) return
+
+        val normBearing = ((currentBearing % 360f) + 360f) % 360f
+        swoopFromPose = MapRouteRenderer.CameraPose(
+            target = currentTarget,
+            bearing = normBearing,
+            zoom = currentZoom,
+            pitch = currentPitch
+        )
+        swoopStartElapsedMs = SystemClock.elapsedRealtime()
+        swoopDurationMs = durationMs.coerceIn(200L, 1500L)
+        cameraInitialized = true
+        // Reset last dispatched timestamp so frame 1 of the swoop renders immediately.
+        lastDispatchedFrameNanos = 0L
         startLoopIfNeeded()
     }
 
@@ -2839,6 +3040,7 @@ class ChoreographerNavLoop(
             mainHandler.post { snapCameraTo(point, bearing, zoom, pitch) }
             return
         }
+        swoopFromPose = null
         if (bearing.isFinite()) cameraBearing = ((bearing % 360f) + 360f) % 360f
         if (zoom.isFinite()) cameraZoom = zoom
         if (pitch.isFinite()) cameraPitch = pitch
@@ -2876,10 +3078,21 @@ class ChoreographerNavLoop(
     override fun doFrame(frameTimeNanos: Long) {
         if (!running) return
 
-        // Frame-rate cap (30 FPS Phone / 24 FPS Android Auto) to prevent 60-120Hz GPU drain.
+        val nowElapsedMs = SystemClock.elapsedRealtime()
+        val swoopFrom = swoopFromPose
+        val swoopActive = swoopFrom != null
+        val inTurnBoostWindow = nowElapsedMs <= turnBoostUntilElapsedMs
+        val effectiveIntervalMs = NavFrameThrottlePolicy.effectiveMinFrameIntervalMs(
+            baseMinIntervalMs = minFrameIntervalMs,
+            isSwooping = swoopActive || inTurnBoostWindow,
+            bearingDeltaDeg = lastMotionBearingDeltaDeg,
+            dtSec = lastMotionDtSec
+        )
+
+        // Adaptive frame-rate cap: 60/30 FPS during swoops & turns, 30/24 FPS straight cruising.
         if (lastDispatchedFrameNanos > 0L) {
             val elapsedSinceDispatchMs = (frameTimeNanos - lastDispatchedFrameNanos) / 1_000_000L
-            if (!NavFrameThrottlePolicy.shouldDispatchFrame(elapsedSinceDispatchMs, minFrameIntervalMs)) {
+            if (!NavFrameThrottlePolicy.shouldDispatchFrame(elapsedSinceDispatchMs, effectiveIntervalMs)) {
                 Choreographer.getInstance().postFrameCallback(this)
                 return
             }
@@ -2899,48 +3112,85 @@ class ChoreographerNavLoop(
             return
         }
 
-        val elapsedMs = (SystemClock.elapsedRealtime() - fixStartElapsedMs).coerceAtLeast(0L)
+        val elapsedMs = (nowElapsedMs - fixStartElapsedMs).coerceAtLeast(0L)
         val frac = (elapsedMs.toFloat() / interpDurationMs.toFloat()).coerceIn(0f, 1f)
 
-        // Interpolate strictly from previousRealFix (sp) -> latestRealFix (tp); NEVER extrapolate past tp
-        // so the puck never predicts turns ahead of the driver's real GPS position.
-        var puckPt = GeoPoint(
-            lat = sp.lat + (tp.lat - sp.lat) * frac,
-            lon = sp.lon + (tp.lon - sp.lon) * frac
-        )
         val rawPuckB = ((startBearing + bearingDelta * frac) % 360f + 360f) % 360f
         var snappedSegBearing: Float? = null
         val geom = cachedGeom
-        if (isActiveNav && geom != null && routePoints.size >= 2) {
-            val snap = GeoMath.snapToPolylineBearingAware(
-                point = puckPt,
-                geom = geom,
-                hintSegmentIndex = hintSegmentIndex,
-                bearingDeg = rawPuckB,
-                hasValidBearing = speedKmh >= 3f
+        var puckPt: GeoPoint
+
+        if (isActiveNav && hasArcGlide && geom != null && routePoints.size >= 2) {
+            // Constant-velocity arc-length glide strictly along the route polyline.
+            val alongM = startAlongM + (targetAlongM - startAlongM) * frac.toDouble()
+            val sampled = GeoMath.pointAtDistanceAlongRoute(geom, alongM)
+            if (sampled != null) {
+                puckPt = sampled.first
+                snappedSegBearing = geom.segmentBearings.getOrNull(sampled.second)?.takeIf { it.isFinite() }
+            } else {
+                puckPt = GeoPoint(
+                    lat = sp.lat + (tp.lat - sp.lat) * frac,
+                    lon = sp.lon + (tp.lon - sp.lon) * frac
+                )
+            }
+        } else {
+            // Interpolate strictly from previousRealFix (sp) -> latestRealFix (tp); NEVER extrapolate past tp.
+            puckPt = GeoPoint(
+                lat = sp.lat + (tp.lat - sp.lat) * frac,
+                lon = sp.lon + (tp.lon - sp.lon) * frac
             )
-            if (GeoMath.isSnapAligned(
-                    snap = snap,
-                    polyline = routePoints,
-                    actualBearingDeg = rawPuckB,
+            if (isActiveNav && geom != null && routePoints.size >= 2) {
+                val snap = GeoMath.snapToPolylineBearingAware(
+                    point = puckPt,
+                    geom = geom,
+                    hintSegmentIndex = hintSegmentIndex,
+                    bearingDeg = rawPuckB,
                     hasValidBearing = speedKmh >= 3f
                 )
-            ) {
-                puckPt = snap.snappedPoint
-                snappedSegBearing = geom.segmentBearings.getOrNull(snap.segmentIndex)?.takeIf { it.isFinite() }
+                if (GeoMath.isSnapAligned(
+                        snap = snap,
+                        polyline = routePoints,
+                        actualBearingDeg = rawPuckB,
+                        hasValidBearing = speedKmh >= 3f
+                    )
+                ) {
+                    puckPt = snap.snappedPoint
+                    snappedSegBearing = geom.segmentBearings.getOrNull(snap.segmentIndex)?.takeIf { it.isFinite() }
+                }
             }
         }
-        val puckB = MapRouteRenderer.resolveNavigationPuckBearing(
+
+        val targetPuckB = MapRouteRenderer.resolveNavigationPuckBearing(
             rawBearing = rawPuckB,
             snappedSegmentBearing = snappedSegBearing,
             isActiveNav = isActiveNav
         )
+        val puckB = if (isActiveNav && currentPuckBearing.isFinite()) {
+            val rawDiff = kotlin.math.abs(GeoMath.shortestAngleDelta(currentPuckBearing, targetPuckB))
+            if (rawDiff > 120f) {
+                targetPuckB
+            } else {
+                MapRouteRenderer.smoothPuckBearing(currentPuckBearing, targetPuckB, dtSec)
+            }
+        } else {
+            targetPuckB
+        }
         val puckAcc = startAccuracy + (targetAccuracy - startAccuracy) * frac
 
-        // Stationary sleep: skip redundant moveCamera / GeoJSON updates when settled & stopped.
+        // Track heading angular delta for adaptive turn FPS boost.
+        val frameHeadingDelta = GeoMath.shortestAngleDelta(currentPuckBearing, puckB)
+        lastMotionBearingDeltaDeg = frameHeadingDelta
+        lastMotionDtSec = dtSec
+        if (kotlin.math.abs(frameHeadingDelta) / dtSec >= NavFrameThrottlePolicy.TURN_BOOST_BEARING_RATE_DEG_PER_SEC ||
+            kotlin.math.abs(GeoMath.shortestAngleDelta(puckB, targetPuckB)) >= NavFrameThrottlePolicy.TURN_BOOST_BEARING_DELTA_DEG
+        ) {
+            turnBoostUntilElapsedMs = nowElapsedMs + NavFrameThrottlePolicy.TURN_BOOST_HOLDOVER_MS
+        }
+
+        // Stationary sleep: skip redundant moveCamera / GeoJSON updates when settled, stopped & not swooping.
         val prevPt = lastDispatchedPoint
         val prevB = lastDispatchedBearing
-        if (prevPt != null && prevB.isFinite()) {
+        if (!swoopActive && prevPt != null && prevB.isFinite()) {
             val movedM = GeoMath.distanceMeters(prevPt, puckPt)
             val headingDelta = kotlin.math.abs(GeoMath.shortestAngleDelta(prevB, puckB))
             if (NavFrameThrottlePolicy.shouldSkipStationaryRedraw(speedKmh, frac, movedM, headingDelta)) {
@@ -2956,13 +3206,9 @@ class ChoreographerNavLoop(
         lastDispatchedPoint = puckPt
         lastDispatchedBearing = puckB
 
-        val camTarget = if (isActiveNav) {
-            val predLookAhead = (11.0 + speedKmh * 0.10).coerceIn(11.0, 22.0)
-            val predBearing = if (snappedSegBearing != null) {
-                // Keep camera heading locked to the same route segment bearing as the puck
-                // so the 3D car sprite does not tilt relative to the route line.
-                puckB
-            } else if (distanceToNextStepMeters in 1..80) {
+        val desiredCamTarget = if (isActiveNav) {
+            val predLookAhead = (14.0 + speedKmh * 0.12).coerceIn(14.0, 26.0)
+            val predBearing = if (distanceToNextStepMeters in 1..80) {
                 puckB
             } else {
                 MapRouteRenderer.computePredictiveBearing(
@@ -2974,12 +3220,27 @@ class ChoreographerNavLoop(
                     distanceToNextStepMeters = distanceToNextStepMeters
                 )
             }
+            val targetCamBearing = if (snappedSegBearing != null) {
+                MapRouteRenderer.blendCurveCameraBearing(
+                    puckBearing = puckB,
+                    predictiveBearing = predBearing,
+                    distanceToNextStepMeters = distanceToNextStepMeters
+                )
+            } else {
+                predBearing
+            }
+            val prevCamBearing = cameraBearing
             cameraBearing = MapRouteRenderer.smoothBearingCircular(
                 currentDeg = cameraBearing,
-                targetDeg = predBearing,
+                targetDeg = targetCamBearing,
                 dtSec = dtSec,
                 tauSec = 0.22f
             )
+            val camTurnDelta = kotlin.math.abs(GeoMath.shortestAngleDelta(prevCamBearing, cameraBearing))
+            if (camTurnDelta / dtSec >= NavFrameThrottlePolicy.TURN_BOOST_BEARING_RATE_DEG_PER_SEC) {
+                turnBoostUntilElapsedMs = nowElapsedMs + NavFrameThrottlePolicy.TURN_BOOST_HOLDOVER_MS
+            }
+
             val (targetZ, targetP) = MapRouteRenderer.navAdaptiveCamera(
                 speedKmh = speedKmh,
                 distanceToNextStepMeters = distanceToNextStepMeters,
@@ -3004,19 +3265,60 @@ class ChoreographerNavLoop(
             smoothedLookAheadM = if (smoothedLookAheadM > 0.0) {
                 MapRouteRenderer.smoothScalar(smoothedLookAheadM, targetLookAheadM, dtSec, tauSec = 0.45f)
             } else targetLookAheadM
-            val desiredCamTarget = GeoMath.projectPoint(puckPt, cameraBearing.toDouble(), smoothedLookAheadM)
-            val shouldSnapCam = !cameraTargetLat.isFinite() || !cameraTargetLon.isFinite() ||
-                GeoMath.distanceMeters(GeoPoint(cameraTargetLat, cameraTargetLon), desiredCamTarget) > 120.0
-            if (shouldSnapCam) {
-                cameraTargetLat = desiredCamTarget.lat
-                cameraTargetLon = desiredCamTarget.lon
+
+            // Anchor directly to projected look-ahead of the already-smoothed puck & camera bearing
+            // so the arrow stays rock-steady in the lower third during acceleration/braking;
+            // only apply brief jump smoothing when recovering from a medium discontinuity (8..120m).
+            val projectedTarget = GeoMath.projectPoint(puckPt, cameraBearing.toDouble(), smoothedLookAheadM)
+            val distFromPrevTarget = if (cameraTargetLat.isFinite() && cameraTargetLon.isFinite()) {
+                GeoMath.distanceMeters(GeoPoint(cameraTargetLat, cameraTargetLon), projectedTarget)
+            } else Double.POSITIVE_INFINITY
+            if (distFromPrevTarget in 8.0..120.0) {
+                cameraTargetLat = MapRouteRenderer.smoothScalar(cameraTargetLat, projectedTarget.lat, dtSec, tauSec = 0.12f)
+                cameraTargetLon = MapRouteRenderer.smoothScalar(cameraTargetLon, projectedTarget.lon, dtSec, tauSec = 0.12f)
             } else {
-                cameraTargetLat = MapRouteRenderer.smoothScalar(cameraTargetLat, desiredCamTarget.lat, dtSec, tauSec = 0.14f)
-                cameraTargetLon = MapRouteRenderer.smoothScalar(cameraTargetLon, desiredCamTarget.lon, dtSec, tauSec = 0.14f)
+                cameraTargetLat = projectedTarget.lat
+                cameraTargetLon = projectedTarget.lon
             }
             GeoPoint(cameraTargetLat, cameraTargetLon)
         } else {
             puckPt
+        }
+
+        // Apply active cinematic camera swoop (e.g. Preview -> Navigating or Recenter) while
+        // continuously tracking the live moving driving pose.
+        val outTarget: GeoPoint
+        val outBearing: Float
+        val outZoom: Double
+        val outPitch: Double
+        var stillSwooping = false
+        if (swoopFrom != null && isActiveNav) {
+            val swoopElapsed = (nowElapsedMs - swoopStartElapsedMs).coerceAtLeast(0L)
+            val swoopT = (swoopElapsed.toDouble() / swoopDurationMs.toDouble()).coerceIn(0.0, 1.0)
+            val livePose = MapRouteRenderer.CameraPose(
+                target = desiredCamTarget,
+                bearing = cameraBearing,
+                zoom = cameraZoom,
+                pitch = cameraPitch
+            )
+            val blended = MapRouteRenderer.interpolateCameraSwoop(swoopFrom, livePose, swoopT)
+            outTarget = blended.target
+            outBearing = blended.bearing
+            outZoom = blended.zoom
+            outPitch = blended.pitch
+            if (swoopT >= 1.0) {
+                swoopFromPose = null
+                cameraTargetLat = livePose.target.lat
+                cameraTargetLon = livePose.target.lon
+            } else {
+                stillSwooping = true
+            }
+        } else {
+            if (!isActiveNav) swoopFromPose = null
+            outTarget = desiredCamTarget
+            outBearing = cameraBearing
+            outZoom = cameraZoom
+            outPitch = cameraPitch
         }
 
         val pulseScale = 1f + 0.06f * kotlin.math.sin((frameTimeNanos / 1_000_000_000.0) * 2.4).toFloat()
@@ -3026,18 +3328,21 @@ class ChoreographerNavLoop(
                 puckPoint = puckPt,
                 puckBearing = puckB,
                 puckAccuracy = puckAcc,
-                cameraTarget = camTarget,
-                cameraBearing = cameraBearing,
-                cameraZoom = cameraZoom,
-                cameraPitch = cameraPitch,
+                cameraTarget = outTarget,
+                cameraBearing = outBearing,
+                cameraZoom = outZoom,
+                cameraPitch = outPitch,
                 isActiveNav = isActiveNav,
                 hintSegmentIndex = hintSegmentIndex,
                 haloPulseScale = pulseScale
             )
         )
 
-        // Pause Choreographer when stationary (no red-light GPU/battery drain)
-        val keepRunning = frac < 1f || (isActiveNav && speedKmh >= NavFrameThrottlePolicy.STATIONARY_SPEED_KMH)
+        // Pause Choreographer when stationary & settled (zero red-light GPU/battery drain).
+        val puckBearingSettled = kotlin.math.abs(GeoMath.shortestAngleDelta(puckB, targetPuckB)) < 0.5f
+        val keepRunning = frac < 1f ||
+            stillSwooping ||
+            (isActiveNav && (!puckBearingSettled || speedKmh >= NavFrameThrottlePolicy.STATIONARY_SPEED_KMH))
         if (keepRunning) {
             Choreographer.getInstance().postFrameCallback(this)
         } else {
@@ -3055,6 +3360,10 @@ class ChoreographerNavLoop(
         lastDispatchedFrameNanos = 0L
         lastDispatchedPoint = null
         lastDispatchedBearing = Float.NaN
+        hasArcGlide = false
+        swoopFromPose = null
+        turnBoostUntilElapsedMs = 0L
+        lastMotionBearingDeltaDeg = 0f
         cameraTargetLat = Double.NaN
         cameraTargetLon = Double.NaN
         smoothedLookAheadM = 0.0

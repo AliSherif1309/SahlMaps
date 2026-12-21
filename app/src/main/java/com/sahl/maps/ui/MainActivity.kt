@@ -1440,6 +1440,19 @@ class MainActivity : AppCompatActivity(), LocationListener {
         ).forEach { it.attachSahlPressSpring() }
     }
 
+    private fun triggerNavCameraSwoop(durationMs: Long = MapRouteRenderer.DEFAULT_SWOOP_DURATION_MS): Boolean {
+        val cp = map?.cameraPosition ?: return false
+        val target = cp.target ?: return false
+        navFrameLoop.startCameraSwoopFrom(
+            currentTarget = GeoPoint(target.latitude, target.longitude),
+            currentBearing = cp.bearing.toFloat(),
+            currentZoom = cp.zoom,
+            currentPitch = cp.tilt,
+            durationMs = durationMs
+        )
+        return true
+    }
+
     private fun recenterActiveCamera() {
         autoRecenterJob?.cancel()
         previewStepOffset = 0
@@ -1448,17 +1461,19 @@ class MainActivity : AppCompatActivity(), LocationListener {
         updateRecenterPillVisibility()
         val st = app.navEngine.state.value
         if (st.mode == NavMode.NAVIGATING) {
-            val (zoom, tilt) = MapRouteRenderer.navAdaptiveCamera(
-                speedKmh = st.speedKmh.toFloat(),
-                distanceToNextStepMeters = st.distanceToNextStepMeters,
-                upcomingManeuver = st.currentStep?.maneuver
-            )
-            navFrameLoop.snapCameraTo(
-                point = st.displayLocation,
-                bearing = st.bearingDegrees,
-                zoom = zoom,
-                pitch = tilt
-            )
+            if (!triggerNavCameraSwoop(durationMs = 680L)) {
+                val (zoom, tilt) = MapRouteRenderer.navAdaptiveCamera(
+                    speedKmh = st.speedKmh.toFloat(),
+                    distanceToNextStepMeters = st.distanceToNextStepMeters,
+                    upcomingManeuver = st.currentStep?.maneuver
+                )
+                navFrameLoop.snapCameraTo(
+                    point = st.displayLocation,
+                    bearing = st.bearingDegrees,
+                    zoom = zoom,
+                    pitch = tilt
+                )
+            }
         } else {
             centerOn(st.displayLocation, zoom = 15.0, bearing = 0f)
         }
@@ -3730,6 +3745,9 @@ class MainActivity : AppCompatActivity(), LocationListener {
             horizonHazeView.animate().alpha(targetHazeAlpha).setDuration(260L).start()
         }
 
+        if (modeChanged && isActivelyNavigating) {
+            triggerNavCameraSwoop(durationMs = MapRouteRenderer.DEFAULT_SWOOP_DURATION_MS)
+        }
         navFrameLoop.onLocationFix(
             target = st.displayLocation,
             targetBearing = effectiveBearing,

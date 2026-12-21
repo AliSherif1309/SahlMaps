@@ -116,7 +116,7 @@ class Phase4FreeDriveAndAltRoutesTest {
         )
         assertTrue(car.contains("#071813"))
         assertTrue(car.contains("#F7D36C"))
-        assertTrue(car.contains("#6B5D3B"))
+        assertTrue(car.contains("#8A764A"))
         assertTrue("highContrastCar must visibly differ from standard dark theme", standard != car)
     }
 }
