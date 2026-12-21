@@ -2203,10 +2203,10 @@ class MainActivity : AppCompatActivity(), LocationListener {
                 }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
                 setOnClickListener {
                     if (place != null) onSelectPlace(place)
-                    else openSearchOverlay(if (isHome) SearchOverlayMode.SET_HOME else SearchOverlayMode.SET_WORK)
+                    else openSearchOverlay(if (isHome) SearchOverlayMode.PICK_HOME else SearchOverlayMode.PICK_WORK)
                 }
                 setOnLongClickListener {
-                    openSearchOverlay(if (isHome) SearchOverlayMode.SET_HOME else SearchOverlayMode.SET_WORK)
+                    openSearchOverlay(if (isHome) SearchOverlayMode.PICK_HOME else SearchOverlayMode.PICK_WORK)
                     true
                 }
             }
