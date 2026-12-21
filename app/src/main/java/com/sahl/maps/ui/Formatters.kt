@@ -65,10 +65,16 @@ object Formatters {
         if (step == null) return ""
         val exitNum = step.roundaboutExitNumber
         val raw = step.instruction.trim()
-        return if (step.maneuver == ManeuverKind.ROUNDABOUT && exitNum != null && exitNum > 0 &&
-            !raw.contains("exit", ignoreCase = true) && !raw.contains("مخرج")
-        ) {
-            "${context.getString(R.string.roundabout_exit_fmt, exitNum)} · $raw"
+        val isArabic = context.resources.configuration.locales.get(0)?.language?.equals("ar", ignoreCase = true) == true
+        return if (step.maneuver == ManeuverKind.ROUNDABOUT && exitNum != null && exitNum > 0) {
+            val badge = com.sahl.maps.nav.RoundaboutExitHelper.formatExitBadge(exitNum, isArabic)
+            if (raw.isBlank()) {
+                badge
+            } else if (raw.contains(badge, ignoreCase = true)) {
+                raw
+            } else {
+                "$badge · $raw"
+            }
         } else {
             raw
         }

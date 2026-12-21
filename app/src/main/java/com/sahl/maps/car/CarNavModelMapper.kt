@@ -26,10 +26,13 @@ internal object CarNavModelMapper {
     fun buildCarStep(context: Context, step: NavStep?): Step =
         buildCarStep(context.getString(R.string.car_navigate_title), step, context = context)
 
+    internal const val LANE_GUIDANCE_VISIBILITY_M = 500
+
     internal fun buildCarStep(
         fallbackInstruction: String,
         step: NavStep?,
-        context: Context? = null
+        context: Context? = null,
+        distanceToStepMeters: Int = -1
     ): Step {
         val maneuver = buildManeuver(step?.maneuver, step?.roundaboutExitNumber, context)
         val instruction = step?.instruction?.takeIf { it.isNotBlank() } ?: fallbackInstruction
@@ -38,7 +41,10 @@ internal object CarNavModelMapper {
         if (!step?.street.isNullOrBlank()) {
             builder.setRoad(step!!.street)
         }
-        val validLanes = step?.lanes?.filter { it.directions.isNotEmpty() }.orEmpty()
+        val showLanes = distanceToStepMeters <= 0 || distanceToStepMeters <= LANE_GUIDANCE_VISIBILITY_M
+        val validLanes = if (showLanes) {
+            step?.lanes?.filter { it.directions.isNotEmpty() }.orEmpty()
+        } else emptyList()
         if (validLanes.isNotEmpty()) {
             val lanesIcon = runCatching { CarLaneGuidanceRenderer.buildLanesIcon(validLanes) }.getOrNull()
             if (lanesIcon != null) {
@@ -58,11 +64,21 @@ internal object CarNavModelMapper {
         return builder.build()
     }
 
-    fun buildManeuver(kind: ManeuverKind?, exitNum: Int?, context: Context? = null): Maneuver {
+    fun buildManeuver(
+        kind: ManeuverKind?,
+        exitNum: Int?,
+        context: Context? = null,
+        isClockwise: Boolean = false
+    ): Maneuver {
         val hasExit = exitNum != null && exitNum > 0
-        // Car App Library throws IllegalArgumentException if TYPE_ROUNDABOUT_ENTER_AND_EXIT_CCW lacks exit number
-        val type = if (kind == ManeuverKind.ROUNDABOUT && !hasExit) {
-            Maneuver.TYPE_ROUNDABOUT_ENTER_CCW
+        // Car App Library throws IllegalArgumentException if TYPE_ROUNDABOUT_ENTER_AND_EXIT_* lacks exit number
+        val type = if (kind == ManeuverKind.ROUNDABOUT) {
+            when {
+                hasExit && isClockwise -> Maneuver.TYPE_ROUNDABOUT_ENTER_AND_EXIT_CW
+                hasExit -> Maneuver.TYPE_ROUNDABOUT_ENTER_AND_EXIT_CCW
+                isClockwise -> Maneuver.TYPE_ROUNDABOUT_ENTER_CW
+                else -> Maneuver.TYPE_ROUNDABOUT_ENTER_CCW
+            }
         } else {
             toCarManeuverType(kind)
         }

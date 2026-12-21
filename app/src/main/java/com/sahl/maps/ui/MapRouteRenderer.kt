@@ -571,15 +571,35 @@ object MapRouteRenderer {
         return if (rawBearing.isFinite()) ((rawBearing % 360f) + 360f) % 360f else 0f
     }
 
+    internal const val HIGHWAY_SPEED_THRESHOLD_KMH = 85f
+    internal const val URBAN_SPEED_THRESHOLD_KMH = 35f
+    internal const val JUNCTION_ZOOM_VISIBILITY_M = 250
+    internal const val AUTO_ZOOM_DEADBAND = 0.08
+    internal const val TURN_ARROW_VISIBILITY_M = 350
+
     internal fun navAdaptiveCamera(speedKmh: Float): Pair<Double, Double> {
-        val safeSpeed = if (speedKmh.isFinite()) speedKmh else 0f
-        val ratio = safeSpeed.coerceIn(0f, 120f) / 120.0
-        val zoom = 17.6 - ratio * 1.8
-        val pitch = 52.0 + ratio * 8.0
+        val s = (speedKmh.takeIf { it.isFinite() } ?: 0f).coerceIn(0f, 140f).toDouble()
+        val zoom: Double
+        val pitch: Double
+        when {
+            s < URBAN_SPEED_THRESHOLD_KMH -> {
+                val t = s / URBAN_SPEED_THRESHOLD_KMH.toDouble()
+                zoom = 17.6 - 0.5 * t
+                pitch = 52.0 + 1.5 * t
+            }
+            s < HIGHWAY_SPEED_THRESHOLD_KMH -> {
+                val t = (s - URBAN_SPEED_THRESHOLD_KMH) / (HIGHWAY_SPEED_THRESHOLD_KMH - URBAN_SPEED_THRESHOLD_KMH).toDouble()
+                zoom = 17.1 - 0.9 * t
+                pitch = 53.5 + 3.7 * t
+            }
+            else -> {
+                val t = ((s - HIGHWAY_SPEED_THRESHOLD_KMH) / 45.0).coerceIn(0.0, 1.0)
+                zoom = 16.2 - 0.6 * t
+                pitch = 57.2 + 2.8 * t
+            }
+        }
         return zoom to pitch
     }
-
-    internal const val TURN_ARROW_VISIBILITY_M = 350
 
     internal fun navAdaptiveCamera(
         speedKmh: Float,
@@ -590,14 +610,36 @@ object MapRouteRenderer {
         val isTurn = upcomingManeuver != null &&
             upcomingManeuver != ManeuverKind.STRAIGHT &&
             upcomingManeuver != ManeuverKind.DEPART
-        if (!isTurn || distanceToNextStepMeters !in 1..TURN_ARROW_VISIBILITY_M) {
+        if (!isTurn || distanceToNextStepMeters !in 1..JUNCTION_ZOOM_VISIBILITY_M) {
             return baseZoom to basePitch
         }
-        val t = (1.0 - distanceToNextStepMeters / TURN_ARROW_VISIBILITY_M.toDouble()).coerceIn(0.0, 1.0)
+        val t = (1.0 - distanceToNextStepMeters / JUNCTION_ZOOM_VISIBILITY_M.toDouble()).coerceIn(0.0, 1.0)
         val focus = t * t * (3.0 - 2.0 * t)
-        val zoom = (baseZoom + 1.05 * focus).coerceAtMost(18.4)
+        val zoomBoost = if (upcomingManeuver == ManeuverKind.ROUNDABOUT) 1.25 else 1.05
+        val zoom = (baseZoom + zoomBoost * focus).coerceAtMost(18.4)
         val pitch = (basePitch - 7.5 * focus).coerceAtLeast(42.0)
         return zoom to pitch
+    }
+
+    /**
+     * Smoothly damps auto-zoom toward [targetZoom] while ignoring tiny fluctuations inside
+     * [deadband] so camera zoom never hunts or jitters at speed/distance thresholds.
+     */
+    internal fun smoothZoomWithHysteresis(
+        currentZoom: Double,
+        targetZoom: Double,
+        dtSec: Float,
+        deadband: Double = AUTO_ZOOM_DEADBAND,
+        tauSec: Double = 0.65
+    ): Double {
+        if (!targetZoom.isFinite()) return currentZoom
+        if (!currentZoom.isFinite()) return targetZoom
+        val delta = targetZoom - currentZoom
+        if (kotlin.math.abs(delta) <= deadband) return currentZoom
+        val safeDt = dtSec.takeIf { it.isFinite() && it > 0f }?.toDouble() ?: (1.0 / 30.0)
+        val safeTau = tauSec.coerceAtLeast(0.05)
+        val alpha = 1.0 - kotlin.math.exp(-safeDt / safeTau)
+        return currentZoom + delta * alpha
     }
 
     internal data class TurnArrowGeometry(
@@ -2835,7 +2877,11 @@ class ChoreographerNavLoop(
                 upcomingManeuver = upcomingManeuver
             )
             val camAlpha = 1.0 - kotlin.math.exp(-dtSec.toDouble() / 0.55)
-            cameraZoom += (targetZ - cameraZoom) * camAlpha
+            cameraZoom = MapRouteRenderer.smoothZoomWithHysteresis(
+                currentZoom = cameraZoom,
+                targetZoom = targetZ,
+                dtSec = dtSec
+            )
             cameraPitch += (targetP - cameraPitch) * camAlpha
 
             val isTurnApproach = upcomingManeuver != null &&
