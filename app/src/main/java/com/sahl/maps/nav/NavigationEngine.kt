@@ -1445,8 +1445,9 @@ class NavigationEngine(
         }
         val d = st.distanceToNextStepMeters
         val isHighway = st.speedKmh >= 75
+        val isRoundabout = step.maneuver == ManeuverKind.ROUNDABOUT
         val tierNow = if (isHighway) 85 else 55
-        val tierNear = if (isHighway) 250 else 180
+        val tierNear = if (isHighway || isRoundabout) 250 else 180
         val tierMid = if (isHighway) 600 else 500
         val tierFar = if (isHighway) 1500 else 900
 

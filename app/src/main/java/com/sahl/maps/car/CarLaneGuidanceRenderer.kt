@@ -47,7 +47,7 @@ internal object CarLaneGuidanceRenderer {
             strokeJoin = Paint.Join.ROUND
         }
         val activeFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#F7D36C")
+            color = Color.parseColor("#E5BC54")
             style = Paint.Style.FILL
         }
         val mutedPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {

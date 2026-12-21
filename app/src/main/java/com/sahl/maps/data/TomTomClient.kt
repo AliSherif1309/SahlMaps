@@ -609,8 +609,13 @@ class TomTomClient {
                         ins.optString("maneuver", "Continue")
                     }
                     val street = ins.optString("street", "")
-                    val exitNum = if (ins.has("roundaboutExitNumber")) ins.optInt("roundaboutExitNumber") else null
                     val maneuver = mapManeuver(ins.optString("maneuver", ""))
+                    val rawExitNum = if (ins.has("roundaboutExitNumber")) {
+                        ins.optInt("roundaboutExitNumber").takeIf { it > 0 }
+                    } else null
+                    val exitNum = rawExitNum ?: if (maneuver == ManeuverKind.ROUNDABOUT) {
+                        com.sahl.maps.nav.RoundaboutExitHelper.extractExitNumber(message)
+                    } else null
                     val parsedLanes = parseLanes(ins.optJSONArray("lanes"))
                     val roadNumbersArr = ins.optJSONArray("roadNumbers")
                     val roadNumbers = if (roadNumbersArr != null) {
@@ -730,7 +735,7 @@ class TomTomClient {
             else -> ManeuverKind.STRAIGHT
         }
 
-        private fun parseLanes(arr: org.json.JSONArray?): List<LaneHint> {
+        internal fun parseLanes(arr: org.json.JSONArray?): List<LaneHint> {
             if (arr == null || arr.length() == 0) return emptyList()
             return buildList {
                 for (i in 0 until arr.length()) {
@@ -752,9 +757,9 @@ class TomTomClient {
         }
 
         private fun mapLaneArrow(raw: String): LaneArrow? = when (raw.uppercase()) {
-            "STRAIGHT", "GO_STRAIGHT" -> LaneArrow.STRAIGHT
-            "LEFT", "TURN_LEFT" -> LaneArrow.LEFT
-            "RIGHT", "TURN_RIGHT" -> LaneArrow.RIGHT
+            "STRAIGHT", "GO_STRAIGHT", "STRAIGHT_ON" -> LaneArrow.STRAIGHT
+            "LEFT", "TURN_LEFT", "SHARP_LEFT" -> LaneArrow.LEFT
+            "RIGHT", "TURN_RIGHT", "SHARP_RIGHT" -> LaneArrow.RIGHT
             "SLIGHT_LEFT", "BEAR_LEFT", "KEEP_LEFT" -> LaneArrow.SLIGHT_LEFT
             "SLIGHT_RIGHT", "BEAR_RIGHT", "KEEP_RIGHT" -> LaneArrow.SLIGHT_RIGHT
             "UTURN", "U_TURN", "U_TURN_LEFT", "U_TURN_RIGHT" -> LaneArrow.UTURN

@@ -1419,7 +1419,11 @@ class MainActivity : AppCompatActivity(), LocationListener {
         updateRecenterPillVisibility()
         val st = app.navEngine.state.value
         if (st.mode == NavMode.NAVIGATING) {
-            val (zoom, tilt) = MapRouteRenderer.navAdaptiveCamera(st.speedKmh.toFloat())
+            val (zoom, tilt) = MapRouteRenderer.navAdaptiveCamera(
+                speedKmh = st.speedKmh.toFloat(),
+                distanceToNextStepMeters = st.distanceToNextStepMeters,
+                upcomingManeuver = st.currentStep?.maneuver
+            )
             navFrameLoop.snapCameraTo(
                 point = st.displayLocation,
                 bearing = st.bearingDegrees,
@@ -3594,7 +3598,16 @@ class MainActivity : AppCompatActivity(), LocationListener {
                 thenRow.visibility = View.GONE
             }
 
-            renderLaneGuidance(if (st.mode == NavMode.NAVIGATING) st.currentStep?.lanes.orEmpty() else emptyList())
+            val activeLanes = if (
+                st.mode == NavMode.NAVIGATING &&
+                clampedOffset == 0 &&
+                st.distanceToNextStepMeters in 1..500
+            ) {
+                st.currentStep?.lanes.orEmpty()
+            } else {
+                emptyList()
+            }
+            renderLaneGuidance(activeLanes)
 
             val dest = st.route?.destination?.point
             val prayerText = if (app.prefs.prayerEtaEnabled && dest != null && st.mode == NavMode.NAVIGATING) {
@@ -3732,39 +3745,58 @@ class MainActivity : AppCompatActivity(), LocationListener {
         // Force physical LTR on highway lane guidance so Arabic RTL never mirrors real road lanes!
         laneGuidanceRow.layoutDirection = View.LAYOUT_DIRECTION_LTR
         laneGuidanceRow.removeAllViews()
-        if (lanes.isEmpty()) {
+        val valid = lanes.filter { it.directions.isNotEmpty() }.take(8)
+        if (valid.isEmpty()) {
             laneGuidanceRow.visibility = View.GONE
             return
         }
         laneGuidanceRow.visibility = View.VISIBLE
-        val goldCol = ContextCompat.getColor(this, R.color.sahl_warm_gold)
-        val dimCol = 0x77FFFFFF
-        val boxPx = dp(this, 28f)
-        val padPx = dp(this, 4f)
+        val goldCol = 0xFFE5BC54.toInt()
+        val whiteCol = 0xFFFFFFFF.toInt()
+        val dimCol = 0x66FFFFFF
+        val iconPx = dp(this, 22f)
+        val padH = dp(this, 5f)
+        val padV = dp(this, 4f)
         val marginPx = dp(this, 3f)
-        lanes.forEach { hint ->
-            val arrow = hint.directions.firstOrNull() ?: LaneArrow.STRAIGHT
-            val iconRes = when (arrow) {
-                LaneArrow.LEFT -> R.drawable.ic_maneuver_left
-                LaneArrow.RIGHT -> R.drawable.ic_maneuver_right
-                LaneArrow.SLIGHT_LEFT -> R.drawable.ic_maneuver_slight_left
-                LaneArrow.SLIGHT_RIGHT -> R.drawable.ic_maneuver_slight_right
-                LaneArrow.UTURN -> R.drawable.ic_maneuver_uturn
-                LaneArrow.STRAIGHT -> R.drawable.ic_maneuver_straight
-            }
-            val iv = ImageView(this).apply {
-                setImageResource(iconRes)
-                imageTintList = ColorStateList.valueOf(if (hint.recommended) goldCol else dimCol)
+        valid.forEachIndexed { idx, hint ->
+            val dirs = hint.directions.distinct()
+            val laneCell = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER
                 background = roundedDrawable(
-                    fillColor = if (hint.recommended) 0x33D4A359 else 0x16FFFFFF,
+                    fillColor = if (hint.recommended) 0x33E5BC54 else 0x14FFFFFF,
                     radiusDp = 8f,
                     context = this@MainActivity
                 )
-                setPadding(padPx, padPx, padPx, padPx)
+                setPadding(padH, padV, padH, padV)
             }
-            laneGuidanceRow.addView(iv, LinearLayout.LayoutParams(boxPx, boxPx).apply {
-                marginStart = marginPx
-                marginEnd = marginPx
+            dirs.forEachIndexed { dIdx, arrow ->
+                val iconRes = when (arrow) {
+                    LaneArrow.LEFT -> R.drawable.ic_maneuver_left
+                    LaneArrow.RIGHT -> R.drawable.ic_maneuver_right
+                    LaneArrow.SLIGHT_LEFT -> R.drawable.ic_maneuver_slight_left
+                    LaneArrow.SLIGHT_RIGHT -> R.drawable.ic_maneuver_slight_right
+                    LaneArrow.UTURN -> R.drawable.ic_maneuver_uturn
+                    LaneArrow.STRAIGHT -> R.drawable.ic_maneuver_straight
+                }
+                val tint = when {
+                    !hint.recommended -> dimCol
+                    dIdx == 0 -> goldCol
+                    else -> whiteCol
+                }
+                val iv = ImageView(this).apply {
+                    setImageResource(iconRes)
+                    imageTintList = ColorStateList.valueOf(tint)
+                    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                }
+                laneCell.addView(iv, LinearLayout.LayoutParams(iconPx, iconPx))
+            }
+            laneGuidanceRow.addView(laneCell, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply {
+                marginStart = if (idx == 0) 0 else marginPx
+                marginEnd = if (idx == valid.lastIndex) 0 else marginPx
             })
         }
     }

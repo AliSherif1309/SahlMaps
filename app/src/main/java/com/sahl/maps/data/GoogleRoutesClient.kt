@@ -229,6 +229,9 @@ class GoogleRoutesClient {
             else -> CongestionLevel.CLEAR
         }
 
+        internal fun parseStepLanes(arr: JSONArray?): List<LaneHint> =
+            TomTomClient.parseLanes(arr)
+
         fun parseRoutesResponse(
             jsonString: String,
             destination: PlaceResult,
@@ -313,13 +316,20 @@ class GoogleRoutesClient {
                             }
                             val stepDist = s.optInt("distanceMeters", 0).coerceAtLeast(0)
                             val stepDur = parseDurationSeconds(s.optString("staticDuration"))
+                            val maneuverKind = mapManeuver(rawManeuver)
+                            val exitNum = if (maneuverKind == ManeuverKind.ROUNDABOUT) {
+                                com.sahl.maps.nav.RoundaboutExitHelper.extractExitNumber(instruction)
+                            } else null
+                            val parsedLanes = parseStepLanes(s.optJSONArray("lanes") ?: navInstr?.optJSONArray("lanes"))
                             steps.add(
                                 NavStep(
                                     point = stepPt,
                                     routeOffsetMeters = offsetMeters,
-                                    maneuver = mapManeuver(rawManeuver),
+                                    maneuver = maneuverKind,
                                     instruction = instruction,
                                     street = "",
+                                    roundaboutExitNumber = exitNum,
+                                    lanes = parsedLanes,
                                     routeOffsetSeconds = offsetSeconds
                                 )
                             )
