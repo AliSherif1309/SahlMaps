@@ -8,6 +8,8 @@ class MapsPrefs(context: Context) {
 
     enum class LabelLanguage { AUTO, ARABIC, ENGLISH }
 
+    enum class MapThemeMode { AUTO, DAY, NIGHT }
+
     enum class MapBaseEngine {
         OPEN_FREE_MAP,
         TOMTOM_MAPS
@@ -51,14 +53,48 @@ class MapsPrefs(context: Context) {
             prefs.edit().putString(KEY_GOOGLE_PLACES_API, value.trim()).apply()
         }
 
-    var mapTheme: SahlMapStyles.MapTheme
+    var mapThemeMode: MapThemeMode
         get() {
-            val raw = prefs.getString(KEY_THEME, SahlMapStyles.MapTheme.DOHA_DUSK.name)
-            return runCatching { SahlMapStyles.MapTheme.valueOf(raw ?: "") }
-                .getOrDefault(SahlMapStyles.MapTheme.DOHA_DUSK)
+            val raw = prefs.getString(KEY_MAP_THEME_MODE, null)
+            if (raw != null) {
+                return runCatching { MapThemeMode.valueOf(raw) }.getOrDefault(MapThemeMode.AUTO)
+            }
+            val legacy = prefs.getString(KEY_THEME, null)
+            return when (legacy) {
+                SahlMapStyles.MapTheme.DAYLIGHT_CREAM.name -> MapThemeMode.DAY
+                SahlMapStyles.MapTheme.DOHA_DUSK.name -> MapThemeMode.NIGHT
+                else -> MapThemeMode.AUTO
+            }
         }
         set(value) {
-            prefs.edit().putString(KEY_THEME, value.name).apply()
+            val legacyTheme = when (value) {
+                MapThemeMode.AUTO -> SahlMapStyles.MapTheme.AUTO
+                MapThemeMode.DAY -> SahlMapStyles.MapTheme.DAYLIGHT_CREAM
+                MapThemeMode.NIGHT -> SahlMapStyles.MapTheme.DOHA_DUSK
+            }
+            prefs.edit()
+                .putString(KEY_MAP_THEME_MODE, value.name)
+                .putString(KEY_THEME, legacyTheme.name)
+                .putBoolean(KEY_ALWAYS_DARK_ON_CAR, value == MapThemeMode.NIGHT)
+                .apply()
+        }
+
+    var mapTheme: SahlMapStyles.MapTheme
+        get() {
+            val raw = prefs.getString(KEY_THEME, SahlMapStyles.MapTheme.AUTO.name)
+            return runCatching { SahlMapStyles.MapTheme.valueOf(raw ?: "") }
+                .getOrDefault(SahlMapStyles.MapTheme.AUTO)
+        }
+        set(value) {
+            val mode = when (value) {
+                SahlMapStyles.MapTheme.AUTO -> MapThemeMode.AUTO
+                SahlMapStyles.MapTheme.DAYLIGHT_CREAM -> MapThemeMode.DAY
+                SahlMapStyles.MapTheme.DOHA_DUSK -> MapThemeMode.NIGHT
+            }
+            prefs.edit()
+                .putString(KEY_THEME, value.name)
+                .putString(KEY_MAP_THEME_MODE, mode.name)
+                .apply()
         }
 
     var labelLanguage: LabelLanguage
@@ -183,10 +219,12 @@ class MapsPrefs(context: Context) {
     companion object {
         const val KEY_MAP_BASE_ENGINE = "map_base_engine"
         const val KEY_ROUTING_ENGINE = "routing_engine"
+        const val KEY_MAP_THEME_MODE = "map_theme_mode"
+        const val KEY_THEME = "map_theme"
+        const val KEY_LABEL_LANG = "label_language"
+        const val KEY_ALWAYS_DARK_ON_CAR = "always_dark_on_car"
         private const val KEY_TOMTOM_API = "tomtom_api_key"
         private const val KEY_GOOGLE_PLACES_API = "google_places_api_key"
-        private const val KEY_THEME = "map_theme"
-        private const val KEY_LABEL_LANG = "label_language"
         private const val KEY_TRAFFIC = "show_traffic"
         private const val KEY_TRAFFIC_INCIDENTS = "show_traffic_incidents"
         private const val KEY_SPEED_CAMERAS = "show_speed_cameras"
@@ -198,7 +236,6 @@ class MapsPrefs(context: Context) {
         private const val KEY_AVOID_FERRIES = "avoid_ferries"
         private const val KEY_TRAVEL_MODE = "travel_mode"
         private const val KEY_SPEED_ALERTS = "speed_alerts"
-        private const val KEY_ALWAYS_DARK_ON_CAR = "always_dark_on_car"
         private const val KEY_AVATAR_STYLE = "nav_avatar_style"
         private const val KEY_AVATAR_COLOR = "nav_avatar_color"
         private const val KEY_VEHICLE_PUCK_STYLE = "vehicle_puck_style"

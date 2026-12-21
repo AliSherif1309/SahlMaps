@@ -43,8 +43,8 @@
     <string name="settings_api_key_hint">Paste your developer.tomtom.com key</string>
     <string name="settings_api_key_help">Free tier needs no credit card. Powers live traffic flow tiles, traffic-aware routing, and place search.</string>
     <string name="settings_theme_label">Map Theme</string>
-    <string name="theme_doha_dusk">Doha Dusk (Dark)</string>
-    <string name="theme_daylight_cream">Daylight Cream (Light)</string>
+    <string name="theme_doha_dusk">Dark Emerald (Night)</string>
+    <string name="theme_daylight_cream">High-Contrast Daylight</string>
     <string name="settings_voice_label">Voice Guidance (Arabic &amp; English)</string>
     <string name="settings_prayer_eta_label">Prayer-Aware ETA Pill</string>
     <string name="settings_prayer_eta_sub">Shows arrival relative to next Adhan</string>
@@ -85,7 +85,7 @@
     <string name="roundabout_exit_fmt">Exit %1$d</string>
     <string name="notif_mute">Mute</string>
     <string name="notif_unmute">Unmute</string>
-    <string name="theme_auto">Auto (System / Sunset)</string>
+    <string name="theme_auto">Auto (Recommended)</string>
     <string name="recenter_pill">Recenter</string>
     <string name="compass_north">Reset North</string>
     <string name="route_overview">Overview</string>

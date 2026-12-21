@@ -58,7 +58,7 @@ object SahlMapStyles {
         tomtomApiKey: String,
         labelLanguage: MapsPrefs.LabelLanguage
     ): String {
-        val bg = if (isDark) "#071813" else "#F4F1E8"
+        val bg = if (isDark) "#071813" else "#F2F5F3"
         val sources = JSONObject().apply {
             put("tomtom-base", JSONObject().apply {
                 put("type", "raster")
@@ -103,6 +103,19 @@ object SahlMapStyles {
             put("sources", sources)
             put("layers", layers)
         }.toString()
+    }
+
+    /**
+     * Resolves [MapsPrefs.MapThemeMode] directly against live system / head-unit dark mode
+     * (`Configuration.UI_MODE_NIGHT_MASK` on Phone, `carContext.isDarkMode` on Android Auto).
+     */
+    fun resolveIsDark(
+        mode: MapsPrefs.MapThemeMode,
+        systemDarkMode: Boolean
+    ): Boolean = when (mode) {
+        MapsPrefs.MapThemeMode.NIGHT -> true
+        MapsPrefs.MapThemeMode.DAY -> false
+        MapsPrefs.MapThemeMode.AUTO -> systemDarkMode
     }
 
     /**
@@ -163,98 +176,101 @@ object SahlMapStyles {
         val bg = when {
             vividCar -> "#071813"
             isDark -> "#071813"
-            else -> "#F4F1E8"
+            else -> "#F2F5F3"
         }
         val water = when {
             vividCar -> "#062422"
             isDark -> "#07282A"
-            else -> "#BDDADA"
+            else -> "#B7DCE8"
         }
         val park = when {
             vividCar -> "#0F382B"
             isDark -> "#0B2C22"
-            else -> "#D4E8D2"
+            else -> "#DCEBE1"
         }
         val building = when {
             vividCar -> "#113329"
             isDark -> "#0B241D"
-            else -> "#E6E0D1"
+            else -> "#E1E7E4"
         }
         val bldLow = when {
             vividCar -> "#103228"
             isDark -> "#0B241D"
-            else -> "#E8E2D2"
+            else -> "#E1E7E4"
         }
         val bldMid = when {
             vividCar -> "#143E32"
             isDark -> "#0F2F25"
-            else -> "#DDD5C1"
+            else -> "#D3DDD8"
         }
         val bldHigh = when {
             vividCar -> "#1A4D3E"
             isDark -> "#143D31"
-            else -> "#CCC2AB"
+            else -> "#C4D1CC"
         }
         val landResidential = when {
-            vividCar -> "#0A221B"
+            vividCar -> "#091E18"
             isDark -> "#091E18"
-            else -> "#EFEBE0"
+            else -> "#ECF0EE"
         }
         val landCommercial = when {
             vividCar -> "#0E2B22"
             isDark -> "#0C251E"
-            else -> "#E9E1CE"
+            else -> "#E5ECE8"
         }
         val landCivic = when {
             vividCar -> "#0C2E24"
             isDark -> "#0A271E"
-            else -> "#E3E9DC"
+            else -> "#E0EAE4"
         }
         val roadResidential = when {
-            vividCar -> "#205243"
-            isDark -> "#173D32"
+            vividCar -> "#2E6E5B"
+            isDark -> "#225848"
             brightCar -> "#FFFFFF"
             else -> "#FFFFFF"
         }
         val roadSecondary = when {
-            vividCar -> "#2A6B58"
+            vividCar -> "#3C8C74"
             isDark -> "#1B4B3E"
             brightCar -> "#FFFFFF"
-            else -> "#FFFDF8"
+            else -> "#FFFFFF"
         }
         val roadPrimary = when {
-            vividCar -> "#36856E"
+            vividCar -> "#4EA68B"
             isDark -> "#235F4F"
-            brightCar -> "#FFF5DC"
-            else -> "#FFF8E8"
+            brightCar -> "#FFFFFF"
+            else -> "#FFFFFF"
         }
         val roadMotorway = when {
-            vividCar -> "#6B5D3B"
+            vividCar -> "#8A764A"
             isDark -> "#4F462E"
-            brightCar -> "#F2D18E"
-            else -> "#F5DFB0"
+            brightCar -> "#FFFFFF"
+            else -> "#FFFFFF"
         }
         val roadOutline = when {
             vividCar -> "#04110D"
             isDark -> "#061510"
-            brightCar -> "#A39982"
-            else -> "#C9BFA8"
+            else -> "#3A524C"
+        }
+        val roadOutlineMinor = when {
+            vividCar -> "#04110D"
+            isDark -> "#061510"
+            else -> "#6E827C"
         }
         val textColor = when {
             vividCar -> "#FFFFFF"
-            isDark -> "#EDF2F7"
-            brightCar -> "#0A1E18"
-            else -> "#182622"
+            isDark -> "#F5FAF7"
+            else -> "#10241E"
         }
         val textHalo = when {
             vividCar -> "#030D0A"
             isDark -> "#061510"
-            else -> "#F8F5EE"
+            else -> "#FFFFFF"
         }
         val placeColor = when {
             vividCar -> "#F7D36C"
             isDark -> "#E5BC54"
-            brightCar -> "#07382A"
+            brightCar -> "#053328"
             else -> "#0E4D3B"
         }
         val carWidthMult = if (highContrastCar) 1.15 else 1.0
@@ -570,8 +586,8 @@ object SahlMapStyles {
                 put("filter", surfaceFilter(JSONArray().put("in").put("class").put("minor").put("service").put("tertiary")))
                 put("layout", JSONObject().put("line-cap", "round").put("line-join", "round"))
                 put("paint", JSONObject().apply {
-                    put("line-color", roadOutline)
-                    put("line-width", carExpZoomWidth(1.5, 12 to 2.4, 15 to 6.2, 18 to 14.0))
+                    put("line-color", roadOutlineMinor)
+                    put("line-width", carExpZoomWidth(1.5, 12 to 2.6, 15 to 6.5, 18 to 14.5))
                 })
             })
             // Minor / residential roads
@@ -585,7 +601,7 @@ object SahlMapStyles {
                 put("layout", JSONObject().put("line-cap", "round").put("line-join", "round"))
                 put("paint", JSONObject().apply {
                     put("line-color", roadResidential)
-                    put("line-width", carExpZoomWidth(1.5, 11 to 0.8, 14 to 2.8, 18 to 11.0))
+                    put("line-width", carExpZoomWidth(1.5, 11 to 1.0, 14 to 3.2, 18 to 11.6))
                 })
             })
             // Secondary roads
@@ -598,7 +614,7 @@ object SahlMapStyles {
                 put("layout", JSONObject().put("line-cap", "round").put("line-join", "round"))
                 put("paint", JSONObject().apply {
                     put("line-color", roadSecondary)
-                    put("line-width", carExpZoomWidth(1.5, 8 to 0.9, 12 to 2.8, 15 to 6.5, 18 to 14.5))
+                    put("line-width", carExpZoomWidth(1.5, 8 to 1.1, 12 to 3.1, 15 to 7.0, 18 to 15.0))
                 })
             })
             // Primary roads
@@ -823,8 +839,12 @@ object SahlMapStyles {
                 put("paint", JSONObject().apply {
                     put("text-color", textColor)
                     put("text-halo-color", textHalo)
-                    put("text-halo-width", 2.2)
-                    put("text-halo-blur", 0.5)
+                    put("text-halo-width", when {
+                        vividCar -> 2.4
+                        isDark -> 2.2
+                        else -> 2.0
+                    })
+                    put("text-halo-blur", if (isDark) 0.4 else 0.2)
                 })
             })
             // City & neighborhood labels

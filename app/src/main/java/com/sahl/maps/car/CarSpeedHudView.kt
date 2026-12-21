@@ -256,8 +256,8 @@ internal class CarSpeedHudView(context: Context) : View(context) {
             }
             SpeedAlertLevel.WARNING_AMBER -> {
                 bgPaint.color = if (isDarkTheme) COLOR_BG_GLASS else COLOR_LIGHT_BG
-                speedTextPaint.color = COLOR_AMBER_TEXT
-                unitTextPaint.color = COLOR_TRAFFIC_MOD
+                speedTextPaint.color = if (isDarkTheme) COLOR_AMBER_TEXT else COLOR_AMBER_TEXT_LIGHT
+                unitTextPaint.color = if (isDarkTheme) COLOR_TRAFFIC_MOD else COLOR_TRAFFIC_MOD_LIGHT
             }
             SpeedAlertLevel.NORMAL -> {
                 bgPaint.color = if (isDarkTheme) COLOR_BG_GLASS else COLOR_LIGHT_BG
@@ -267,14 +267,20 @@ internal class CarSpeedHudView(context: Context) : View(context) {
         }
 
         val border = trafficState.borderStyle
-        borderPaint.color = if (!isDarkTheme && border == HudBorderStyle.DEFAULT) {
-            COLOR_LIGHT_BORDER
-        } else {
-            border.color
+        borderPaint.color = when {
+            !isDarkTheme && border == HudBorderStyle.DEFAULT -> COLOR_LIGHT_BORDER
+            !isDarkTheme && border == HudBorderStyle.MODERATE_TRAFFIC -> COLOR_TRAFFIC_MOD_LIGHT
+            else -> border.color
         }
         borderPaint.strokeWidth = dp(border.strokeWidthDp)
 
-        val accent = trafficState.accentColor
+        val accent = if (!isDarkTheme && trafficState.severity == HudTrafficSeverity.MODERATE) {
+            COLOR_TRAFFIC_MOD_LIGHT
+        } else if (!isDarkTheme && trafficState.severity == HudTrafficSeverity.CLEAR) {
+            COLOR_LIGHT_UNIT
+        } else {
+            trafficState.accentColor
+        }
         delayDotPaint.color = accent
         delayTextPaint.color = accent
         delayDotHaloPaint.color = Color.argb(0x55, Color.red(accent), Color.green(accent), Color.blue(accent))
@@ -436,12 +442,14 @@ internal class CarSpeedHudView(context: Context) : View(context) {
         const val COLOR_GOLD = 0xFFE5BC54.toInt()
         const val COLOR_TEXT_PRIMARY = 0xFFF7FBF9.toInt()
 
-        const val COLOR_LIGHT_BG = 0xF2FAF7F0.toInt()
-        const val COLOR_LIGHT_BORDER = 0xFF0E4D3B.toInt()
-        const val COLOR_LIGHT_TEXT = 0xFF0F2620.toInt()
-        const val COLOR_LIGHT_UNIT = 0xFF0E6B53.toInt()
+        const val COLOR_LIGHT_BG = 0xF7FFFFFF.toInt()
+        const val COLOR_LIGHT_BORDER = 0xFF053328.toInt()
+        const val COLOR_LIGHT_TEXT = 0xFF0A1F19.toInt()
+        const val COLOR_LIGHT_UNIT = 0xFF007A5E.toInt()
 
         const val COLOR_AMBER_TEXT = 0xFFFEF3C7.toInt()
+        const val COLOR_AMBER_TEXT_LIGHT = 0xFF92400E.toInt()
+        const val COLOR_TRAFFIC_MOD_LIGHT = 0xFFB45309.toInt()
         const val COLOR_RED_BG = 0xEB350C10.toInt()
         const val COLOR_RED_TEXT = 0xFFFEE2E2.toInt()
 

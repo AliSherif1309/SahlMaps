@@ -115,6 +115,8 @@ class MainActivity : AppCompatActivity(), LocationListener {
     }
 
     private var lastAppliedTheme: SahlMapStyles.MapTheme? = null
+    private var lastAppliedThemeMode: MapsPrefs.MapThemeMode? = null
+    private var lastAppliedResolvedDark: Boolean? = null
     private var lastAppliedLabelLang: MapsPrefs.LabelLanguage? = null
     private var lastAppliedTraffic: Boolean? = null
     private var lastAppliedKey: String? = null
@@ -122,6 +124,17 @@ class MainActivity : AppCompatActivity(), LocationListener {
     private var lastAppliedAvatarStyle: NavAvatarStyle? = null
     private var lastAppliedAvatarColor: NavAvatarColor? = null
     private var currentPalette: SahlUiPalette? = null
+
+    private val prefsChangeListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        when (key) {
+            MapsPrefs.KEY_MAP_THEME_MODE,
+            MapsPrefs.KEY_THEME,
+            MapsPrefs.KEY_MAP_BASE_ENGINE,
+            MapsPrefs.KEY_LABEL_LANG -> runOnUiThread {
+                if (!isFinishing && !isDestroyed) applyMapStyle(force = true)
+            }
+        }
+    }
 
     private var exploreSheetBehavior: BottomSheetBehavior<View>? = null
     private var navBarBottomInset: Int = 0
@@ -3673,7 +3686,8 @@ class MainActivity : AppCompatActivity(), LocationListener {
                     alternatives = if (isPreview || isNav) st.alternatives else emptyList(),
                     selectedIndex = st.selectedRouteIndex,
                     traversedPointIndex = st.traversedPointIndex,
-                    snappedPoint = if (isNav) st.displayLocation else null
+                    snappedPoint = if (isNav) st.displayLocation else null,
+                    isDark = palette().isDark
                 )
                 MapRouteRenderer.updateVehiclePuck(
                     style = style,
@@ -3791,30 +3805,39 @@ class MainActivity : AppCompatActivity(), LocationListener {
 
     internal fun applyMapStyle(force: Boolean = false) {
         val mlMap = map ?: return
+        val themeMode = app.prefs.mapThemeMode
         val theme = app.prefs.mapTheme
+        val resolvedDark = SahlMapStyles.resolveIsDark(themeMode, isSystemDarkMode())
         val labelLang = app.prefs.labelLanguage
         val showTraffic = app.navEngine.state.value.showTraffic
         val key = app.prefs.tomtomApiKey
         val mapBaseEngine = app.prefs.mapBaseEngine
-        if (!force && theme == lastAppliedTheme && labelLang == lastAppliedLabelLang &&
+        if (!force && themeMode == lastAppliedThemeMode && theme == lastAppliedTheme &&
+            resolvedDark == lastAppliedResolvedDark && labelLang == lastAppliedLabelLang &&
             showTraffic == lastAppliedTraffic && key == lastAppliedKey &&
             mapBaseEngine == lastAppliedMapBaseEngine
         ) return
+        lastAppliedThemeMode = themeMode
         lastAppliedTheme = theme
+        lastAppliedResolvedDark = resolvedDark
         lastAppliedLabelLang = labelLang
         lastAppliedTraffic = showTraffic
         lastAppliedKey = key
         lastAppliedMapBaseEngine = mapBaseEngine
 
-        val resolvedDark = SahlMapStyles.resolveTheme(theme, isSystemDarkMode()) == SahlMapStyles.MapTheme.DOHA_DUSK
         applyUiPalette(resolvedDark)
 
+        val effectiveStyleTheme = if (resolvedDark) {
+            SahlMapStyles.MapTheme.DOHA_DUSK
+        } else {
+            SahlMapStyles.MapTheme.DAYLIGHT_CREAM
+        }
         val styleJson = SahlMapStyles.buildStyleJson(
-            theme = theme,
+            theme = effectiveStyleTheme,
             showTraffic = showTraffic,
             tomtomApiKey = key,
             labelLanguage = labelLang,
-            systemDarkMode = isSystemDarkMode(),
+            systemDarkMode = resolvedDark,
             mapBaseEngine = mapBaseEngine
         )
         runCatching {
@@ -3856,13 +3879,14 @@ class MainActivity : AppCompatActivity(), LocationListener {
                         alternatives = if (st.mode == NavMode.PREVIEW || st.mode == NavMode.NAVIGATING) st.alternatives else emptyList(),
                         selectedIndex = st.selectedRouteIndex,
                         traversedPointIndex = st.traversedPointIndex,
-                        snappedPoint = if (st.mode == NavMode.NAVIGATING) st.displayLocation else null
+                        snappedPoint = if (st.mode == NavMode.NAVIGATING) st.displayLocation else null,
+                        isDark = resolvedDark
                     )
                     MapRouteRenderer.updateAlternativeEtaPills(
                         style = style,
                         alternatives = if (st.mode == NavMode.PREVIEW || st.mode == NavMode.NAVIGATING) st.alternatives else emptyList(),
                         selectedIndex = st.selectedRouteIndex,
-                        isDark = palette().isDark,
+                        isDark = resolvedDark,
                         activeTraversedIndex = st.traversedPointIndex,
                         isNavigating = st.mode == NavMode.NAVIGATING
                     ) { alt, _, isSelected ->
@@ -4307,6 +4331,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
     override fun onStop() {
         super.onStop()
         navFrameLoop.cancel()
+        app.prefs.unregisterOnChangeListener(prefsChangeListener)
         unregisterNetworkCallback()
         stopPassiveLocation()
         mapView.onStop()
@@ -4327,6 +4352,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
         hideOverlayLoadingSkeleton()
         activeOfflineDownload?.cancel()
         activeOfflineDownload = null
+        app.prefs.unregisterOnChangeListener(prefsChangeListener)
         unregisterNetworkCallback()
         stopPassiveLocation()
         dismissGpsOffBanner()
