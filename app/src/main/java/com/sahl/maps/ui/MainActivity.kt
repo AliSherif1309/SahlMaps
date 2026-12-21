@@ -255,6 +255,12 @@ class MainActivity : AppCompatActivity(), LocationListener {
     private lateinit var mosqueOnRouteCard: MaterialCardView
     private lateinit var incidentBannerCard: MaterialCardView
     private lateinit var tvIncidentBanner: TextView
+    private val phoneIncidentDeduplicator = com.sahl.maps.nav.IncidentAlertDeduplicator()
+    private val incidentAutoDismissRunnable = Runnable {
+        if (::incidentBannerCard.isInitialized) {
+            incidentBannerCard.visibility = View.GONE
+        }
+    }
     private lateinit var reportAlertCard: MaterialCardView
     private lateinit var ivReportAlertIcon: ImageView
     private lateinit var tvReportAlertTitle: TextView
@@ -1187,6 +1193,8 @@ class MainActivity : AppCompatActivity(), LocationListener {
         }
 
         incidentBannerCard.setOnClickListener {
+            incidentBannerCard.removeCallbacks(incidentAutoDismissRunnable)
+            incidentBannerCard.visibility = View.GONE
             app.navEngine.state.value.upcomingIncident?.let { showIncidentSheet(it) }
         }
 
@@ -3650,10 +3658,28 @@ class MainActivity : AppCompatActivity(), LocationListener {
 
             val inc = st.upcomingIncident
             if (inc != null && st.mode == NavMode.NAVIGATING) {
-                incidentBannerCard.visibility = View.VISIBLE
-                tvIncidentBanner.text = inc.description
+                val shouldShow = phoneIncidentDeduplicator.shouldShowIncident(
+                    id = inc.id,
+                    lat = inc.point.lat,
+                    lon = inc.point.lon,
+                    kind = inc.kind.name,
+                    routeId = st.routeId
+                )
+                if (shouldShow) {
+                    incidentBannerCard.removeCallbacks(incidentAutoDismissRunnable)
+                    incidentBannerCard.visibility = View.VISIBLE
+                    tvIncidentBanner.text = inc.description
+                    incidentBannerCard.postDelayed(
+                        incidentAutoDismissRunnable,
+                        com.sahl.maps.nav.IncidentAlertDeduplicator.BANNER_AUTO_DISMISS_MS
+                    )
+                }
             } else {
+                incidentBannerCard.removeCallbacks(incidentAutoDismissRunnable)
                 incidentBannerCard.visibility = View.GONE
+                if (st.mode == NavMode.EXPLORE || st.mode == NavMode.ARRIVED) {
+                    phoneIncidentDeduplicator.resetTrip()
+                }
             }
 
             val rep = st.upcomingReport
@@ -4413,6 +4439,9 @@ class MainActivity : AppCompatActivity(), LocationListener {
 
     override fun onDestroy() {
         hideOverlayLoadingSkeleton()
+        if (::incidentBannerCard.isInitialized) {
+            incidentBannerCard.removeCallbacks(incidentAutoDismissRunnable)
+        }
         activeOfflineDownload?.cancel()
         activeOfflineDownload = null
         app.prefs.unregisterOnChangeListener(prefsChangeListener)

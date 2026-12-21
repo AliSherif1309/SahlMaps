@@ -23,10 +23,10 @@ object AlternativeRoutePolicy {
     ): String {
         val deltaMin = ((altTravelSeconds - activeTravelSeconds) / 60.0).roundToInt()
         return when {
-            deltaMin == 0 -> if (isArabic) "نفس الوقت" else "Similar ETA"
+            deltaMin == 0 -> if (isArabic) "نفس الوقت" else "Same"
             deltaMin < 0 -> {
                 val save = abs(deltaMin)
-                if (isArabic) "وفّر $save د" else "-$save min"
+                if (isArabic) "-$save د" else "-$save min"
             }
             else -> {
                 if (isArabic) "+$deltaMin د" else "+$deltaMin min"
@@ -79,6 +79,84 @@ object AlternativeRoutePolicy {
             }
         }
         return bestIdx
+    }
+
+    /**
+     * Finds the exact distance-weighted midpoint of the longest contiguous divergent segment
+     * where [altPoints] separates from [primaryPoints] by at least [divergenceThresholdMeters].
+     * Ensures ETA delta pills are never buried under the primary route.
+     */
+    fun findDivergentMidpointAnchor(
+        altPoints: List<GeoPoint>,
+        primaryPoints: List<GeoPoint>,
+        divergenceThresholdMeters: Double = FORK_DIVERGENCE_THRESHOLD_M
+    ): GeoPoint? {
+        if (altPoints.size < 2) return altPoints.firstOrNull()
+        if (primaryPoints.size < 2) return altPoints[altPoints.size / 2]
+
+        val divergent = BooleanArray(altPoints.size)
+        var maxDist = -1.0
+        var maxDistIdx = altPoints.size / 2
+        for (i in altPoints.indices) {
+            val d = GeoMath.distanceToPolylineMeters(altPoints[i], primaryPoints)
+            if (d >= divergenceThresholdMeters) {
+                divergent[i] = true
+            }
+            if (d > maxDist) {
+                maxDist = d
+                maxDistIdx = i
+            }
+        }
+
+        // Find the longest contiguous divergent run by arc length.
+        var bestStart = -1
+        var bestEnd = -1
+        var bestArcLen = -1.0
+        var i = 0
+        while (i < altPoints.size) {
+            if (!divergent[i]) {
+                i++
+                continue
+            }
+            val start = i
+            var arcLen = 0.0
+            while (i + 1 < altPoints.size && divergent[i + 1]) {
+                arcLen += GeoMath.distanceMeters(altPoints[i], altPoints[i + 1])
+                i++
+            }
+            val end = i
+            if (arcLen > bestArcLen) {
+                bestArcLen = arcLen
+                bestStart = start
+                bestEnd = end
+            }
+            i++
+        }
+
+        if (bestStart < 0) {
+            return altPoints[maxDistIdx]
+        }
+        if (bestStart == bestEnd || bestArcLen <= 1e-4) {
+            return altPoints[bestStart]
+        }
+
+        val halfLen = bestArcLen / 2.0
+        var walked = 0.0
+        for (k in bestStart until bestEnd) {
+            val a = altPoints[k]
+            val b = altPoints[k + 1]
+            val segLen = GeoMath.distanceMeters(a, b)
+            if (segLen <= 1e-4) continue
+            if (walked + segLen >= halfLen) {
+                val frac = ((halfLen - walked) / segLen).coerceIn(0.0, 1.0)
+                return GeoPoint(
+                    lat = a.lat + (b.lat - a.lat) * frac,
+                    lon = a.lon + (b.lon - a.lon) * frac
+                )
+            }
+            walked += segLen
+        }
+        return altPoints[(bestStart + bestEnd) / 2]
     }
 
     /**
