@@ -391,7 +391,14 @@ object MapRouteRenderer {
         return best
     }
 
-    internal fun smoothRouteCorners(points: List<GeoPoint>): SmoothedRoute {
+    internal const val MAX_SMOOTH_DEVIATION_M = 1.5
+    private const val SMOOTH_PASS1_MAX_DEV_M = 1.15
+    private const val SMOOTH_PASS2_MAX_DEV_M = 0.35
+
+    private fun runClampedCornerRoundPass(
+        points: List<GeoPoint>,
+        maxDeviationM: Double
+    ): SmoothedRoute {
         if (points.size < 3) {
             return SmoothedRoute(points, IntArray(points.size) { it })
         }
@@ -408,8 +415,10 @@ object MapRouteRenderer {
             val b1 = GeoMath.bearingDegrees(prev, cur)
             val b2 = GeoMath.bearingDegrees(cur, next)
             val turnAbs = kotlin.math.abs(GeoMath.shortestAngleDelta(b1, b2))
-            if (d1 >= 6.0 && d2 >= 6.0 && turnAbs in 15f..150f) {
-                val cutM = minOf(4.5, d1 * 0.20, d2 * 0.20)
+            if (d1 >= 4.0 && d2 >= 4.0 && turnAbs in 10f..160f) {
+                val sinHalf = kotlin.math.sin(Math.toRadians(turnAbs / 2.0)).coerceAtLeast(0.05)
+                val maxCutForDev = maxDeviationM / sinHalf
+                val cutM = minOf(4.5, maxCutForDev, d1 * 0.25, d2 * 0.25)
                 val t1 = cutM / d1
                 val t2 = cutM / d2
                 val pIn = GeoPoint(
@@ -431,6 +440,23 @@ object MapRouteRenderer {
         mapping[points.lastIndex] = out.size
         out.add(points.last())
         return SmoothedRoute(out, mapping)
+    }
+
+    /**
+     * Display-only 2-pass clamped corner-rounding (Chaikin-style bevel smoothing) applied to sharp
+     * interior vertices so the rendered route ribbon glides cleanly around curves and exits
+     * without ever drifting more than [MAX_SMOOTH_DEVIATION_M] (1.5m) off the raw route geometry.
+     */
+    internal fun smoothRouteCorners(points: List<GeoPoint>): SmoothedRoute {
+        if (points.size < 3) {
+            return SmoothedRoute(points, IntArray(points.size) { it })
+        }
+        val pass1 = runClampedCornerRoundPass(points, SMOOTH_PASS1_MAX_DEV_M)
+        val pass2 = runClampedCornerRoundPass(pass1.points, SMOOTH_PASS2_MAX_DEV_M)
+        val combinedMapping = IntArray(points.size) { i ->
+            pass2.originalToSmoothedIndex[pass1.originalToSmoothedIndex[i]]
+        }
+        return SmoothedRoute(pass2.points, combinedMapping)
     }
 
     internal fun sliceRouteAtPoint(
@@ -681,12 +707,54 @@ object MapRouteRenderer {
         return points.last() to (points.lastIndex - 1)
     }
 
+    internal const val TURN_ARROW_PRE_METERS = 28.0
+    internal const val TURN_ARROW_POST_METERS = 32.0
+    internal const val TURN_ARROW_EXIT_TANGENT_M = 9.0
+
+    /**
+     * Computes the exit tangent bearing over the final [tangentMeters] (default 9m, inside the
+     * 8–10m sweet spot) of a turn-arrow stem so the arrowhead matches the exact exit trajectory
+     * even when the final rounded polyline segment is very short.
+     */
+    internal fun computeExitTangentBearing(
+        stem: List<GeoPoint>,
+        fallbackBearing: Float,
+        tangentMeters: Double = TURN_ARROW_EXIT_TANGENT_M
+    ): Float {
+        if (stem.size < 2) return fallbackBearing
+        val tip = stem.last()
+        var walked = 0.0
+        var curr = tip
+        var tailPoint = stem[stem.lastIndex - 1]
+        for (i in (stem.lastIndex - 1) downTo 0) {
+            val prev = stem[i]
+            val segLen = GeoMath.distanceMeters(curr, prev)
+            if (walked + segLen >= tangentMeters && segLen > 1e-4) {
+                val frac = (tangentMeters - walked) / segLen
+                tailPoint = GeoPoint(
+                    lat = curr.lat + (prev.lat - curr.lat) * frac,
+                    lon = curr.lon + (prev.lon - curr.lon) * frac
+                )
+                walked = tangentMeters
+                break
+            }
+            walked += segLen
+            curr = prev
+            tailPoint = prev
+        }
+        return if (walked >= 0.1) {
+            GeoMath.bearingDegrees(tailPoint, tip)
+        } else {
+            fallbackBearing
+        }
+    }
+
     internal fun computeTurnArrowGeometry(
         routePoints: List<GeoPoint>,
         maneuverPoint: GeoPoint,
         hintSegmentIndex: Int,
-        preMeters: Double = 22.0,
-        postMeters: Double = 22.0
+        preMeters: Double = TURN_ARROW_PRE_METERS,
+        postMeters: Double = TURN_ARROW_POST_METERS
     ): TurnArrowGeometry? {
         if (routePoints.size < 2 || !maneuverPoint.lat.isFinite() || !maneuverPoint.lon.isFinite()) return null
         val proj = projectOntoPolyline(routePoints, maneuverPoint, hintSegmentIndex) ?: return null
@@ -757,12 +825,8 @@ object MapRouteRenderer {
         if (stem.size < 2) return null
 
         val tip = stem.last()
-        val prevToTip = stem[stem.lastIndex - 1]
-        val exitBearing = if (GeoMath.distanceMeters(prevToTip, tip) >= 0.1) {
-            GeoMath.bearingDegrees(prevToTip, tip)
-        } else {
-            GeoMath.bearingDegrees(routePoints[segIdx], routePoints[segIdx + 1])
-        }
+        val fallbackBearing = GeoMath.bearingDegrees(routePoints[segIdx], routePoints[segIdx + 1])
+        val exitBearing = computeExitTangentBearing(stem, fallbackBearing, TURN_ARROW_EXIT_TANGENT_M)
         return TurnArrowGeometry(stem, tip, exitBearing)
     }
 
@@ -847,26 +911,27 @@ object MapRouteRenderer {
         val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
         val head = Path().apply {
-            moveTo(48f, 12f)
-            lineTo(84f, 74f)
-            lineTo(48f, 60f)
-            lineTo(12f, 74f)
+            moveTo(48f, 10f)
+            lineTo(84f, 76f)
+            lineTo(48f, 61f)
+            lineTo(12f, 76f)
             close()
         }
-        // Soft drop shadow
-        val shadow = Path(head).apply { offset(0f, 4f) }
+        // Subtle drop shadow for crisp lift above the route ribbon
+        val shadow = Path(head).apply { offset(0f, 3.5f) }
         canvas.drawPath(shadow, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = 0x66000000
+            color = 0x55000000
             style = Paint.Style.FILL
         })
-        // Deep velvet-emerald dark outline for sharp contrast over route vertex
+        // Dark emerald-black outer casing matching the turn-arrow shaft casing seamlessly
         canvas.drawPath(head, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#071813")
+            color = Color.parseColor("#05241C")
             style = Paint.Style.STROKE
-            strokeWidth = 9f
+            strokeWidth = 10f
             strokeJoin = Paint.Join.ROUND
+            strokeCap = Paint.Cap.ROUND
         })
-        // Unified crisp white arrowhead matching the white turn-arrow stem
+        // Sharp pure-white inner arrowhead matching the white turn-arrow stem
         canvas.drawPath(head, Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.parseColor("#FFFFFF")
             style = Paint.Style.FILL
@@ -950,19 +1015,28 @@ object MapRouteRenderer {
     }
 
     private fun createRouteChevronBitmap(): Bitmap {
-        val size = 48
+        val size = 64
         val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
         // Right-pointing (+X) chevron so MapLibre SYMBOL_PLACEMENT_LINE aligns it forward along the route
         val chevron = Path().apply {
-            moveTo(15f, 11f)
-            lineTo(33f, 24f)
-            lineTo(15f, 37f)
+            moveTo(20f, 15f)
+            lineTo(44f, 32f)
+            lineTo(20f, 49f)
         }
+        // Subtle dark emerald backing stroke so chevrons stay legible on both emerald and amber/red traffic segments
         canvas.drawPath(chevron, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = 0xB8D8FFF2.toInt()
+            color = 0x4D05241C
             style = Paint.Style.STROKE
-            strokeWidth = 4.2f
+            strokeWidth = 8.4f
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+        })
+        // Crisp anti-aliased light-mint/white chevron
+        canvas.drawPath(chevron, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xE6E8FFF6.toInt()
+            style = Paint.Style.STROKE
+            strokeWidth = 5.2f
             strokeCap = Paint.Cap.ROUND
             strokeJoin = Paint.Join.ROUND
         })
@@ -1302,7 +1376,7 @@ object MapRouteRenderer {
                 LineLayer(LYR_ROUTE_SHADOW, SRC_ROUTE_BASE).withProperties(
                     lineColor("#030C09"),
                     lineOpacity(0.55f),
-                    lineWidth(zoomWidthExpr(1.4f, 8 to 10.5f, 13 to 18.0f, 17 to 26.5f)),
+                    lineWidth(zoomWidthExpr(1.5f, 8 to 10.5f, 13 to 18.0f, 17 to 26.5f)),
                     lineBlur(5.0f),
                     lineTranslate(arrayOf(0f, 2.5f)),
                     lineCap(Property.LINE_CAP_ROUND),
@@ -1315,7 +1389,7 @@ object MapRouteRenderer {
                 LineLayer("sahl-route-glow", SRC_ROUTE_BASE).withProperties(
                     lineColor("#10B981"),
                     lineOpacity(0.34f),
-                    lineWidth(zoomWidthExpr(1.4f, 8 to 9.0f, 13 to 16.0f, 17 to 24.0f)),
+                    lineWidth(zoomWidthExpr(1.5f, 8 to 9.0f, 13 to 16.0f, 17 to 24.0f)),
                     lineBlur(8.0f),
                     lineCap(Property.LINE_CAP_ROUND),
                     lineJoin(Property.LINE_JOIN_ROUND)
@@ -1326,7 +1400,7 @@ object MapRouteRenderer {
                 style,
                 LineLayer(LYR_ROUTE_CASING, SRC_ROUTE_BASE).withProperties(
                     lineColor("#043D2E"),
-                    lineWidth(zoomWidthExpr(1.4f, 8 to 7.2f, 13 to 13.0f, 17 to 19.6f)),
+                    lineWidth(zoomWidthExpr(1.5f, 8 to 7.2f, 13 to 13.0f, 17 to 19.6f)),
                     lineCap(Property.LINE_CAP_ROUND),
                     lineJoin(Property.LINE_JOIN_ROUND)
                 ),
@@ -1336,7 +1410,7 @@ object MapRouteRenderer {
                 style,
                 LineLayer(LYR_ROUTE_CLEAR, SRC_ROUTE_BASE).withProperties(
                     lineColor("#1FD199"),
-                    lineWidth(zoomWidthExpr(1.4f, 8 to 5.0f, 13 to 9.8f, 17 to 15.0f)),
+                    lineWidth(zoomWidthExpr(1.5f, 8 to 5.0f, 13 to 9.8f, 17 to 15.0f)),
                     lineCap(Property.LINE_CAP_ROUND),
                     lineJoin(Property.LINE_JOIN_ROUND)
                 ),
@@ -1346,7 +1420,7 @@ object MapRouteRenderer {
                 style,
                 LineLayer(LYR_ROUTE_MOD, SRC_ROUTE_TRAFFIC_MOD).withProperties(
                     lineColor("#FFB300"),
-                    lineWidth(zoomWidthExpr(1.4f, 8 to 5.0f, 13 to 9.8f, 17 to 15.0f)),
+                    lineWidth(zoomWidthExpr(1.5f, 8 to 5.0f, 13 to 9.8f, 17 to 15.0f)),
                     lineCap(Property.LINE_CAP_ROUND),
                     lineJoin(Property.LINE_JOIN_ROUND)
                 ),
@@ -1356,7 +1430,7 @@ object MapRouteRenderer {
                 style,
                 LineLayer(LYR_ROUTE_SLOW, SRC_ROUTE_TRAFFIC_SLOW).withProperties(
                     lineColor("#FFB300"),
-                    lineWidth(zoomWidthExpr(1.4f, 8 to 5.0f, 13 to 9.8f, 17 to 15.0f)),
+                    lineWidth(zoomWidthExpr(1.5f, 8 to 5.0f, 13 to 9.8f, 17 to 15.0f)),
                     lineCap(Property.LINE_CAP_ROUND),
                     lineJoin(Property.LINE_JOIN_ROUND)
                 ),
@@ -1366,7 +1440,7 @@ object MapRouteRenderer {
                 style,
                 LineLayer(LYR_ROUTE_HEAVY, SRC_ROUTE_TRAFFIC_HEAVY).withProperties(
                     lineColor("#FF3B30"),
-                    lineWidth(zoomWidthExpr(1.4f, 8 to 5.0f, 13 to 9.8f, 17 to 15.0f)),
+                    lineWidth(zoomWidthExpr(1.5f, 8 to 5.0f, 13 to 9.8f, 17 to 15.0f)),
                     lineCap(Property.LINE_CAP_ROUND),
                     lineJoin(Property.LINE_JOIN_ROUND)
                 ),
@@ -1378,7 +1452,7 @@ object MapRouteRenderer {
                 LineLayer(LYR_ROUTE_SHEEN, SRC_ROUTE_BASE).withProperties(
                     lineColor("#FFFFFF"),
                     lineOpacity(0.28f),
-                    lineWidth(zoomWidthExpr(1.4f, 8 to 1.4f, 13 to 2.8f, 17 to 4.4f)),
+                    lineWidth(zoomWidthExpr(1.5f, 8 to 1.4f, 13 to 2.8f, 17 to 4.4f)),
                     lineBlur(1.2f),
                     lineCap(Property.LINE_CAP_ROUND),
                     lineJoin(Property.LINE_JOIN_ROUND)
@@ -1389,26 +1463,26 @@ object MapRouteRenderer {
                 style,
                 SymbolLayer(LYR_ROUTE_CHEVRONS, SRC_ROUTE_BASE).withProperties(
                     symbolPlacement(Property.SYMBOL_PLACEMENT_LINE),
-                    symbolSpacing(135f),
+                    symbolSpacing(80f),
                     iconImage(IMG_ROUTE_CHEVRON),
-                    iconSize(zoomWidthExpr(1.4f, 14 to 0.30f, 16 to 0.38f, 18 to 0.46f)),
-                    iconOpacity(0.55f),
+                    iconSize(zoomWidthExpr(1.5f, 13 to 0.26f, 15 to 0.34f, 17 to 0.42f, 19 to 0.50f)),
+                    iconOpacity(0.72f),
                     iconRotationAlignment(Property.ICON_ROTATION_ALIGNMENT_MAP),
                     iconPitchAlignment(Property.ICON_PITCH_ALIGNMENT_MAP),
                     iconAllowOverlap(false),
                     iconIgnorePlacement(true)
-                ).apply { minZoom = 14.5f },
+                ).apply { minZoom = 13.5f },
                 labelAnchor
             )
 
-            // On-map 3D turn arrow painted directly over the route at upcoming intersections
+            // Precision curved junction turn arrow above route/traffic/chevrons, below user puck
             addLayerBelowIfMissing(
                 style,
                 LineLayer(LYR_TURN_ARROW_SHADOW, SRC_TURN_ARROW_LINE).withProperties(
-                    lineColor("#0A1016"),
-                    lineOpacity(0.50f),
-                    lineWidth(zoomWidthExpr(1.4f, 13 to 8.5f, 16 to 12.5f, 18 to 17.0f)),
-                    lineBlur(2.5f),
+                    lineColor("#05241C"),
+                    lineOpacity(0.94f),
+                    lineWidth(zoomWidthExpr(1.5f, 13 to 10.0f, 16 to 14.5f, 18 to 19.5f)),
+                    lineBlur(0.6f),
                     lineCap(Property.LINE_CAP_ROUND),
                     lineJoin(Property.LINE_JOIN_ROUND)
                 ),
@@ -1418,7 +1492,7 @@ object MapRouteRenderer {
                 style,
                 LineLayer(LYR_TURN_ARROW_LINE, SRC_TURN_ARROW_LINE).withProperties(
                     lineColor("#FFFFFF"),
-                    lineWidth(zoomWidthExpr(1.4f, 13 to 5.0f, 16 to 7.8f, 18 to 11.2f)),
+                    lineWidth(zoomWidthExpr(1.5f, 13 to 5.4f, 16 to 8.4f, 18 to 11.8f)),
                     lineCap(Property.LINE_CAP_ROUND),
                     lineJoin(Property.LINE_JOIN_ROUND)
                 ),
@@ -2285,8 +2359,8 @@ object MapRouteRenderer {
             ensureLayers(style)
             val st = stateFor(style)
             val cache = st.routeCache
-            val rawPoints = cache?.rawPoints.orEmpty()
-            val (visible, isLarge) = if (maneuverPoint == null || rawPoints.size < 2) {
+            val smoothedPoints = cache?.smoothedPoints.orEmpty()
+            val (visible, isLarge) = if (maneuverPoint == null || smoothedPoints.size < 2) {
                 false to false
             } else {
                 computeTurnArrowVisibilityAndScale(
@@ -2315,8 +2389,20 @@ object MapRouteRenderer {
                 headSrc.setGeoJson(emptyFeatureCollection)
                 return@runOnMainIfLoaded
             }
-            val clampedHint = hintSegmentIndex.coerceIn(0, (rawPoints.size - 2).coerceAtLeast(0))
-            val geom = computeTurnArrowGeometry(rawPoints, maneuverPoint, clampedHint)
+            val origToSmoothed = cache?.origToSmoothed
+            val mappedHint = if (origToSmoothed != null && origToSmoothed.isNotEmpty()) {
+                origToSmoothed[hintSegmentIndex.coerceIn(0, origToSmoothed.lastIndex)]
+            } else {
+                hintSegmentIndex
+            }
+            val clampedHint = mappedHint.coerceIn(0, (smoothedPoints.size - 2).coerceAtLeast(0))
+            val geom = computeTurnArrowGeometry(
+                routePoints = smoothedPoints,
+                maneuverPoint = maneuverPoint,
+                hintSegmentIndex = clampedHint,
+                preMeters = TURN_ARROW_PRE_METERS,
+                postMeters = TURN_ARROW_POST_METERS
+            )
             if (geom == null) {
                 lineSrc.setGeoJson(emptyFeatureCollection)
                 headSrc.setGeoJson(emptyFeatureCollection)
