@@ -27,6 +27,84 @@ object SahlMapStyles {
     fun trafficTileUrl(apiKey: String): String =
         "https://api.tomtom.com/traffic/map/4/tile/flow/relative0/{z}/{x}/{y}.png?tileSize=256&thickness=6&key=$apiKey"
 
+    fun resolveMapBaseEngine(
+        requested: MapsPrefs.MapBaseEngine,
+        tomtomApiKey: String
+    ): MapsPrefs.MapBaseEngine =
+        if (requested == MapsPrefs.MapBaseEngine.TOMTOM_MAPS && tomtomApiKey.isNotBlank()) {
+            MapsPrefs.MapBaseEngine.TOMTOM_MAPS
+        } else {
+            MapsPrefs.MapBaseEngine.OPEN_FREE_MAP
+        }
+
+    fun tomtomBaseTileUrl(
+        apiKey: String,
+        isDark: Boolean,
+        labelLanguage: MapsPrefs.LabelLanguage = MapsPrefs.LabelLanguage.AUTO
+    ): String {
+        val style = if (isDark) "night" else "main"
+        val preferArabic = when (labelLanguage) {
+            MapsPrefs.LabelLanguage.ARABIC -> true
+            MapsPrefs.LabelLanguage.ENGLISH -> false
+            MapsPrefs.LabelLanguage.AUTO -> Locale.getDefault().language.equals("ar", ignoreCase = true)
+        }
+        val lang = if (preferArabic) "ar" else "en-US"
+        return "https://api.tomtom.com/map/1/tile/basic/$style/{z}/{x}/{y}.png?tileSize=256&view=Unified&language=$lang&key=$apiKey"
+    }
+
+    private fun buildTomTomStyleJson(
+        isDark: Boolean,
+        showTraffic: Boolean,
+        tomtomApiKey: String,
+        labelLanguage: MapsPrefs.LabelLanguage
+    ): String {
+        val bg = if (isDark) "#071813" else "#F4F1E8"
+        val sources = JSONObject().apply {
+            put("tomtom-base", JSONObject().apply {
+                put("type", "raster")
+                put("tiles", JSONArray().put(tomtomBaseTileUrl(tomtomApiKey, isDark, labelLanguage)))
+                put("tileSize", 256)
+                put("minzoom", 0)
+                put("maxzoom", 22)
+            })
+            if (showTraffic && tomtomApiKey.isNotBlank()) {
+                put("tomtom-traffic", JSONObject().apply {
+                    put("type", "raster")
+                    put("tiles", JSONArray().put(trafficTileUrl(tomtomApiKey)))
+                    put("tileSize", 256)
+                    put("minzoom", 6)
+                    put("maxzoom", 20)
+                })
+            }
+        }
+        val layers = JSONArray().apply {
+            put(JSONObject().apply {
+                put("id", "background")
+                put("type", "background")
+                put("paint", JSONObject().put("background-color", bg))
+            })
+            put(JSONObject().apply {
+                put("id", "tomtom-base-layer")
+                put("type", "raster")
+                put("source", "tomtom-base")
+            })
+            if (showTraffic && tomtomApiKey.isNotBlank()) {
+                put(JSONObject().apply {
+                    put("id", "tomtom-traffic-layer")
+                    put("type", "raster")
+                    put("source", "tomtom-traffic")
+                    put("paint", JSONObject().put("raster-opacity", 0.85))
+                })
+            }
+        }
+        return JSONObject().apply {
+            put("version", 8)
+            put("name", if (isDark) "Sahl TomTom Night" else "Sahl TomTom Main")
+            put("sources", sources)
+            put("layers", layers)
+        }.toString()
+    }
+
     /**
      * Resolves [MapTheme.AUTO] to Doha Dusk or Daylight Cream using system dark mode
      * or local evening/night hours (18:00..05:59).
@@ -63,10 +141,19 @@ object SahlMapStyles {
         tomtomApiKey: String,
         labelLanguage: MapsPrefs.LabelLanguage = MapsPrefs.LabelLanguage.AUTO,
         systemDarkMode: Boolean = true,
-        highContrastCar: Boolean = false
+        highContrastCar: Boolean = false,
+        mapBaseEngine: MapsPrefs.MapBaseEngine = MapsPrefs.MapBaseEngine.OPEN_FREE_MAP
     ): String {
         val resolved = resolveTheme(theme, systemDarkMode)
         val isDark = resolved == MapTheme.DOHA_DUSK
+        if (resolveMapBaseEngine(mapBaseEngine, tomtomApiKey) == MapsPrefs.MapBaseEngine.TOMTOM_MAPS) {
+            return buildTomTomStyleJson(
+                isDark = isDark,
+                showTraffic = showTraffic,
+                tomtomApiKey = tomtomApiKey,
+                labelLanguage = labelLanguage
+            )
+        }
         val vividCar = isDark && highContrastCar
         val brightCar = !isDark && highContrastCar
 

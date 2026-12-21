@@ -118,6 +118,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
     private var lastAppliedLabelLang: MapsPrefs.LabelLanguage? = null
     private var lastAppliedTraffic: Boolean? = null
     private var lastAppliedKey: String? = null
+    private var lastAppliedMapBaseEngine: MapsPrefs.MapBaseEngine? = null
     private var lastAppliedAvatarStyle: NavAvatarStyle? = null
     private var lastAppliedAvatarColor: NavAvatarColor? = null
     private var currentPalette: SahlUiPalette? = null
@@ -3209,8 +3210,10 @@ class MainActivity : AppCompatActivity(), LocationListener {
 
     private fun maybeRefreshCommuteBadges(st: NavState) {
         if (st.mode != NavMode.EXPLORE || !st.hasLocationFix || !isNetworkOnline) return
-        val apiKey = app.prefs.tomtomApiKey
-        if (apiKey.isBlank()) return
+        val tomtomKey = app.prefs.tomtomApiKey
+        val googleKey = app.prefs.googlePlacesApiKey
+        val engine = app.prefs.routingEngine
+        if (tomtomKey.isBlank() && (engine != MapsPrefs.RoutingEngine.GOOGLE_ROUTES || googleKey.isBlank())) return
         val home = app.savedPlaces.home
         val work = app.savedPlaces.work
         if (home == null && work == null) return
@@ -3221,36 +3224,45 @@ class MainActivity : AppCompatActivity(), LocationListener {
         val lang = if (Locale.getDefault().language.equals("ar", ignoreCase = true)) "ar" else "en-US"
         lifecycleScope.launch {
             val client = TomTomClient()
+            val googleClient = GoogleRoutesClient()
             home?.let { place ->
-                val res = client.calculateRoutes(
+                val outcome = RoutingCoordinator.calculateRoutes(
+                    requestedEngine = engine,
                     origin = origin,
                     destination = place,
                     language = lang,
-                    apiKey = apiKey,
+                    tomtomApiKey = tomtomKey,
+                    googleApiKey = googleKey,
                     avoidTolls = app.prefs.avoidTolls,
                     avoidHighways = app.prefs.avoidHighways,
                     avoidFerries = app.prefs.avoidFerries,
                     travelMode = TravelMode.CAR,
-                    maxAlternatives = 0
+                    maxAlternatives = 0,
+                    tomtomClient = client,
+                    googleClient = googleClient
                 )
-                res.getOrNull()?.firstOrNull()?.let { route ->
+                outcome.result.getOrNull()?.firstOrNull()?.let { route ->
                     val mins = (route.travelTimeSeconds / 60).coerceAtLeast(1)
                     chipHome.text = "${getString(R.string.chip_home)} · ${mins}m"
                 }
             }
             work?.let { place ->
-                val res = client.calculateRoutes(
+                val outcome = RoutingCoordinator.calculateRoutes(
+                    requestedEngine = engine,
                     origin = origin,
                     destination = place,
                     language = lang,
-                    apiKey = apiKey,
+                    tomtomApiKey = tomtomKey,
+                    googleApiKey = googleKey,
                     avoidTolls = app.prefs.avoidTolls,
                     avoidHighways = app.prefs.avoidHighways,
                     avoidFerries = app.prefs.avoidFerries,
                     travelMode = TravelMode.CAR,
-                    maxAlternatives = 0
+                    maxAlternatives = 0,
+                    tomtomClient = client,
+                    googleClient = googleClient
                 )
-                res.getOrNull()?.firstOrNull()?.let { route ->
+                outcome.result.getOrNull()?.firstOrNull()?.let { route ->
                     val mins = (route.travelTimeSeconds / 60).coerceAtLeast(1)
                     chipWork.text = "${getString(R.string.chip_work)} · ${mins}m"
                 }
@@ -3263,6 +3275,13 @@ class MainActivity : AppCompatActivity(), LocationListener {
             app.navEngine.state.collectLatest { st ->
                 if (!isFinishing && !isDestroyed) {
                     renderState(st)
+                }
+            }
+        }
+        lifecycleScope.launch {
+            app.navEngine.notices.collect { notice ->
+                if (!isFinishing && !isDestroyed && notice.isNotBlank()) {
+                    Toast.makeText(this@MainActivity, notice, Toast.LENGTH_SHORT).show()
                 }
             }
         }
@@ -3776,13 +3795,16 @@ class MainActivity : AppCompatActivity(), LocationListener {
         val labelLang = app.prefs.labelLanguage
         val showTraffic = app.navEngine.state.value.showTraffic
         val key = app.prefs.tomtomApiKey
+        val mapBaseEngine = app.prefs.mapBaseEngine
         if (!force && theme == lastAppliedTheme && labelLang == lastAppliedLabelLang &&
-            showTraffic == lastAppliedTraffic && key == lastAppliedKey
+            showTraffic == lastAppliedTraffic && key == lastAppliedKey &&
+            mapBaseEngine == lastAppliedMapBaseEngine
         ) return
         lastAppliedTheme = theme
         lastAppliedLabelLang = labelLang
         lastAppliedTraffic = showTraffic
         lastAppliedKey = key
+        lastAppliedMapBaseEngine = mapBaseEngine
 
         val resolvedDark = SahlMapStyles.resolveTheme(theme, isSystemDarkMode()) == SahlMapStyles.MapTheme.DOHA_DUSK
         applyUiPalette(resolvedDark)
@@ -3792,7 +3814,8 @@ class MainActivity : AppCompatActivity(), LocationListener {
             showTraffic = showTraffic,
             tomtomApiKey = key,
             labelLanguage = labelLang,
-            systemDarkMode = isSystemDarkMode()
+            systemDarkMode = isSystemDarkMode(),
+            mapBaseEngine = mapBaseEngine
         )
         runCatching {
             mlMap.setStyle(Style.Builder().fromJson(styleJson)) { style ->

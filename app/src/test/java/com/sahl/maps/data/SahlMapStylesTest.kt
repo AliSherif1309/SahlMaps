@@ -1,4 +1,4 @@
-﻿package com.sahl.maps.data
+package com.sahl.maps.data
 
 import org.json.JSONObject
 import org.junit.Assert.*
@@ -126,5 +126,37 @@ class SahlMapStylesTest {
             assertTrue(ids.indexOf("road-highway") < ids.indexOf("road-bridge-highway"))
             assertTrue(ids.indexOf("road-bridge-highway") < ids.indexOf("road-labels"))
         }
+    }
+
+    @Test
+    fun tomtomMapsBaseStyle_usesTomTomTilesAndFallsBackWithoutKey() {
+        val withKey = JSONObject(
+            SahlMapStyles.buildStyleJson(
+                theme = SahlMapStyles.MapTheme.DOHA_DUSK,
+                showTraffic = true,
+                tomtomApiKey = "tt-key-99",
+                labelLanguage = MapsPrefs.LabelLanguage.ARABIC,
+                mapBaseEngine = MapsPrefs.MapBaseEngine.TOMTOM_MAPS
+            )
+        )
+        assertEquals("Sahl TomTom Night", withKey.getString("name"))
+        val sources = withKey.getJSONObject("sources")
+        assertTrue(sources.has("tomtom-base"))
+        assertTrue(sources.has("tomtom-traffic"))
+        val url = sources.getJSONObject("tomtom-base").getJSONArray("tiles").getString(0)
+        assertTrue(url.contains("api.tomtom.com/map/1/tile/basic/night"))
+        assertTrue(url.contains("language=ar"))
+        assertTrue(url.contains("key=tt-key-99"))
+
+        val fallback = JSONObject(
+            SahlMapStyles.buildStyleJson(
+                theme = SahlMapStyles.MapTheme.DOHA_DUSK,
+                showTraffic = false,
+                tomtomApiKey = "",
+                mapBaseEngine = MapsPrefs.MapBaseEngine.TOMTOM_MAPS
+            )
+        )
+        assertEquals("Sahl Doha Obsidian", fallback.getString("name"))
+        assertTrue(fallback.getJSONObject("sources").has("openmaptiles"))
     }
 }

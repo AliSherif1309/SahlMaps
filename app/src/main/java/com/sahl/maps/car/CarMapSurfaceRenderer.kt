@@ -194,6 +194,7 @@ class CarMapSurfaceRenderer(
             mlMap.uiSettings.isLogoEnabled = false
             mlMap.uiSettings.isCompassEnabled = false
             applyVisibleAreaPadding(mlMap, mv)
+            app.prefs.registerOnChangeListener(prefsChangeListener)
             refreshStyle()
             recenter()
         }
@@ -382,7 +383,14 @@ class CarMapSurfaceRenderer(
         }
     }
 
+    private val prefsChangeListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        if (key == MapsPrefs.KEY_MAP_BASE_ENGINE) {
+            refreshStyle()
+        }
+    }
+
     override fun onSurfaceDestroyed(surfaceContainer: SurfaceContainer) {
+        app.prefs.unregisterOnChangeListener(prefsChangeListener)
         releaseSurface()
     }
 
@@ -401,7 +409,8 @@ class CarMapSurfaceRenderer(
             tomtomApiKey = app.prefs.tomtomApiKey,
             labelLanguage = app.prefs.labelLanguage,
             systemDarkMode = useDark,
-            highContrastCar = true
+            highContrastCar = true,
+            mapBaseEngine = app.prefs.mapBaseEngine
         )
         val showAlts = st.mode == NavMode.PREVIEW || st.mode == NavMode.NAVIGATING
         val activeAlts = if (showAlts) st.alternatives else emptyList()

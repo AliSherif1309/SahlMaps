@@ -12,8 +12,11 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
@@ -42,8 +45,12 @@ class NavigationEngine(
     private val client: TomTomClient = TomTomClient(),
     private val enableVoice: Boolean = true,
     private val roadReports: RoadReportsStore? = null,
-    private val cameraStore: CameraStore? = null
+    private val cameraStore: CameraStore? = null,
+    private val googleClient: GoogleRoutesClient = GoogleRoutesClient()
 ) {
+
+    private val _notices = MutableSharedFlow<String>(extraBufferCapacity = 4)
+    val notices: SharedFlow<String> = _notices.asSharedFlow()
     @OptIn(ExperimentalCoroutinesApi::class)
     private val navDispatcher = Dispatchers.Default.limitedParallelism(1)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -510,8 +517,12 @@ class NavigationEngine(
         travelModeOverride: TravelMode? = null,
         isReroute: Boolean = false
     ) {
-        val key = prefs.tomtomApiKey
-        if (key.isBlank()) {
+        val tomtomKey = prefs.tomtomApiKey
+        val googleKey = prefs.googlePlacesApiKey
+        val requestedEngine = prefs.routingEngine
+        val hasUsableKey = tomtomKey.isNotBlank() ||
+            (requestedEngine == MapsPrefs.RoutingEngine.GOOGLE_ROUTES && googleKey.isNotBlank())
+        if (!hasUsableKey) {
             _state.update {
                 it.copy(
                     isRerouting = false,
@@ -528,25 +539,30 @@ class NavigationEngine(
         val reqGen = routingGeneration.incrementAndGet()
         val prevRouteId = _state.value.routeId
         routingJob = scope.launch {
-            val result = client.calculateRoutes(
+            val outcome = RoutingCoordinator.calculateRoutes(
+                requestedEngine = requestedEngine,
                 origin = _state.value.currentLocation,
                 destination = destination,
                 language = apiLanguageTag(),
-                apiKey = key,
+                tomtomApiKey = tomtomKey,
+                googleApiKey = googleKey,
                 avoidTolls = prefs.avoidTolls,
                 avoidHighways = prefs.avoidHighways,
                 avoidFerries = prefs.avoidFerries,
                 travelMode = mode,
                 maxAlternatives = if (waypoints.isNotEmpty()) 0 else 2,
                 waypoints = waypoints.map { it.point },
-                vehicleHeadingDeg = vehicleHeadingDeg
+                vehicleHeadingDeg = vehicleHeadingDeg,
+                tomtomClient = client,
+                googleClient = googleClient
             )
             // Drop stale response if a newer route request or stopNavigation() occurred
             if (reqGen != routingGeneration.get()) return@launch
             if (isReroute && (_state.value.mode != NavMode.NAVIGATING || _state.value.routeId != prevRouteId)) {
                 return@launch
             }
-            result.onSuccess { plans ->
+            emitFallbackNoticeIfNeeded(outcome.fallbackReason)
+            outcome.result.onSuccess { plans ->
                 rerouteFailureCount = 0
                 val withWp = plans.map { it.copy(waypoints = waypoints) }
                 applySelectedRoute(withWp, 0, autoStart, waypoints, mode, preserveTripStart = isReroute)
@@ -559,6 +575,8 @@ class NavigationEngine(
                 val friendlyMsg = when (err) {
                     is TomTomQuotaException -> appContext.getString(R.string.route_error_quota)
                     is TomTomAuthException -> appContext.getString(R.string.route_error_auth)
+                    is GoogleRoutesQuotaException -> appContext.getString(R.string.route_error_quota)
+                    is GoogleRoutesAuthException -> appContext.getString(R.string.route_error_auth)
                     else -> err.message ?: appContext.getString(R.string.route_error)
                 }
                 _state.update {
@@ -569,6 +587,17 @@ class NavigationEngine(
                 }
             }
         }
+    }
+
+    private fun emitFallbackNoticeIfNeeded(reason: RoutingCoordinator.FallbackReason?) {
+        if (reason == null) return
+        val resId = when (reason) {
+            RoutingCoordinator.FallbackReason.MISSING_GOOGLE_KEY -> R.string.routing_fallback_google_missing_key
+            RoutingCoordinator.FallbackReason.GOOGLE_QUOTA -> R.string.routing_fallback_google_quota
+            RoutingCoordinator.FallbackReason.GOOGLE_AUTH -> R.string.routing_fallback_google_auth
+            RoutingCoordinator.FallbackReason.GOOGLE_UNAVAILABLE -> R.string.routing_fallback_google_unavailable
+        }
+        _notices.tryEmit(appContext.getString(resId))
     }
 
     fun selectAlternativeRoute(index: Int, silentAutoAdopt: Boolean = false) {
@@ -1302,19 +1331,25 @@ class NavigationEngine(
         lastAltRefreshPos = origin
         fasterRouteJob?.cancel()
         fasterRouteJob = scope.launch {
-            client.calculateRoutes(
+            val outcome = RoutingCoordinator.calculateRoutes(
+                requestedEngine = prefs.routingEngine,
                 origin = origin,
                 destination = route.destination,
                 language = apiLanguageTag(),
-                apiKey = prefs.tomtomApiKey,
+                tomtomApiKey = prefs.tomtomApiKey,
+                googleApiKey = prefs.googlePlacesApiKey,
                 avoidTolls = prefs.avoidTolls,
                 avoidHighways = prefs.avoidHighways,
                 avoidFerries = prefs.avoidFerries,
                 travelMode = TravelMode.CAR,
                 maxAlternatives = 2,
                 waypoints = emptyList(),
-                vehicleHeadingDeg = heading
-            ).onSuccess { plans ->
+                vehicleHeadingDeg = heading,
+                tomtomClient = client,
+                googleClient = googleClient
+            )
+            emitFallbackNoticeIfNeeded(outcome.fallbackReason)
+            outcome.result.onSuccess { plans ->
                 val doneAt = System.currentTimeMillis()
                 lastFasterRouteCheckMs = doneAt
                 lastAltRefreshPos = origin
