@@ -342,10 +342,10 @@ class CarNavigationScreen(
                     Action.Builder()
                         .setTitle(carContext.getString(R.string.car_favorites_label))
                         .setOnClickListener {
-                            val saved = buildList {
-                                app.savedPlaces.home?.let { add(it) }
-                                app.savedPlaces.work?.let { add(it) }
-                                val seen = map { it.id }.toMutableSet()
+                            val saved = buildList<com.sahl.maps.data.PlaceResult> {
+                                val seen = mutableSetOf<String>()
+                                app.savedPlaces.home?.let { if (seen.add(it.id)) add(it) }
+                                app.savedPlaces.work?.let { if (seen.add(it.id)) add(it) }
                                 app.savedPlaces.getFavorites().forEach { if (seen.add(it.id)) add(it) }
                                 app.savedPlaces.getRecents().forEach { if (seen.add(it.id)) add(it) }
                             }
