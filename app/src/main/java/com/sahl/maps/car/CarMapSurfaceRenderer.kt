@@ -264,13 +264,13 @@ class CarMapSurfaceRenderer(
     }
 
     private fun positionSpeedHudInsideSafeArea(surfaceWidth: Int, surfaceHeight: Int) {
-        val safe = lastStableArea ?: lastVisibleArea ?: return
         val w = surfaceWidth.takeIf { it > 0 } ?: rootFrame?.width ?: return
         val h = surfaceHeight.takeIf { it > 0 } ?: rootFrame?.height ?: return
         if (w <= 0 || h <= 0) return
+        val safe = resolveSafeHudArea(lastVisibleArea, lastStableArea, w, h) ?: return
 
         val density = (presentation?.context ?: carContext).resources.displayMetrics.density
-        val marginPx = (12f * density).toInt()
+        val marginPx = (HUD_EDGE_MARGIN_DP * density).toInt()
 
         val hud = speedHudView
         val lp = hud?.layoutParams as? FrameLayout.LayoutParams
@@ -279,13 +279,16 @@ class CarMapSurfaceRenderer(
                 safe.width() >= (220f * density)
             hud.visibility = if (shouldShow) View.VISIBLE else View.GONE
             if (shouldShow) {
-                val rightInset = (w - safe.right).coerceAtLeast(0)
-                val bottomInset = (h - safe.bottom).coerceAtLeast(0)
-                val nextRight = rightInset + marginPx
-                val nextBottom = bottomInset + marginPx
-                if (lp.gravity != (Gravity.BOTTOM or Gravity.RIGHT) || lp.rightMargin != nextRight || lp.bottomMargin != nextBottom) {
+                val (nextRight, nextBottom) = computeSpeedHudMargins(safe, w, h, marginPx)
+                if (lp.gravity != (Gravity.BOTTOM or Gravity.RIGHT) ||
+                    lp.leftMargin != 0 ||
+                    lp.topMargin != 0 ||
+                    lp.rightMargin != nextRight ||
+                    lp.bottomMargin != nextBottom
+                ) {
                     lp.gravity = Gravity.BOTTOM or Gravity.RIGHT
                     lp.leftMargin = 0
+                    lp.topMargin = 0
                     lp.rightMargin = nextRight
                     lp.bottomMargin = nextBottom
                     hud.layoutParams = lp
@@ -657,5 +660,59 @@ class CarMapSurfaceRenderer(
         runCatching { carContext.getCarService(AppManager::class.java).setSurfaceCallback(null) }
         releaseSurface()
         scope.cancel()
+    }
+
+    internal companion object {
+        const val HUD_EDGE_MARGIN_DP = 12f
+
+        /**
+         * Returns the safe inner rect constrained strictly inside both [visibleArea] and
+         * [stableArea] (when available), clamped to the surface bounds `[0..surfaceWidth, 0..surfaceHeight]`.
+         */
+        fun resolveSafeHudArea(
+            visibleArea: Rect?,
+            stableArea: Rect?,
+            surfaceWidth: Int,
+            surfaceHeight: Int
+        ): Rect? {
+            if (surfaceWidth <= 0 || surfaceHeight <= 0) return null
+            val va = visibleArea?.let { clampRect(it, surfaceWidth, surfaceHeight) }
+            val sa = stableArea?.let { clampRect(it, surfaceWidth, surfaceHeight) }
+            return when {
+                va != null && sa != null -> {
+                    val inter = Rect(
+                        maxOf(va.left, sa.left),
+                        maxOf(va.top, sa.top),
+                        minOf(va.right, sa.right),
+                        minOf(va.bottom, sa.bottom)
+                    )
+                    if (inter.left < inter.right && inter.top < inter.bottom) inter else sa
+                }
+                sa != null -> sa
+                va != null -> va
+                else -> null
+            }
+        }
+
+        private fun clampRect(r: Rect, maxW: Int, maxH: Int): Rect = Rect(
+            r.left.coerceIn(0, maxW),
+            r.top.coerceIn(0, maxH),
+            r.right.coerceIn(0, maxW),
+            r.bottom.coerceIn(0, maxH)
+        )
+
+        /**
+         * Computes physical `(rightMargin, bottomMargin)` inside [safe] with [marginPx] edge clearance.
+         */
+        fun computeSpeedHudMargins(
+            safe: Rect,
+            surfaceWidth: Int,
+            surfaceHeight: Int,
+            marginPx: Int
+        ): Pair<Int, Int> {
+            val rightInset = (surfaceWidth - safe.right).coerceAtLeast(0)
+            val bottomInset = (surfaceHeight - safe.bottom).coerceAtLeast(0)
+            return (rightInset + marginPx) to (bottomInset + marginPx)
+        }
     }
 }
