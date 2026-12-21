@@ -532,6 +532,22 @@ object MapRouteRenderer {
         return ((currentDeg + delta * alpha) % 360f + 360f) % 360f
     }
 
+    /**
+     * Returns the heading for the navigation car puck. When actively navigating and snapped
+     * onto the route polyline, locks the puck heading tightly to the active route segment
+     * bearing so it never drifts or tilts relative to the route line.
+     */
+    internal fun resolveNavigationPuckBearing(
+        rawBearing: Float,
+        snappedSegmentBearing: Float?,
+        isActiveNav: Boolean
+    ): Float {
+        if (isActiveNav && snappedSegmentBearing != null && snappedSegmentBearing.isFinite()) {
+            return ((snappedSegmentBearing % 360f) + 360f) % 360f
+        }
+        return if (rawBearing.isFinite()) ((rawBearing % 360f) + 360f) % 360f else 0f
+    }
+
     internal fun navAdaptiveCamera(speedKmh: Float): Pair<Double, Double> {
         val safeSpeed = if (speedKmh.isFinite()) speedKmh else 0f
         val ratio = safeSpeed.coerceIn(0f, 120f) / 120.0
@@ -1066,6 +1082,8 @@ object MapRouteRenderer {
                 iconSize(resolvedSize),
                 iconAllowOverlap(true),
                 iconIgnorePlacement(true),
+                iconAnchor(Property.ICON_ANCHOR_CENTER),
+                iconOffset(arrayOf(0f, 0f)),
                 iconRotationAlignment(Property.ICON_ROTATION_ALIGNMENT_MAP),
                 iconPitchAlignment(studioPuckPitchAlignment(puckStyle))
             )
@@ -1489,6 +1507,8 @@ object MapRouteRenderer {
                         }
                     ),
                     iconRotate(Expression.coalesce(Expression.get("bearing"), Expression.literal(0.0))),
+                    iconAnchor(Property.ICON_ANCHOR_CENTER),
+                    iconOffset(arrayOf(0f, 0f)),
                     iconRotationAlignment(Property.ICON_ROTATION_ALIGNMENT_MAP),
                     iconPitchAlignment(
                         if (useStudioVehiclePuck) studioPuckPitchAlignment(currentVehiclePuckStyle)
@@ -2472,6 +2492,7 @@ class ChoreographerNavLoop(
             lon = sp.lon + (tp.lon - sp.lon) * frac
         )
         val rawPuckB = ((startBearing + bearingDelta * frac) % 360f + 360f) % 360f
+        var snappedSegBearing: Float? = null
         val geom = cachedGeom
         if (isActiveNav && geom != null && routePoints.size >= 2) {
             val snap = GeoMath.snapToPolylineBearingAware(
@@ -2489,9 +2510,14 @@ class ChoreographerNavLoop(
                 )
             ) {
                 puckPt = snap.snappedPoint
+                snappedSegBearing = geom.segmentBearings.getOrNull(snap.segmentIndex)?.takeIf { it.isFinite() }
             }
         }
-        val puckB = rawPuckB
+        val puckB = MapRouteRenderer.resolveNavigationPuckBearing(
+            rawBearing = rawPuckB,
+            snappedSegmentBearing = snappedSegBearing,
+            isActiveNav = isActiveNav
+        )
         val puckAcc = startAccuracy + (targetAccuracy - startAccuracy) * frac
 
         // Stationary sleep: skip redundant moveCamera / GeoJSON updates when settled & stopped.
@@ -2515,7 +2541,11 @@ class ChoreographerNavLoop(
 
         val camTarget = if (isActiveNav) {
             val predLookAhead = (11.0 + speedKmh * 0.10).coerceIn(11.0, 22.0)
-            val predBearing = if (distanceToNextStepMeters in 1..80) {
+            val predBearing = if (snappedSegBearing != null) {
+                // Keep camera heading locked to the same route segment bearing as the puck
+                // so the 3D car sprite does not tilt relative to the route line.
+                puckB
+            } else if (distanceToNextStepMeters in 1..80) {
                 puckB
             } else {
                 MapRouteRenderer.computePredictiveBearing(
