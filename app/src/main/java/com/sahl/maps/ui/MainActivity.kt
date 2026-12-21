@@ -729,12 +729,8 @@ class MainActivity : AppCompatActivity(), LocationListener {
         searchBarCard.setCardBackgroundColor(pal.glassSurface)
         searchBarCard.strokeColor = focusStroke
 
-        val hazeColors = if (isDark) {
-            intArrayOf(0xE8091E18.toInt(), 0x78091E18.toInt(), 0x00091E18)
-        } else {
-            intArrayOf(0xE8F3EFE6.toInt(), 0x78F3EFE6.toInt(), 0x00F3EFE6)
-        }
-        horizonHazeView.background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, hazeColors)
+        horizonHazeView.background = HorizonHazePolicy.createDrawable(isDark)
+        HorizonHazePolicy.applyTilt(horizonHazeView, map?.cameraPosition?.tilt ?: 0.0)
         searchSettingsDivider.setBackgroundColor(pal.divider)
         searchInput.setTextColor(pal.textPrimary)
         searchInput.setHintTextColor(pal.textSecondary)
@@ -894,6 +890,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
         })
 
         mlMap.addOnCameraMoveListener {
+            HorizonHazePolicy.applyTilt(horizonHazeView, mlMap.cameraPosition.tilt)
             val bearing = mlMap.cameraPosition.bearing.toFloat()
             val showCompass = abs(bearing) > 2f && abs(bearing - 360f) > 2f
             val newVis = if (showCompass) View.VISIBLE else View.GONE
@@ -908,6 +905,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
         }
 
         mlMap.addOnCameraIdleListener {
+            HorizonHazePolicy.applyTilt(horizonHazeView, mlMap.cameraPosition.tilt)
             refreshIncidentsForVisibleBounds(force = false)
         }
 
@@ -3736,14 +3734,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
                 it.maneuver != ManeuverKind.ARRIVE && it.maneuver != ManeuverKind.DEPART
             }?.point
         } else null
-        val targetHazeAlpha = when {
-            isNav && !isOverviewMode -> 1f
-            (map?.cameraPosition?.tilt ?: 0.0) > 20.0 -> 0.55f
-            else -> 0.68f
-        }
-        if (horizonHazeView.alpha != targetHazeAlpha) {
-            horizonHazeView.animate().alpha(targetHazeAlpha).setDuration(260L).start()
-        }
+        HorizonHazePolicy.applyTilt(horizonHazeView, map?.cameraPosition?.tilt ?: 0.0)
 
         if (modeChanged && isActivelyNavigating) {
             triggerNavCameraSwoop(durationMs = MapRouteRenderer.DEFAULT_SWOOP_DURATION_MS)

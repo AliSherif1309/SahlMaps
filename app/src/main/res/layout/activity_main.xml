@@ -18,6 +18,7 @@
         android:layout_height="150dp"
         android:layout_gravity="top"
         android:alpha="0"
+        android:visibility="invisible"
         android:clickable="false"
         android:focusable="false" />
 

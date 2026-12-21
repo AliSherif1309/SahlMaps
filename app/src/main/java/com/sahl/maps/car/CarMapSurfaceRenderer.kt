@@ -28,6 +28,7 @@ import com.sahl.maps.nav.CameraAlertEngine
 import com.sahl.maps.nav.FreeDriveCameraPolicy
 import com.sahl.maps.ui.ChoreographerNavLoop
 import com.sahl.maps.ui.Formatters
+import com.sahl.maps.ui.HorizonHazePolicy
 import com.sahl.maps.ui.MapRouteRenderer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -62,6 +63,7 @@ class CarMapSurfaceRenderer(
     private var presentation: Presentation? = null
     private var rootFrame: FrameLayout? = null
     private var mapView: MapView? = null
+    private var horizonHazeView: View? = null
     private var speedHudView: CarSpeedHudView? = null
     private var map: MapLibreMap? = null
     private var lastStableArea: Rect? = null
@@ -155,6 +157,22 @@ class CarMapSurfaceRenderer(
             )
         )
 
+        val carDensity = pCtx.resources.displayMetrics.density
+        val haze = View(pCtx).apply {
+            alpha = 0f
+            visibility = View.INVISIBLE
+            isClickable = false
+            isFocusable = false
+        }
+        container.addView(
+            haze,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                HorizonHazePolicy.computeCarHazeHeightPx(height, carDensity),
+                Gravity.TOP
+            )
+        )
+
         val hud = CarSpeedHudView(pCtx)
         val hudLp = FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -164,6 +182,7 @@ class CarMapSurfaceRenderer(
         container.addView(hud, hudLp)
         container.addOnLayoutChangeListener { _, l, t, r, b, oldL, oldT, oldR, oldB ->
             if ((r - l) != (oldR - oldL) || (b - t) != (oldB - oldT)) {
+                updateCarHorizonHazeSize(b - t)
                 positionSpeedHudInsideSafeArea(r - l, b - t)
             }
         }
@@ -178,10 +197,12 @@ class CarMapSurfaceRenderer(
         presentation = pres
         rootFrame = container
         mapView = mv
+        horizonHazeView = haze
         speedHudView = hud
 
         val curState = app.navEngine.state.value
         val useDark = useDarkEmeraldOnCar()
+        haze.background = HorizonHazePolicy.createDrawable(useDark)
         hud.setDarkTheme(useDark)
         hud.update(
             speedKmh = curState.speedKmh,
@@ -198,6 +219,13 @@ class CarMapSurfaceRenderer(
             mlMap.uiSettings.isAttributionEnabled = false
             mlMap.uiSettings.isLogoEnabled = false
             mlMap.uiSettings.isCompassEnabled = false
+            mlMap.addOnCameraMoveListener {
+                updateCarHorizonHaze(mlMap.cameraPosition.tilt)
+            }
+            mlMap.addOnCameraIdleListener {
+                updateCarHorizonHaze(mlMap.cameraPosition.tilt)
+            }
+            updateCarHorizonHaze(mlMap.cameraPosition.tilt)
             applyVisibleAreaPadding(mlMap, mv)
             app.prefs.unregisterOnChangeListener(prefsChangeListener)
             app.prefs.registerOnChangeListener(prefsChangeListener)
@@ -439,6 +467,8 @@ class CarMapSurfaceRenderer(
         val showAlts = st.mode == NavMode.PREVIEW || st.mode == NavMode.NAVIGATING
         val activeAlts = if (showAlts) st.alternatives else emptyList()
         val mv = mapView
+        horizonHazeView?.background = HorizonHazePolicy.createDrawable(useDark)
+        updateCarHorizonHaze(mlMap.cameraPosition.tilt)
         speedHudView?.setDarkTheme(useDark)
         mlMap.setStyle(Style.Builder().fromJson(styleJson)) { style ->
             if (mapView !== mv) return@setStyle
@@ -689,6 +719,22 @@ class CarMapSurfaceRenderer(
         map?.animateCamera(CameraUpdateFactory.newCameraPosition(pos), 450)
     }
 
+    private fun updateCarHorizonHaze(tiltDegrees: Double) {
+        val haze = horizonHazeView ?: return
+        HorizonHazePolicy.applyTilt(haze, tiltDegrees)
+    }
+
+    private fun updateCarHorizonHazeSize(surfaceHeight: Int) {
+        val haze = horizonHazeView ?: return
+        val lp = haze.layoutParams as? FrameLayout.LayoutParams ?: return
+        val density = (presentation?.context ?: carContext).resources.displayMetrics.density
+        val nextH = HorizonHazePolicy.computeCarHazeHeightPx(surfaceHeight, density)
+        if (nextH > 0 && lp.height != nextH) {
+            lp.height = nextH
+            haze.layoutParams = lp
+        }
+    }
+
     private fun releaseSurface() {
         navFrameLoop.cancel()
         mapView?.let { mv ->
@@ -697,6 +743,7 @@ class CarMapSurfaceRenderer(
             mv.onDestroy()
         }
         mapView = null
+        horizonHazeView = null
         speedHudView = null
         rootFrame = null
         map = null

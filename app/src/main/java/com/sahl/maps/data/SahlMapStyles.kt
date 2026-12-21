@@ -244,8 +244,12 @@ object SahlMapStyles {
         val roadMotorway = when {
             vividCar -> "#8A764A"
             isDark -> "#4F462E"
-            brightCar -> "#FFFFFF"
-            else -> "#FFFFFF"
+            else -> "#FFF4D6"
+        }
+        val roadMotorwayCasing = when {
+            vividCar -> "#04110D"
+            isDark -> "#061510"
+            else -> "#B8913F"
         }
         val roadOutline = when {
             vividCar -> "#04110D"
@@ -418,20 +422,24 @@ object SahlMapStyles {
                     put("line-width", expZoomWidth(1.5, 11 to 2.0, 14 to 8.0, 17 to 22.0))
                 })
             })
-            // 2D building footprints at mid-zoom (13..15)
+            // 2D building footprints at mid-zoom (13..15) overlapping 3D fade-in to eliminate z14 pop-out gap
             put(JSONObject().apply {
                 put("id", "buildings-2d")
                 put("type", "fill")
                 put("source", "openmaptiles")
                 put("source-layer", "building")
                 put("minzoom", 13)
-                put("maxzoom", 14)
+                put("maxzoom", 15)
                 put("paint", JSONObject().apply {
                     put("fill-color", building)
-                    put("fill-opacity", if (isDark) 0.78 else 0.84)
+                    put("fill-opacity", JSONArray()
+                        .put("interpolate").put(JSONArray().put("linear"))
+                        .put(JSONArray().put("zoom"))
+                        .put(14.0).put(if (isDark) 0.78 else 0.84)
+                        .put(15.0).put(0.0))
                 })
             })
-            // Subtle 3D extruded buildings at zoom >= 15
+            // Translucent 3D extruded skyline at zoom >= 14, overlapping 2D fade-out and tapering at z >= 17.5
             put(JSONObject().apply {
                 put("id", "buildings-3d")
                 put("type", "fill-extrusion")
@@ -447,9 +455,9 @@ object SahlMapStyles {
                         .put(150).put(bldHigh))
                     put("fill-extrusion-height", JSONArray()
                         .put("min")
-                        .put(65)
+                        .put(125)
                         .put(
-                            JSONArray().put("*").put(0.45).put(
+                            JSONArray().put("*").put(0.65).put(
                                 JSONArray().put("coalesce")
                                     .put(JSONArray().put("get").put("render_height"))
                                     .put(10)
@@ -457,9 +465,9 @@ object SahlMapStyles {
                         ))
                     put("fill-extrusion-base", JSONArray()
                         .put("min")
-                        .put(60)
+                        .put(120)
                         .put(
-                            JSONArray().put("*").put(0.45).put(
+                            JSONArray().put("*").put(0.65).put(
                                 JSONArray().put("coalesce")
                                     .put(JSONArray().put("get").put("render_min_height"))
                                     .put(0)
@@ -469,7 +477,9 @@ object SahlMapStyles {
                         .put("interpolate").put(JSONArray().put("linear"))
                         .put(JSONArray().put("zoom"))
                         .put(14.0).put(0.0)
-                        .put(15.0).put(if (isDark) 0.45 else 0.72))
+                        .put(15.2).put(if (isDark) 0.54 else 0.50)
+                        .put(17.5).put(if (isDark) 0.54 else 0.50)
+                        .put(19.0).put(if (isDark) 0.36 else 0.34))
                     put("fill-extrusion-vertical-gradient", true)
                 })
             })
@@ -542,7 +552,7 @@ object SahlMapStyles {
                 put("filter", surfaceFilter(JSONArray().put("in").put("class").put("motorway").put("trunk")))
                 put("layout", JSONObject().put("line-cap", "round").put("line-join", "round"))
                 put("paint", JSONObject().apply {
-                    put("line-color", roadOutline)
+                    put("line-color", roadMotorwayCasing)
                     put("line-width", expZoomWidth(1.5, 6 to 1.8, 11 to 5.2, 14 to 11.2, 18 to 25.0))
                 })
             })
@@ -643,13 +653,20 @@ object SahlMapStyles {
                     put("line-width", carExpZoomWidth(1.5, 6 to 1.0, 11 to 3.0, 14 to 7.0, 18 to 18.0))
                 })
             })
-            // Bridge / overpass tier (drawn above surface roads with crisp outer dark casings & drop shadow)
+            // Bridge / overpass tier (drawn above surface roads with class-scaled dark casings & drop shadow)
             val bridgeCasingColor = when {
                 isDark -> "#030D09"
                 else -> "#1E332D"
             }
             val bridgeClasses = JSONArray().put("in").put("class")
                 .put("motorway").put("trunk").put("primary").put("secondary").put("tertiary").put("minor").put("service")
+            fun bridgeClassMatchWidth(highwayW: Double, arterialW: Double, minorW: Double): JSONArray =
+                JSONArray()
+                    .put("match")
+                    .put(JSONArray().put("get").put("class"))
+                    .put(JSONArray().put("motorway").put("trunk")).put(highwayW)
+                    .put(JSONArray().put("primary").put("secondary")).put(arterialW)
+                    .put(minorW)
             put(JSONObject().apply {
                 put("id", "road-bridge-shadow")
                 put("type", "line")
@@ -663,7 +680,12 @@ object SahlMapStyles {
                     put("line-opacity", if (isDark) 0.68 else 0.42)
                     put("line-blur", 2.8)
                     put("line-translate", JSONArray().put(0).put(3.0))
-                    put("line-width", expZoomWidth(1.5, 12 to 6.8, 14 to 13.8, 18 to 29.0))
+                    put("line-width", JSONArray()
+                        .put("interpolate").put(JSONArray().put("exponential").put(1.5))
+                        .put(JSONArray().put("zoom"))
+                        .put(12).put(bridgeClassMatchWidth(7.0, 5.6, 3.4))
+                        .put(14).put(bridgeClassMatchWidth(13.6, 10.8, 6.4))
+                        .put(18).put(bridgeClassMatchWidth(26.8, 22.0, 16.2)))
                 })
             })
             put(JSONObject().apply {
@@ -675,7 +697,13 @@ object SahlMapStyles {
                 put("layout", JSONObject().put("line-cap", "butt").put("line-join", "round"))
                 put("paint", JSONObject().apply {
                     put("line-color", bridgeCasingColor)
-                    put("line-width", expZoomWidth(1.5, 8 to 2.2, 12 to 6.2, 14 to 12.6, 18 to 27.0))
+                    put("line-width", JSONArray()
+                        .put("interpolate").put(JSONArray().put("exponential").put(1.5))
+                        .put(JSONArray().put("zoom"))
+                        .put(8).put(bridgeClassMatchWidth(2.2, 1.8, 1.0))
+                        .put(12).put(bridgeClassMatchWidth(6.2, 4.8, 2.8))
+                        .put(14).put(bridgeClassMatchWidth(12.2, 9.4, 5.4))
+                        .put(18).put(bridgeClassMatchWidth(24.5, 20.0, 14.2)))
                 })
             })
             put(JSONObject().apply {
@@ -775,7 +803,7 @@ object SahlMapStyles {
                     put("paint", JSONObject().put("raster-opacity", 0.88))
                 })
             }
-            // Selective landmark POIs (clean, uncluttered)
+            // Selective landmark POIs (priority-sorted & decluttered)
             put(JSONObject().apply {
                 put("id", "poi-landmarks")
                 put("type", "symbol")
@@ -790,7 +818,31 @@ object SahlMapStyles {
                     put("text-field", labelExpression())
                     put("text-font", JSONArray().put("Noto Sans Bold"))
                     put("text-size", expZoomWidth(1.2, 14 to 10.5, 17 to 12.5))
-                    put("text-padding", 8)
+                    put("symbol-sort-key", JSONArray()
+                        .put("+")
+                        .put(
+                            JSONArray()
+                                .put("match")
+                                .put(JSONArray().put("get").put("class"))
+                                .put("airport").put(10)
+                                .put("hospital").put(20)
+                                .put("shopping_mall").put(30)
+                                .put("stadium").put(30)
+                                .put("university").put(35)
+                                .put("place_of_worship").put(40)
+                                .put("museum").put(45)
+                                .put("park").put(50)
+                                .put("fuel").put(55)
+                                .put("attraction").put(60)
+                                .put(70)
+                        )
+                        .put(
+                            JSONArray()
+                                .put("min")
+                                .put(9)
+                                .put(JSONArray().put("coalesce").put(JSONArray().put("get").put("rank")).put(9))
+                        ))
+                    put("text-padding", 12)
                     put("text-max-width", 9)
                 })
                 put("paint", JSONObject().apply {
@@ -798,35 +850,56 @@ object SahlMapStyles {
                     put("text-halo-color", textHalo)
                     put("text-halo-width", 1.6)
                     put("text-halo-blur", 0.5)
+                    put("text-opacity", JSONArray()
+                        .put("interpolate").put(JSONArray().put("linear"))
+                        .put(JSONArray().put("zoom"))
+                        .put(14.0).put(0.0)
+                        .put(14.6).put(0.92))
                 })
             })
-            // Highway route shields
+            // Highway route shields (crisp viewport-aligned badges, short refs only, hierarchy-sorted)
             put(JSONObject().apply {
                 put("id", "highway-shields")
                 put("type", "symbol")
                 put("source", "openmaptiles")
                 put("source-layer", "transportation_name")
                 put("minzoom", 11)
-                put("filter", JSONArray().put("all")
-                    .put(JSONArray().put("in").put("class").put("motorway").put("trunk").put("primary"))
-                    .put(JSONArray().put("has").put("ref")))
+                put("filter", JSONArray()
+                    .put("all")
+                    .put(JSONArray().put("match")
+                        .put(JSONArray().put("get").put("class"))
+                        .put(JSONArray().put("motorway").put("trunk").put("primary"))
+                        .put(true)
+                        .put(false))
+                    .put(JSONArray().put("has").put("ref"))
+                    .put(JSONArray().put("<=")
+                        .put(JSONArray().put("length").put(JSONArray().put("to-string").put(JSONArray().put("get").put("ref"))))
+                        .put(8)))
                 put("layout", JSONObject().apply {
                     put("symbol-placement", "line")
-                    put("symbol-spacing", 480)
+                    put("symbol-spacing", 460)
+                    put("symbol-sort-key", JSONArray()
+                        .put("match")
+                        .put(JSONArray().put("get").put("class"))
+                        .put("motorway").put(1)
+                        .put("trunk").put(2)
+                        .put("primary").put(3)
+                        .put(4))
                     put("text-field", JSONArray().put("get").put("ref"))
                     put("text-font", JSONArray().put("Noto Sans Bold"))
-                    put("text-size", 11)
+                    put("text-size", expZoomWidth(1.2, 11 to 10.5, 16 to 12.5))
                     put("text-rotation-alignment", "viewport")
-                    put("text-padding", 6)
+                    put("text-pitch-alignment", "viewport")
+                    put("text-padding", 10)
                 })
                 put("paint", JSONObject().apply {
-                    put("text-color", if (isDark) "#F3D38A" else "#FFFFFF")
-                    put("text-halo-color", if (isDark) "#0E2D24" else "#0E4D3B")
-                    put("text-halo-width", 3.2)
-                    put("text-halo-blur", 0.2)
+                    put("text-color", if (isDark) "#F5D68B" else "#FFFFFF")
+                    put("text-halo-color", if (isDark) "#0B2820" else "#0D4A38")
+                    put("text-halo-width", 2.8)
+                    put("text-halo-blur", 0.15)
                 })
             })
-            // Road labels
+            // Road labels (priority-sorted so motorways/arterials always beat minor streets & alleys)
             put(JSONObject().apply {
                 put("id", "road-labels")
                 put("type", "symbol")
@@ -836,10 +909,21 @@ object SahlMapStyles {
                 put("layout", JSONObject().apply {
                     put("symbol-placement", "line")
                     put("symbol-spacing", 420)
+                    put("symbol-sort-key", JSONArray()
+                        .put("match")
+                        .put(JSONArray().put("get").put("class"))
+                        .put("motorway").put(1)
+                        .put("trunk").put(2)
+                        .put("primary").put(3)
+                        .put("secondary").put(4)
+                        .put("tertiary").put(5)
+                        .put("minor").put(7)
+                        .put("service").put(9)
+                        .put(10))
                     put("text-field", labelExpression())
                     put("text-font", JSONArray().put("Noto Sans Bold"))
                     put("text-size", expZoomWidth(1.2, 12 to 11.0, 16 to 13.5))
-                    put("text-padding", 4)
+                    put("text-padding", 6)
                     put("text-max-angle", 30)
                 })
                 put("paint", JSONObject().apply {
@@ -882,7 +966,7 @@ object SahlMapStyles {
             put("light", JSONObject().apply {
                 put("anchor", "viewport")
                 put("color", if (isDark) "#D6D2C4" else "#FFF1D0")
-                put("intensity", if (isDark) 0.42 else 0.36)
+                put("intensity", if (isDark) 0.55 else 0.50)
                 put("position", JSONArray().put(1.4).put(215).put(38))
             })
             put("sources", sources)
