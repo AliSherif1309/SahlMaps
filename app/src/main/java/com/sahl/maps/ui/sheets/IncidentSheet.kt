@@ -25,23 +25,31 @@ internal fun MainActivity.showIncidentSheet(inc: TrafficIncident) {
     val sheet = BottomSheetDialog(this)
     val pal = palette()
     val amberCol = ContextCompat.getColor(this, R.color.sahl_traffic_amber)
+    val kindLabel = when (inc.kind) {
+        com.sahl.maps.data.IncidentKind.ACCIDENT -> getString(R.string.incident_kind_accident)
+        com.sahl.maps.data.IncidentKind.ROADWORK -> getString(R.string.incident_kind_roadwork)
+        com.sahl.maps.data.IncidentKind.CLOSURE -> getString(R.string.incident_kind_closure)
+        com.sahl.maps.data.IncidentKind.JAM -> getString(R.string.incident_kind_jam)
+        com.sahl.maps.data.IncidentKind.OTHER -> getString(R.string.incident_kind_other)
+    }
 
     val root = createSheetRoot(this, pal).apply {
         addView(TextView(this@showIncidentSheet).apply {
-            text = if (inc.roadName.isNotBlank()) "${getString(R.string.incident_card_title)} · ${inc.roadName}"
-            else getString(R.string.incident_card_title)
+            text = if (inc.roadName.isNotBlank()) "$kindLabel · ${inc.roadName}" else kindLabel
             setTextColor(amberCol)
             textSize = 17f
             setTypeface(typeface, Typeface.BOLD)
             textAlignment = View.TEXT_ALIGNMENT_VIEW_START
         })
-        addView(TextView(this@showIncidentSheet).apply {
-            text = inc.description
-            setTextColor(pal.textPrimary)
-            textSize = 15f
-            textAlignment = View.TEXT_ALIGNMENT_VIEW_START
-            setPadding(0, dp(this@showIncidentSheet, 8f), 0, dp(this@showIncidentSheet, 6f))
-        })
+        if (inc.description.isNotBlank()) {
+            addView(TextView(this@showIncidentSheet).apply {
+                text = inc.description
+                setTextColor(pal.textPrimary)
+                textSize = 15f
+                textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+                setPadding(0, dp(this@showIncidentSheet, 8f), 0, dp(this@showIncidentSheet, 6f))
+            })
+        }
         if (inc.delaySeconds >= 60) {
             addView(TextView(this@showIncidentSheet).apply {
                 text = getString(R.string.incident_delay_fmt, inc.delaySeconds / 60)
@@ -49,6 +57,86 @@ internal fun MainActivity.showIncidentSheet(inc: TrafficIncident) {
                 textSize = 13f
                 textAlignment = View.TEXT_ALIGNMENT_VIEW_START
             })
+        }
+    }
+    sheet.setContentView(root)
+    sheet.show()
+}
+
+internal fun MainActivity.showCameraDetailSheet(cam: com.sahl.maps.data.CameraPin) {
+    val sheet = BottomSheetDialog(this)
+    val pal = palette()
+    val typeLabel = app.navEngine.cameraTypeLabel(cam.type)
+    val sourceLabel = when {
+        cam.isCustom -> getString(R.string.camera_source_custom)
+        cam.id.startsWith("imp", ignoreCase = true) || cam.id.startsWith("csv", ignoreCase = true) || cam.id.startsWith("geo", ignoreCase = true) ->
+            getString(R.string.camera_source_imported)
+        else -> getString(R.string.camera_source_osm)
+    }
+    val speedMatch = Regex("\\b(\\d{2,3})\\s*(?:km/h|kph)?\\b", RegexOption.IGNORE_CASE)
+        .find(cam.label)?.groupValues?.getOrNull(1)
+
+    val root = createSheetRoot(this, pal).apply {
+        addView(LinearLayout(this@showCameraDetailSheet).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            addView(ImageView(this@showCameraDetailSheet).apply {
+                setImageResource(R.drawable.ic_speed_camera)
+                imageTintList = android.content.res.ColorStateList.valueOf(if (pal.isDark) pal.gold else pal.emerald)
+            }, LinearLayout.LayoutParams(dp(this@showCameraDetailSheet, 26f), dp(this@showCameraDetailSheet, 26f)).apply {
+                marginEnd = dp(this@showCameraDetailSheet, 10f)
+            })
+            addView(TextView(this@showCameraDetailSheet).apply {
+                text = typeLabel
+                setTextColor(if (pal.isDark) pal.gold else pal.emerald)
+                textSize = 18f
+                setTypeface(typeface, Typeface.BOLD)
+                textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+            })
+        })
+        if (speedMatch != null) {
+            addView(TextView(this@showCameraDetailSheet).apply {
+                text = getString(R.string.camera_speed_limit_fmt, "$speedMatch ${getString(R.string.speed_unit)}")
+                setTextColor(pal.textPrimary)
+                textSize = 15f
+                setTypeface(typeface, Typeface.BOLD)
+                textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+                setPadding(0, dp(this@showCameraDetailSheet, 10f), 0, dp(this@showCameraDetailSheet, 4f))
+            })
+        } else if (cam.label.isNotBlank()) {
+            addView(TextView(this@showCameraDetailSheet).apply {
+                text = cam.label
+                setTextColor(pal.textPrimary)
+                textSize = 14f
+                textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+                setPadding(0, dp(this@showCameraDetailSheet, 10f), 0, dp(this@showCameraDetailSheet, 4f))
+            })
+        }
+        addView(TextView(this@showCameraDetailSheet).apply {
+            text = getString(R.string.camera_source_fmt, sourceLabel)
+            setTextColor(pal.textSecondary)
+            textSize = 13f
+            textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+            setPadding(0, dp(this@showCameraDetailSheet, 4f), 0, dp(this@showCameraDetailSheet, 12f))
+        })
+        if (cam.isCustom) {
+            addView(com.google.android.material.button.MaterialButton(this@showCameraDetailSheet).apply {
+                text = getString(R.string.action_delete)
+                setBackgroundColor(pal.innerBg)
+                setTextColor(ContextCompat.getColor(this@showCameraDetailSheet, R.color.sahl_traffic_red))
+                strokeColor = android.content.res.ColorStateList.valueOf(pal.hairline)
+                strokeWidth = dp(this@showCameraDetailSheet, 1f)
+                cornerRadius = dp(this@showCameraDetailSheet, 14f)
+                minHeight = dp(this@showCameraDetailSheet, 46f)
+                setOnClickListener {
+                    app.cameraStore.deleteCustomCamera(cam.id)
+                    map?.getStyle { style ->
+                        com.sahl.maps.ui.MapRouteRenderer.updateCameras(style, app.cameraStore.getAllCameras())
+                    }
+                    Toast.makeText(this@showCameraDetailSheet, R.string.camera_deleted_toast, Toast.LENGTH_SHORT).show()
+                    sheet.dismiss()
+                }
+            }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
         }
     }
     sheet.setContentView(root)

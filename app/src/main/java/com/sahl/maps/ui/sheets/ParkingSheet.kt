@@ -2,7 +2,9 @@ package com.sahl.maps.ui.sheets
 
 import android.content.res.ColorStateList
 import android.graphics.Typeface
+import android.text.InputType
 import android.view.View
+import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
@@ -17,6 +19,7 @@ import com.sahl.maps.ui.Formatters
 import com.sahl.maps.ui.MainActivity
 import com.sahl.maps.ui.createSheetRoot
 import com.sahl.maps.ui.dp
+import com.sahl.maps.ui.roundedDrawable
 import com.sahl.maps.ui.sahlOutlinedButton
 
 internal fun MainActivity.showParkingSheet(parked: ParkedCar) {
@@ -26,6 +29,19 @@ internal fun MainActivity.showParkingSheet(parked: ParkedCar) {
     val dist = GeoMath.distanceMeters(app.navEngine.state.value.displayLocation, parked.point).toInt()
     val timeStr = java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT)
         .format(java.util.Date(parked.savedAtMillis))
+
+    val noteInput = EditText(this).apply {
+        setText(parked.note)
+        hint = getString(R.string.parking_note_hint)
+        setTextColor(pal.textPrimary)
+        setHintTextColor(pal.textSecondary)
+        textSize = 14f
+        maxLines = 2
+        inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS
+        background = roundedDrawable(pal.innerBg, 12f, this@showParkingSheet, pal.hairline, 1f)
+        setPadding(dp(this@showParkingSheet, 12f), dp(this@showParkingSheet, 10f), dp(this@showParkingSheet, 12f), dp(this@showParkingSheet, 10f))
+        textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+    }
 
     val root = createSheetRoot(this, pal).apply {
         addView(TextView(this@showParkingSheet).apply {
@@ -43,7 +59,29 @@ internal fun MainActivity.showParkingSheet(parked: ParkedCar) {
             setTextColor(pal.textSecondary)
             textSize = 13f
             textAlignment = View.TEXT_ALIGNMENT_VIEW_START
-            setPadding(0, dp(this@showParkingSheet, 4f), 0, dp(this@showParkingSheet, 16f))
+            setPadding(0, dp(this@showParkingSheet, 4f), 0, dp(this@showParkingSheet, 12f))
+        })
+        addView(TextView(this@showParkingSheet).apply {
+            text = getString(R.string.parking_note_label)
+            setTextColor(pal.textPrimary)
+            textSize = 12.5f
+            setTypeface(typeface, Typeface.BOLD)
+            textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+            setPadding(0, 0, 0, dp(this@showParkingSheet, 4f))
+        })
+        addView(LinearLayout(this@showParkingSheet).apply {
+            orientation = LinearLayout.HORIZONTAL
+            addView(noteInput, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginEnd = dp(this@showParkingSheet, 8f)
+            })
+            addView(sahlOutlinedButton(getString(R.string.action_save), pal) {
+                app.savedPlaces.parkedCar = parked.copy(note = noteInput.text?.toString()?.trim().orEmpty())
+                Toast.makeText(this@showParkingSheet, R.string.parking_note_saved, Toast.LENGTH_SHORT).show()
+            }.apply {
+                setTextColor(if (pal.isDark) pal.gold else pal.emerald)
+            }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+            bottomMargin = dp(this@showParkingSheet, 14f)
         })
         addView(MaterialButton(this@showParkingSheet).apply {
             text = getString(R.string.parking_route_back)

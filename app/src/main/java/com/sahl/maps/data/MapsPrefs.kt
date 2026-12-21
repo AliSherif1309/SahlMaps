@@ -124,6 +124,18 @@ class MapsPrefs(context: Context) {
                 .apply()
         }
 
+    var showTrafficIncidents: Boolean
+        get() = prefs.getBoolean(KEY_TRAFFIC_INCIDENTS, true)
+        set(value) = prefs.edit().putBoolean(KEY_TRAFFIC_INCIDENTS, value).apply()
+
+    var showSpeedCameras: Boolean
+        get() = prefs.getBoolean(KEY_SPEED_CAMERAS, true)
+        set(value) = prefs.edit().putBoolean(KEY_SPEED_CAMERAS, value).apply()
+
+    var autoSaveParkingOnCarDisconnect: Boolean
+        get() = prefs.getBoolean(KEY_AUTO_SAVE_PARKING_CAR, true)
+        set(value) = prefs.edit().putBoolean(KEY_AUTO_SAVE_PARKING_CAR, value).apply()
+
     var puckSizeScale: Float
         get() = clampPuckSizeScale(prefs.getFloat(KEY_PUCK_SIZE_SCALE, DEFAULT_PUCK_SIZE_SCALE))
         set(value) {
@@ -136,6 +148,9 @@ class MapsPrefs(context: Context) {
         private const val KEY_THEME = "map_theme"
         private const val KEY_LABEL_LANG = "label_language"
         private const val KEY_TRAFFIC = "show_traffic"
+        private const val KEY_TRAFFIC_INCIDENTS = "show_traffic_incidents"
+        private const val KEY_SPEED_CAMERAS = "show_speed_cameras"
+        private const val KEY_AUTO_SAVE_PARKING_CAR = "auto_save_parking_car_disconnect"
         private const val KEY_VOICE = "voice_enabled"
         private const val KEY_PRAYER_ETA = "prayer_eta_enabled"
         private const val KEY_AVOID_TOLLS = "avoid_tolls"

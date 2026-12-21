@@ -344,4 +344,22 @@
     <string name="no_category_places">لا توجد أماكن في هذا التصنيف بعد.</string>
     <string name="set_home_prompt">تعيين المنزل</string>
     <string name="set_work_prompt">تعيين العمل</string>
+    <string name="settings_show_incidents">الحوادث المرورية</string>
+    <string name="settings_show_cameras">كاميرات السرعة والمخالفات</string>
+    <string name="settings_auto_save_parking">حفظ سيارتي تلقائيًا عند فصل Android Auto</string>
+    <string name="settings_auto_save_parking_sub">يحفظ موقع GPS عند إنهاء جلسة القيادة</string>
+    <string name="parking_note_label">ملاحظة الموقف (اختياري)</string>
+    <string name="parking_note_hint">مثال: دور 2 عمود B4</string>
+    <string name="parking_note_saved">تم حفظ ملاحظة الموقف</string>
+    <string name="camera_source_osm">OpenStreetMap</string>
+    <string name="camera_source_imported">مستورد</string>
+    <string name="camera_source_custom">محفوظ بواسطتك</string>
+    <string name="camera_speed_limit_fmt">حد السرعة: %1$s</string>
+    <string name="camera_source_fmt">المصدر: %1$s</string>
+    <string name="camera_deleted_toast">تم حذف الكاميرا</string>
+    <string name="incident_kind_accident">حادث</string>
+    <string name="incident_kind_roadwork">أعمال طريق</string>
+    <string name="incident_kind_closure">إغلاق طريق</string>
+    <string name="incident_kind_jam">ازدحام مروري</string>
+    <string name="incident_kind_other">تنبيه مروري</string>
 </resources>

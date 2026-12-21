@@ -311,6 +311,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
     private enum class PlacesTab { RECENT, FAVORITES, CATEGORIES }
     private var activePlacesTab: PlacesTab = PlacesTab.RECENT
     private var selectedCategoryFilter: PlaceCategory? = null
+    private val commutePeekLimiter = com.sahl.maps.nav.CommutePeekLimiter()
 
     private val voiceSearchLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -887,13 +888,36 @@ class MainActivity : AppCompatActivity(), LocationListener {
                 return@addOnMapClickListener true
             }
 
-            // Check incident markers next
-            val tappedIncident = st.incidents
-                .minByOrNull { GeoMath.distanceMeters(tapPt, it.point) }
-                ?.takeIf { GeoMath.distanceMeters(tapPt, it.point) <= 120.0 }
-            if (tappedIncident != null) {
-                showIncidentSheet(tappedIncident)
-                return@addOnMapClickListener true
+            // Check camera markers first when visible
+            if (app.prefs.showSpeedCameras) {
+                val camHit = runCatching {
+                    val tapScreen = mlMap.projection.toScreenLocation(latLng)
+                    mlMap.queryRenderedFeatures(tapScreen, MapRouteRenderer.LYR_CAMERAS).firstOrNull()
+                }.getOrNull()
+                val camId = camHit?.getStringProperty("id")
+                val tappedCam = if (camId != null) {
+                    app.cameraStore.getAllCameras().firstOrNull { it.id == camId }
+                } else {
+                    app.cameraStore.getAllCameras()
+                        .minByOrNull { GeoMath.distanceMeters(tapPt, it.point) }
+                        ?.takeIf { GeoMath.distanceMeters(tapPt, it.point) <= 90.0 }
+                }
+                if (tappedCam != null) {
+                    rootContainer.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+                    showCameraDetailSheet(tappedCam)
+                    return@addOnMapClickListener true
+                }
+            }
+
+            // Check incident markers next when visible
+            if (app.prefs.showTrafficIncidents) {
+                val tappedIncident = st.incidents
+                    .minByOrNull { GeoMath.distanceMeters(tapPt, it.point) }
+                    ?.takeIf { GeoMath.distanceMeters(tapPt, it.point) <= 120.0 }
+                if (tappedIncident != null) {
+                    showIncidentSheet(tappedIncident)
+                    return@addOnMapClickListener true
+                }
             }
 
             if ((st.mode == NavMode.PREVIEW || st.mode == NavMode.NAVIGATING) && st.alternatives.size > 1) {
@@ -3115,14 +3139,73 @@ class MainActivity : AppCompatActivity(), LocationListener {
 
     private fun shareActiveEta() {
         val st = app.navEngine.state.value
-        val destName = st.route?.destination?.name ?: return
+        val dest = st.route?.destination ?: return
+        val destName = dest.displayTitle.ifBlank { return }
         val arrivalClock = Formatters.formatArrivalClock(st.remainingTimeSeconds)
-        val durationStr = Formatters.formatDuration(this, st.remainingTimeSeconds)
-        val text = getString(R.string.share_eta_text_fmt, destName, arrivalClock, durationStr)
+        val isArabic = Locale.getDefault().language.equals("ar", ignoreCase = true)
+        val text = com.sahl.maps.nav.ShareEtaFormatter.format(
+            isArabic = isArabic,
+            destName = destName,
+            arrivalClock = arrivalClock,
+            remainingSeconds = st.remainingTimeSeconds,
+            lat = dest.point.lat,
+            lon = dest.point.lon
+        )
         startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"
             putExtra(Intent.EXTRA_TEXT, text)
         }, getString(R.string.share_eta_btn)))
+    }
+
+    private fun maybeRefreshCommuteBadges(st: NavState) {
+        if (st.mode != NavMode.EXPLORE || !st.hasLocationFix || !isNetworkOnline) return
+        val apiKey = app.prefs.tomtomApiKey
+        if (apiKey.isBlank()) return
+        val home = app.savedPlaces.home
+        val work = app.savedPlaces.work
+        if (home == null && work == null) return
+        val now = System.currentTimeMillis()
+        if (!commutePeekLimiter.shouldFetch(now)) return
+        commutePeekLimiter.markFetched(now)
+        val origin = st.displayLocation
+        val lang = if (Locale.getDefault().language.equals("ar", ignoreCase = true)) "ar" else "en-US"
+        lifecycleScope.launch {
+            val client = TomTomClient()
+            home?.let { place ->
+                val res = client.calculateRoutes(
+                    origin = origin,
+                    destination = place,
+                    language = lang,
+                    apiKey = apiKey,
+                    avoidTolls = app.prefs.avoidTolls,
+                    avoidHighways = app.prefs.avoidHighways,
+                    avoidFerries = app.prefs.avoidFerries,
+                    travelMode = TravelMode.CAR,
+                    maxAlternatives = 0
+                )
+                res.getOrNull()?.firstOrNull()?.let { route ->
+                    val mins = (route.travelTimeSeconds / 60).coerceAtLeast(1)
+                    chipHome.text = "${getString(R.string.chip_home)} · ${mins}m"
+                }
+            }
+            work?.let { place ->
+                val res = client.calculateRoutes(
+                    origin = origin,
+                    destination = place,
+                    language = lang,
+                    apiKey = apiKey,
+                    avoidTolls = app.prefs.avoidTolls,
+                    avoidHighways = app.prefs.avoidHighways,
+                    avoidFerries = app.prefs.avoidFerries,
+                    travelMode = TravelMode.CAR,
+                    maxAlternatives = 0
+                )
+                res.getOrNull()?.firstOrNull()?.let { route ->
+                    val mins = (route.travelTimeSeconds / 60).coerceAtLeast(1)
+                    chipWork.text = "${getString(R.string.chip_work)} · ${mins}m"
+                }
+            }
+        }
     }
 
     private fun observeNavState() {
@@ -3681,6 +3764,12 @@ class MainActivity : AppCompatActivity(), LocationListener {
                     MapRouteRenderer.updateIncidents(style, st.incidents)
                     MapRouteRenderer.updateRoadReports(style, st.roadReports)
                     MapRouteRenderer.updateCameras(style, app.cameraStore.getAllCameras())
+                    MapRouteRenderer.setOverlayVisibility(
+                        style = style,
+                        showIncidents = app.prefs.showTrafficIncidents,
+                        showCameras = app.prefs.showSpeedCameras
+                    )
+                    maybeRefreshCommuteBadges(st)
                     MapRouteRenderer.updateSavedPins(
                         style,
                         app.savedPlaces.home,
