@@ -825,26 +825,25 @@ object MapRouteRenderer {
                 style = Paint.Style.FILL
             }
         )
-        // Pill fill
+        // Pill fill (high-contrast solid dark emerald #F20D261F)
         val bgColor = when {
-            isSelected -> Color.parseColor("#0E4D3B")
-            isDark -> 0xEA0C241D.toInt()
+            isSelected -> 0xF20D261F.toInt()
+            isDark -> 0xF20D261F.toInt()
             else -> 0xF2FAF8F2.toInt()
         }
         canvas.drawRoundRect(rect, radius, radius, Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = bgColor
             style = Paint.Style.FILL
         })
-        // Pill border
+        // Pill border (crisp 1.5dp warm-gold #E5BC54)
         val strokeColor = when {
-            isSelected -> Color.parseColor("#D4A359")
-            isDark -> 0x55FFFFFF
-            else -> 0x330E4D3B
+            isDark || isSelected -> Color.parseColor("#E5BC54")
+            else -> Color.parseColor("#0E4D3B")
         }
         canvas.drawRoundRect(rect, radius, radius, Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = strokeColor
             style = Paint.Style.STROKE
-            strokeWidth = if (isSelected) 3.5f else 2.2f
+            strokeWidth = 3.5f
         })
         val baseline = rect.centerY() - (fm.ascent + fm.descent) / 2f
         canvas.drawText(label, rect.centerX() - textWidth / 2f, baseline, textPaint)
@@ -1162,13 +1161,13 @@ object MapRouteRenderer {
                 else -> "road-labels"
             }
 
-            // Inactive alternative routes (crisp muted teal-sage #5B8F82 with #15332B casing)
+            // High-contrast alternative routes (cool-silver #A8C2BA with bold #081B15 casing, +3dp wider)
             addLayerBelowIfMissing(
                 style,
                 LineLayer(LYR_ALT_ROUTES_CASING, SRC_ALT_ROUTES).withProperties(
-                    lineColor("#15332B"),
-                    lineOpacity(0.85f),
-                    lineWidth(zoomWidthExpr(1.4f, 8 to 7.0f, 13 to 11.5f, 17 to 15.5f)),
+                    lineColor("#081B15"),
+                    lineOpacity(0.95f),
+                    lineWidth(zoomWidthExpr(1.4f, 8 to 7.5f, 13 to 11.0f, 17 to 14.5f)),
                     lineCap(Property.LINE_CAP_ROUND),
                     lineJoin(Property.LINE_JOIN_ROUND)
                 ),
@@ -1177,8 +1176,8 @@ object MapRouteRenderer {
             addLayerBelowIfMissing(
                 style,
                 LineLayer(LYR_ALT_ROUTES, SRC_ALT_ROUTES).withProperties(
-                    lineColor("#5B8F82"),
-                    lineOpacity(0.85f),
+                    lineColor("#A8C2BA"),
+                    lineOpacity(0.92f),
                     lineWidth(zoomWidthExpr(1.4f, 8 to 4.5f, 13 to 8f, 17 to 11.5f)),
                     lineCap(Property.LINE_CAP_ROUND),
                     lineJoin(Property.LINE_JOIN_ROUND)
@@ -2023,6 +2022,9 @@ object MapRouteRenderer {
         st.etaPillJob = computeScope.launch {
             val entries = ArrayList<Triple<Int, GeoPoint, String>>(alternatives.size)
             alternatives.forEachIndexed { idx, alt ->
+                // During active navigation, hide the redundant "Fastest" label on the active route
+                // so only actionable alternative fork deltas appear on screen.
+                if (isNavigating && idx == selectedIndex) return@forEachIndexed
                 val anchor = if (isNavigating && idx != selectedIndex && !activeRoutePts.isNullOrEmpty()) {
                     AlternativeRoutePolicy.findForkPillAnchor(
                         altPoints = alt.points,
