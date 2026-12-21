@@ -114,6 +114,29 @@ object CameraAlertEngine {
     const val RED_LIGHT_HIGH_SPEED_KMH = 70f
     const val RED_LIGHT_TURN_NEAR_CAMERA_M = 120.0
 
+    /**
+     * Slices [routePoints] forward from [startIdx] by accumulated polyline distance (meters)
+     * rather than a fixed vertex count so dense curved interchanges (5–10m vertex spacing)
+     * still cover the full speed-adaptive camera lead distance (up to 600m+).
+     */
+    internal fun sliceUpcomingRouteByDistance(
+        routePoints: List<GeoPoint>,
+        startIdx: Int,
+        minForwardMeters: Double
+    ): List<GeoPoint>? {
+        if (routePoints.size < 2) return null
+        val safeStart = startIdx.coerceIn(0, (routePoints.lastIndex - 1).coerceAtLeast(0))
+        val targetMeters = minForwardMeters.coerceAtLeast(50.0)
+        var accMeters = 0.0
+        var endIdx = safeStart + 1
+        while (endIdx < routePoints.lastIndex) {
+            accMeters += GeoMath.distanceMeters(routePoints[endIdx - 1], routePoints[endIdx])
+            if (accMeters >= targetMeters) break
+            endIdx++
+        }
+        return if (endIdx > safeStart) routePoints.subList(safeStart, endIdx + 1) else null
+    }
+
     fun findVisibleApproachingCamera(
         cameras: List<CameraPin>,
         currentPos: GeoPoint,
@@ -132,9 +155,11 @@ object CameraAlertEngine {
         if (speedKmh.isFinite() && speedKmh < 8f) return null
 
         val useCorridor = routePoints != null && routePoints.size >= 2
-        val endIdx = if (useCorridor) (traversedPointIndex + 40).coerceAtMost(routePoints!!.lastIndex) else 0
         val startIdx = if (useCorridor) traversedPointIndex.coerceIn(0, (routePoints!!.lastIndex - 1).coerceAtLeast(0)) else 0
-        val upcomingSlice = if (useCorridor && endIdx > startIdx) routePoints!!.subList(startIdx, endIdx + 1) else null
+        val corridorForwardM = maxOf(alertRadiusMeters * 1.25, alertRadiusMeters + 100.0)
+        val upcomingSlice = if (useCorridor) {
+            sliceUpcomingRouteByDistance(routePoints!!, startIdx, corridorForwardM)
+        } else null
 
         var bestCamera: CameraPin? = null
         var bestDist = Double.POSITIVE_INFINITY

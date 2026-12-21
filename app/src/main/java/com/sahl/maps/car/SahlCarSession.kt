@@ -23,8 +23,10 @@ import com.sahl.maps.data.NavState
 import com.sahl.maps.nav.GpsFixDedupe
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 
@@ -38,6 +40,7 @@ class SahlCarSession(private val isCluster: Boolean = false) : Session() {
     private var lastTripKey: CarTemplateDeduplicator.Key? = null
     private var backupLocationManager: LocationManager? = null
     private var backupLocationListener: LocationListener? = null
+    private var backupGpsTimeoutJob: Job? = null
 
     override fun onCreateScreen(intent: Intent): Screen {
         val app = carContext.applicationContext as SahlMapsApp
@@ -69,13 +72,14 @@ class SahlCarSession(private val isCluster: Boolean = false) : Session() {
                         runCatching {
                             com.sahl.maps.nav.NavigationService.onCarSessionConnected(carContext)
                         }
-                        if (com.sahl.maps.nav.NavigationService.hasLocationPermission(carContext)) {
-                            registerBackupCarGps(app)
-                        }
-                    }
-                    scope.launch {
-                        app.navEngine.state.collectLatest { st ->
-                            syncNavigationManager(st)
+                        maybeRegisterBackupCarGps(app)
+                        scope.launch {
+                            app.navEngine.state.collectLatest { st ->
+                                if (st.hasLocationFix && com.sahl.maps.nav.NavigationService.serviceRunning) {
+                                    unregisterBackupCarGps()
+                                }
+                                syncNavigationManager(st)
+                            }
                         }
                     }
                 }
@@ -87,16 +91,15 @@ class SahlCarSession(private val isCluster: Boolean = false) : Session() {
                         runCatching {
                             com.sahl.maps.nav.NavigationService.onCarSessionConnected(carContext)
                         }
-                        if (backupLocationListener == null &&
-                            com.sahl.maps.nav.NavigationService.hasLocationPermission(carContext)
-                        ) {
-                            registerBackupCarGps(app)
-                        }
+                        maybeRegisterBackupCarGps(app)
                     }
                 }
 
                 override fun onStop(owner: LifecycleOwner) {
                     mapRenderer?.setHostVisible(false)
+                    if (!isCluster) {
+                        unregisterBackupCarGps()
+                    }
                 }
 
                 override fun onDestroy(owner: LifecycleOwner) {
@@ -128,6 +131,19 @@ class SahlCarSession(private val isCluster: Boolean = false) : Session() {
         return CarNavigationScreen(carContext, app, renderer)
     }
 
+    private fun maybeRegisterBackupCarGps(app: SahlMapsApp) {
+        if (backupLocationListener != null) return
+        if (!com.sahl.maps.nav.NavigationService.hasLocationPermission(carContext)) return
+        val needBackup = shouldUseBackupCarGps(
+            serviceRunning = com.sahl.maps.nav.NavigationService.serviceRunning,
+            hasLocationFix = app.navEngine.state.value.hasLocationFix,
+            msSinceLastFix = app.navEngine.msSinceLastFix()
+        )
+        if (needBackup) {
+            registerBackupCarGps(app)
+        }
+    }
+
     @SuppressLint("MissingPermission")
     private fun registerBackupCarGps(app: SahlMapsApp) {
         if (backupLocationListener != null) return
@@ -136,8 +152,8 @@ class SahlCarSession(private val isCluster: Boolean = false) : Session() {
             override fun onLocationChanged(location: Location) {
                 val hasBearing = location.hasBearing() && location.bearing.isFinite()
                 val bearing = if (hasBearing) location.bearing else Float.NaN
-                val speedMps = if (location.hasSpeed() && location.speed.isFinite()) location.speed else 0f
-                val accuracy = if (location.hasAccuracy() && location.accuracy.isFinite()) location.accuracy else 20f
+                val speedMps = if (location.hasSpeed() && location.speed.isFinite()) location.speed else -1f
+                val accuracy = if (location.hasAccuracy() && location.accuracy.isFinite()) location.accuracy else 60f
                 app.navEngine.submitLocationUpdate(
                     point = GeoPoint(location.latitude, location.longitude),
                     bearingDeg = bearing,
@@ -146,6 +162,9 @@ class SahlCarSession(private val isCluster: Boolean = false) : Session() {
                     hasBearing = hasBearing,
                     fixElapsedNanos = location.elapsedRealtimeNanos
                 )
+                if (com.sahl.maps.nav.NavigationService.serviceRunning) {
+                    unregisterBackupCarGps()
+                }
             }
         }
         backupLocationManager = lm
@@ -170,9 +189,18 @@ class SahlCarSession(private val isCluster: Boolean = false) : Session() {
                 )
             }
         }
+        backupGpsTimeoutJob?.cancel()
+        backupGpsTimeoutJob = scope.launch {
+            delay(BACKUP_GPS_MAX_DURATION_MS)
+            if (com.sahl.maps.nav.NavigationService.serviceRunning) {
+                unregisterBackupCarGps()
+            }
+        }
     }
 
     private fun unregisterBackupCarGps() {
+        backupGpsTimeoutJob?.cancel()
+        backupGpsTimeoutJob = null
         val lm = backupLocationManager
         val listener = backupLocationListener
         if (lm != null && listener != null) {
@@ -201,6 +229,7 @@ class SahlCarSession(private val isCluster: Boolean = false) : Session() {
     }
 
     private fun syncNavigationManager(st: NavState) {
+        if (isCluster) return
         val nm = navManager ?: return
         if (st.mode == NavMode.NAVIGATING) {
             if (!isCarNavStarted) {
@@ -252,5 +281,25 @@ class SahlCarSession(private val isCluster: Boolean = false) : Session() {
             }
         }
         return tripBuilder.build()
+    }
+
+    companion object {
+        internal const val BACKUP_GPS_STALE_FIX_MS = 8_000L
+        internal const val BACKUP_GPS_MAX_DURATION_MS = 15_000L
+
+        /**
+         * Backup AA GPS listener is strictly a short bootstrap fallback when [NavigationService]
+         * is not running yet or has not delivered a recent fix. Once [NavigationService] is running
+         * with a fresh fix, avoid holding duplicate 1Hz GPS+FUSED listeners.
+         */
+        internal fun shouldUseBackupCarGps(
+            serviceRunning: Boolean,
+            hasLocationFix: Boolean,
+            msSinceLastFix: Long
+        ): Boolean {
+            if (!serviceRunning) return true
+            if (!hasLocationFix) return true
+            return msSinceLastFix > BACKUP_GPS_STALE_FIX_MS
+        }
     }
 }

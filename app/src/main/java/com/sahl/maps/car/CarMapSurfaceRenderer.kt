@@ -242,6 +242,16 @@ class CarMapSurfaceRenderer(
             mv.onStart()
             mv.onResume()
             speedHudView?.setHostActive(true)
+            val cur = app.navEngine.state.value
+            lastMode = cur.mode
+            speedHudView?.update(
+                speedKmh = cur.speedKmh,
+                speedLimitKmh = cur.currentSpeedLimitKmh,
+                route = cur.route,
+                traversedPointIndex = cur.traversedPointIndex,
+                isNavigating = cur.mode == NavMode.NAVIGATING
+            )
+            positionSpeedHudInsideSafeArea(rootFrame?.width ?: 0, rootFrame?.height ?: 0)
             recenter()
         } else {
             navFrameLoop.cancel()
@@ -534,6 +544,10 @@ class CarMapSurfaceRenderer(
     }
 
     private fun renderNavState(st: NavState) {
+        if (!hostVisible) {
+            lastMode = st.mode
+            return
+        }
         val modeChanged = st.mode != lastMode
         lastMode = st.mode
         speedHudView?.update(
@@ -550,7 +564,6 @@ class CarMapSurfaceRenderer(
             if (mv != null && ml != null) applyVisibleAreaPadding(ml, mv)
         }
         val mlMap = map ?: return
-        if (!hostVisible) return
         val isNav = st.mode == NavMode.NAVIGATING
         val isPreview = st.mode == NavMode.PREVIEW
         val showAlts = isPreview || isNav
@@ -738,7 +751,9 @@ class CarMapSurfaceRenderer(
     }
 
     private fun releaseSurface() {
+        app.prefs.unregisterOnChangeListener(prefsChangeListener)
         navFrameLoop.cancel()
+        speedHudView?.setHostActive(false)
         mapView?.let { mv ->
             mv.onPause()
             mv.onStop()
@@ -758,6 +773,7 @@ class CarMapSurfaceRenderer(
     }
 
     fun release() {
+        app.prefs.unregisterOnChangeListener(prefsChangeListener)
         runCatching { carContext.getCarService(AppManager::class.java).setSurfaceCallback(null) }
         releaseSurface()
         scope.cancel()

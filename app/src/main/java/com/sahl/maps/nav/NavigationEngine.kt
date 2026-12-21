@@ -928,7 +928,8 @@ class NavigationEngine(
                     nowMs = nowMs,
                     voiceMuted = cur.voiceMuted,
                     routePoints = null,
-                    traversedIndex = 0
+                    traversedIndex = 0,
+                    accuracyMeters = safeAccuracy
                 )
             } else null
             _state.update {
@@ -969,6 +970,11 @@ class NavigationEngine(
         if (effectiveDestDist <= ARRIVAL_THRESHOLD_M ||
             (cur.remainingDistanceMeters in 1..35 && cur.currentStepIndex >= max(0, route.steps.lastIndex))
         ) {
+            routingGeneration.incrementAndGet()
+            routingJob?.cancel()
+            routingJob = null
+            fasterRouteJob?.cancel()
+            fasterRouteJob = null
             stopSimulation()
             tunnelDrJob?.cancel()
             tunnelDrJob = null
