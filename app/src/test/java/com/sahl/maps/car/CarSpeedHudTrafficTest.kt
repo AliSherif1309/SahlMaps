@@ -124,4 +124,36 @@ class CarSpeedHudTrafficTest {
         assertEquals(HudBorderStyle.OVERSPEED, state.borderStyle)
         assertEquals(2.0f, state.borderStyle.strokeWidthDp, 0.01f)
     }
+
+    @Test
+    fun hudWidth_remainsCompactAndConstant_whenSpeedLimitAndTrafficChange() {
+        val context = org.robolectric.RuntimeEnvironment.getApplication()
+        val density = context.resources.displayMetrics.density.coerceAtLeast(1f)
+        val view = CarSpeedHudView(context)
+        val unspec = android.view.View.MeasureSpec.makeMeasureSpec(0, android.view.View.MeasureSpec.UNSPECIFIED)
+
+        // Free drive, no speed limit
+        view.update(speedKmh = 50, speedLimitKmh = null, route = null, traversedPointIndex = 0, isNavigating = false)
+        view.measure(unspec, unspec)
+        val wNoLimit = view.measuredWidth
+        val hNoLimit = view.measuredHeight
+        assertTrue("HUD width should stay compact (<= 64dp), was ${wNoLimit / density}dp", wNoLimit <= (64f * density).toInt())
+
+        // Free drive, speed limit badge visible (e.g. 80)
+        view.update(speedKmh = 50, speedLimitKmh = 80, route = null, traversedPointIndex = 0, isNavigating = false)
+        view.measure(unspec, unspec)
+        assertEquals("Width must not expand when speed limit appears", wNoLimit, view.measuredWidth)
+        assertTrue("Height should grow vertically when speed limit appears", view.measuredHeight > hNoLimit)
+        val hWithLimit = view.measuredHeight
+
+        // Active navigation with 3-digit speed limit and heavy traffic delay row + traffic strip
+        val jamRoute = sampleRoute(
+            delaySec = 420,
+            sections = listOf(TrafficSection(0, 2, CongestionLevel.HEAVY, 420))
+        )
+        view.update(speedKmh = 110, speedLimitKmh = 120, route = jamRoute, traversedPointIndex = 0, isNavigating = true)
+        view.measure(unspec, unspec)
+        assertEquals("Width must not expand for 3-digit speed limit + delay row + traffic strip", wNoLimit, view.measuredWidth)
+        assertTrue("Height should grow vertically for delay row + traffic strip", view.measuredHeight > hWithLimit)
+    }
 }
