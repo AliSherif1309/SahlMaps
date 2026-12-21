@@ -91,6 +91,11 @@ object CameraAlertEngine {
      * In active navigation, matches strictly against the upcoming route corridor (~35m) ahead
      * of [traversedPointIndex]; in free-drive, uses a forward-vector cone <= 40°.
      */
+    const val RED_LIGHT_MAX_ACCURACY_M = 28f
+    const val RED_LIGHT_MAX_CORRIDOR_M = 20.0
+    const val RED_LIGHT_HIGH_SPEED_KMH = 70f
+    const val RED_LIGHT_TURN_NEAR_CAMERA_M = 120.0
+
     fun findVisibleApproachingCamera(
         cameras: List<CameraPin>,
         currentPos: GeoPoint,
@@ -101,7 +106,9 @@ object CameraAlertEngine {
         traversedPointIndex: Int = 0,
         alertRadiusMeters: Double = leadDistanceMetersForSpeed(speedKmh),
         activeCameraId: String? = null,
-        activeCameraMinDistMeters: Int? = null
+        activeCameraMinDistMeters: Int? = null,
+        accuracyMeters: Float = 0f,
+        upcomingTurnPoints: List<GeoPoint>? = null
     ): CameraAlertState? {
         if (cameras.isEmpty() || !currentPos.lat.isFinite() || !currentPos.lon.isFinite()) return null
         if (speedKmh.isFinite() && speedKmh < 8f) return null
@@ -115,6 +122,10 @@ object CameraAlertEngine {
         var bestDist = Double.POSITIVE_INFINITY
 
         for (cam in cameras) {
+            val isRedLight = cam.type == com.sahl.maps.data.CameraType.RED_LIGHT
+            // Suppress false RED_LIGHT alerts in tunnels/underpasses (degraded GPS accuracy)
+            if (isRedLight && accuracyMeters > RED_LIGHT_MAX_ACCURACY_M) continue
+
             val dist = GeoMath.distanceMeters(currentPos, cam.point)
             if (dist > alertRadiusMeters || dist >= bestDist) continue
 
@@ -141,10 +152,19 @@ object CameraAlertEngine {
 
             if (upcomingSlice != null) {
                 val distToRoute = GeoMath.distanceToPolylineMeters(cam.point, upcomingSlice)
-                if (distToRoute > 35.0) continue
+                val maxCorridor = if (isRedLight) RED_LIGHT_MAX_CORRIDOR_M else 35.0
+                if (distToRoute > maxCorridor) continue
                 // Require camera to lie strictly ahead of the current traversed segment on the route
                 val camSnap = GeoMath.snapToPolyline(cam.point, routePoints!!)
                 if (camSnap.segmentIndex < startIdx) continue
+
+                // Suppress false RED_LIGHT alerts when passing under/over at highway speed with no nearby turn
+                if (isRedLight && speedKmh.isFinite() && speedKmh > RED_LIGHT_HIGH_SPEED_KMH &&
+                    upcomingTurnPoints != null &&
+                    upcomingTurnPoints.none { GeoMath.distanceMeters(it, cam.point) <= RED_LIGHT_TURN_NEAR_CAMERA_M }
+                ) {
+                    continue
+                }
             }
 
             bestDist = dist

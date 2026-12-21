@@ -362,4 +362,11 @@
     <string name="incident_kind_closure">إغلاق طريق</string>
     <string name="incident_kind_jam">ازدحام مروري</string>
     <string name="incident_kind_other">تنبيه مروري</string>
+    <string name="car_categories_title">الفئات</string>
+    <string name="car_cat_fuel">محطات وقود</string>
+    <string name="car_cat_mosques">مساجد</string>
+    <string name="car_cat_food">مطاعم وكافيهات</string>
+    <string name="car_cat_pharmacies">صيدليات</string>
+    <string name="car_cat_parking">مواقف</string>
+    <string name="car_cat_hospitals">مستشفيات</string>
 </resources>

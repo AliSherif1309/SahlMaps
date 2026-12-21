@@ -340,14 +340,31 @@ class CarNavigationScreen(
                 )
                 builder.addAction(
                     Action.Builder()
-                        .setTitle(carContext.getString(R.string.car_stops_action))
-                        .setOnClickListener { screenManager.push(CarQuickStopsScreen(carContext, app, asWaypoint = false)) }
+                        .setTitle(carContext.getString(R.string.car_favorites_label))
+                        .setOnClickListener {
+                            val saved = buildList {
+                                app.savedPlaces.home?.let { add(it) }
+                                app.savedPlaces.work?.let { add(it) }
+                                val seen = map { it.id }.toMutableSet()
+                                app.savedPlaces.getFavorites().forEach { if (seen.add(it.id)) add(it) }
+                                app.savedPlaces.getRecents().forEach { if (seen.add(it.id)) add(it) }
+                            }
+                            screenManager.push(
+                                CarPlaceListScreen(
+                                    carContext = carContext,
+                                    app = app,
+                                    title = carContext.getString(R.string.car_favorites_label),
+                                    staticPlaces = saved,
+                                    asWaypointStop = false
+                                )
+                            )
+                        }
                         .build()
                 )
                 builder.addAction(
                     Action.Builder()
-                        .setIcon(CarIconCache.get(carContext, R.drawable.ic_report))
-                        .setOnClickListener { screenManager.push(CarReportScreen(carContext, app)) }
+                        .setIcon(CarIconCache.get(carContext, R.drawable.ic_layers))
+                        .setOnClickListener { screenManager.push(CarCategoriesScreen(carContext, app)) }
                         .build()
                 )
                 builder.addAction(
