@@ -38,10 +38,10 @@ internal data class HudTrafficState(
 )
 
 /**
- * Unified Android Auto Cockpit HUD combining:
- * - Row 1 (always): Current speed (km/h) + Speed Limit sign circle.
- * - Row 2 (nav only, when delay >= 60s or heavy jam ahead): glowing status dot + "+X min" delay.
- * - Row 3 (nav only): integrated 5dp capsule live trip traffic bar with warm-gold progress dot.
+ * Compact, fixed-width vertical Android Auto Cockpit HUD combining:
+ * - Top (conditional): circular road speed limit sign (red ring). Hiding it never changes width.
+ * - Middle (always): current speed with compact km/h label below.
+ * - Bottom (nav only): conditional compact "+X min" delay badge + integrated 5dp traffic strip.
  *
  * Pre-allocates all Paint/RectF objects so draw passes perform zero allocations.
  */
@@ -106,13 +106,13 @@ internal class CarSpeedHudView(context: Context) : View(context) {
         color = COLOR_TEXT_PRIMARY
         textAlign = Paint.Align.CENTER
         typeface = boldTypeface
-        textSize = dp(28f)
+        textSize = dp(25f)
     }
     private val unitTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = COLOR_GOLD
         textAlign = Paint.Align.CENTER
         typeface = mediumTypeface
-        textSize = dp(10.5f)
+        textSize = dp(9.5f)
     }
     private val limitFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.WHITE
@@ -121,13 +121,13 @@ internal class CarSpeedHudView(context: Context) : View(context) {
     private val limitRingPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = COLOR_LIMIT_RING
         style = Paint.Style.STROKE
-        strokeWidth = dp(4.5f)
+        strokeWidth = dp(4f)
     }
     private val limitTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = COLOR_LIMIT_TEXT
         textAlign = Paint.Align.CENTER
         typeface = boldTypeface
-        textSize = dp(18f)
+        textSize = dp(16f)
     }
     private val delayDotHaloPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = 0x55FFB300
@@ -141,7 +141,7 @@ internal class CarSpeedHudView(context: Context) : View(context) {
         color = COLOR_TRAFFIC_MOD
         textAlign = Paint.Align.LEFT
         typeface = boldTypeface
-        textSize = sp(11f)
+        textSize = sp(9.5f)
     }
     private val trackBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = COLOR_TRACK_TRAVERSED
@@ -173,17 +173,19 @@ internal class CarSpeedHudView(context: Context) : View(context) {
         strokeWidth = dp(1.2f)
     }
 
-    private val speedBoxWidthPx = dp(74f)
-    private val signDiameterPx = dp(50f)
-    private val gapPx = dp(10f)
-    private val padHPx = dp(10f)
-    private val row1HeightPx = dp(64f)
+    private val shadowPadPx = dp(2f)
+    private val fixedWidthPx = dp(FIXED_WIDTH_DP)
+    private val topPadPx = dp(6f)
+    private val bottomPadPx = dp(6f)
+    private val signDiameterPx = dp(44f)
+    private val signGapBottomPx = dp(4f)
+    private val speedRowHeightPx = dp(44f)
     private val delayTopMarginPx = dp(4f)
-    private val delayRowHeightPx = dp(15f)
-    private val trackTopMarginPx = dp(6f)
+    private val delayRowHeightPx = dp(14f)
+    private val trackTopMarginPx = dp(5f)
     private val trackHeightPx = dp(5f)
     private val trackBottomPadPx = dp(7f)
-    private val trackInsetHPx = dp(10f)
+    private val trackInsetHPx = dp(7f)
 
     fun update(
         speedKmh: Int,
@@ -290,21 +292,22 @@ internal class CarSpeedHudView(context: Context) : View(context) {
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val hasLimit = speedLimitKmh != null
-        val contentW = if (hasLimit) {
-            padHPx * 2f + speedBoxWidthPx + gapPx + signDiameterPx
-        } else {
-            padHPx * 2f + speedBoxWidthPx
+        var contentH = topPadPx
+        if (hasLimit) {
+            contentH += signDiameterPx + signGapBottomPx
         }
-        var contentH = row1HeightPx
+        contentH += speedRowHeightPx
         if (trafficState.showDelayRow) {
             contentH += delayTopMarginPx + delayRowHeightPx
         }
         if (trafficState.showTrafficTrack) {
             contentH += trackTopMarginPx + trackHeightPx + trackBottomPadPx
+        } else {
+            contentH += bottomPadPx
         }
         setMeasuredDimension(
-            (contentW + dp(4f)).toInt(),
-            (contentH + dp(4f)).toInt()
+            fixedWidthPx.toInt(),
+            (contentH + shadowPadPx * 2f).toInt()
         )
     }
 
@@ -316,47 +319,49 @@ internal class CarSpeedHudView(context: Context) : View(context) {
 
         val strokeHalf = borderPaint.strokeWidth / 2f
         val corner = dp(16f)
+        val centerX = w / 2f
 
         // Subtle drop shadow + dark emerald glass fill + priority border
-        cardRect.set(dp(2f), dp(2f), w - dp(2f), h - dp(2f))
+        cardRect.set(shadowPadPx, shadowPadPx, w - shadowPadPx, h - shadowPadPx)
         canvas.drawRoundRect(cardRect, corner, corner, shadowPaint)
 
         cardRect.set(strokeHalf, strokeHalf, w - strokeHalf, h - strokeHalf)
         canvas.drawRoundRect(cardRect, corner, corner, bgPaint)
         canvas.drawRoundRect(cardRect, corner, corner, borderPaint)
 
-        // Row 1: Speed + Speed Limit Circle
-        val row1Top = dp(2f)
-        val row1CenterY = row1Top + row1HeightPx / 2f
-        val speedCenterX = padHPx + dp(2f) + speedBoxWidthPx / 2f
-        val speedBaselineY = row1Top + row1HeightPx * 0.59f
-        canvas.drawText(speedKmh.toString(), speedCenterX, speedBaselineY, speedTextPaint)
-        canvas.drawText(unitLabel, speedCenterX, row1Top + row1HeightPx - dp(6f), unitTextPaint)
+        var cursorY = shadowPadPx + topPadPx
 
+        // Top (conditional): circular road speed limit sign
         val limit = speedLimitKmh
         if (limit != null) {
             val radius = signDiameterPx / 2f
-            val cx = padHPx + dp(2f) + speedBoxWidthPx + gapPx + radius
-            drawLimitSign(canvas, cx, row1CenterY, radius, limit)
+            val signCy = cursorY + radius
+            drawLimitSign(canvas, centerX, signCy, radius, limit)
+            cursorY += signDiameterPx + signGapBottomPx
         }
 
-        var cursorY = row1Top + row1HeightPx
+        // Middle (always): current speed + compact km/h label below
+        val speedBaselineY = cursorY + dp(27f)
+        val unitBaselineY = cursorY + dp(40f)
+        canvas.drawText(speedKmh.toString(), centerX, speedBaselineY, speedTextPaint)
+        canvas.drawText(unitLabel, centerX, unitBaselineY, unitTextPaint)
+        cursorY += speedRowHeightPx
 
-        // Row 2 (conditional): glowing status dot + "+X min"
+        // Bottom (nav only, conditional): compact glowing status dot + "+X min"
         if (trafficState.showDelayRow) {
             cursorY += delayTopMarginPx
             val rowCy = cursorY + delayRowHeightPx / 2f
-            val dotRadius = dp(3f) // 6dp dot
+            val dotRadius = dp(2.5f) // 5dp dot
             val delayText = runCatching {
                 context.getString(R.string.route_slower_fmt, trafficState.delayMinutes.coerceAtLeast(1))
             }.getOrDefault("+${trafficState.delayMinutes.coerceAtLeast(1)} min")
             val textW = delayTextPaint.measureText(delayText)
-            val groupGap = dp(5f)
+            val groupGap = dp(3.5f)
             val groupW = dotRadius * 2f + groupGap + textW
             val startX = (w - groupW) / 2f
 
             val dotCx = startX + dotRadius
-            canvas.drawCircle(dotCx, rowCy, dp(5f), delayDotHaloPaint)
+            canvas.drawCircle(dotCx, rowCy, dp(4f), delayDotHaloPaint)
             canvas.drawCircle(dotCx, rowCy, dotRadius, delayDotPaint)
 
             val fm = delayTextPaint.fontMetrics
@@ -365,12 +370,12 @@ internal class CarSpeedHudView(context: Context) : View(context) {
             cursorY += delayRowHeightPx
         }
 
-        // Row 3 (nav only): inset 5dp rounded capsule traffic track
+        // Bottom (nav only): inset 5dp rounded capsule traffic track
         if (trafficState.showTrafficTrack) {
             cursorY += trackTopMarginPx
             val r = route
-            val left = trackInsetHPx + dp(2f)
-            val right = (w - trackInsetHPx - dp(2f)).coerceAtLeast(left + 1f)
+            val left = trackInsetHPx + shadowPadPx
+            val right = (w - trackInsetHPx - shadowPadPx).coerceAtLeast(left + 1f)
             val top = cursorY
             val bottom = top + trackHeightPx
             val radius = trackHeightPx / 2f
@@ -417,12 +422,15 @@ internal class CarSpeedHudView(context: Context) : View(context) {
     private fun drawLimitSign(canvas: Canvas, cx: Float, cy: Float, radius: Float, limit: Int) {
         canvas.drawCircle(cx, cy, radius, limitFillPaint)
         canvas.drawCircle(cx, cy, radius - limitRingPaint.strokeWidth / 2f, limitRingPaint)
+        limitTextPaint.textSize = if (limit >= 100) dp(14f) else dp(16f)
         val fm = limitTextPaint.fontMetrics
         val textY = cy - (fm.ascent + fm.descent) / 2f
         canvas.drawText(limit.toString(), cx, textY, limitTextPaint)
     }
 
     internal companion object {
+        const val FIXED_WIDTH_DP = 62f
+
         const val COLOR_SHADOW = 0x55000000
         const val COLOR_BG_GLASS = 0xEB0A211B.toInt()
         const val COLOR_GOLD = 0xFFE5BC54.toInt()

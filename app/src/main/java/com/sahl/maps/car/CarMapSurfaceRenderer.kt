@@ -663,7 +663,7 @@ class CarMapSurfaceRenderer(
     }
 
     internal companion object {
-        const val HUD_EDGE_MARGIN_DP = 12f
+        const val HUD_EDGE_MARGIN_DP = 8f
 
         /**
          * Returns the safe inner rect constrained strictly inside both [visibleArea] and

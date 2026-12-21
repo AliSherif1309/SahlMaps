@@ -80,4 +80,32 @@ class CarSpeedHudPositionTest {
         val simPillParent = byId.getValue("btnSimPill").parentNode as Element
         assertEquals("left|bottom", simPillParent.getAttribute("android:layout_gravity"))
     }
+
+    @Test
+    fun leftAaCardsPushingStableAreaRightward_keepsHudPinnedRightWithPuckClearance() {
+        val marginDp = CarMapSurfaceRenderer.HUD_EDGE_MARGIN_DP
+        org.junit.Assert.assertTrue("Expected edge margin in 8..10dp, got $marginDp", marginDp in 8f..10f)
+
+        val surfaceW = 1280
+        val surfaceH = 720
+        val visible = Rect(0, 48, 1280, 680)
+        // Left AA maneuver/ETA card pushes stableArea.left far rightward
+        val stable = Rect(420, 48, 1280, 680)
+        val safe = CarMapSurfaceRenderer.resolveSafeHudArea(visible, stable, surfaceW, surfaceH)!!
+        assertEquals(1280, safe.right)
+        assertEquals(680, safe.bottom)
+
+        val marginPx = marginDp.toInt() // 1dp = 1px baseline check
+        val (rightMargin, bottomMargin) = CarMapSurfaceRenderer.computeSpeedHudMargins(safe, surfaceW, surfaceH, marginPx)
+        assertEquals(marginPx, rightMargin)
+        assertEquals(40 + marginPx, bottomMargin)
+
+        // Puck is centered horizontally inside visibleArea; compact HUD stays far to the right of it
+        val puckCenterX = (visible.left + visible.right) / 2
+        val hudLeftEdge = surfaceW - rightMargin - CarSpeedHudView.FIXED_WIDTH_DP.toInt()
+        org.junit.Assert.assertTrue(
+            "HUD left edge ($hudLeftEdge) must remain well right of puck center ($puckCenterX)",
+            hudLeftEdge > puckCenterX + 100
+        )
+    }
 }
