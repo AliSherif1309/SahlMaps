@@ -29,7 +29,7 @@ class SahlMapStylesTest {
         for (hex in listOf("#071813", "#07282A", "#0B241D", "#1B4B3E", "#235F4F", "#4F462E", "#061510", "#E5BC54")) {
             assertTrue("Missing Velvet-Emerald color $hex", json.contains(hex))
         }
-        assertTrue("3D buildings should fade to dark-emerald opacity", json.contains("0.45"))
+        assertTrue("3D buildings should fade to dark-emerald translucent opacity", json.contains("0.54"))
     }
 
     @Test
@@ -232,5 +232,89 @@ class SahlMapStylesTest {
             .first { it.getString("id") == "road-bridge-casing" }
         assertEquals("#1E332D", dayCasing.getJSONObject("paint").getString("line-color"))
         assertTrue(dayCasing.getJSONArray("filter").toString().contains("\"service\""))
+    }
+
+    @Test
+    fun skylineAndDepthPack_overlapsBuildingsBoostsLightTonesDayMotorwaysAndScalesBridges() {
+        val darkObj = JSONObject(
+            SahlMapStyles.buildStyleJson(SahlMapStyles.MapTheme.DOHA_DUSK, showTraffic = false, tomtomApiKey = "")
+        )
+        val dayObj = JSONObject(
+            SahlMapStyles.buildStyleJson(SahlMapStyles.MapTheme.DAYLIGHT_CREAM, showTraffic = false, tomtomApiKey = "")
+        )
+
+        // Boosted scene light intensity (0.55 dark / 0.50 day)
+        assertEquals(0.55, darkObj.getJSONObject("light").getDouble("intensity"), 0.001)
+        assertEquals(0.50, dayObj.getJSONObject("light").getDouble("intensity"), 0.001)
+
+        fun layerById(root: JSONObject, id: String): JSONObject {
+            val arr = root.getJSONArray("layers")
+            return (0 until arr.length()).map { arr.getJSONObject(it) }.first { it.getString("id") == id }
+        }
+
+        // z14 pop-out fix: buildings-2d fades 14.0 -> 15.0 (maxzoom 15) while buildings-3d fades in 14.0 -> 15.2
+        val b2dDark = layerById(darkObj, "buildings-2d")
+        assertEquals(15, b2dDark.getInt("maxzoom"))
+        val b2dOpacity = b2dDark.getJSONObject("paint").getJSONArray("fill-opacity")
+        assertEquals("interpolate", b2dOpacity.getString(0))
+        assertEquals(14.0, b2dOpacity.getDouble(3), 0.001)
+        assertEquals(15.0, b2dOpacity.getDouble(5), 0.001)
+        assertEquals(0.0, b2dOpacity.getDouble(6), 0.001)
+
+        val b3dDark = layerById(darkObj, "buildings-3d")
+        val b3dHeight = b3dDark.getJSONObject("paint").getJSONArray("fill-extrusion-height")
+        assertEquals("min", b3dHeight.getString(0))
+        assertEquals(125, b3dHeight.getInt(1))
+        assertEquals(0.65, b3dHeight.getJSONArray(2).getDouble(1), 0.001)
+
+        val b3dDarkOp = b3dDark.getJSONObject("paint").getJSONArray("fill-extrusion-opacity")
+        assertEquals(14.0, b3dDarkOp.getDouble(3), 0.001)
+        assertEquals(0.0, b3dDarkOp.getDouble(4), 0.001)
+        assertEquals(15.2, b3dDarkOp.getDouble(5), 0.001)
+        assertEquals(0.54, b3dDarkOp.getDouble(6), 0.001)
+        assertEquals(17.5, b3dDarkOp.getDouble(7), 0.001)
+        assertTrue("3D opacity should taper at high zoom", b3dDarkOp.getDouble(10) < 0.54)
+
+        val b3dDayOp = layerById(dayObj, "buildings-3d").getJSONObject("paint").getJSONArray("fill-extrusion-opacity")
+        assertEquals(0.50, b3dDayOp.getDouble(6), 0.001)
+        assertTrue("Day 3D opacity should taper at high zoom", b3dDayOp.getDouble(10) < 0.50)
+
+        // Day motorways: warm champagne-ivory fill (#FFF4D6) + bronze casing (#B8913F)
+        assertEquals("#FFF4D6", layerById(dayObj, "road-highway").getJSONObject("paint").getString("line-color"))
+        assertEquals("#B8913F", layerById(dayObj, "road-motorway-casing").getJSONObject("paint").getString("line-color"))
+
+        // Bridge casings scale cleanly by road class instead of flat 27px
+        val bridgeCasingWidth = layerById(darkObj, "road-bridge-casing").getJSONObject("paint").getJSONArray("line-width")
+        val z18Match = bridgeCasingWidth.getJSONArray(bridgeCasingWidth.length() - 1)
+        assertEquals("match", z18Match.getString(0))
+        val minorZ18Width = z18Match.getDouble(z18Match.length() - 1)
+        assertTrue("Minor/service bridge casing at z18 should be much narrower than 27px, got $minorZ18Width", minorZ18Width < 16.0)
+    }
+
+    @Test
+    fun labelHierarchyAndPoiDecluttering_addsSortKeysAndRefinesHighwayShields() {
+        val obj = JSONObject(
+            SahlMapStyles.buildStyleJson(SahlMapStyles.MapTheme.DOHA_DUSK, showTraffic = false, tomtomApiKey = "")
+        )
+        fun layerById(id: String): JSONObject {
+            val arr = obj.getJSONArray("layers")
+            return (0 until arr.length()).map { arr.getJSONObject(it) }.first { it.getString("id") == id }
+        }
+
+        val roadLabels = layerById("road-labels").getJSONObject("layout")
+        assertTrue("road-labels must define symbol-sort-key", roadLabels.has("symbol-sort-key"))
+        val roadSortJson = roadLabels.getJSONArray("symbol-sort-key").toString()
+        assertTrue(roadSortJson.contains("\"motorway\"") && roadSortJson.contains("\"service\""))
+
+        val poiLayout = layerById("poi-landmarks").getJSONObject("layout")
+        assertTrue("poi-landmarks must define symbol-sort-key", poiLayout.has("symbol-sort-key"))
+        assertTrue("poi-landmarks padding should declutter dense urban areas", poiLayout.getInt("text-padding") >= 10)
+
+        val shieldsLayer = layerById("highway-shields")
+        val shieldsLayout = shieldsLayer.getJSONObject("layout")
+        assertTrue("highway-shields must define symbol-sort-key", shieldsLayout.has("symbol-sort-key"))
+        assertEquals("viewport", shieldsLayout.getString("text-rotation-alignment"))
+        assertEquals("viewport", shieldsLayout.getString("text-pitch-alignment"))
+        assertTrue("highway-shields filter should guard ref length", shieldsLayer.getJSONArray("filter").toString().contains("\"length\""))
     }
 }

@@ -40,6 +40,7 @@ import org.maplibre.android.style.layers.LineLayer
 import org.maplibre.android.style.layers.Property
 import org.maplibre.android.style.layers.PropertyFactory.*
 import org.maplibre.android.style.layers.SymbolLayer
+import org.maplibre.android.style.layers.TransitionOptions
 import org.maplibre.android.style.sources.GeoJsonSource
 import org.maplibre.android.style.sources.Source
 import org.maplibre.geojson.Feature
@@ -197,8 +198,12 @@ object MapRouteRenderer {
         var lastRouteThemeIsDark: Boolean? = null
         var lastAltPillsSig: String = ""
         var lastTurnArrowSig: String = ""
+        var lastTurnArrowGeomSig: String = ""
+        var lastTurnArrowGeom: TurnArrowGeometry? = null
         var lastTurnArrowVisible: Boolean = false
         var lastTurnArrowHeadLarge: Boolean = false
+        var lastTurnArrowOpacityBucket: Int = -1
+        var lastTurnArrowScaleBucket: Int = -1
         var routeJob: Job? = null
         var trimJob: Job? = null
         var etaPillJob: Job? = null
@@ -1495,7 +1500,7 @@ object MapRouteRenderer {
             addLayerBelowIfMissing(
                 style,
                 LineLayer(LYR_ROUTE_MOD, SRC_ROUTE_TRAFFIC_MOD).withProperties(
-                    lineColor("#FFB300"),
+                    lineColor(NIGHT_ROUTE_MOD_COLOR),
                     lineWidth(zoomWidthExpr(1.5f, 8 to 5.0f, 13 to 9.8f, 17 to 15.0f)),
                     lineCap(Property.LINE_CAP_ROUND),
                     lineJoin(Property.LINE_JOIN_ROUND)
@@ -1505,7 +1510,7 @@ object MapRouteRenderer {
             addLayerBelowIfMissing(
                 style,
                 LineLayer(LYR_ROUTE_SLOW, SRC_ROUTE_TRAFFIC_SLOW).withProperties(
-                    lineColor("#FFB300"),
+                    lineColor(NIGHT_ROUTE_SLOW_COLOR),
                     lineWidth(zoomWidthExpr(1.5f, 8 to 5.0f, 13 to 9.8f, 17 to 15.0f)),
                     lineCap(Property.LINE_CAP_ROUND),
                     lineJoin(Property.LINE_JOIN_ROUND)
@@ -1515,7 +1520,7 @@ object MapRouteRenderer {
             addLayerBelowIfMissing(
                 style,
                 LineLayer(LYR_ROUTE_HEAVY, SRC_ROUTE_TRAFFIC_HEAVY).withProperties(
-                    lineColor("#FF3B30"),
+                    lineColor(NIGHT_ROUTE_HEAVY_COLOR),
                     lineWidth(zoomWidthExpr(1.5f, 8 to 5.0f, 13 to 9.8f, 17 to 15.0f)),
                     lineCap(Property.LINE_CAP_ROUND),
                     lineJoin(Property.LINE_JOIN_ROUND)
@@ -1556,35 +1561,43 @@ object MapRouteRenderer {
                 style,
                 LineLayer(LYR_TURN_ARROW_SHADOW, SRC_TURN_ARROW_LINE).withProperties(
                     lineColor("#05241C"),
-                    lineOpacity(0.94f),
+                    lineOpacity(0f),
                     lineWidth(zoomWidthExpr(1.5f, 13 to 10.0f, 16 to 14.5f, 18 to 19.5f)),
                     lineBlur(0.6f),
                     lineCap(Property.LINE_CAP_ROUND),
                     lineJoin(Property.LINE_JOIN_ROUND)
-                ),
+                ).apply {
+                    lineOpacityTransition = TransitionOptions(TURN_ARROW_OPACITY_TRANSITION_MS, 0)
+                },
                 labelAnchor
             )
             addLayerBelowIfMissing(
                 style,
                 LineLayer(LYR_TURN_ARROW_LINE, SRC_TURN_ARROW_LINE).withProperties(
                     lineColor("#FFFFFF"),
+                    lineOpacity(0f),
                     lineWidth(zoomWidthExpr(1.5f, 13 to 5.4f, 16 to 8.4f, 18 to 11.8f)),
                     lineCap(Property.LINE_CAP_ROUND),
                     lineJoin(Property.LINE_JOIN_ROUND)
-                ),
+                ).apply {
+                    lineOpacityTransition = TransitionOptions(TURN_ARROW_OPACITY_TRANSITION_MS, 0)
+                },
                 labelAnchor
             )
             addLayerBelowIfMissing(
                 style,
                 SymbolLayer(LYR_TURN_ARROW_HEAD, SRC_TURN_ARROW_HEAD).withProperties(
                     iconImage(IMG_TURN_ARROW_HEAD),
-                    iconSize(Expression.coalesce(Expression.get("scale"), Expression.literal(0.45))),
+                    iconOpacity(0f),
+                    iconSize(Expression.coalesce(Expression.get("scale"), Expression.literal(TURN_ARROW_SCALE_MIN))),
                     iconRotate(Expression.coalesce(Expression.get("bearing"), Expression.literal(0.0))),
                     iconRotationAlignment(Property.ICON_ROTATION_ALIGNMENT_MAP),
                     iconPitchAlignment(Property.ICON_PITCH_ALIGNMENT_MAP),
                     iconAllowOverlap(true),
                     iconIgnorePlacement(true)
-                ),
+                ).apply {
+                    iconOpacityTransition = TransitionOptions(TURN_ARROW_OPACITY_TRANSITION_MS, 0)
+                },
                 labelAnchor
             )
 
@@ -2020,6 +2033,68 @@ object MapRouteRenderer {
         return forwardM >= fastMoveM || elapsedMs >= minIntervalMs
     }
 
+    internal const val NIGHT_ROUTE_MOD_COLOR = "#FFB300"
+    internal const val NIGHT_ROUTE_SLOW_COLOR = "#FF6D00"
+    internal const val NIGHT_ROUTE_HEAVY_COLOR = "#FF3B30"
+    internal const val DAY_ROUTE_MOD_COLOR = "#E67E00"
+    internal const val DAY_ROUTE_SLOW_COLOR = "#D96200"
+    internal const val DAY_ROUTE_HEAVY_COLOR = "#D91E18"
+
+    internal const val TURN_ARROW_FADE_FULL_M = 240
+    internal const val TURN_ARROW_SCALE_START_M = 260
+    internal const val TURN_ARROW_SCALE_END_M = 70
+    internal const val TURN_ARROW_SCALE_MIN = 0.44
+    internal const val TURN_ARROW_SCALE_MAX = 0.56
+    private const val TURN_ARROW_SHADOW_MAX_OPACITY = 0.94f
+    private const val TURN_ARROW_OPACITY_TRANSITION_MS = 180L
+
+    internal data class TurnArrowVisuals(
+        val visible: Boolean,
+        val opacity: Float,
+        val headScale: Double
+    )
+
+    internal fun routeTrafficColors(isDark: Boolean): Triple<String, String, String> =
+        if (isDark) {
+            Triple(NIGHT_ROUTE_MOD_COLOR, NIGHT_ROUTE_SLOW_COLOR, NIGHT_ROUTE_HEAVY_COLOR)
+        } else {
+            Triple(DAY_ROUTE_MOD_COLOR, DAY_ROUTE_SLOW_COLOR, DAY_ROUTE_HEAVY_COLOR)
+        }
+
+    /**
+     * Smooth distance-driven fade-in and head-scale ramp for junction turn arrows.
+     * - Preserves the 350m enter / 370m exit hysteresis gate to prevent GPS boundary flicker.
+     * - Smoothsteps opacity from 370m -> 240m so the arrow glides into view instead of popping.
+     * - Smoothsteps arrowhead scale from 0.44 (260m+) -> 0.56 (<= 70m) without a sudden jump.
+     */
+    internal fun computeTurnArrowVisuals(
+        distanceToStepMeters: Int,
+        currentlyVisible: Boolean
+    ): TurnArrowVisuals {
+        if (distanceToStepMeters <= 0) {
+            return TurnArrowVisuals(visible = false, opacity = 0f, headScale = TURN_ARROW_SCALE_MIN)
+        }
+        val maxVisM = TURN_ARROW_VISIBILITY_M + TURN_ARROW_HIDE_HYSTERESIS_M
+        val visible = if (currentlyVisible) {
+            distanceToStepMeters <= maxVisM
+        } else {
+            distanceToStepMeters <= TURN_ARROW_VISIBILITY_M
+        }
+        if (!visible) {
+            return TurnArrowVisuals(visible = false, opacity = 0f, headScale = TURN_ARROW_SCALE_MIN)
+        }
+        val fadeSpan = (maxVisM - TURN_ARROW_FADE_FULL_M).toDouble().coerceAtLeast(1.0)
+        val fadeT = ((maxVisM - distanceToStepMeters) / fadeSpan).coerceIn(0.0, 1.0)
+        val smoothFade = fadeT * fadeT * (3.0 - 2.0 * fadeT)
+        val opacity = (0.08 + 0.92 * smoothFade).toFloat().coerceIn(0f, 1f)
+
+        val scaleSpan = (TURN_ARROW_SCALE_START_M - TURN_ARROW_SCALE_END_M).toDouble().coerceAtLeast(1.0)
+        val scaleT = ((TURN_ARROW_SCALE_START_M - distanceToStepMeters) / scaleSpan).coerceIn(0.0, 1.0)
+        val smoothScale = scaleT * scaleT * (3.0 - 2.0 * scaleT)
+        val headScale = TURN_ARROW_SCALE_MIN + (TURN_ARROW_SCALE_MAX - TURN_ARROW_SCALE_MIN) * smoothScale
+        return TurnArrowVisuals(visible = true, opacity = opacity, headScale = headScale)
+    }
+
     /**
      * Visibility & head-scale hysteresis for the junction turn arrow so it never flickers
      * on/off at 350m or pulses between 0.44x/0.56x at 120m under GPS distance jitter.
@@ -2070,6 +2145,7 @@ object MapRouteRenderer {
         if (st.lastRouteThemeIsDark == isDark) return
         st.lastRouteThemeIsDark = isDark
         runCatching {
+            val (modColor, slowColor, heavyColor) = routeTrafficColors(isDark)
             if (isDark) {
                 style.getLayerAs<LineLayer>(LYR_ALT_ROUTES_CASING)?.setProperties(lineColor("#091E18"), lineOpacity(0.96f))
                 style.getLayerAs<LineLayer>(LYR_ALT_ROUTES)?.setProperties(lineColor("#5E9BB5"), lineOpacity(0.95f))
@@ -2078,9 +2154,9 @@ object MapRouteRenderer {
                 style.getLayerAs<LineLayer>(LYR_ROUTE_GLOW)?.setProperties(lineColor("#10B981"), lineOpacity(0.34f))
                 style.getLayerAs<LineLayer>(LYR_ROUTE_CASING)?.setProperties(lineColor("#043D2E"))
                 style.getLayerAs<LineLayer>(LYR_ROUTE_CLEAR)?.setProperties(lineColor("#1FD199"))
-                style.getLayerAs<LineLayer>(LYR_ROUTE_MOD)?.setProperties(lineColor("#FFB300"))
-                style.getLayerAs<LineLayer>(LYR_ROUTE_SLOW)?.setProperties(lineColor("#FFB300"))
-                style.getLayerAs<LineLayer>(LYR_ROUTE_HEAVY)?.setProperties(lineColor("#FF3B30"))
+                style.getLayerAs<LineLayer>(LYR_ROUTE_MOD)?.setProperties(lineColor(modColor))
+                style.getLayerAs<LineLayer>(LYR_ROUTE_SLOW)?.setProperties(lineColor(slowColor))
+                style.getLayerAs<LineLayer>(LYR_ROUTE_HEAVY)?.setProperties(lineColor(heavyColor))
                 style.getLayerAs<LineLayer>(LYR_ROUTE_SHEEN)?.setProperties(lineColor("#FFFFFF"), lineOpacity(0.28f))
             } else {
                 // High-Contrast Daylight: vivid emerald/teal core + crisp white highlight + dark casing
@@ -2091,9 +2167,9 @@ object MapRouteRenderer {
                 style.getLayerAs<LineLayer>(LYR_ROUTE_GLOW)?.setProperties(lineColor("#007A5E"), lineOpacity(0.18f))
                 style.getLayerAs<LineLayer>(LYR_ROUTE_CASING)?.setProperties(lineColor("#053328"))
                 style.getLayerAs<LineLayer>(LYR_ROUTE_CLEAR)?.setProperties(lineColor("#007A5E"))
-                style.getLayerAs<LineLayer>(LYR_ROUTE_MOD)?.setProperties(lineColor("#E67E00"))
-                style.getLayerAs<LineLayer>(LYR_ROUTE_SLOW)?.setProperties(lineColor("#D96200"))
-                style.getLayerAs<LineLayer>(LYR_ROUTE_HEAVY)?.setProperties(lineColor("#D91E18"))
+                style.getLayerAs<LineLayer>(LYR_ROUTE_MOD)?.setProperties(lineColor(modColor))
+                style.getLayerAs<LineLayer>(LYR_ROUTE_SLOW)?.setProperties(lineColor(slowColor))
+                style.getLayerAs<LineLayer>(LYR_ROUTE_HEAVY)?.setProperties(lineColor(heavyColor))
                 style.getLayerAs<LineLayer>(LYR_ROUTE_SHEEN)?.setProperties(lineColor("#FFFFFF"), lineOpacity(0.48f))
             }
         }
@@ -2131,8 +2207,12 @@ object MapRouteRenderer {
             st.routeCache = null
             st.lastAltPillsSig = ""
             st.lastTurnArrowSig = ""
+            st.lastTurnArrowGeomSig = ""
+            st.lastTurnArrowGeom = null
             st.lastTurnArrowVisible = false
             st.lastTurnArrowHeadLarge = false
+            st.lastTurnArrowOpacityBucket = -1
+            st.lastTurnArrowScaleBucket = -1
             runOnMainIfLoaded(style) {
                 ensureLayers(style)
                 applyRouteTheme(style, isDark)
@@ -2145,6 +2225,9 @@ object MapRouteRenderer {
                 style.getSourceAs<GeoJsonSource>(SRC_DEST)?.setGeoJson(emptyFeatureCollection)
                 style.getSourceAs<GeoJsonSource>(SRC_TURN_ARROW_LINE)?.setGeoJson(emptyFeatureCollection)
                 style.getSourceAs<GeoJsonSource>(SRC_TURN_ARROW_HEAD)?.setGeoJson(emptyFeatureCollection)
+                style.getLayerAs<LineLayer>(LYR_TURN_ARROW_SHADOW)?.setProperties(lineOpacity(0f))
+                style.getLayerAs<LineLayer>(LYR_TURN_ARROW_LINE)?.setProperties(lineOpacity(0f))
+                style.getLayerAs<SymbolLayer>(LYR_TURN_ARROW_HEAD)?.setProperties(iconOpacity(0f))
             }
             return
         }
@@ -2436,61 +2519,107 @@ object MapRouteRenderer {
             val st = stateFor(style)
             val cache = st.routeCache
             val smoothedPoints = cache?.smoothedPoints.orEmpty()
-            val (visible, isLarge) = if (maneuverPoint == null || smoothedPoints.size < 2) {
-                false to false
+            val visuals = if (maneuverPoint == null || smoothedPoints.size < 2) {
+                TurnArrowVisuals(visible = false, opacity = 0f, headScale = TURN_ARROW_SCALE_MIN)
             } else {
-                computeTurnArrowVisibilityAndScale(
+                computeTurnArrowVisuals(
                     distanceToStepMeters = distanceToStepMeters,
-                    currentlyVisible = st.lastTurnArrowVisible,
-                    currentlyLarge = st.lastTurnArrowHeadLarge
+                    currentlyVisible = st.lastTurnArrowVisible
                 )
             }
-            st.lastTurnArrowVisible = visible
-            st.lastTurnArrowHeadLarge = isLarge
-            val headScale = if (isLarge) 0.56 else 0.44
-            // Exclude hintSegmentIndex from signature: the turn arrow is anchored at maneuverPoint,
-            // so redrawing it as the car crosses every polyline vertex causes unnecessary flicker.
-            val sig = if (!visible || maneuverPoint == null) {
-                "empty"
-            } else {
-                "${cache?.key}:${maneuverPoint.lat}:${maneuverPoint.lon}:$headScale"
-            }
-            if (sig == st.lastTurnArrowSig) return@runOnMainIfLoaded
-            st.lastTurnArrowSig = sig
+            st.lastTurnArrowVisible = visuals.visible
+            st.lastTurnArrowHeadLarge = visuals.visible && visuals.headScale >= 0.50
 
             val lineSrc = style.getSourceAs<GeoJsonSource>(SRC_TURN_ARROW_LINE) ?: return@runOnMainIfLoaded
             val headSrc = style.getSourceAs<GeoJsonSource>(SRC_TURN_ARROW_HEAD) ?: return@runOnMainIfLoaded
-            if (!visible || maneuverPoint == null) {
-                lineSrc.setGeoJson(emptyFeatureCollection)
-                headSrc.setGeoJson(emptyFeatureCollection)
+            if (!visuals.visible || maneuverPoint == null) {
+                if (st.lastTurnArrowSig != "empty") {
+                    st.lastTurnArrowSig = "empty"
+                    st.lastTurnArrowGeomSig = ""
+                    st.lastTurnArrowGeom = null
+                    st.lastTurnArrowOpacityBucket = 0
+                    st.lastTurnArrowScaleBucket = -1
+                    style.getLayerAs<LineLayer>(LYR_TURN_ARROW_SHADOW)?.setProperties(lineOpacity(0f))
+                    style.getLayerAs<LineLayer>(LYR_TURN_ARROW_LINE)?.setProperties(lineOpacity(0f))
+                    style.getLayerAs<SymbolLayer>(LYR_TURN_ARROW_HEAD)?.setProperties(iconOpacity(0f))
+                    lineSrc.setGeoJson(emptyFeatureCollection)
+                    headSrc.setGeoJson(emptyFeatureCollection)
+                }
                 return@runOnMainIfLoaded
             }
-            val origToSmoothed = cache?.origToSmoothed
-            val mappedHint = if (origToSmoothed != null && origToSmoothed.isNotEmpty()) {
-                origToSmoothed[hintSegmentIndex.coerceIn(0, origToSmoothed.lastIndex)]
+
+            // Quantize smooth visual steps so MapLibre GPU transitions glide without spamming JNI
+            val opacityBucket = kotlin.math.round(visuals.opacity * 50f).toInt().coerceIn(0, 50)
+            val scaleBucket = kotlin.math.round(visuals.headScale * 100.0).toInt()
+            val quantizedOpacity = opacityBucket / 50f
+            val quantizedScale = scaleBucket / 100.0
+
+            // Exclude hintSegmentIndex from geometry signature: the turn arrow is anchored at
+            // maneuverPoint, so stem geometry only rebuilds once per maneuver.
+            val geomSig = "${cache?.key}:${maneuverPoint.lat}:${maneuverPoint.lon}"
+            val fullSig = "$geomSig:$opacityBucket:$scaleBucket"
+            if (fullSig == st.lastTurnArrowSig) return@runOnMainIfLoaded
+            st.lastTurnArrowSig = fullSig
+
+            val geomChanged = geomSig != st.lastTurnArrowGeomSig || st.lastTurnArrowGeom == null
+            val geom = if (geomChanged) {
+                val origToSmoothed = cache?.origToSmoothed
+                val mappedHint = if (origToSmoothed != null && origToSmoothed.isNotEmpty()) {
+                    origToSmoothed[hintSegmentIndex.coerceIn(0, origToSmoothed.lastIndex)]
+                } else {
+                    hintSegmentIndex
+                }
+                val clampedHint = mappedHint.coerceIn(0, (smoothedPoints.size - 2).coerceAtLeast(0))
+                computeTurnArrowGeometry(
+                    routePoints = smoothedPoints,
+                    maneuverPoint = maneuverPoint,
+                    hintSegmentIndex = clampedHint,
+                    preMeters = TURN_ARROW_PRE_METERS,
+                    postMeters = TURN_ARROW_POST_METERS
+                )
             } else {
-                hintSegmentIndex
+                st.lastTurnArrowGeom
             }
-            val clampedHint = mappedHint.coerceIn(0, (smoothedPoints.size - 2).coerceAtLeast(0))
-            val geom = computeTurnArrowGeometry(
-                routePoints = smoothedPoints,
-                maneuverPoint = maneuverPoint,
-                hintSegmentIndex = clampedHint,
-                preMeters = TURN_ARROW_PRE_METERS,
-                postMeters = TURN_ARROW_POST_METERS
-            )
+
             if (geom == null) {
+                st.lastTurnArrowGeomSig = ""
+                st.lastTurnArrowGeom = null
+                st.lastTurnArrowOpacityBucket = 0
+                st.lastTurnArrowScaleBucket = -1
+                style.getLayerAs<LineLayer>(LYR_TURN_ARROW_SHADOW)?.setProperties(lineOpacity(0f))
+                style.getLayerAs<LineLayer>(LYR_TURN_ARROW_LINE)?.setProperties(lineOpacity(0f))
+                style.getLayerAs<SymbolLayer>(LYR_TURN_ARROW_HEAD)?.setProperties(iconOpacity(0f))
                 lineSrc.setGeoJson(emptyFeatureCollection)
                 headSrc.setGeoJson(emptyFeatureCollection)
                 return@runOnMainIfLoaded
             }
-            val linePts = geom.stemPoints.map { Point.fromLngLat(it.lon, it.lat) }
-            lineSrc.setGeoJson(Feature.fromGeometry(LineString.fromLngLats(linePts)))
-            val headFeat = Feature.fromGeometry(Point.fromLngLat(geom.tipPoint.lon, geom.tipPoint.lat)).apply {
-                addNumberProperty("bearing", geom.exitBearing)
-                addNumberProperty("scale", headScale)
+
+            if (geomChanged) {
+                st.lastTurnArrowGeomSig = geomSig
+                st.lastTurnArrowGeom = geom
+                val linePts = geom.stemPoints.map { Point.fromLngLat(it.lon, it.lat) }
+                lineSrc.setGeoJson(Feature.fromGeometry(LineString.fromLngLats(linePts)))
             }
-            headSrc.setGeoJson(headFeat)
+            if (geomChanged || scaleBucket != st.lastTurnArrowScaleBucket) {
+                st.lastTurnArrowScaleBucket = scaleBucket
+                val headFeat = Feature.fromGeometry(Point.fromLngLat(geom.tipPoint.lon, geom.tipPoint.lat)).apply {
+                    addNumberProperty("bearing", geom.exitBearing)
+                    addNumberProperty("scale", quantizedScale)
+                }
+                headSrc.setGeoJson(headFeat)
+            }
+            if (opacityBucket != st.lastTurnArrowOpacityBucket) {
+                st.lastTurnArrowOpacityBucket = opacityBucket
+                style.getLayerAs<LineLayer>(LYR_TURN_ARROW_SHADOW)?.setProperties(
+                    lineOpacity(TURN_ARROW_SHADOW_MAX_OPACITY * quantizedOpacity)
+                )
+                style.getLayerAs<LineLayer>(LYR_TURN_ARROW_LINE)?.setProperties(
+                    lineOpacity(quantizedOpacity)
+                )
+                style.getLayerAs<SymbolLayer>(LYR_TURN_ARROW_HEAD)?.setProperties(
+                    iconOpacity(quantizedOpacity)
+                )
+            }
         }
     }
 
