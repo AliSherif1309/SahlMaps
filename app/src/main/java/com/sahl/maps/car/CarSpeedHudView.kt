@@ -9,12 +9,39 @@ import android.graphics.Typeface
 import android.view.View
 import com.aly.typography.ArabicFonts
 import com.sahl.maps.R
+import com.sahl.maps.data.CongestionLevel
+import com.sahl.maps.data.RoutePlan
+import com.sahl.maps.nav.GeoMath
 import com.sahl.maps.nav.SpeedAlertLevel
 import com.sahl.maps.nav.SpeedHudPolicy
 
+internal enum class HudTrafficSeverity {
+    CLEAR,
+    MODERATE,
+    HEAVY
+}
+
+internal enum class HudBorderStyle(val color: Int, val strokeWidthDp: Float) {
+    DEFAULT(0xFF385F53.toInt(), 1.2f),
+    MODERATE_TRAFFIC(0x99FFB300.toInt(), 1.5f),
+    HEAVY_JAM(0xB3FF3B30.toInt(), 1.5f),
+    OVERSPEED(0xFFFF3B30.toInt(), 2.0f)
+}
+
+internal data class HudTrafficState(
+    val showTrafficTrack: Boolean,
+    val showDelayRow: Boolean,
+    val severity: HudTrafficSeverity,
+    val delayMinutes: Int,
+    val accentColor: Int,
+    val borderStyle: HudBorderStyle
+)
+
 /**
- * Crisp, high-contrast Sahl-styled Speed (km/h) + Road Speed Limit HUD badge rendered
- * inside Android Auto's unobstructed `stableArea` on the Car VirtualDisplay.
+ * Unified Android Auto Cockpit HUD combining:
+ * - Row 1 (always): Current speed (km/h) + Speed Limit sign circle.
+ * - Row 2 (nav only, when delay >= 60s or heavy jam ahead): glowing status dot + "+X min" delay.
+ * - Row 3 (nav only): integrated 5dp capsule live trip traffic bar with warm-gold progress dot.
  *
  * Pre-allocates all Paint/RectF objects so draw passes perform zero allocations.
  */
@@ -22,6 +49,7 @@ internal class CarSpeedHudView(context: Context) : View(context) {
 
     private val density = resources.displayMetrics.density.coerceAtLeast(1f)
     private fun dp(v: Float): Float = v * density
+    private fun sp(v: Float): Float = v * resources.displayMetrics.scaledDensity.coerceAtLeast(1f)
 
     private val unitLabel: String = runCatching {
         context.getString(R.string.speed_unit)
@@ -39,39 +67,40 @@ internal class CarSpeedHudView(context: Context) : View(context) {
     private var speedLimitKmh: Int? = null
     private var alertLevel: SpeedAlertLevel = SpeedAlertLevel.NORMAL
     private var isDarkTheme: Boolean = true
+    private var isNavigating: Boolean = false
+    private var route: RoutePlan? = null
+    private var traversedIndex: Int = 0
+    private var cumDist: DoubleArray = DoubleArray(0)
+    private var totalDistM: Double = 1.0
+    private var trafficState: HudTrafficState = evaluateTrafficHud(
+        speedAlertLevel = SpeedAlertLevel.NORMAL,
+        isNavigating = false,
+        route = null,
+        traversedPointIndex = 0
+    )
 
     fun setDarkTheme(isDark: Boolean) {
         if (this.isDarkTheme == isDark) return
         this.isDarkTheme = isDark
-        if (alertLevel == SpeedAlertLevel.NORMAL) {
-            bgPaint.color = if (isDark) COLOR_BG_OUTER else COLOR_LIGHT_BG_OUTER
-            innerPaint.color = if (isDark) COLOR_BG_INNER else COLOR_LIGHT_BG_INNER
-            borderPaint.color = if (isDark) COLOR_GOLD else COLOR_LIGHT_BORDER
-            speedTextPaint.color = if (isDark) COLOR_TEXT_PRIMARY else COLOR_LIGHT_TEXT
-            unitTextPaint.color = if (isDark) COLOR_GOLD else COLOR_LIGHT_UNIT
-            invalidate()
-        }
+        applyPalette()
+        invalidate()
     }
 
     private val cardRect = RectF()
-    private val innerRect = RectF()
+    private val trackRect = RectF()
 
     private val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = COLOR_SHADOW
         style = Paint.Style.FILL
     }
     private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = COLOR_BG_OUTER
-        style = Paint.Style.FILL
-    }
-    private val innerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = COLOR_BG_INNER
+        color = COLOR_BG_GLASS
         style = Paint.Style.FILL
     }
     private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = COLOR_GOLD
+        color = HudBorderStyle.DEFAULT.color
         style = Paint.Style.STROKE
-        strokeWidth = dp(2f)
+        strokeWidth = dp(HudBorderStyle.DEFAULT.strokeWidthDp)
     }
     private val speedTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = COLOR_TEXT_PRIMARY
@@ -100,53 +129,163 @@ internal class CarSpeedHudView(context: Context) : View(context) {
         typeface = boldTypeface
         textSize = dp(18f)
     }
+    private val delayDotHaloPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0x55FFB300
+        style = Paint.Style.FILL
+    }
+    private val delayDotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = COLOR_TRAFFIC_MOD
+        style = Paint.Style.FILL
+    }
+    private val delayTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = COLOR_TRAFFIC_MOD
+        textAlign = Paint.Align.LEFT
+        typeface = boldTypeface
+        textSize = sp(11f)
+    }
+    private val trackBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = COLOR_TRACK_TRAVERSED
+        style = Paint.Style.FILL
+    }
+    private val trackClearPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = COLOR_TRAFFIC_CLEAR
+        style = Paint.Style.FILL
+    }
+    private val trackModPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = COLOR_TRAFFIC_MOD
+        style = Paint.Style.FILL
+    }
+    private val trackHeavyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = COLOR_TRAFFIC_HEAVY
+        style = Paint.Style.FILL
+    }
+    private val trackSeverePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = COLOR_TRAFFIC_SEVERE
+        style = Paint.Style.FILL
+    }
+    private val progressDotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = COLOR_GOLD
+        style = Paint.Style.FILL
+    }
+    private val progressDotStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = COLOR_BG_GLASS
+        style = Paint.Style.STROKE
+        strokeWidth = dp(1.2f)
+    }
 
     private val speedBoxWidthPx = dp(74f)
-    private val signDiameterPx = dp(52f)
+    private val signDiameterPx = dp(50f)
     private val gapPx = dp(10f)
     private val padHPx = dp(10f)
-    private val padVPx = dp(8f)
-    private val hudHeightPx = dp(68f)
+    private val row1HeightPx = dp(64f)
+    private val delayTopMarginPx = dp(4f)
+    private val delayRowHeightPx = dp(15f)
+    private val trackTopMarginPx = dp(6f)
+    private val trackHeightPx = dp(5f)
+    private val trackBottomPadPx = dp(7f)
+    private val trackInsetHPx = dp(10f)
 
-    fun update(speedKmh: Int, speedLimitKmh: Int?) {
+    fun update(
+        speedKmh: Int,
+        speedLimitKmh: Int?,
+        route: RoutePlan? = this.route,
+        traversedPointIndex: Int = this.traversedIndex,
+        isNavigating: Boolean = this.isNavigating
+    ) {
         val safeSpeed = speedKmh.coerceAtLeast(0)
         val safeLimit = speedLimitKmh?.takeIf { it > 0 }
         val nextLevel = SpeedHudPolicy.alertLevel(safeSpeed, safeLimit)
+        val routeChanged = this.route !== route
+        val nextTraffic = evaluateTrafficHud(nextLevel, isNavigating, route, traversedPointIndex)
+
         val limitPresenceChanged = (this.speedLimitKmh == null) != (safeLimit == null)
-        if (this.speedKmh == safeSpeed && this.speedLimitKmh == safeLimit && this.alertLevel == nextLevel) {
+        val heightLayoutChanged =
+            this.trafficState.showDelayRow != nextTraffic.showDelayRow ||
+                this.trafficState.showTrafficTrack != nextTraffic.showTrafficTrack
+
+        if (!routeChanged &&
+            this.speedKmh == safeSpeed &&
+            this.speedLimitKmh == safeLimit &&
+            this.alertLevel == nextLevel &&
+            this.isNavigating == isNavigating &&
+            this.traversedIndex == traversedPointIndex &&
+            this.trafficState == nextTraffic
+        ) {
             return
         }
+
+        if (routeChanged) {
+            this.route = route
+            val pts = route?.points.orEmpty()
+            if (pts.size >= 2) {
+                val arr = DoubleArray(pts.size)
+                for (i in 0 until pts.lastIndex) {
+                    arr[i + 1] = arr[i] + GeoMath.distanceMeters(pts[i], pts[i + 1])
+                }
+                cumDist = arr
+                totalDistM = arr.last().coerceAtLeast(1.0)
+            } else {
+                cumDist = DoubleArray(0)
+                totalDistM = 1.0
+            }
+        }
+
         this.speedKmh = safeSpeed
         this.speedLimitKmh = safeLimit
         this.alertLevel = nextLevel
+        this.isNavigating = isNavigating
+        this.traversedIndex = traversedPointIndex
+        this.trafficState = nextTraffic
 
-        when (nextLevel) {
-            SpeedAlertLevel.NORMAL -> {
-                bgPaint.color = if (isDarkTheme) COLOR_BG_OUTER else COLOR_LIGHT_BG_OUTER
-                innerPaint.color = if (isDarkTheme) COLOR_BG_INNER else COLOR_LIGHT_BG_INNER
-                borderPaint.color = if (isDarkTheme) COLOR_GOLD else COLOR_LIGHT_BORDER
-                speedTextPaint.color = if (isDarkTheme) COLOR_TEXT_PRIMARY else COLOR_LIGHT_TEXT
-                unitTextPaint.color = if (isDarkTheme) COLOR_GOLD else COLOR_LIGHT_UNIT
-            }
-            SpeedAlertLevel.WARNING_AMBER -> {
-                bgPaint.color = COLOR_AMBER_BG
-                innerPaint.color = COLOR_AMBER_INNER
-                borderPaint.color = COLOR_AMBER_ACCENT
-                speedTextPaint.color = COLOR_AMBER_TEXT
-                unitTextPaint.color = COLOR_AMBER_ACCENT
-            }
-            SpeedAlertLevel.OVER_RED -> {
-                bgPaint.color = COLOR_RED_BG
-                innerPaint.color = COLOR_RED_INNER
-                borderPaint.color = COLOR_RED_ACCENT
-                speedTextPaint.color = COLOR_RED_TEXT
-                unitTextPaint.color = COLOR_RED_ACCENT
-            }
-        }
-        if (limitPresenceChanged) {
+        applyPalette()
+
+        if (limitPresenceChanged || heightLayoutChanged) {
             requestLayout()
         }
         invalidate()
+    }
+
+    private fun applyPalette() {
+        when (alertLevel) {
+            SpeedAlertLevel.OVER_RED -> {
+                bgPaint.color = COLOR_RED_BG
+                speedTextPaint.color = COLOR_RED_TEXT
+                unitTextPaint.color = COLOR_TRAFFIC_HEAVY
+            }
+            SpeedAlertLevel.WARNING_AMBER -> {
+                bgPaint.color = if (isDarkTheme) COLOR_BG_GLASS else COLOR_LIGHT_BG
+                speedTextPaint.color = COLOR_AMBER_TEXT
+                unitTextPaint.color = COLOR_TRAFFIC_MOD
+            }
+            SpeedAlertLevel.NORMAL -> {
+                bgPaint.color = if (isDarkTheme) COLOR_BG_GLASS else COLOR_LIGHT_BG
+                speedTextPaint.color = if (isDarkTheme) COLOR_TEXT_PRIMARY else COLOR_LIGHT_TEXT
+                unitTextPaint.color = if (isDarkTheme) COLOR_GOLD else COLOR_LIGHT_UNIT
+            }
+        }
+
+        val border = trafficState.borderStyle
+        borderPaint.color = if (!isDarkTheme && border == HudBorderStyle.DEFAULT) {
+            COLOR_LIGHT_BORDER
+        } else {
+            border.color
+        }
+        borderPaint.strokeWidth = dp(border.strokeWidthDp)
+
+        val accent = trafficState.accentColor
+        delayDotPaint.color = accent
+        delayTextPaint.color = accent
+        delayDotHaloPaint.color = Color.argb(0x55, Color.red(accent), Color.green(accent), Color.blue(accent))
+        trackBgPaint.color = if (isDarkTheme) COLOR_TRACK_TRAVERSED else COLOR_TRACK_TRAVERSED_LIGHT
+        progressDotStrokePaint.color = bgPaint.color
+    }
+
+    private fun fracForIndex(idx: Int, totalPts: Int): Float {
+        if (cumDist.isNotEmpty()) {
+            val safe = idx.coerceIn(0, cumDist.lastIndex)
+            return (cumDist[safe] / totalDistM).toFloat().coerceIn(0f, 1f)
+        }
+        return (idx.toFloat() / totalPts.toFloat()).coerceIn(0f, 1f)
     }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
@@ -156,9 +295,16 @@ internal class CarSpeedHudView(context: Context) : View(context) {
         } else {
             padHPx * 2f + speedBoxWidthPx
         }
+        var contentH = row1HeightPx
+        if (trafficState.showDelayRow) {
+            contentH += delayTopMarginPx + delayRowHeightPx
+        }
+        if (trafficState.showTrafficTrack) {
+            contentH += trackTopMarginPx + trackHeightPx + trackBottomPadPx
+        }
         setMeasuredDimension(
             (contentW + dp(4f)).toInt(),
-            (hudHeightPx + dp(4f)).toInt()
+            (contentH + dp(4f)).toInt()
         )
     }
 
@@ -169,42 +315,103 @@ internal class CarSpeedHudView(context: Context) : View(context) {
         if (w <= 0f || h <= 0f) return
 
         val strokeHalf = borderPaint.strokeWidth / 2f
-        val corner = dp(18f)
+        val corner = dp(16f)
 
+        // Subtle drop shadow + dark emerald glass fill + priority border
         cardRect.set(dp(2f), dp(2f), w - dp(2f), h - dp(2f))
         canvas.drawRoundRect(cardRect, corner, corner, shadowPaint)
 
         cardRect.set(strokeHalf, strokeHalf, w - strokeHalf, h - strokeHalf)
         canvas.drawRoundRect(cardRect, corner, corner, bgPaint)
-
-        innerRect.set(
-            cardRect.left + dp(3f),
-            cardRect.top + dp(3f),
-            cardRect.right - dp(3f),
-            cardRect.bottom - dp(3f)
-        )
-        canvas.drawRoundRect(innerRect, corner - dp(3f), corner - dp(3f), innerPaint)
         canvas.drawRoundRect(cardRect, corner, corner, borderPaint)
 
-        val speedCenterX = padHPx + speedBoxWidthPx / 2f
-        val speedBaselineY = h * 0.54f
+        // Row 1: Speed + Speed Limit Circle
+        val row1Top = dp(2f)
+        val row1CenterY = row1Top + row1HeightPx / 2f
+        val speedCenterX = padHPx + dp(2f) + speedBoxWidthPx / 2f
+        val speedBaselineY = row1Top + row1HeightPx * 0.59f
         canvas.drawText(speedKmh.toString(), speedCenterX, speedBaselineY, speedTextPaint)
-        canvas.drawText(unitLabel, speedCenterX, h - padVPx - dp(3f), unitTextPaint)
+        canvas.drawText(unitLabel, speedCenterX, row1Top + row1HeightPx - dp(6f), unitTextPaint)
 
         val limit = speedLimitKmh
         if (limit != null) {
             val radius = signDiameterPx / 2f
-            val cx = padHPx + speedBoxWidthPx + gapPx + radius
-            val cy = h / 2f
-            drawLimitSign(canvas, cx, cy, radius, limit)
+            val cx = padHPx + dp(2f) + speedBoxWidthPx + gapPx + radius
+            drawLimitSign(canvas, cx, row1CenterY, radius, limit)
         }
-    }
 
-    private val limitCaptionPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = COLOR_LIMIT_TEXT
-        textAlign = Paint.Align.CENTER
-        typeface = boldTypeface
-        textSize = dp(7.5f)
+        var cursorY = row1Top + row1HeightPx
+
+        // Row 2 (conditional): glowing status dot + "+X min"
+        if (trafficState.showDelayRow) {
+            cursorY += delayTopMarginPx
+            val rowCy = cursorY + delayRowHeightPx / 2f
+            val dotRadius = dp(3f) // 6dp dot
+            val delayText = runCatching {
+                context.getString(R.string.route_slower_fmt, trafficState.delayMinutes.coerceAtLeast(1))
+            }.getOrDefault("+${trafficState.delayMinutes.coerceAtLeast(1)} min")
+            val textW = delayTextPaint.measureText(delayText)
+            val groupGap = dp(5f)
+            val groupW = dotRadius * 2f + groupGap + textW
+            val startX = (w - groupW) / 2f
+
+            val dotCx = startX + dotRadius
+            canvas.drawCircle(dotCx, rowCy, dp(5f), delayDotHaloPaint)
+            canvas.drawCircle(dotCx, rowCy, dotRadius, delayDotPaint)
+
+            val fm = delayTextPaint.fontMetrics
+            val textY = rowCy - (fm.ascent + fm.descent) / 2f
+            canvas.drawText(delayText, dotCx + dotRadius + groupGap, textY, delayTextPaint)
+            cursorY += delayRowHeightPx
+        }
+
+        // Row 3 (nav only): inset 5dp rounded capsule traffic track
+        if (trafficState.showTrafficTrack) {
+            cursorY += trackTopMarginPx
+            val r = route
+            val left = trackInsetHPx + dp(2f)
+            val right = (w - trackInsetHPx - dp(2f)).coerceAtLeast(left + 1f)
+            val top = cursorY
+            val bottom = top + trackHeightPx
+            val radius = trackHeightPx / 2f
+            val trackW = right - left
+
+            trackRect.set(left, top, right, bottom)
+            canvas.drawRoundRect(trackRect, radius, radius, trackBgPaint)
+
+            if (r != null) {
+                val totalPts = (r.points.size - 1).coerceAtLeast(1)
+                val progress = fracForIndex(traversedIndex, totalPts)
+                val curX = (left + progress * trackW).coerceIn(left, right)
+
+                if (curX < right) {
+                    trackRect.set(curX, top, right, bottom)
+                    canvas.drawRoundRect(trackRect, radius, radius, trackClearPaint)
+                }
+
+                for (sec in r.trafficSections) {
+                    val sIdx = sec.startPointIndex.coerceAtLeast(traversedIndex)
+                    val eIdx = sec.endPointIndex.coerceAtLeast(sIdx)
+                    if (eIdx <= sIdx) continue
+                    val paint = when (sec.level) {
+                        CongestionLevel.MODERATE, CongestionLevel.SLOW -> trackModPaint
+                        CongestionLevel.HEAVY -> if (sec.delaySeconds >= 300) trackSeverePaint else trackHeavyPaint
+                        CongestionLevel.CLEAR -> continue
+                    }
+                    val xL = (left + fracForIndex(sIdx, totalPts) * trackW).coerceIn(left, right)
+                    val xR = (left + fracForIndex(eIdx, totalPts) * trackW).coerceIn(left, right)
+                    if (xR > xL) {
+                        trackRect.set(xL, top, xR, bottom)
+                        canvas.drawRoundRect(trackRect, radius, radius, paint)
+                    }
+                }
+
+                val cy = top + trackHeightPx / 2f
+                val markerRadius = dp(3.5f) // 7dp warm-gold dot
+                canvas.drawCircle(curX, cy, markerRadius, progressDotPaint)
+                canvas.drawCircle(curX, cy, markerRadius, progressDotStrokePaint)
+            }
+        }
     }
 
     private fun drawLimitSign(canvas: Canvas, cx: Float, cy: Float, radius: Float, limit: Int) {
@@ -215,30 +422,103 @@ internal class CarSpeedHudView(context: Context) : View(context) {
         canvas.drawText(limit.toString(), cx, textY, limitTextPaint)
     }
 
-    private companion object {
+    internal companion object {
         const val COLOR_SHADOW = 0x55000000
-        const val COLOR_BG_OUTER = 0xEB091E18.toInt()
-        const val COLOR_BG_INNER = 0xF00E2A22.toInt()
+        const val COLOR_BG_GLASS = 0xEB0A211B.toInt()
         const val COLOR_GOLD = 0xFFE5BC54.toInt()
         const val COLOR_TEXT_PRIMARY = 0xFFF7FBF9.toInt()
 
-        const val COLOR_LIGHT_BG_OUTER = 0xF2FAF7F0.toInt()
-        const val COLOR_LIGHT_BG_INNER = 0xF5FFFFFF.toInt()
+        const val COLOR_LIGHT_BG = 0xF2FAF7F0.toInt()
         const val COLOR_LIGHT_BORDER = 0xFF0E4D3B.toInt()
         const val COLOR_LIGHT_TEXT = 0xFF0F2620.toInt()
         const val COLOR_LIGHT_UNIT = 0xFF0E6B53.toInt()
 
-        const val COLOR_AMBER_BG = 0xEB2B1D06.toInt()
-        const val COLOR_AMBER_INNER = 0xF03A2708.toInt()
-        const val COLOR_AMBER_ACCENT = 0xFFF59E0B.toInt()
         const val COLOR_AMBER_TEXT = 0xFFFEF3C7.toInt()
-
         const val COLOR_RED_BG = 0xEB350C10.toInt()
-        const val COLOR_RED_INNER = 0xF0481117.toInt()
-        const val COLOR_RED_ACCENT = 0xFFEF4444.toInt()
         const val COLOR_RED_TEXT = 0xFFFEE2E2.toInt()
+
+        const val COLOR_TRAFFIC_CLEAR = 0xFF1FD199.toInt()
+        const val COLOR_TRAFFIC_MOD = 0xFFFFB300.toInt()
+        const val COLOR_TRAFFIC_HEAVY = 0xFFFF3B30.toInt()
+        const val COLOR_TRAFFIC_SEVERE = 0xFFD50000.toInt()
+        const val COLOR_TRACK_TRAVERSED = 0x449AB0A8.toInt()
+        const val COLOR_TRACK_TRAVERSED_LIGHT = 0x441E3A32.toInt()
 
         const val COLOR_LIMIT_RING = 0xFFD92D20.toInt()
         const val COLOR_LIMIT_TEXT = 0xFF0F172A.toInt()
+
+        fun evaluateTrafficHud(
+            speedAlertLevel: SpeedAlertLevel,
+            isNavigating: Boolean,
+            route: RoutePlan?,
+            traversedPointIndex: Int
+        ): HudTrafficState {
+            if (!isNavigating || route == null) {
+                val border = if (speedAlertLevel == SpeedAlertLevel.OVER_RED) {
+                    HudBorderStyle.OVERSPEED
+                } else {
+                    HudBorderStyle.DEFAULT
+                }
+                return HudTrafficState(
+                    showTrafficTrack = false,
+                    showDelayRow = false,
+                    severity = HudTrafficSeverity.CLEAR,
+                    delayMinutes = 0,
+                    accentColor = COLOR_TRAFFIC_CLEAR,
+                    borderStyle = border
+                )
+            }
+
+            var hasHeavyAhead = false
+            var hasModerateAhead = false
+            var upcomingDelaySec = 0
+            for (sec in route.trafficSections) {
+                if (sec.endPointIndex <= traversedPointIndex) continue
+                when (sec.level) {
+                    CongestionLevel.HEAVY -> {
+                        hasHeavyAhead = true
+                        upcomingDelaySec += sec.delaySeconds.coerceAtLeast(0)
+                    }
+                    CongestionLevel.MODERATE, CongestionLevel.SLOW -> {
+                        hasModerateAhead = true
+                        upcomingDelaySec += sec.delaySeconds.coerceAtLeast(0)
+                    }
+                    CongestionLevel.CLEAR -> Unit
+                }
+            }
+            val effectiveDelaySec = maxOf(upcomingDelaySec, route.trafficDelaySeconds.coerceAtLeast(0))
+            val delayMinutes = (effectiveDelaySec / 60).coerceAtLeast(0)
+            val severity = when {
+                hasHeavyAhead || effectiveDelaySec >= 300 -> HudTrafficSeverity.HEAVY
+                hasModerateAhead && effectiveDelaySec >= 60 -> HudTrafficSeverity.MODERATE
+                effectiveDelaySec >= 60 -> HudTrafficSeverity.MODERATE
+                else -> HudTrafficSeverity.CLEAR
+            }
+            val showDelayRow = effectiveDelaySec >= 60 || hasHeavyAhead
+            val accentColor = when (severity) {
+                HudTrafficSeverity.HEAVY -> COLOR_TRAFFIC_HEAVY
+                HudTrafficSeverity.MODERATE -> COLOR_TRAFFIC_MOD
+                HudTrafficSeverity.CLEAR -> COLOR_TRAFFIC_CLEAR
+            }
+            val borderStyle = when {
+                speedAlertLevel == SpeedAlertLevel.OVER_RED -> HudBorderStyle.OVERSPEED
+                severity == HudTrafficSeverity.HEAVY -> HudBorderStyle.HEAVY_JAM
+                severity == HudTrafficSeverity.MODERATE -> HudBorderStyle.MODERATE_TRAFFIC
+                else -> HudBorderStyle.DEFAULT
+            }
+            return HudTrafficState(
+                showTrafficTrack = true,
+                showDelayRow = showDelayRow,
+                severity = severity,
+                delayMinutes = delayMinutes,
+                accentColor = accentColor,
+                borderStyle = borderStyle
+            )
+        }
+
+        fun formatDelayLabel(delayMinutes: Int, isArabic: Boolean): String {
+            val mins = delayMinutes.coerceAtLeast(1)
+            return if (isArabic) "+$mins د" else "+$mins min"
+        }
     }
 }

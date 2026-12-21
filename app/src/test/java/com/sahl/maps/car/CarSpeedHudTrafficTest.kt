@@ -1,0 +1,127 @@
+package com.sahl.maps.car
+
+import android.app.Application
+import com.sahl.maps.data.CongestionLevel
+import com.sahl.maps.data.GeoPoint
+import com.sahl.maps.data.PlaceResult
+import com.sahl.maps.data.RoutePlan
+import com.sahl.maps.data.TrafficSection
+import com.sahl.maps.nav.SpeedAlertLevel
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(application = Application::class)
+class CarSpeedHudTrafficTest {
+
+    private fun sampleRoute(
+        delaySec: Int = 0,
+        sections: List<TrafficSection> = emptyList()
+    ): RoutePlan {
+        val pts = listOf(
+            GeoPoint(25.2850, 51.5310),
+            GeoPoint(25.2860, 51.5320),
+            GeoPoint(25.2870, 51.5330)
+        )
+        return RoutePlan(
+            destination = PlaceResult("dest", "Corniche", "Doha", pts.last()),
+            points = pts,
+            steps = emptyList(),
+            trafficSections = sections,
+            lengthMeters = 1200,
+            travelTimeSeconds = 300,
+            trafficDelaySeconds = delaySec
+        )
+    }
+
+    @Test
+    fun freeDrive_hidesTrafficTrackAndDelayRow_usesDefaultBorder() {
+        val state = CarSpeedHudView.evaluateTrafficHud(
+            speedAlertLevel = SpeedAlertLevel.NORMAL,
+            isNavigating = false,
+            route = sampleRoute(delaySec = 420),
+            traversedPointIndex = 0
+        )
+        assertFalse(state.showTrafficTrack)
+        assertFalse(state.showDelayRow)
+        assertEquals(HudTrafficSeverity.CLEAR, state.severity)
+        assertEquals(HudBorderStyle.DEFAULT, state.borderStyle)
+    }
+
+    @Test
+    fun clearRouteDuringNav_showsTrackOnlyAndHidesDelayRow() {
+        val state = CarSpeedHudView.evaluateTrafficHud(
+            speedAlertLevel = SpeedAlertLevel.NORMAL,
+            isNavigating = true,
+            route = sampleRoute(delaySec = 30),
+            traversedPointIndex = 0
+        )
+        assertTrue(state.showTrafficTrack)
+        assertFalse(state.showDelayRow)
+        assertEquals(HudTrafficSeverity.CLEAR, state.severity)
+        assertEquals(HudBorderStyle.DEFAULT, state.borderStyle)
+    }
+
+    @Test
+    fun moderateTraffic_showsAmberDelayRowAndAmberBorder() {
+        val route = sampleRoute(
+            delaySec = 240,
+            sections = listOf(TrafficSection(1, 2, CongestionLevel.MODERATE, 240))
+        )
+        val state = CarSpeedHudView.evaluateTrafficHud(
+            speedAlertLevel = SpeedAlertLevel.NORMAL,
+            isNavigating = true,
+            route = route,
+            traversedPointIndex = 0
+        )
+        assertTrue(state.showTrafficTrack)
+        assertTrue(state.showDelayRow)
+        assertEquals(HudTrafficSeverity.MODERATE, state.severity)
+        assertEquals(4, state.delayMinutes)
+        assertEquals(CarSpeedHudView.COLOR_TRAFFIC_MOD, state.accentColor)
+        assertEquals(HudBorderStyle.MODERATE_TRAFFIC, state.borderStyle)
+        assertEquals("+4 min", CarSpeedHudView.formatDelayLabel(state.delayMinutes, isArabic = false))
+        assertEquals("+4 د", CarSpeedHudView.formatDelayLabel(state.delayMinutes, isArabic = true))
+    }
+
+    @Test
+    fun heavyJam_showsRedDelayRowAndJamBorder() {
+        val route = sampleRoute(
+            delaySec = 360,
+            sections = listOf(TrafficSection(1, 2, CongestionLevel.HEAVY, 360))
+        )
+        val state = CarSpeedHudView.evaluateTrafficHud(
+            speedAlertLevel = SpeedAlertLevel.NORMAL,
+            isNavigating = true,
+            route = route,
+            traversedPointIndex = 0
+        )
+        assertTrue(state.showDelayRow)
+        assertEquals(HudTrafficSeverity.HEAVY, state.severity)
+        assertEquals(CarSpeedHudView.COLOR_TRAFFIC_HEAVY, state.accentColor)
+        assertEquals(HudBorderStyle.HEAVY_JAM, state.borderStyle)
+    }
+
+    @Test
+    fun overspeeding_overridesHeavyJamBorder() {
+        val route = sampleRoute(
+            delaySec = 480,
+            sections = listOf(TrafficSection(0, 2, CongestionLevel.HEAVY, 480))
+        )
+        val state = CarSpeedHudView.evaluateTrafficHud(
+            speedAlertLevel = SpeedAlertLevel.OVER_RED,
+            isNavigating = true,
+            route = route,
+            traversedPointIndex = 0
+        )
+        assertTrue(state.showDelayRow)
+        assertEquals(HudTrafficSeverity.HEAVY, state.severity)
+        assertEquals(HudBorderStyle.OVERSPEED, state.borderStyle)
+        assertEquals(2.0f, state.borderStyle.strokeWidthDp, 0.01f)
+    }
+}
