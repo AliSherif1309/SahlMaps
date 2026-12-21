@@ -139,7 +139,7 @@ object MapRouteRenderer {
     internal const val PUCK_ICON_SIZE_PHONE_NAV = 0.62f
     internal const val PUCK_ICON_SIZE_CAR_EXPLORE = 0.58f
     internal const val PUCK_ICON_SIZE_CAR_NAV = 0.70f
-    private var currentVehiclePuckStyle: com.sahl.maps.data.VehiclePuckStyle = com.sahl.maps.data.VehiclePuckStyle.SUV_3D
+    private var currentVehiclePuckStyle: com.sahl.maps.data.VehiclePuckStyle = com.sahl.maps.data.VehiclePuckStyle.OEM_WHITE_ARROW
     private var currentPuckIsCarSurface: Boolean = false
     private var currentPuckIsNavigating: Boolean = false
     private var currentPuckSizeScale: Float = 1.0f

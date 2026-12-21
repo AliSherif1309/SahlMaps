@@ -169,7 +169,7 @@ class MapsPrefs(context: Context) {
         }
 
     var vehiclePuckStyle: VehiclePuckStyle
-        get() = VehiclePuckStyle.fromStorage(prefs.getString(KEY_VEHICLE_PUCK_STYLE, VehiclePuckStyle.GOLD_CHEVRON.name))
+        get() = VehiclePuckStyle.fromStorage(prefs.getString(KEY_VEHICLE_PUCK_STYLE, VehiclePuckStyle.OEM_WHITE_ARROW.name))
         set(value) {
             prefs.edit()
                 .putString(KEY_VEHICLE_PUCK_STYLE, value.name)
