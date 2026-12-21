@@ -9,7 +9,7 @@ import com.sahl.maps.data.VehiclePuckStyle
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * Retina-crisp studio PNG renderer for the 6-pack Luxury Garage navigation pucks.
+ * Retina-crisp studio PNG renderer for the 9-pack Pro Navigation Arrows.
  * Decodes full 256x256 ARGB_8888 PNG assets with `inScaled = false` (zero pre-downscaling)
  * so MapLibre receives the full 4x supersampled sprite on Phone and Android Auto.
  */

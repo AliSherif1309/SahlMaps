@@ -22,48 +22,47 @@ class Phase6CockpitPucksAndCamerasTest {
     @Test
     fun vehiclePuckStyle_fromStorageAndMapping() {
         assertEquals(9, VehiclePuckStyle.entries.size)
-        assertEquals(VehiclePuckStyle.GOLD_CHEVRON, VehiclePuckStyle.fromStorage(null))
-        assertEquals(VehiclePuckStyle.GOLD_CHEVRON, VehiclePuckStyle.fromStorage("unknown"))
+        assertEquals(VehiclePuckStyle.OEM_WHITE_ARROW, VehiclePuckStyle.fromStorage(null))
+        assertEquals(VehiclePuckStyle.OEM_WHITE_ARROW, VehiclePuckStyle.fromStorage("unknown"))
+
+        // Safe migration: previously saved removed car IDs fall back to OEM_WHITE_ARROW
+        for (removed in listOf("SUV_3D", "VIP_4X4", "GOLD_HYPERCAR", "STEALTH", "F1_RACER", "CRIMSON_GT", "STEALTH_JET")) {
+            assertEquals(VehiclePuckStyle.OEM_WHITE_ARROW, VehiclePuckStyle.fromStorage(removed))
+        }
+
+        // Round-trip all 9 pro arrows
+        assertEquals(VehiclePuckStyle.OEM_WHITE_ARROW, VehiclePuckStyle.fromStorage("oem_white_arrow"))
+        assertEquals(VehiclePuckStyle.CERAMIC_BLUE_PUCK, VehiclePuckStyle.fromStorage("CERAMIC_BLUE_PUCK"))
+        assertEquals(VehiclePuckStyle.COMPASS_DISC_ARROW, VehiclePuckStyle.fromStorage("compass_disc_arrow"))
         assertEquals(VehiclePuckStyle.GOLD_CHEVRON, VehiclePuckStyle.fromStorage("gold_chevron"))
         assertEquals(VehiclePuckStyle.EMERALD_ARROW, VehiclePuckStyle.fromStorage("emerald_arrow"))
-        assertEquals(VehiclePuckStyle.SUV_3D, VehiclePuckStyle.fromStorage("SUV_3D"))
-        assertEquals(VehiclePuckStyle.VIP_4X4, VehiclePuckStyle.fromStorage("vip_4x4"))
-        assertEquals(VehiclePuckStyle.GOLD_HYPERCAR, VehiclePuckStyle.fromStorage("GOLD_HYPERCAR"))
-        assertEquals(VehiclePuckStyle.STEALTH, VehiclePuckStyle.fromStorage("STEALTH"))
-        assertEquals(VehiclePuckStyle.F1_RACER, VehiclePuckStyle.fromStorage("f1_racer"))
-        assertEquals(VehiclePuckStyle.CRIMSON_GT, VehiclePuckStyle.fromStorage("CRIMSON_GT"))
-        assertEquals(VehiclePuckStyle.STEALTH_JET, VehiclePuckStyle.fromStorage("stealth_jet"))
+        assertEquals(VehiclePuckStyle.CARBON_GOLD_ARROW, VehiclePuckStyle.fromStorage("carbon_gold_arrow"))
+        assertEquals(VehiclePuckStyle.GOLD_IVORY_CHEVRON, VehiclePuckStyle.fromStorage("GOLD_IVORY_CHEVRON"))
+        assertEquals(VehiclePuckStyle.CRIMSON_TITANIUM_ARROW, VehiclePuckStyle.fromStorage("crimson_titanium_arrow"))
+        assertEquals(VehiclePuckStyle.APEX_ORANGE_ARROW, VehiclePuckStyle.fromStorage("apex_orange_arrow"))
 
-        // 7 vehicles/craft use viewport pitch alignment, 2 arrows use map pitch alignment
-        assertEquals(7, VehiclePuckStyle.entries.count { it.isVehicle })
-        assertEquals(2, VehiclePuckStyle.entries.count { !it.isVehicle })
-        assertTrue(!VehiclePuckStyle.GOLD_CHEVRON.isVehicle)
-        assertTrue(!VehiclePuckStyle.EMERALD_ARROW.isVehicle)
-        assertTrue(VehiclePuckStyle.SUV_3D.isVehicle)
-        assertTrue(VehiclePuckStyle.VIP_4X4.isVehicle)
-        assertTrue(VehiclePuckStyle.GOLD_HYPERCAR.isVehicle)
-        assertTrue(VehiclePuckStyle.STEALTH.isVehicle)
-        assertTrue(VehiclePuckStyle.F1_RACER.isVehicle)
-        assertTrue(VehiclePuckStyle.CRIMSON_GT.isVehicle)
-        assertTrue(VehiclePuckStyle.STEALTH_JET.isVehicle)
+        // All 9 pro arrows lie flat on the map plane (map pitch alignment)
+        assertEquals(0, VehiclePuckStyle.entries.count { it.isVehicle })
+        assertEquals(9, VehiclePuckStyle.entries.count { !it.isVehicle })
 
+        assertEquals(NavAvatarStyle.SUV_4X4, VehiclePuckStyle.OEM_WHITE_ARROW.toNavAvatarStyle())
+        assertEquals(NavAvatarColor.PEARL_WHITE, VehiclePuckStyle.OEM_WHITE_ARROW.toNavAvatarColor())
+        assertEquals(NavAvatarStyle.SEDAN, VehiclePuckStyle.CERAMIC_BLUE_PUCK.toNavAvatarStyle())
+        assertEquals(NavAvatarStyle.CLASSIC_RING, VehiclePuckStyle.COMPASS_DISC_ARROW.toNavAvatarStyle())
         assertEquals(NavAvatarStyle.SHARP_GOLD_ARROW, VehiclePuckStyle.GOLD_CHEVRON.toNavAvatarStyle())
         assertEquals(NavAvatarColor.WARM_GOLD, VehiclePuckStyle.GOLD_CHEVRON.toNavAvatarColor())
         assertEquals(NavAvatarStyle.FLOATING_ARROW_3D, VehiclePuckStyle.EMERALD_ARROW.toNavAvatarStyle())
-        assertEquals(NavAvatarStyle.SUV_4X4, VehiclePuckStyle.SUV_3D.toNavAvatarStyle())
-        assertEquals(NavAvatarStyle.PICKUP_4X4, VehiclePuckStyle.VIP_4X4.toNavAvatarStyle())
-        assertEquals(NavAvatarStyle.SEDAN, VehiclePuckStyle.GOLD_HYPERCAR.toNavAvatarStyle())
-        assertEquals(NavAvatarStyle.SPORT_COUPE, VehiclePuckStyle.STEALTH.toNavAvatarStyle())
-        assertEquals(NavAvatarStyle.SPORT_COUPE, VehiclePuckStyle.F1_RACER.toNavAvatarStyle())
-        assertEquals(NavAvatarStyle.SEDAN, VehiclePuckStyle.CRIMSON_GT.toNavAvatarStyle())
-        assertEquals(NavAvatarStyle.FLOATING_ARROW_3D, VehiclePuckStyle.STEALTH_JET.toNavAvatarStyle())
+        assertEquals(NavAvatarStyle.PICKUP_4X4, VehiclePuckStyle.CARBON_GOLD_ARROW.toNavAvatarStyle())
+        assertEquals(NavAvatarStyle.SHARP_GOLD_ARROW, VehiclePuckStyle.GOLD_IVORY_CHEVRON.toNavAvatarStyle())
+        assertEquals(NavAvatarStyle.SEDAN, VehiclePuckStyle.CRIMSON_TITANIUM_ARROW.toNavAvatarStyle())
+        assertEquals(NavAvatarStyle.SPORT_COUPE, VehiclePuckStyle.APEX_ORANGE_ARROW.toNavAvatarStyle())
     }
 
     @Test
     fun mapsPrefs_vehiclePuckStylePersists() {
         val ctx = RuntimeEnvironment.getApplication()
         val prefs = MapsPrefs(ctx)
-        assertEquals(VehiclePuckStyle.GOLD_CHEVRON, prefs.vehiclePuckStyle)
+        assertEquals(VehiclePuckStyle.OEM_WHITE_ARROW, prefs.vehiclePuckStyle)
         for (style in VehiclePuckStyle.entries) {
             prefs.vehiclePuckStyle = style
             assertEquals(style, MapsPrefs(ctx).vehiclePuckStyle)

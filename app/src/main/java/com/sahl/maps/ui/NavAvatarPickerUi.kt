@@ -33,8 +33,8 @@ import com.sahl.maps.data.VehiclePuckStyle
 object NavAvatarPickerUi {
 
     /**
-     * 3-column x 3-row Luxury Garage picker for all 9 studio-rendered 256x256 transparent 3D PNG sprites
-     * shared across Phone and Android Auto, with a live top preview banner and puck size slider (70%..160%).
+     * 3-column x 3-row Pro Navigation Arrows picker for all 9 studio-rendered 256x256 transparent PNG sprites
+     * shared across Phone and Android Auto, with a live top preview banner and arrow size slider (70%..160%).
      */
     fun buildVehiclePuckPickerContent(
         context: Context,
@@ -130,7 +130,7 @@ object NavAvatarPickerUi {
             }
         }
 
-        // Clean 3-column x 2-row Luxury Garage Grid
+        // Clean 3-column x 3-row Pro Navigation Arrows Grid
         val rows = VehiclePuckStyle.entries.chunked(3)
         rows.forEachIndexed { rowIdx, rowItems ->
             val row = LinearLayout(context).apply {
