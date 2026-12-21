@@ -422,6 +422,7 @@
                     android:orientation="vertical">
 
                     <LinearLayout
+                        android:id="@+id/maneuverContentRow"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:gravity="center_vertical"
@@ -449,6 +450,7 @@
                                 android:id="@+id/tvTurnDistance"
                                 android:layout_width="wrap_content"
                                 android:layout_height="wrap_content"
+                                android:fontFeatureSettings="tnum"
                                 android:textColor="@color/sahl_text_dark"
                                 android:textSize="22sp"
                                 android:textStyle="bold" />
@@ -458,9 +460,10 @@
                                 android:layout_width="match_parent"
                                 android:layout_height="wrap_content"
                                 android:ellipsize="end"
+                                android:fontFamily="sans-serif-medium"
                                 android:maxLines="2"
-                                android:textColor="#EEF6F3"
-                                android:textSize="14sp" />
+                                android:textColor="#FFFFFFFF"
+                                android:textSize="15sp" />
                         </LinearLayout>
 
                         <ImageView
@@ -528,9 +531,10 @@
 
                         <View
                             android:id="@+id/turnApproachProgress"
-                            android:layout_width="0dp"
+                            android:layout_width="match_parent"
                             android:layout_height="match_parent"
-                            android:background="@color/sahl_warm_gold" />
+                            android:background="@color/sahl_warm_gold"
+                            android:scaleX="0" />
                     </FrameLayout>
                 </LinearLayout>
             </com.google.android.material.card.MaterialCardView>
@@ -584,6 +588,7 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_marginStart="8dp"
+                        android:fontFeatureSettings="tnum"
                         android:textColor="#FFF7D36C"
                         android:textSize="14sp"
                         android:textStyle="bold" />
@@ -1237,6 +1242,7 @@
                         android:layout_height="44dp"
                         android:layout_marginBottom="4dp"
                         android:background="@drawable/bg_speed_limit_ring"
+                        android:fontFeatureSettings="tnum"
                         android:gravity="center"
                         android:maxLines="1"
                         android:textColor="#111827"
@@ -1251,9 +1257,10 @@
                         android:id="@+id/tvSpeed"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
+                        android:fontFeatureSettings="tnum"
                         android:text="0"
                         android:textColor="@color/sahl_text_dark"
-                        android:textSize="19sp"
+                        android:textSize="24sp"
                         android:textStyle="bold" />
 
                     <TextView
@@ -1568,6 +1575,7 @@
                                     android:id="@+id/tvEtaMain"
                                     android:layout_width="wrap_content"
                                     android:layout_height="wrap_content"
+                                    android:fontFeatureSettings="tnum"
                                     android:textColor="@color/sahl_emerald"
                                     android:textSize="24sp"
                                     android:textStyle="bold" />

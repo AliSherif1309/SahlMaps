@@ -41,9 +41,31 @@ data class SahlUiPalette(
     val hairline: Int,
     val divider: Int,
     val handleColor: Int,
-    val rippleColor: Int
+    val rippleColor: Int,
+    val etaPrimary: Int = if (isDark) COLOR_ETA_NIGHT else COLOR_ETA_DAY,
+    val trafficModText: Int = if (isDark) COLOR_TRAFFIC_MOD_NIGHT else COLOR_TRAFFIC_MOD_DAY,
+    val speedCardBg: Int = if (isDark) glassSurface else COLOR_SPEED_CARD_BG_DAY,
+    val speedCardBorder: Int = if (isDark) hairline else COLOR_SPEED_CARD_BORDER_DAY,
+    val speedCardRedBg: Int = if (isDark) COLOR_SPEED_CARD_RED_BG_NIGHT else COLOR_SPEED_CARD_RED_BG_DAY,
+    val speedCardRedText: Int = if (isDark) COLOR_SPEED_RED_TEXT_NIGHT else COLOR_SPEED_RED_TEXT_DAY,
+    val speedCardRedBorder: Int = COLOR_SPEED_RED_BORDER,
+    val speedCardAmberText: Int = if (isDark) COLOR_TRAFFIC_MOD_NIGHT else COLOR_TRAFFIC_MOD_DAY,
+    val speedCardUnitText: Int = if (isDark) textSecondary else COLOR_SPEED_UNIT_DAY
 ) {
     companion object {
+        const val COLOR_ETA_DAY = 0xFF05664D.toInt()
+        const val COLOR_ETA_NIGHT = 0xFF1FD199.toInt()
+        const val COLOR_TRAFFIC_MOD_DAY = 0xFFB45309.toInt()
+        const val COLOR_TRAFFIC_MOD_NIGHT = 0xFFF59E0B.toInt()
+        const val COLOR_SPEED_CARD_BG_DAY = 0xF7FFFFFF.toInt()
+        const val COLOR_SPEED_CARD_BORDER_DAY = 0x38053328.toInt()
+        const val COLOR_SPEED_CARD_RED_BG_DAY = 0xF7FEF2F2.toInt()
+        const val COLOR_SPEED_CARD_RED_BG_NIGHT = 0xEB350C10.toInt()
+        const val COLOR_SPEED_RED_TEXT_DAY = 0xFFB91C1C.toInt()
+        const val COLOR_SPEED_RED_TEXT_NIGHT = 0xFFFEE2E2.toInt()
+        const val COLOR_SPEED_RED_BORDER = 0xFFEF4444.toInt()
+        const val COLOR_SPEED_UNIT_DAY = 0xFF007A5E.toInt()
+
         fun of(context: Context, isDark: Boolean): SahlUiPalette {
             return if (isDark) {
                 SahlUiPalette(

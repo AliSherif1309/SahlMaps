@@ -212,10 +212,15 @@ class MainActivity : AppCompatActivity(), LocationListener {
     private lateinit var chipPharmacy: Chip
     private lateinit var navTopGroup: View
     private lateinit var maneuverBannerCard: MaterialCardView
+    private lateinit var maneuverContentRow: View
     private lateinit var turnApproachTrack: View
     private lateinit var turnApproachProgress: View
+    private var approachProgressAnimator: android.animation.ObjectAnimator? = null
+    private var lastApproachTargetFrac: Float = -1f
     private var previewStepOffset: Int = 0
     private var lastObservedStepIndex: Int = -1
+    private var phoneSpeedCardController: PhoneSpeedCardController? = null
+    private var cameraAlertPulseController: CameraAlertPulseController? = null
     private lateinit var exploreBottomSheet: LinearLayout
     private lateinit var exploreBottomGroup: View
     private lateinit var exploreHandleHeader: View
@@ -258,7 +263,11 @@ class MainActivity : AppCompatActivity(), LocationListener {
     private val phoneIncidentDeduplicator = com.sahl.maps.nav.IncidentAlertDeduplicator()
     private val incidentAutoDismissRunnable = Runnable {
         if (::incidentBannerCard.isInitialized) {
-            incidentBannerCard.visibility = View.GONE
+            HudCraftAnimator.setAlertBannerVisible(
+                incidentBannerCard,
+                visible = false,
+                slideOffsetPx = dp(this, 12f).toFloat()
+            )
         }
     }
     private lateinit var reportAlertCard: MaterialCardView
@@ -473,6 +482,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
         btnSettings = findViewById(R.id.btnSettings)
         navTopGroup = findViewById(R.id.navTopGroup)
         maneuverBannerCard = findViewById(R.id.maneuverBannerCard)
+        maneuverContentRow = findViewById(R.id.maneuverContentRow)
         turnApproachTrack = findViewById(R.id.turnApproachTrack)
         turnApproachProgress = findViewById(R.id.turnApproachProgress)
         exploreBottomSheet = findViewById(R.id.exploreBottomSheet)
@@ -585,6 +595,22 @@ class MainActivity : AppCompatActivity(), LocationListener {
         tvSpeed = findViewById(R.id.tvSpeed)
         tvSpeedLimit = findViewById(R.id.tvSpeedLimit)
         tvSpeedUnit = findViewById(R.id.tvSpeedUnit)
+        HudCraftAnimator.enableTabularNumerals(
+            tvSpeed,
+            tvTurnDistance,
+            tvEtaMain,
+            tvSpeedLimit,
+            tvCameraAlertDist
+        )
+        phoneSpeedCardController = PhoneSpeedCardController(
+            speedCard = speedCard,
+            tvSpeed = tvSpeed,
+            tvSpeedLimit = tvSpeedLimit,
+            tvSpeedUnit = tvSpeedUnit,
+            baseStrokeWidthPx = dp(this, 1.2f).coerceAtLeast(1),
+            pulseMaxStrokeWidthPx = dp(this, 2.5f).coerceAtLeast(2)
+        )
+        cameraAlertPulseController = CameraAlertPulseController(cameraAlertCard)
         offlineBannerCard = findViewById(R.id.offlineBannerCard)
         tvOfflineBanner = findViewById(R.id.tvOfflineBanner)
         searchOverlay = findViewById(R.id.searchOverlay)
@@ -764,8 +790,20 @@ class MainActivity : AppCompatActivity(), LocationListener {
             it.setBackgroundColor(pal.divider)
         }
 
-        speedCard.setCardBackgroundColor(pal.glassSurface)
         speedUnitUpdate(pal)
+        tvEtaMain.setTextColor(pal.etaPrimary)
+        val curDelaySec = app.navEngine.state.value.trafficDelaySeconds
+        val curDelayed = curDelaySec >= 120
+        tvTrafficBadge.setTextColor(if (curDelayed) pal.trafficModText else pal.etaPrimary)
+        tvTrafficBadge.background = roundedDrawable(
+            fillColor = if (curDelayed) {
+                if (pal.isDark) 0x22F59E0B else 0x22B45309
+            } else {
+                if (pal.isDark) 0x221FD199 else 0x1F05664D
+            },
+            radiusDp = 10f,
+            context = this
+        )
 
         exploreBottomSheet.background = topRoundedSheetDrawable(pal.cardSurface, pal.hairline, this)
         bottomCard.setCardBackgroundColor(pal.glassSurface)
@@ -813,10 +851,28 @@ class MainActivity : AppCompatActivity(), LocationListener {
     }
 
     private fun speedUnitUpdate(pal: SahlUiPalette) {
-        tvSpeedUnit.setTextColor(pal.textSecondary)
-        if (!app.navEngine.state.value.isOverSpeedLimit) {
-            speedCard.strokeColor = pal.hairline
+        val st = app.navEngine.state.value
+        val alert = com.sahl.maps.nav.SpeedHudPolicy.alertLevel(st.speedKmh, st.currentSpeedLimitKmh)
+        val controller = phoneSpeedCardController
+        if (controller != null) {
+            controller.update(
+                alertLevel = alert,
+                speedLimitKmh = st.currentSpeedLimitKmh,
+                pal = pal,
+                visible = speedCard.visibility == View.VISIBLE,
+                animate = false
+            )
+            if (speedCard.visibility != View.VISIBLE) {
+                speedCard.setCardBackgroundColor(pal.speedCardBg)
+                speedCard.strokeColor = pal.speedCardBorder
+                tvSpeed.setTextColor(pal.textPrimary)
+                tvSpeedUnit.setTextColor(pal.speedCardUnitText)
+            }
+        } else {
+            speedCard.setCardBackgroundColor(pal.speedCardBg)
+            speedCard.strokeColor = pal.speedCardBorder
             tvSpeed.setTextColor(pal.textPrimary)
+            tvSpeedUnit.setTextColor(pal.speedCardUnitText)
         }
     }
 
@@ -1192,7 +1248,11 @@ class MainActivity : AppCompatActivity(), LocationListener {
 
         incidentBannerCard.setOnClickListener {
             incidentBannerCard.removeCallbacks(incidentAutoDismissRunnable)
-            incidentBannerCard.visibility = View.GONE
+            HudCraftAnimator.setAlertBannerVisible(
+                incidentBannerCard,
+                visible = false,
+                slideOffsetPx = dp(this, 12f).toFloat()
+            )
             app.navEngine.state.value.upcomingIncident?.let { showIncidentSheet(it) }
         }
 
@@ -1509,8 +1569,9 @@ class MainActivity : AppCompatActivity(), LocationListener {
         val jam = if (st.mode == NavMode.NAVIGATING && st.upcomingCamera == null) {
             com.sahl.maps.nav.TrafficAheadPolicy.findJamAhead(st.route, st.traversedPointIndex)
         } else null
+        val slidePx = dp(this, 10f).toFloat()
         if (jam == null) {
-            jamAheadPill?.visibility = View.GONE
+            jamAheadPill?.let { HudCraftAnimator.setAlertBannerVisible(it, visible = false, slideOffsetPx = slidePx) }
             return
         }
         val pill = ensureJamAheadPill()
@@ -1536,7 +1597,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
             strokeColor = strokeColor,
             strokeDp = 1.4f
         )
-        pill.visibility = View.VISIBLE
+        HudCraftAnimator.setAlertBannerVisible(pill, visible = true, slideOffsetPx = slidePx)
     }
 
     private fun updateRecenterPillVisibility() {
@@ -3414,15 +3475,23 @@ class MainActivity : AppCompatActivity(), LocationListener {
         btnAddStop.visibility = if (isActivelyNavigating) View.VISIBLE else View.GONE
         btnOverview.visibility = if (isActivelyNavigating) View.VISIBLE else View.GONE
 
+        val alertSlidePx = dp(this, 12f).toFloat()
+        val speedAlert = com.sahl.maps.nav.SpeedHudPolicy.alertLevel(st.speedKmh, st.currentSpeedLimitKmh)
+
         // Update phone Upcoming Camera alert banner (visible during both active nav & free-drive)
         val cam = st.upcomingCamera
         val camDist = st.distanceToUpcomingCameraMeters
-        if (cam != null && camDist != null && !isPreview && st.mode != NavMode.ARRIVED) {
-            cameraAlertCard.visibility = View.VISIBLE
-            tvCameraAlertTitle.text = app.navEngine.cameraTypeLabel(cam.type)
-            tvCameraAlertDist.text = Formatters.formatDistance(this, camDist)
+        val showCameraAlert = cam != null && camDist != null && !isPreview && st.mode != NavMode.ARRIVED
+        if (showCameraAlert) {
+            tvCameraAlertTitle.text = app.navEngine.cameraTypeLabel(cam!!.type)
+            tvCameraAlertDist.text = Formatters.formatDistance(this, camDist!!)
+            HudCraftAnimator.setAlertBannerVisible(cameraAlertCard, visible = true, slideOffsetPx = alertSlidePx)
+            cameraAlertPulseController?.setPulsing(
+                HudCraftAnimator.shouldPulseCameraAlert(camDist, speedAlert)
+            )
         } else {
-            cameraAlertCard.visibility = View.GONE
+            cameraAlertPulseController?.setPulsing(false)
+            HudCraftAnimator.setAlertBannerVisible(cameraAlertCard, visible = false, slideOffsetPx = alertSlidePx)
         }
 
         divDock1.visibility = if (btnTraffic.visibility == View.VISIBLE) View.VISIBLE else View.GONE
@@ -3465,15 +3534,18 @@ class MainActivity : AppCompatActivity(), LocationListener {
             val route = st.route
             tvDestinationTitle.text = route?.destination?.name.orEmpty()
             tvEtaMain.text = Formatters.formatDuration(this, st.remainingTimeSeconds)
+            tvEtaMain.setTextColor(pal.etaPrimary)
             tvTrafficBadge.text = Formatters.formatTrafficBadge(this, st.trafficDelaySeconds)
             val isDelayed = st.trafficDelaySeconds >= 120
-            val delayColor = ContextCompat.getColor(
-                this,
-                if (isDelayed) R.color.sahl_traffic_amber else R.color.sahl_traffic_green
-            )
+            val delayColor = if (isDelayed) pal.trafficModText else pal.etaPrimary
             tvTrafficBadge.setTextColor(delayColor)
+            val badgeFill = if (isDelayed) {
+                if (pal.isDark) 0x22F59E0B else 0x22B45309
+            } else {
+                if (pal.isDark) 0x221FD199 else 0x1F05664D
+            }
             tvTrafficBadge.background = roundedDrawable(
-                fillColor = if (isDelayed) 0x22F59E0B else 0x2210B981,
+                fillColor = badgeFill,
                 radiusDp = 10f,
                 context = this
             )
@@ -3551,36 +3623,25 @@ class MainActivity : AppCompatActivity(), LocationListener {
 
         if (showSpeedHud) {
             tvSpeed.text = st.speedKmh.toString()
-            val alert = com.sahl.maps.nav.SpeedHudPolicy.alertLevel(st.speedKmh, st.currentSpeedLimitKmh)
-            val speedColor = when (alert) {
-                com.sahl.maps.nav.SpeedAlertLevel.OVER_RED -> ContextCompat.getColor(this, R.color.sahl_traffic_red)
-                com.sahl.maps.nav.SpeedAlertLevel.WARNING_AMBER -> 0xFFF59E0B.toInt()
-                com.sahl.maps.nav.SpeedAlertLevel.NORMAL -> pal.textPrimary
-            }
-            tvSpeed.setTextColor(speedColor)
-            speedCard.strokeColor = when (alert) {
-                com.sahl.maps.nav.SpeedAlertLevel.OVER_RED -> ContextCompat.getColor(this, R.color.sahl_traffic_red)
-                com.sahl.maps.nav.SpeedAlertLevel.WARNING_AMBER -> 0xFFF59E0B.toInt()
-                com.sahl.maps.nav.SpeedAlertLevel.NORMAL -> pal.hairline
-            }
-            val limit = st.currentSpeedLimitKmh
-            if (limit != null) {
-                tvSpeedLimit.visibility = View.VISIBLE
-                tvSpeedLimit.text = limit.toString()
-            } else {
-                tvSpeedLimit.visibility = View.GONE
-            }
         }
+        phoneSpeedCardController?.update(
+            alertLevel = speedAlert,
+            speedLimitKmh = st.currentSpeedLimitKmh,
+            pal = pal,
+            visible = showSpeedHud,
+            animate = true
+        )
 
         if (isNav) {
             tripTrafficBar.update(st.route, st.traversedPointIndex)
 
-            if (!isNav || st.currentStepIndex != lastObservedStepIndex) {
+            val stepAdvanced = lastObservedStepIndex >= 0 && st.currentStepIndex != lastObservedStepIndex
+            if (st.currentStepIndex != lastObservedStepIndex) {
                 previewStepOffset = 0
                 lastObservedStepIndex = st.currentStepIndex
             }
             val steps = st.route?.steps.orEmpty()
-            val clampedOffset = if (isNav && steps.isNotEmpty()) {
+            val clampedOffset = if (steps.isNotEmpty()) {
                 previewStepOffset.coerceIn(0, (steps.lastIndex - st.currentStepIndex).coerceAtLeast(0))
             } else 0
             previewStepOffset = clampedOffset
@@ -3605,29 +3666,57 @@ class MainActivity : AppCompatActivity(), LocationListener {
                 st.mode == NavMode.ARRIVED -> st.route?.destination?.name.orEmpty()
                 else -> Formatters.formatStepInstruction(this, displayStep)
             }
+            if (stepAdvanced) {
+                HudCraftAnimator.animateManeuverStepAdvance(
+                    maneuverContentRow,
+                    slideOffsetPx = dp(this, 10f).toFloat()
+                )
+            }
             maneuverBannerCard.strokeColor = if (clampedOffset > 0) {
                 palette().gold
             } else {
                 0x70D4A359
             }
 
-            if (isNav && clampedOffset == 0 && st.distanceToNextStepMeters in 1..300) {
+            if (clampedOffset == 0 && st.distanceToNextStepMeters in 1..300) {
+                val wasHidden = turnApproachTrack.visibility != View.VISIBLE
                 turnApproachTrack.visibility = View.VISIBLE
-                val frac = (1f - st.distanceToNextStepMeters / 300f).coerceIn(0.05f, 1f)
+                val frac = HudCraftAnimator.computeApproachScaleX(st.distanceToNextStepMeters)
                 val barColor = if (st.distanceToNextStepMeters <= 80) 0xFF00D69E.toInt() else palette().gold
                 turnApproachProgress.setBackgroundColor(barColor)
-                turnApproachTrack.post {
-                    val trackW = turnApproachTrack.width
-                    if (trackW > 0) {
-                        val lp = turnApproachProgress.layoutParams
-                        val targetW = (trackW * frac).toInt().coerceAtLeast(1)
-                        if (lp.width != targetW) {
-                            lp.width = targetW
-                            turnApproachProgress.layoutParams = lp
+                val shouldAnimate = wasHidden || stepAdvanced || kotlin.math.abs(frac - lastApproachTargetFrac) >= 0.002f
+                if (shouldAnimate) {
+                    lastApproachTargetFrac = frac
+                    val applyScale = {
+                        val trackW = turnApproachTrack.width.toFloat()
+                        val isRtl = turnApproachTrack.layoutDirection == View.LAYOUT_DIRECTION_RTL
+                        if (wasHidden || stepAdvanced) {
+                            turnApproachProgress.scaleX = 0f
+                        }
+                        approachProgressAnimator = HudCraftAnimator.animateApproachProgress(
+                            progressView = turnApproachProgress,
+                            targetScaleX = frac,
+                            widthPx = trackW,
+                            isRtl = isRtl,
+                            previousAnimator = approachProgressAnimator,
+                            snapInitial = false
+                        )
+                    }
+                    if (turnApproachTrack.width > 0) {
+                        applyScale()
+                    } else {
+                        turnApproachTrack.post {
+                            if (turnApproachTrack.visibility == View.VISIBLE && turnApproachTrack.width > 0) {
+                                applyScale()
+                            }
                         }
                     }
                 }
             } else {
+                approachProgressAnimator?.cancel()
+                approachProgressAnimator = null
+                lastApproachTargetFrac = -1f
+                turnApproachProgress.scaleX = 0f
                 turnApproachTrack.visibility = View.GONE
             }
 
@@ -3680,8 +3769,12 @@ class MainActivity : AppCompatActivity(), LocationListener {
                 )
                 if (shouldShow) {
                     incidentBannerCard.removeCallbacks(incidentAutoDismissRunnable)
-                    incidentBannerCard.visibility = View.VISIBLE
                     tvIncidentBanner.text = inc.description
+                    HudCraftAnimator.setAlertBannerVisible(
+                        incidentBannerCard,
+                        visible = true,
+                        slideOffsetPx = alertSlidePx
+                    )
                     incidentBannerCard.postDelayed(
                         incidentAutoDismissRunnable,
                         com.sahl.maps.nav.IncidentAlertDeduplicator.BANNER_AUTO_DISMISS_MS
@@ -3689,7 +3782,11 @@ class MainActivity : AppCompatActivity(), LocationListener {
                 }
             } else {
                 incidentBannerCard.removeCallbacks(incidentAutoDismissRunnable)
-                incidentBannerCard.visibility = View.GONE
+                HudCraftAnimator.setAlertBannerVisible(
+                    incidentBannerCard,
+                    visible = false,
+                    slideOffsetPx = alertSlidePx
+                )
                 if (st.mode == NavMode.EXPLORE || st.mode == NavMode.ARRIVED) {
                     phoneIncidentDeduplicator.resetTrip()
                 }
@@ -3697,28 +3794,51 @@ class MainActivity : AppCompatActivity(), LocationListener {
 
             val rep = st.upcomingReport
             if (rep != null && st.mode == NavMode.NAVIGATING) {
-                reportAlertCard.visibility = View.VISIBLE
                 ivReportAlertIcon.setImageResource(hazardIconRes(rep.kind))
                 tvReportAlertTitle.text = getString(
                     R.string.report_banner_fmt,
                     app.navEngine.hazardLabel(rep.kind),
                     st.distanceToUpcomingReportMeters ?: 0
                 )
+                HudCraftAnimator.setAlertBannerVisible(
+                    reportAlertCard,
+                    visible = true,
+                    slideOffsetPx = alertSlidePx
+                )
             } else {
-                reportAlertCard.visibility = View.GONE
+                HudCraftAnimator.setAlertBannerVisible(
+                    reportAlertCard,
+                    visible = false,
+                    slideOffsetPx = alertSlidePx
+                )
             }
 
             val faster = st.fasterRoute
             if (faster != null && st.mode == NavMode.NAVIGATING) {
-                fasterRouteCard.visibility = View.VISIBLE
                 tvFasterRouteLabel.text = faster.summaryLabel
+                HudCraftAnimator.setAlertBannerVisible(
+                    fasterRouteCard,
+                    visible = true,
+                    slideOffsetPx = alertSlidePx
+                )
             } else {
-                fasterRouteCard.visibility = View.GONE
+                HudCraftAnimator.setAlertBannerVisible(
+                    fasterRouteCard,
+                    visible = false,
+                    slideOffsetPx = alertSlidePx
+                )
             }
         } else {
+            lastObservedStepIndex = -1
+            previewStepOffset = 0
+            approachProgressAnimator?.cancel()
+            approachProgressAnimator = null
+            lastApproachTargetFrac = -1f
+            turnApproachProgress.scaleX = 0f
             laneGuidanceRow.visibility = View.GONE
-            reportAlertCard.visibility = View.GONE
-            fasterRouteCard.visibility = View.GONE
+            HudCraftAnimator.setAlertBannerVisible(reportAlertCard, visible = false, slideOffsetPx = alertSlidePx)
+            HudCraftAnimator.setAlertBannerVisible(fasterRouteCard, visible = false, slideOffsetPx = alertSlidePx)
+            HudCraftAnimator.setAlertBannerVisible(incidentBannerCard, visible = false, slideOffsetPx = alertSlidePx)
         }
 
         // Smooth 60fps puck interpolation + route, road report & incident layers update
@@ -4423,6 +4543,10 @@ class MainActivity : AppCompatActivity(), LocationListener {
         compassProvider.stop()
         autoRecenterJob?.cancel()
         navFrameLoop.cancel()
+        approachProgressAnimator?.cancel()
+        approachProgressAnimator = null
+        phoneSpeedCardController?.stopPulse()
+        cameraAlertPulseController?.stop()
         mapView.onPause()
     }
 
@@ -4448,6 +4572,10 @@ class MainActivity : AppCompatActivity(), LocationListener {
 
     override fun onDestroy() {
         hideOverlayLoadingSkeleton()
+        approachProgressAnimator?.cancel()
+        approachProgressAnimator = null
+        phoneSpeedCardController?.cancelAll()
+        cameraAlertPulseController?.stop()
         if (::incidentBannerCard.isInitialized) {
             incidentBannerCard.removeCallbacks(incidentAutoDismissRunnable)
         }
