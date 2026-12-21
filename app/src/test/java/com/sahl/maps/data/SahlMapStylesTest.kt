@@ -57,7 +57,13 @@ class SahlMapStylesTest {
         )
         val obj = JSONObject(json)
         assertEquals("Sahl Daylight Cream", obj.getString("name"))
-        assertTrue(json.contains("#F4F1E8"))
+        for (hex in listOf("#F2F5F3", "#DCEBE1", "#B7DCE8", "#E1E7E4", "#FFFFFF", "#3A524C", "#6E827C", "#10241E")) {
+            assertTrue("Missing high-contrast Daylight color $hex", json.contains(hex))
+        }
+        val roadLabels = (0 until obj.getJSONArray("layers").length())
+            .map { obj.getJSONArray("layers").getJSONObject(it) }
+            .first { it.getString("id") == "road-labels" }
+        assertEquals(2.0, roadLabels.getJSONObject("paint").getDouble("text-halo-width"), 0.01)
     }
 
     @Test
@@ -158,5 +164,52 @@ class SahlMapStylesTest {
         )
         assertEquals("Sahl Doha Obsidian", fallback.getString("name"))
         assertTrue(fallback.getJSONObject("sources").has("openmaptiles"))
+    }
+
+    @Test
+    fun tomtomMapsDayStyle_usesMainTilesAndMatteLightBackground() {
+        val dayJson = SahlMapStyles.buildStyleJson(
+            theme = SahlMapStyles.MapTheme.DAYLIGHT_CREAM,
+            showTraffic = true,
+            tomtomApiKey = "tt-day-1",
+            labelLanguage = MapsPrefs.LabelLanguage.ENGLISH,
+            systemDarkMode = false,
+            mapBaseEngine = MapsPrefs.MapBaseEngine.TOMTOM_MAPS
+        )
+        val obj = JSONObject(dayJson)
+        assertEquals("Sahl TomTom Main", obj.getString("name"))
+        val url = obj.getJSONObject("sources").getJSONObject("tomtom-base").getJSONArray("tiles").getString(0)
+        assertTrue(url.contains("api.tomtom.com/map/1/tile/basic/main"))
+        assertTrue(dayJson.contains("#F2F5F3"))
+    }
+
+    @Test
+    fun resolveIsDark_respectsAutoDayNightModesWithoutSunsetOverride() {
+        assertTrue(SahlMapStyles.resolveIsDark(MapsPrefs.MapThemeMode.NIGHT, systemDarkMode = false))
+        assertTrue(SahlMapStyles.resolveIsDark(MapsPrefs.MapThemeMode.NIGHT, systemDarkMode = true))
+        assertFalse(SahlMapStyles.resolveIsDark(MapsPrefs.MapThemeMode.DAY, systemDarkMode = false))
+        assertFalse(SahlMapStyles.resolveIsDark(MapsPrefs.MapThemeMode.DAY, systemDarkMode = true))
+        assertFalse(SahlMapStyles.resolveIsDark(MapsPrefs.MapThemeMode.AUTO, systemDarkMode = false))
+        assertTrue(SahlMapStyles.resolveIsDark(MapsPrefs.MapThemeMode.AUTO, systemDarkMode = true))
+    }
+
+    @Test
+    fun nightCarStyle_boostsSecondaryAndResidentialContrastAndLabelBrightness() {
+        val json = SahlMapStyles.buildStyleJson(
+            theme = SahlMapStyles.MapTheme.DOHA_DUSK,
+            showTraffic = false,
+            tomtomApiKey = "",
+            systemDarkMode = true,
+            highContrastCar = true
+        )
+        for (hex in listOf("#091E18", "#2E6E5B", "#3C8C74", "#4EA68B", "#8A764A", "#FFFFFF")) {
+            assertTrue("Missing boosted night car contrast color $hex", json.contains(hex))
+        }
+        val obj = JSONObject(json)
+        val roadLabels = (0 until obj.getJSONArray("layers").length())
+            .map { obj.getJSONArray("layers").getJSONObject(it) }
+            .first { it.getString("id") == "road-labels" }
+        assertEquals("#FFFFFF", roadLabels.getJSONObject("paint").getString("text-color"))
+        assertEquals(2.4, roadLabels.getJSONObject("paint").getDouble("text-halo-width"), 0.01)
     }
 }

@@ -109,7 +109,7 @@ class SettingsActivity : AppCompatActivity() {
 
         val uiMode = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
         val systemDark = uiMode == Configuration.UI_MODE_NIGHT_YES
-        val isDark = SahlMapStyles.resolveTheme(prefs.mapTheme, systemDark) == SahlMapStyles.MapTheme.DOHA_DUSK
+        val isDark = SahlMapStyles.resolveIsDark(prefs.mapThemeMode, systemDark)
         val pal = SahlUiPalette.of(this, isDark)
         uiPalette = pal
         val accentTitle = if (pal.isDark) pal.gold else pal.emerald
@@ -315,16 +315,16 @@ class SettingsActivity : AppCompatActivity() {
         // Visual Map Theme Swatch Cards with Stylized Mini-Map Previews
         addCard(card(getString(R.string.settings_theme_label)) {
             val themes = listOf(
-                SahlMapStyles.MapTheme.AUTO to getString(R.string.theme_auto),
-                SahlMapStyles.MapTheme.DOHA_DUSK to getString(R.string.theme_doha_dusk),
-                SahlMapStyles.MapTheme.DAYLIGHT_CREAM to getString(R.string.theme_daylight_cream)
+                Triple(MapsPrefs.MapThemeMode.AUTO, SahlMapStyles.MapTheme.AUTO, getString(R.string.theme_auto)),
+                Triple(MapsPrefs.MapThemeMode.DAY, SahlMapStyles.MapTheme.DAYLIGHT_CREAM, getString(R.string.theme_daylight_cream)),
+                Triple(MapsPrefs.MapThemeMode.NIGHT, SahlMapStyles.MapTheme.DOHA_DUSK, getString(R.string.theme_doha_dusk))
             )
             val swatchRow = LinearLayout(this@SettingsActivity).apply { orientation = LinearLayout.HORIZONTAL }
-            val cards = mutableListOf<Triple<SahlMapStyles.MapTheme, MaterialCardView, TextView>>()
+            val cards = mutableListOf<Triple<MapsPrefs.MapThemeMode, MaterialCardView, TextView>>()
 
-            fun refreshSwatches(active: SahlMapStyles.MapTheme) {
-                cards.forEach { (theme, cardView, labelView) ->
-                    val sel = theme == active
+            fun refreshSwatches(active: MapsPrefs.MapThemeMode) {
+                cards.forEach { (mode, cardView, labelView) ->
+                    val sel = mode == active
                     cardView.setCardBackgroundColor(if (sel) pal.emerald else pal.innerBg)
                     cardView.strokeColor = if (sel) pal.gold else pal.hairline
                     cardView.strokeWidth = dp(this@SettingsActivity, if (sel) 2f else 1f)
@@ -333,7 +333,7 @@ class SettingsActivity : AppCompatActivity() {
                 }
             }
 
-            themes.forEachIndexed { idx, (theme, label) ->
+            themes.forEachIndexed { idx, (mode, previewTheme, label) ->
                 val labelView = TextView(this@SettingsActivity).apply {
                     text = label
                     textSize = 11.5f
@@ -347,8 +347,8 @@ class SettingsActivity : AppCompatActivity() {
                     attachSahlPressSpring()
                     setOnClickListener {
                         it.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
-                        prefs.mapTheme = theme
-                        refreshSwatches(theme)
+                        prefs.mapThemeMode = mode
+                        refreshSwatches(mode)
                     }
                 }
                 swatchCard.addView(LinearLayout(this@SettingsActivity).apply {
@@ -356,17 +356,17 @@ class SettingsActivity : AppCompatActivity() {
                     gravity = Gravity.CENTER_HORIZONTAL
                     setPadding(dp(this@SettingsActivity, 8f), dp(this@SettingsActivity, 8f), dp(this@SettingsActivity, 8f), dp(this@SettingsActivity, 10f))
                     addView(
-                        MiniMapPreviewView(this@SettingsActivity, theme, pal.hairline),
+                        MiniMapPreviewView(this@SettingsActivity, previewTheme, pal.hairline),
                         LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(this@SettingsActivity, 38f))
                     )
                     addView(labelView)
                 })
-                cards.add(Triple(theme, swatchCard, labelView))
+                cards.add(Triple(mode, swatchCard, labelView))
                 swatchRow.addView(swatchCard, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
                     if (idx < themes.lastIndex) marginEnd = dp(this@SettingsActivity, 8f)
                 })
             }
-            refreshSwatches(prefs.mapTheme)
+            refreshSwatches(prefs.mapThemeMode)
             addView(swatchRow)
         })
 
@@ -1446,18 +1446,24 @@ class SettingsActivity : AppCompatActivity() {
         }
 
         private fun drawMapHalf(canvas: Canvas, w: Float, h: Float, isDark: Boolean) {
-            fillPaint.color = if (isDark) 0xFF0E1820.toInt() else 0xFFF3EFE6.toInt()
+            fillPaint.color = if (isDark) 0xFF091E18.toInt() else 0xFFF2F5F3.toInt()
             canvas.drawRect(0f, 0f, w, h, fillPaint)
 
-            roadPaint.color = if (isDark) 0xFF263B4D.toInt() else 0xFFD5CCB8.toInt()
-            roadPaint.strokeWidth = dp(context, 3f).toFloat()
+            roadPaint.color = if (isDark) 0xFF3C8C74.toInt() else 0xFF3A524C.toInt()
+            roadPaint.strokeWidth = dp(context, 3.2f).toFloat()
             canvas.drawLine(-w * 0.05f, h * 0.78f, w * 1.05f, h * 0.22f, roadPaint)
 
-            roadPaint.color = if (isDark) 0xFF1D2C3A.toInt() else 0xFFE3DAC7.toInt()
+            if (!isDark) {
+                roadPaint.color = 0xFFFFFFFF.toInt()
+                roadPaint.strokeWidth = dp(context, 1.8f).toFloat()
+                canvas.drawLine(-w * 0.05f, h * 0.78f, w * 1.05f, h * 0.22f, roadPaint)
+            }
+
+            roadPaint.color = if (isDark) 0xFF2E6E5B.toInt() else 0xFF6E827C.toInt()
             roadPaint.strokeWidth = dp(context, 1.8f).toFloat()
             canvas.drawLine(w * 0.15f, -h * 0.05f, w * 0.85f, h * 1.05f, roadPaint)
 
-            roadPaint.color = if (isDark) 0xFF2B8A65.toInt() else 0xFF1F6F50.toInt()
+            roadPaint.color = if (isDark) 0xFF1FD199.toInt() else 0xFF007A5E.toInt()
             roadPaint.strokeWidth = dp(context, 2.5f).toFloat()
             canvas.drawLine(w * 0.22f, h * 0.05f, w * 0.56f, h * 0.95f, roadPaint)
         }

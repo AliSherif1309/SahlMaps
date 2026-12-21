@@ -1856,13 +1856,53 @@ object MapRouteRenderer {
             "${it.points.size}:${it.lengthMeters}:${it.travelTimeSeconds}"
         }
 
+    /**
+     * Updates active/alternative route ribbon and traffic layer colors to maintain crisp contrast
+     * against either Dark Emerald Night (`isDark = true`) or high-contrast Daylight (`isDark = false`).
+     */
+    fun applyRouteTheme(style: Style, isDark: Boolean) {
+        if (!style.isFullyLoaded) return
+        val st = stateFor(style)
+        if (st.lastRouteThemeIsDark == isDark) return
+        st.lastRouteThemeIsDark = isDark
+        runCatching {
+            if (isDark) {
+                style.getLayerAs<LineLayer>(LYR_ALT_ROUTES_CASING)?.setProperties(lineColor("#081B15"))
+                style.getLayerAs<LineLayer>(LYR_ALT_ROUTES)?.setProperties(lineColor("#A8C2BA"))
+                style.getLayerAs<LineLayer>(LYR_ROUTE_TRAVERSED)?.setProperties(lineColor("#1A3A32"), lineOpacity(0.10f))
+                style.getLayerAs<LineLayer>(LYR_ROUTE_SHADOW)?.setProperties(lineColor("#030C09"), lineOpacity(0.55f))
+                style.getLayerAs<LineLayer>(LYR_ROUTE_GLOW)?.setProperties(lineColor("#10B981"), lineOpacity(0.34f))
+                style.getLayerAs<LineLayer>(LYR_ROUTE_CASING)?.setProperties(lineColor("#043D2E"))
+                style.getLayerAs<LineLayer>(LYR_ROUTE_CLEAR)?.setProperties(lineColor("#1FD199"))
+                style.getLayerAs<LineLayer>(LYR_ROUTE_MOD)?.setProperties(lineColor("#FFB300"))
+                style.getLayerAs<LineLayer>(LYR_ROUTE_SLOW)?.setProperties(lineColor("#FFB300"))
+                style.getLayerAs<LineLayer>(LYR_ROUTE_HEAVY)?.setProperties(lineColor("#FF3B30"))
+                style.getLayerAs<LineLayer>(LYR_ROUTE_SHEEN)?.setProperties(lineColor("#FFFFFF"), lineOpacity(0.28f))
+            } else {
+                // High-Contrast Daylight: vivid emerald/teal core + crisp white highlight + dark casing
+                style.getLayerAs<LineLayer>(LYR_ALT_ROUTES_CASING)?.setProperties(lineColor("#FFFFFF"))
+                style.getLayerAs<LineLayer>(LYR_ALT_ROUTES)?.setProperties(lineColor("#5A6E68"))
+                style.getLayerAs<LineLayer>(LYR_ROUTE_TRAVERSED)?.setProperties(lineColor("#8A9E98"), lineOpacity(0.35f))
+                style.getLayerAs<LineLayer>(LYR_ROUTE_SHADOW)?.setProperties(lineColor("#053328"), lineOpacity(0.28f))
+                style.getLayerAs<LineLayer>(LYR_ROUTE_GLOW)?.setProperties(lineColor("#007A5E"), lineOpacity(0.18f))
+                style.getLayerAs<LineLayer>(LYR_ROUTE_CASING)?.setProperties(lineColor("#053328"))
+                style.getLayerAs<LineLayer>(LYR_ROUTE_CLEAR)?.setProperties(lineColor("#007A5E"))
+                style.getLayerAs<LineLayer>(LYR_ROUTE_MOD)?.setProperties(lineColor("#E67E00"))
+                style.getLayerAs<LineLayer>(LYR_ROUTE_SLOW)?.setProperties(lineColor("#D96200"))
+                style.getLayerAs<LineLayer>(LYR_ROUTE_HEAVY)?.setProperties(lineColor("#D91E18"))
+                style.getLayerAs<LineLayer>(LYR_ROUTE_SHEEN)?.setProperties(lineColor("#FFFFFF"), lineOpacity(0.48f))
+            }
+        }
+    }
+
     fun updateRoute(
         style: Style,
         route: RoutePlan?,
         alternatives: List<RoutePlan> = emptyList(),
         selectedIndex: Int = 0,
         traversedPointIndex: Int = 0,
-        snappedPoint: GeoPoint? = null
+        snappedPoint: GeoPoint? = null,
+        isDark: Boolean = true
     ) {
         if (!style.isFullyLoaded) return
         val st = stateFor(style)
@@ -1891,6 +1931,7 @@ object MapRouteRenderer {
             st.lastTurnArrowHeadLarge = false
             runOnMainIfLoaded(style) {
                 ensureLayers(style)
+                applyRouteTheme(style, isDark)
                 style.getSourceAs<GeoJsonSource>(SRC_ALT_ROUTES)?.setGeoJson(emptyFeatureCollection)
                 style.getSourceAs<GeoJsonSource>(SRC_ROUTE_TRAVERSED)?.setGeoJson(emptyFeatureCollection)
                 style.getSourceAs<GeoJsonSource>(SRC_ROUTE_BASE)?.setGeoJson(emptyFeatureCollection)
@@ -1910,6 +1951,13 @@ object MapRouteRenderer {
         val routeChanged = routeKey != st.lastRouteKey
         val altsChanged = altsSig != st.lastAltsSig
         val modeChanged = isNav != st.lastRouteIsNav
+        val themeChanged = isDark != st.lastRouteThemeIsDark
+        if (themeChanged) {
+            runOnMainIfLoaded(style) {
+                ensureLayers(style)
+                applyRouteTheme(style, isDark)
+            }
+        }
 
         // During active navigation, ChoreographerNavLoop.trimActiveRouteToPoint() is the single
         // owner of vertex-0 trimming. Do NOT cancel trimJob or overwrite SRC_ROUTE_BASE with raw
@@ -1929,6 +1977,7 @@ object MapRouteRenderer {
                     val altCollection = FeatureCollection.fromFeatures(altFeatures)
                     runOnMainIfLoaded(style) {
                         ensureLayers(style)
+                        applyRouteTheme(style, isDark)
                         style.getSourceAs<GeoJsonSource>(SRC_ALT_ROUTES)?.setGeoJson(altCollection)
                     }
                 }
@@ -2032,6 +2081,7 @@ object MapRouteRenderer {
 
             runOnMainIfLoaded(style) {
                 ensureLayers(style)
+                applyRouteTheme(style, isDark)
                 style.getSourceAs<GeoJsonSource>(SRC_ALT_ROUTES)?.setGeoJson(altCollection)
                 // Zero stale route tail behind vehicle on both Phone and Android Auto
                 style.getSourceAs<GeoJsonSource>(SRC_ROUTE_TRAVERSED)?.setGeoJson(emptyFeatureCollection)

@@ -43,8 +43,8 @@
     <string name="settings_api_key_hint">الصق المفتاح من developer.tomtom.com</string>
     <string name="settings_api_key_help">الباقة المجانية لا تتطلب بطاقة بنكية، وتوفّر طبقة المرور المباشرة والتوجيه والبحث.</string>
     <string name="settings_theme_label">مظهر الخريطة</string>
-    <string name="theme_doha_dusk">غسق الدوحة (داكن)</string>
-    <string name="theme_daylight_cream">ضوء النهار (فاتح)</string>
+    <string name="theme_doha_dusk">زمردي داكن (ليلي)</string>
+    <string name="theme_daylight_cream">نهاري عالي التباين</string>
     <string name="settings_voice_label">التوجيه الصوتي (عربي وإنجليزي)</string>
     <string name="settings_prayer_eta_label">تنبيه الوصول قبل الصلاة</string>
     <string name="settings_prayer_eta_sub">يعرض وقت الوصول مقارنة بالأذان القادم</string>
@@ -85,7 +85,7 @@
     <string name="roundabout_exit_fmt">المخرج %1$d</string>
     <string name="notif_mute">كتم</string>
     <string name="notif_unmute">تشغيل الصوت</string>
-    <string name="theme_auto">تلقائي (النظام / الغروب)</string>
+    <string name="theme_auto">تلقائي (موصى به)</string>
     <string name="recenter_pill">توسيط</string>
     <string name="compass_north">إعادة للشمال</string>
     <string name="route_overview">نظرة عامة</string>

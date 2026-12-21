@@ -195,6 +195,7 @@ class CarMapSurfaceRenderer(
             mlMap.uiSettings.isLogoEnabled = false
             mlMap.uiSettings.isCompassEnabled = false
             applyVisibleAreaPadding(mlMap, mv)
+            app.prefs.unregisterOnChangeListener(prefsChangeListener)
             app.prefs.registerOnChangeListener(prefsChangeListener)
             refreshStyle()
             recenter()
@@ -388,8 +389,12 @@ class CarMapSurfaceRenderer(
     }
 
     private val prefsChangeListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-        if (key == MapsPrefs.KEY_MAP_BASE_ENGINE) {
-            refreshStyle()
+        when (key) {
+            MapsPrefs.KEY_MAP_BASE_ENGINE,
+            MapsPrefs.KEY_MAP_THEME_MODE,
+            MapsPrefs.KEY_THEME,
+            MapsPrefs.KEY_LABEL_LANG,
+            MapsPrefs.KEY_ALWAYS_DARK_ON_CAR -> refreshStyle()
         }
     }
 
@@ -399,7 +404,7 @@ class CarMapSurfaceRenderer(
     }
 
     private fun useDarkEmeraldOnCar(): Boolean =
-        app.prefs.alwaysDarkOnCar || carContext.isDarkMode
+        SahlMapStyles.resolveIsDark(app.prefs.mapThemeMode, carContext.isDarkMode)
 
     fun refreshStyle() {
         val mlMap = map ?: return
@@ -446,7 +451,8 @@ class CarMapSurfaceRenderer(
                 alternatives = activeAlts,
                 selectedIndex = st.selectedRouteIndex,
                 traversedPointIndex = st.traversedPointIndex,
-                snappedPoint = if (st.mode == NavMode.NAVIGATING) st.displayLocation else null
+                snappedPoint = if (st.mode == NavMode.NAVIGATING) st.displayLocation else null,
+                isDark = useDark
             )
             MapRouteRenderer.updateAlternativeEtaPills(
                 style = style,
@@ -552,7 +558,8 @@ class CarMapSurfaceRenderer(
                 alternatives = activeAlts,
                 selectedIndex = st.selectedRouteIndex,
                 traversedPointIndex = st.traversedPointIndex,
-                snappedPoint = if (isNav) st.displayLocation else null
+                snappedPoint = if (isNav) st.displayLocation else null,
+                isDark = useDark
             )
             MapRouteRenderer.updateAlternativeEtaPills(
                 style = style,

@@ -39,12 +39,12 @@ internal fun MainActivity.showMapLayersSheet() {
         setPadding(0, 0, 0, dp(this@showMapLayersSheet, 14f))
     }
     val themes = listOf(
-        Triple(SahlMapStyles.MapTheme.AUTO, getString(R.string.theme_auto), intArrayOf(0xFF0E4D3B.toInt(), 0xFFF3F0E6.toInt())),
-        Triple(SahlMapStyles.MapTheme.DOHA_DUSK, getString(R.string.theme_doha_dusk), intArrayOf(0xFF131C19.toInt(), 0xFF0E4D3B.toInt())),
-        Triple(SahlMapStyles.MapTheme.DAYLIGHT_CREAM, getString(R.string.theme_daylight_cream), intArrayOf(0xFFF3F0E6.toInt(), 0xFFDFD9C8.toInt()))
+        Triple(com.sahl.maps.data.MapsPrefs.MapThemeMode.AUTO, getString(R.string.theme_auto), intArrayOf(0xFF091E18.toInt(), 0xFFF2F5F3.toInt())),
+        Triple(com.sahl.maps.data.MapsPrefs.MapThemeMode.DAY, getString(R.string.theme_daylight_cream), intArrayOf(0xFFF2F5F3.toInt(), 0xFF007A5E.toInt())),
+        Triple(com.sahl.maps.data.MapsPrefs.MapThemeMode.NIGHT, getString(R.string.theme_doha_dusk), intArrayOf(0xFF091E18.toInt(), 0xFF1FD199.toInt()))
     )
-    themes.forEachIndexed { idx, (theme, label, colors) ->
-        val selected = app.prefs.mapTheme == theme
+    themes.forEachIndexed { idx, (mode, label, colors) ->
+        val selected = app.prefs.mapThemeMode == mode
         val swatchCard = MaterialCardView(this).apply {
             radius = dp(this@showMapLayersSheet, 14f).toFloat()
             setCardBackgroundColor(if (selected) pal.emerald else pal.innerBg)
@@ -52,7 +52,7 @@ internal fun MainActivity.showMapLayersSheet() {
             strokeWidth = dp(this@showMapLayersSheet, if (selected) 2f else 1f)
             setOnClickListener {
                 it.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
-                app.prefs.mapTheme = theme
+                app.prefs.mapThemeMode = mode
                 applyMapStyle(force = true)
                 sheet.dismiss()
             }
