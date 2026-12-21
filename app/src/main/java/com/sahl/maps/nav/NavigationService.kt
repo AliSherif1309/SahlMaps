@@ -51,6 +51,8 @@ class NavigationService : Service(), LocationListener {
     private var isForegroundStarted = false
     private var lastNotifKey: String? = null
     private var networkBootstrapActive = false
+    private var pocketStationarySinceElapsedMs: Long = -1L
+    private var pocketAnchorPoint: GeoPoint? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -84,15 +86,60 @@ class NavigationService : Service(), LocationListener {
         startLocationUpdates(gpsThrottle.current)
 
         val engine = (application as? SahlMapsApp)?.navEngine ?: return
-        // Lightweight watchdog: re-register location listener if no fix arrives for > 4s while navigating or in AA.
+        // Lightweight watchdog:
+        // 1) Auto-stop abandoned pocket navigation when AA is disconnected, Phone UI is closed,
+        //    and the device remains stationary for POCKET_AUTO_STOP_MS (10 min).
+        // 2) Re-register location listener on genuine stalls — NEVER tear down GNSS every 4s
+        //    when legitimately stationary/parked under GpsThrottle.STATIONARY (5m minDistance).
         scope.launch {
             while (true) {
                 kotlinx.coroutines.delay(WATCHDOG_INTERVAL_MS)
-                val isNav = engine.state.value.mode == com.sahl.maps.data.NavMode.NAVIGATING
+                val st = engine.state.value
+                val isNav = st.mode == com.sahl.maps.data.NavMode.NAVIGATING
+                val nowElapsed = SystemClock.elapsedRealtime()
+
+                if (!carSessionActive && !phoneUiForeground && isNav && !st.isSimulating) {
+                    val curPos = st.displayLocation
+                    val movedEnough = pocketAnchorPoint?.let {
+                        GeoMath.distanceMeters(it, curPos) >= POCKET_MOVE_RESET_METERS
+                    } ?: false
+                    if (st.speedKmh >= GpsThrottle.MOVING_THRESHOLD_KMH.toInt() || movedEnough) {
+                        pocketStationarySinceElapsedMs = -1L
+                        pocketAnchorPoint = curPos
+                    } else {
+                        if (pocketStationarySinceElapsedMs < 0L) {
+                            pocketStationarySinceElapsedMs = nowElapsed
+                            pocketAnchorPoint = curPos
+                        }
+                        val stationaryMs = (nowElapsed - pocketStationarySinceElapsedMs).coerceAtLeast(0L)
+                        if (shouldAutoStopPocketNavigation(
+                                isCarSessionActive = carSessionActive,
+                                isPhoneUiForeground = phoneUiForeground,
+                                isNavigating = isNav,
+                                isSimulating = st.isSimulating,
+                                stationaryInPocketMs = stationaryMs
+                            )
+                        ) {
+                            engine.stopNavigation()
+                            stopForegroundAndSelf()
+                            return@launch
+                        }
+                    }
+                } else {
+                    pocketStationarySinceElapsedMs = -1L
+                    pocketAnchorPoint = null
+                }
+
                 if (!carSessionActive && !isNav) continue
-                val staleMs = SystemClock.elapsedRealtime() - lastCallbackElapsedMs
-                if (staleMs > WATCHDOG_STALE_MS) {
-                    lastCallbackElapsedMs = SystemClock.elapsedRealtime()
+                val staleMs = nowElapsed - lastCallbackElapsedMs
+                if (shouldWatchdogReregisterLocation(
+                        isCarSessionActive = carSessionActive,
+                        isNavigating = isNav,
+                        currentProfile = gpsThrottle.current,
+                        staleMs = staleMs
+                    )
+                ) {
+                    lastCallbackElapsedMs = nowElapsed
                     runCatching { startLocationUpdates(gpsThrottle.current) }
                 }
             }
@@ -483,7 +530,10 @@ class NavigationService : Service(), LocationListener {
         private const val ACTION_CAR_CONNECTED = "com.sahl.maps.CAR_CONNECTED"
         private const val ACTION_CAR_DISCONNECTED = "com.sahl.maps.CAR_DISCONNECTED"
         private const val WATCHDOG_INTERVAL_MS = 2_000L
-        private const val WATCHDOG_STALE_MS = 4_000L
+        internal const val WATCHDOG_STALE_MS = 4_000L
+        internal const val WATCHDOG_FREE_DRIVE_MOVING_STALE_MS = 20_000L
+        internal const val POCKET_AUTO_STOP_MS = 10 * 60 * 1_000L
+        internal const val POCKET_MOVE_RESET_METERS = 30.0
 
         private val activeMainCarSessions = AtomicInteger(0)
 
@@ -494,8 +544,58 @@ class NavigationService : Service(), LocationListener {
             get() = activeMainCarSessions.get() > 0
 
         @Volatile
+        var phoneUiForeground: Boolean = false
+            private set
+
+        fun setPhoneUiForeground(foreground: Boolean) {
+            phoneUiForeground = foreground
+        }
+
+        @Volatile
         var serviceRunning: Boolean = false
             private set
+
+        /**
+         * Watchdog re-registration policy:
+         * - During active turn-by-turn navigation (`minDistanceM = 0f`), 1Hz fixes are expected so
+         *   a >4s silence indicates a real provider stall (e.g., MagicOS FUSED stall).
+         * - In free-drive with [GpsThrottle.STATIONARY] (`minDistanceM >= 5f`), silence while
+         *   parked or stopped at a red light is expected — never tear down and re-register GNSS.
+         * - In free-drive with [GpsThrottle.MOVING] (`minDistanceM > 0f`), wait [WATCHDOG_FREE_DRIVE_MOVING_STALE_MS]
+         *   before resetting so brief traffic-light stops do not thrash GNSS.
+         */
+        internal fun shouldWatchdogReregisterLocation(
+            isCarSessionActive: Boolean,
+            isNavigating: Boolean,
+            currentProfile: GpsThrottle.Profile,
+            staleMs: Long
+        ): Boolean {
+            if (!isCarSessionActive && !isNavigating) return false
+            if (isNavigating) return staleMs > WATCHDOG_STALE_MS
+            if (currentProfile.minDistanceM >= GpsThrottle.STATIONARY.minDistanceM) return false
+            val thresholdMs = if (currentProfile.minDistanceM > 0f) {
+                WATCHDOG_FREE_DRIVE_MOVING_STALE_MS
+            } else {
+                WATCHDOG_STALE_MS
+            }
+            return staleMs > thresholdMs
+        }
+
+        /**
+         * Returns true when active navigation was left running in the user's pocket (AA disconnected
+         * and Phone UI not visible) and the device has been stationary for at least [timeoutMs].
+         */
+        internal fun shouldAutoStopPocketNavigation(
+            isCarSessionActive: Boolean,
+            isPhoneUiForeground: Boolean,
+            isNavigating: Boolean,
+            isSimulating: Boolean,
+            stationaryInPocketMs: Long,
+            timeoutMs: Long = POCKET_AUTO_STOP_MS
+        ): Boolean {
+            if (isCarSessionActive || isPhoneUiForeground || !isNavigating || isSimulating) return false
+            return stationaryInPocketMs >= timeoutMs
+        }
 
         /**
          * Service stays alive whenever Android Auto is connected (even in free-drive/cruising)

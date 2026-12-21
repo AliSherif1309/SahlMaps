@@ -92,7 +92,9 @@ class CarNavigationScreen(
                             lastShownError = null
                         }
                         syncActiveAlert(st)
-                        val key = CarTemplateDeduplicator.keyFor(st)
+                        // Ignore pure camera-distance bucket ticks for NavigationTemplate invalidation
+                        // because cameras are rendered via AppManager.showAlert, not NavigationTemplate.
+                        val key = CarTemplateDeduplicator.keyFor(st).copy(upcomingCameraDistBucket = null)
                         if (key != lastTemplateKey || (st.mode == NavMode.NAVIGATING && lastTemplateKey == null)) {
                             lastTemplateKey = key
                             invalidate()
@@ -104,13 +106,24 @@ class CarNavigationScreen(
             override fun onStop(owner: LifecycleOwner) {
                 collectScope?.cancel()
                 collectScope = null
+                dismissActiveAlert()
             }
 
             override fun onDestroy(owner: LifecycleOwner) {
                 collectScope?.cancel()
                 collectScope = null
+                dismissActiveAlert()
             }
         })
+    }
+
+    private fun dismissActiveAlert() {
+        if (carContext.carAppApiLevel < 5) return
+        lastShownAlertId?.let { id ->
+            runCatching { carContext.getCarService(AppManager::class.java).dismissAlert(id) }
+        }
+        lastShownAlertId = null
+        lastShownAlertSig = null
     }
 
     private val mapActionStrip: ActionStrip by lazy {
@@ -224,10 +237,12 @@ class CarNavigationScreen(
             st.fasterRoute != null && st.mode == NavMode.NAVIGATING ->
                 "faster:${st.routeId}:${st.fasterRoute.savedSeconds}" to buildActiveAlert(st)
             st.upcomingCamera != null -> {
-                val bucket = st.distanceToUpcomingCameraMeters?.let {
-                    CarTemplateDeduplicator.bucketCameraDistance(it)
-                } ?: -1
-                "cam:${st.upcomingCamera.id}:$bucket" to buildActiveAlert(st)
+                val sig = cameraAlertSignature(st.upcomingCamera.id)
+                if (shouldShowCameraAlert(st.upcomingCamera.id, lastShownAlertSig)) {
+                    sig to buildActiveAlert(st)
+                } else {
+                    sig to null
+                }
             }
             st.upcomingReport != null && st.mode == NavMode.NAVIGATING -> {
                 val rep = st.upcomingReport
@@ -618,6 +633,15 @@ class CarNavigationScreen(
     internal companion object {
         internal fun shouldShowAltRouteActionInNav(st: NavState): Boolean =
             st.mode == NavMode.NAVIGATING && st.alternatives.size > 1
+
+        /**
+         * Stable per-camera alert signature (independent of countdown distance buckets) so
+         * Android Auto shows each approaching camera alert once without re-chiming every 20m/50m.
+         */
+        internal fun cameraAlertSignature(cameraId: String): String = "cam:$cameraId"
+
+        internal fun shouldShowCameraAlert(cameraId: String, lastShownSig: String?): Boolean =
+            cameraAlertSignature(cameraId) != lastShownSig
 
         private const val ALERT_ID_FASTER_ROUTE = 101
         private const val ALERT_ID_REPORT = 102

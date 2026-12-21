@@ -4477,6 +4477,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
 
     override fun onStart() {
         super.onStart()
+        NavigationService.setPhoneUiForeground(true)
         mapView.onStart()
         registerNetworkCallback()
     }
@@ -4552,6 +4553,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
 
     override fun onStop() {
         super.onStop()
+        NavigationService.setPhoneUiForeground(false)
         navFrameLoop.cancel()
         app.prefs.unregisterOnChangeListener(prefsChangeListener)
         unregisterNetworkCallback()
