@@ -101,6 +101,47 @@ object GeoMath {
     }
 
     /**
+     * Samples the exact coordinate and segment index at [distanceMeters] along [geom]
+     * using O(log N) binary search on [PrecomputedRouteGeometry.cumulativeDistances].
+     * Clamps safely to `[0, geom.totalLengthMeters]`.
+     */
+    fun pointAtDistanceAlongRoute(
+        geom: PrecomputedRouteGeometry,
+        distanceMeters: Double
+    ): Pair<GeoPoint, Int>? {
+        val pts = geom.points
+        if (pts.size < 2 || !distanceMeters.isFinite()) return null
+        val cum = geom.cumulativeDistances
+        if (cum.size != pts.size) return null
+        val segCount = pts.size - 1
+        val d = distanceMeters.coerceIn(0.0, geom.totalLengthMeters)
+        if (d <= 0.0) return pts.first() to 0
+        if (d >= geom.totalLengthMeters) return pts.last() to (segCount - 1)
+
+        var lo = 0
+        var hi = segCount - 1
+        while (lo < hi) {
+            val mid = (lo + hi) ushr 1
+            if (cum[mid + 1] < d) {
+                lo = mid + 1
+            } else {
+                hi = mid
+            }
+        }
+        val segIdx = lo.coerceIn(0, segCount - 1)
+        val segStart = cum[segIdx]
+        val segLen = cum[segIdx + 1] - segStart
+        val t = if (segLen > 1e-6) ((d - segStart) / segLen).coerceIn(0.0, 1.0) else 0.0
+        val a = pts[segIdx]
+        val b = pts[segIdx + 1]
+        val sampled = GeoPoint(
+            lat = a.lat + (b.lat - a.lat) * t,
+            lon = a.lon + (b.lon - a.lon) * t
+        )
+        return sampled to segIdx
+    }
+
+    /**
      * Distance-bounded, bearing-aware map-matching onto a precomputed route polyline.
      * Prevents U-turn, roundabout, and overpass return-leg snapping jumps by scoring
      * candidate segments with off-route distance + heading mismatch + backward penalty.
