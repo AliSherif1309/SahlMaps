@@ -170,6 +170,7 @@ object MapRouteRenderer {
 
     private data class RouteGeometryCache(
         val key: String,
+        val rawPoints: List<GeoPoint>,
         val smoothedPoints: List<GeoPoint>,
         val smoothedMapLibrePts: List<Point>,
         val origToSmoothed: IntArray,
@@ -224,7 +225,7 @@ object MapRouteRenderer {
             val eSmooth = origToSmoothed[eRaw].coerceIn(sSmooth, maxSmoothIdx)
             if (eSmooth - sSmooth < 1) null else CachedTrafficSection(sSmooth, eSmooth, sec.level)
         }
-        val built = RouteGeometryCache(routeKey, smoothed.points, mlPts, origToSmoothed, traffic)
+        val built = RouteGeometryCache(routeKey, validRoutePts, smoothed.points, mlPts, origToSmoothed, traffic)
         st.routeCache = built
         return built
     }
@@ -603,7 +604,7 @@ object MapRouteRenderer {
         maneuverPoint: GeoPoint,
         hintSegmentIndex: Int,
         preMeters: Double = 22.0,
-        postMeters: Double = 20.0
+        postMeters: Double = 22.0
     ): TurnArrowGeometry? {
         if (routePoints.size < 2 || !maneuverPoint.lat.isFinite() || !maneuverPoint.lon.isFinite()) return null
         val proj = projectOntoPolyline(routePoints, maneuverPoint, hintSegmentIndex) ?: return null
@@ -662,14 +663,20 @@ object MapRouteRenderer {
         }
 
         val stem = ArrayList<GeoPoint>(backward.size + 1 + forward.size)
-        stem.addAll(backward)
-        stem.add(anchor)
-        stem.addAll(forward)
+        fun appendUnique(pt: GeoPoint) {
+            val last = stem.lastOrNull()
+            if (last == null || GeoMath.distanceMeters(last, pt) >= 0.1) {
+                stem.add(pt)
+            }
+        }
+        backward.forEach(::appendUnique)
+        appendUnique(anchor)
+        forward.forEach(::appendUnique)
         if (stem.size < 2) return null
 
         val tip = stem.last()
         val prevToTip = stem[stem.lastIndex - 1]
-        val exitBearing = if (GeoMath.distanceMeters(prevToTip, tip) >= 0.5) {
+        val exitBearing = if (GeoMath.distanceMeters(prevToTip, tip) >= 0.1) {
             GeoMath.bearingDegrees(prevToTip, tip)
         } else {
             GeoMath.bearingDegrees(routePoints[segIdx], routePoints[segIdx + 1])
@@ -1950,27 +1957,25 @@ object MapRouteRenderer {
             ensureLayers(style)
             val st = stateFor(style)
             val headScale = if (distanceToStepMeters <= 120) 0.56 else 0.44
-            val sig = if (maneuverPoint == null || distanceToStepMeters !in 1..TURN_ARROW_VISIBILITY_M) {
+            val cache = st.routeCache
+            val rawPoints = cache?.rawPoints.orEmpty()
+            val sig = if (maneuverPoint == null || distanceToStepMeters !in 1..TURN_ARROW_VISIBILITY_M || rawPoints.size < 2) {
                 "empty"
             } else {
-                "${maneuverPoint.lat}:${maneuverPoint.lon}:$headScale"
+                "${cache?.key}:${maneuverPoint.lat}:${maneuverPoint.lon}:$hintSegmentIndex:$headScale"
             }
             if (sig == st.lastTurnArrowSig) return@runOnMainIfLoaded
             st.lastTurnArrowSig = sig
 
             val lineSrc = style.getSourceAs<GeoJsonSource>(SRC_TURN_ARROW_LINE) ?: return@runOnMainIfLoaded
             val headSrc = style.getSourceAs<GeoJsonSource>(SRC_TURN_ARROW_HEAD) ?: return@runOnMainIfLoaded
-            val cache = st.routeCache
-            val smoothed = cache?.smoothedPoints.orEmpty()
-            if (maneuverPoint == null || distanceToStepMeters !in 1..TURN_ARROW_VISIBILITY_M || smoothed.size < 2) {
+            if (maneuverPoint == null || distanceToStepMeters !in 1..TURN_ARROW_VISIBILITY_M || rawPoints.size < 2) {
                 lineSrc.setGeoJson(emptyFeatureCollection)
                 headSrc.setGeoJson(emptyFeatureCollection)
                 return@runOnMainIfLoaded
             }
-            val mappedHint = if (cache != null && cache.origToSmoothed.isNotEmpty()) {
-                cache.origToSmoothed[hintSegmentIndex.coerceIn(0, cache.origToSmoothed.lastIndex)]
-            } else hintSegmentIndex
-            val geom = computeTurnArrowGeometry(smoothed, maneuverPoint, mappedHint)
+            val clampedHint = hintSegmentIndex.coerceIn(0, (rawPoints.size - 2).coerceAtLeast(0))
+            val geom = computeTurnArrowGeometry(rawPoints, maneuverPoint, clampedHint)
             if (geom == null) {
                 lineSrc.setGeoJson(emptyFeatureCollection)
                 headSrc.setGeoJson(emptyFeatureCollection)
