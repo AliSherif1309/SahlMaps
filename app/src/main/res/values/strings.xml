@@ -404,4 +404,7 @@
     <string name="routing_fallback_google_quota">Google Routes quota reached; switched to TomTom Routing</string>
     <string name="routing_fallback_google_auth">Google Routes key unauthorized; switched to TomTom Routing</string>
     <string name="routing_fallback_google_unavailable">Google Routes unavailable; switched to TomTom Routing</string>
+    <string name="arrival_side_right">on your right</string>
+    <string name="arrival_side_left">on your left</string>
+    <string name="arrival_side_spoken_fmt">%1$s, %2$s</string>
 </resources>

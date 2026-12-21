@@ -404,4 +404,7 @@
     <string name="routing_fallback_google_quota">تم بلوغ حصة Google Routes؛ تم التبديل إلى توجيه TomTom</string>
     <string name="routing_fallback_google_auth">مفتاح Google Routes غير مصرّح به؛ تم التبديل إلى توجيه TomTom</string>
     <string name="routing_fallback_google_unavailable">تعذر الاتصال بـ Google Routes؛ تم التبديل إلى توجيه TomTom</string>
+    <string name="arrival_side_right">على يمينك</string>
+    <string name="arrival_side_left">على يسارك</string>
+    <string name="arrival_side_spoken_fmt">%1$s، %2$s</string>
 </resources>

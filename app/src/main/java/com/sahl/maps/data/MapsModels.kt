@@ -181,6 +181,12 @@ data class FasterRouteSuggestion(
     val summaryLabel: String
 )
 
+enum class DestinationSide {
+    LEFT,
+    RIGHT,
+    AHEAD
+}
+
 data class TripSummary(
     val destinationName: String,
     val distanceMeters: Int,
@@ -225,13 +231,23 @@ data class NavState(
     val voiceMuted: Boolean = false,
     val showTraffic: Boolean = true,
     val travelMode: TravelMode = TravelMode.CAR,
+    val destinationSide: DestinationSide = DestinationSide.AHEAD,
+    val arrivalSideCue: String? = null,
     val errorMessage: String? = null
 ) {
     val displayLocation: GeoPoint
         get() = snappedLocation ?: currentLocation
 
     val currentStep: NavStep?
-        get() = route?.steps?.getOrNull(currentStepIndex)
+        get() {
+            val step = route?.steps?.getOrNull(currentStepIndex) ?: return null
+            val cue = arrivalSideCue?.takeIf { it.isNotBlank() } ?: return step
+            val isFinalStep = route.steps.isNotEmpty() && currentStepIndex >= route.steps.lastIndex
+            if (!isFinalStep && step.maneuver != ManeuverKind.ARRIVE) return step
+            val isArabic = cue.any { it in '\u0600'..'\u06FF' }
+            val updated = com.sahl.maps.nav.VoiceGuidance.appendArrivalSideCue(step.instruction, cue, isArabic)
+            return if (updated == step.instruction) step else step.copy(instruction = updated)
+        }
 
     val nextStep: NavStep?
         get() = route?.steps?.getOrNull(currentStepIndex + 1)

@@ -27,6 +27,9 @@ import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.exp
+import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -103,9 +106,15 @@ class NavigationEngine(
     @Volatile private var fasterRouteOfferedAtMs: Long = 0L
     @Volatile private var navigationStartTimeMs: Long = 0L
     @Volatile private var consecutiveOffRouteFixes: Int = 0
+    @Volatile private var offRouteSinceMs: Long = 0L
     @Volatile private var consecutiveWrongWayFixes: Int = 0
+    @Volatile private var lastValidNavSpeedKmh: Float = 0f
+    @Volatile private var lastValidNavFixWallMs: Long = 0L
+    @Volatile private var lastValidNavAlongMeters: Double = -1.0
+    @Volatile private var isTunnelDeadReckoning: Boolean = false
     @Volatile private var cachedActiveReports: List<RoadReport> = roadReports?.getActiveReports().orEmpty()
     private var simulationJob: Job? = null
+    private var tunnelDrJob: Job? = null
 
     private data class RealFix(
         val point: GeoPoint,
@@ -662,12 +671,16 @@ class NavigationEngine(
         val plan = plans.getOrNull(index) ?: return
         resetPromptTracking()
         consecutiveOffRouteFixes = 0
+        offRouteSinceMs = 0L
         consecutiveWrongWayFixes = 0
+        isTunnelDeadReckoning = false
+        lastValidNavAlongMeters = -1.0
         lastSnappedAlongMeters = -1.0
         val newRouteId = routeIdCounter.incrementAndGet()
         val geom = GeoMath.precomputeRoute(plan.points)
         precomputedGeoms.clear()
         precomputedGeoms[newRouteId] = geom
+        val destSide = computeDestinationSide(plan.points, plan.destination.point)
 
         var initialTraversed = 0
         var initialSnapped: GeoPoint? = null
@@ -733,8 +746,13 @@ class NavigationEngine(
                 isOverSpeedLimit = false,
                 speedAlertLevel = SpeedAlertLevel.NORMAL,
                 isRerouting = false,
+                destinationSide = destSide,
+                arrivalSideCue = null,
                 errorMessage = null
             )
+        }
+        if (autoStart) {
+            startTunnelDeadReckoningLoop()
         }
     }
 
@@ -746,9 +764,13 @@ class NavigationEngine(
         announcedReportIds.clear()
         activeCameraId = null
         activeCameraMinDistMeters = null
+        offRouteSinceMs = 0L
+        isTunnelDeadReckoning = false
+        lastValidNavAlongMeters = -1.0
         lastSnappedAlongMeters = -1.0
         navigationStartTimeMs = System.currentTimeMillis()
         lastFasterRouteCheckMs = navigationStartTimeMs
+        val destSide = computeDestinationSide(route.points, route.destination.point)
         _state.update {
             val activeReports = roadReports?.getActiveReports() ?: it.roadReports
             val upcomingRep = GeoMath.findUpcomingReport(
@@ -768,9 +790,12 @@ class NavigationEngine(
                 distanceToUpcomingReportMeters = upcomingRep?.second,
                 fasterRoute = null,
                 tripSummary = null,
+                destinationSide = destSide,
+                arrivalSideCue = null,
                 errorMessage = null
             )
         }
+        startTunnelDeadReckoningLoop()
         runCatching { NavigationService.start(appContext) }
         runCatching { announceTieredPromptIfNeeded() }
         runCatching { announceUpcomingIncidentIfNeeded() }
@@ -783,6 +808,8 @@ class NavigationEngine(
         routingJob = null
         fasterRouteJob?.cancel()
         fasterRouteJob = null
+        tunnelDrJob?.cancel()
+        tunnelDrJob = null
         stopSimulation()
         resetPromptTracking()
         announcedIncidentIds.clear()
@@ -793,7 +820,12 @@ class NavigationEngine(
         altRouteTracker.reset()
         precomputedGeoms.clear()
         consecutiveOffRouteFixes = 0
+        offRouteSinceMs = 0L
         consecutiveWrongWayFixes = 0
+        isTunnelDeadReckoning = false
+        lastValidNavSpeedKmh = 0f
+        lastValidNavFixWallMs = 0L
+        lastValidNavAlongMeters = -1.0
         lastSnappedAlongMeters = -1.0
         rerouteFailureCount = 0
         wasOverSpeedLimit = false
@@ -825,6 +857,8 @@ class NavigationEngine(
                 isOverSpeedLimit = false,
                 speedAlertLevel = SpeedAlertLevel.NORMAL,
                 isRerouting = false,
+                destinationSide = DestinationSide.AHEAD,
+                arrivalSideCue = null,
                 errorMessage = null
             )
         }
@@ -931,10 +965,14 @@ class NavigationEngine(
         val distToDestCentroid = GeoMath.distanceMeters(point, route.destination.point)
         val distToRouteEnd = route.points.lastOrNull()?.let { GeoMath.distanceMeters(point, it) } ?: distToDestCentroid
         val effectiveDestDist = min(distToDestCentroid, distToRouteEnd)
+        val destSide = computeDestinationSide(route.points, route.destination.point)
         if (effectiveDestDist <= ARRIVAL_THRESHOLD_M ||
             (cur.remainingDistanceMeters in 1..35 && cur.currentStepIndex >= max(0, route.steps.lastIndex))
         ) {
             stopSimulation()
+            tunnelDrJob?.cancel()
+            tunnelDrJob = null
+            isTunnelDeadReckoning = false
             val now = System.currentTimeMillis()
             val elapsedSec = if (navigationStartTimeMs > 0L) {
                 ((now - navigationStartTimeMs) / 1000L).toInt().coerceAtLeast(1)
@@ -946,6 +984,7 @@ class NavigationEngine(
                     address = route.destination.name
                 )
             }
+            val arrivalCue = localizedArrivalSideCue(destSide)
             _state.update {
                 if (it.mode != NavMode.NAVIGATING || it.routeId != curRouteId) return@update it
                 it.copy(
@@ -965,6 +1004,8 @@ class NavigationEngine(
                     distanceToUpcomingCameraMeters = null,
                     fasterRoute = null,
                     isSimulating = false,
+                    destinationSide = destSide,
+                    arrivalSideCue = arrivalCue,
                     tripSummary = TripSummary(
                         destinationName = route.destination.name,
                         distanceMeters = route.lengthMeters,
@@ -976,9 +1017,21 @@ class NavigationEngine(
                     remainingTimeSeconds = 0
                 )
             }
-            if (!cur.voiceMuted) speakSafely(appContext.getString(R.string.arrived), VoiceGuidance.Priority.HIGH)
+            if (!cur.voiceMuted) {
+                val arrivedSpoken = VoiceGuidance.appendArrivalSideCue(
+                    appContext.getString(R.string.arrived),
+                    arrivalCue,
+                    isArabicLocale()
+                )
+                speakSafely(arrivedSpoken, VoiceGuidance.Priority.HIGH)
+            }
             NavigationService.stopIfIdle(appContext, NavMode.ARRIVED)
             return
+        }
+
+        val wasTunnelDr = isTunnelDeadReckoning
+        if (!fromSimulation) {
+            isTunnelDeadReckoning = false
         }
 
         // Distance-bounded, bearing-aware polyline snap prevents U-turn/roundabout/return-leg jumps
@@ -1055,6 +1108,17 @@ class NavigationEngine(
         val overLimit = SpeedHudPolicy.isOverSpeedLimit(speedKmh, speedLimit, SPEED_ALERT_TOLERANCE_KMH)
 
         val now = System.currentTimeMillis()
+        if (!fromSimulation) {
+            lastValidNavFixWallMs = now
+            lastValidNavSpeedKmh = if (speedMps >= 0f && speedMps.isFinite()) {
+                (smoothedSpeedKmh ?: speedKmh.toFloat()).coerceAtLeast(0f)
+            } else {
+                speedKmh.toFloat().coerceAtLeast(0f)
+            }
+            if (snapAligned || isOnRoute) {
+                lastValidNavAlongMeters = alongDist
+            }
+        }
         // Per-episode hysteresis for speed limit voice alert (no repetitive 25s nagging)
         if (overLimit) {
             underLimitSinceMs = 0L
@@ -1088,40 +1152,54 @@ class NavigationEngine(
             }
         }
 
-        // Off-route hysteresis (2 consecutive fixes > 30m, OR immediate > 22m + >55 deg divergence) + wrong-way
-        val immediateOffRoute = shouldTriggerImmediateOffRoute(
-            distOffRouteMeters = snap.distanceOffRouteMeters,
-            hasValidBearing = hasValidBearing,
-            bearingDeg = safeBearing,
-            segBearingDeg = segBearing
-        )
+        // Heading-weighted off-route hysteresis + wrong-way detection
         if (!isOnRoute) {
+            if (consecutiveOffRouteFixes == 0) offRouteSinceMs = now
             consecutiveOffRouteFixes++
         } else {
             consecutiveOffRouteFixes = 0
+            offRouteSinceMs = 0L
         }
         if (isWrongWay) {
             consecutiveWrongWayFixes++
         } else {
             consecutiveWrongWayFixes = 0
         }
+        val offRouteSustainedMs = if (offRouteSinceMs > 0L) (now - offRouteSinceMs).coerceAtLeast(0L) else 0L
         val rerouteCooldownMs = (REROUTE_COOLDOWN_MS * (1L shl rerouteFailureCount.coerceAtMost(2))).coerceAtMost(60_000L)
-        val shouldReroute = (immediateOffRoute ||
-            consecutiveOffRouteFixes >= OFF_ROUTE_CONSECUTIVE_FIXES ||
-            consecutiveWrongWayFixes >= OFF_ROUTE_CONSECUTIVE_FIXES) &&
+        val offRouteTriggered = if (wasTunnelDr && consecutiveOffRouteFixes <= 1 && consecutiveWrongWayFixes <= 1) {
+            false
+        } else {
+            shouldTriggerOffRouteReroute(
+                distOffRouteMeters = snap.distanceOffRouteMeters,
+                offRouteLimitMeters = offRouteLimit,
+                hasValidBearing = hasValidBearing,
+                bearingDeg = safeBearing,
+                segBearingDeg = segBearing,
+                consecutiveOffRouteFixes = consecutiveOffRouteFixes,
+                offRouteSustainedMs = offRouteSustainedMs,
+                consecutiveWrongWayFixes = consecutiveWrongWayFixes
+            )
+        }
+        val shouldReroute = offRouteTriggered &&
             !cur.isRerouting &&
             (now - lastRerouteTimeMs) > rerouteCooldownMs
 
-        val effectiveTraversed = advanceTraversedIndexMonotonic(
-            currentIndex = cur.traversedPointIndex,
-            snappedIndex = snap.segmentIndex,
-            snapAligned = snapAligned,
-            isOnRoute = isOnRoute,
-            currentAlongMeters = lastSnappedAlongMeters,
-            snappedAlongMeters = alongDist
-        )
+        val effectiveTraversed = if (wasTunnelDr && snapAligned && isOnRoute) {
+            snap.segmentIndex
+        } else {
+            advanceTraversedIndexMonotonic(
+                currentIndex = cur.traversedPointIndex,
+                snappedIndex = snap.segmentIndex,
+                snapAligned = snapAligned,
+                isOnRoute = isOnRoute,
+                currentAlongMeters = lastSnappedAlongMeters,
+                snappedAlongMeters = alongDist
+            )
+        }
         if (snapAligned && isOnRoute) {
-            if (lastSnappedAlongMeters < 0.0 ||
+            if (wasTunnelDr ||
+                lastSnappedAlongMeters < 0.0 ||
                 alongDist >= lastSnappedAlongMeters ||
                 (lastSnappedAlongMeters - alongDist) > MAX_BACKWARD_PROGRESS_RESET_M
             ) {
@@ -1157,6 +1235,14 @@ class NavigationEngine(
         val clearStaleFasterRoute = cur.fasterRoute != null &&
             fasterRouteOfferedAtMs > 0L && (now - fasterRouteOfferedAtMs) > 90_000L
 
+        val arrivalSideCue = if (
+            pendingStops.isEmpty() &&
+            remainingDist in 1..ARRIVAL_SIDE_CALLOUT_MAX_M &&
+            destSide != DestinationSide.AHEAD
+        ) {
+            localizedArrivalSideCue(destSide)
+        } else null
+
         _state.update {
             // Guard against overwriting stopNavigation() or a newer route switch!
             if (it.mode != NavMode.NAVIGATING || it.routeId != curRouteId) return@update it
@@ -1184,7 +1270,9 @@ class NavigationEngine(
                 upcomingCamera = camAlert?.camera,
                 distanceToUpcomingCameraMeters = camAlert?.distanceMeters,
                 fasterRoute = if (clearStaleFasterRoute) null else it.fasterRoute,
-                isRerouting = it.isRerouting || shouldReroute
+                isRerouting = it.isRerouting || shouldReroute,
+                destinationSide = destSide,
+                arrivalSideCue = arrivalSideCue
             )
         }
 
@@ -1195,6 +1283,7 @@ class NavigationEngine(
         if (shouldReroute) {
             lastRerouteTimeMs = now
             consecutiveOffRouteFixes = 0
+            offRouteSinceMs = 0L
             consecutiveWrongWayFixes = 0
             if (!cur.voiceMuted) speakSafely(appContext.getString(R.string.rerouting), VoiceGuidance.Priority.HIGH)
             previewRouteTo(
@@ -1465,6 +1554,81 @@ class NavigationEngine(
         }
     }
 
+    private fun localizedArrivalSideCue(side: DestinationSide): String? = when (side) {
+        DestinationSide.RIGHT -> appContext.getString(R.string.arrival_side_right)
+        DestinationSide.LEFT -> appContext.getString(R.string.arrival_side_left)
+        DestinationSide.AHEAD -> null
+    }
+
+    private fun startTunnelDeadReckoningLoop() {
+        tunnelDrJob?.cancel()
+        tunnelDrJob = computeScope.launch {
+            while (isActive) {
+                delay(TUNNEL_DR_TICK_MS)
+                val st = _state.value
+                if (st.mode != NavMode.NAVIGATING || st.route == null) break
+                tickTunnelDeadReckoning()
+            }
+        }
+    }
+
+    internal fun tickTunnelDeadReckoning(nowWallMs: Long = System.currentTimeMillis()): Boolean {
+        val cur = _state.value
+        if (cur.mode != NavMode.NAVIGATING || cur.route == null || cur.isSimulating || cur.isRerouting) {
+            isTunnelDeadReckoning = false
+            return false
+        }
+        val lastFixMs = lastValidNavFixWallMs
+        if (lastFixMs <= 0L || lastValidNavAlongMeters < 0.0) return false
+        val gapMs = (nowWallMs - lastFixMs).coerceAtLeast(0L)
+        val route = cur.route
+        val curRouteId = cur.routeId
+        val geom = precomputedGeoms.getOrPut(curRouteId) { GeoMath.precomputeRoute(route.points) }
+        val ext = extrapolateTunnelPosition(
+            activeRoute = route,
+            geom = geom,
+            baseAlongMeters = lastValidNavAlongMeters,
+            lastValidSpeedKmh = lastValidNavSpeedKmh,
+            elapsedGapMs = gapMs,
+            fallbackBearingDeg = cur.bearingDegrees
+        )
+        if (ext == null) {
+            if (gapMs > TUNNEL_DR_MAX_DURATION_MS) {
+                isTunnelDeadReckoning = false
+            }
+            return false
+        }
+        isTunnelDeadReckoning = true
+        val totalLen = geom.totalLengthMeters.takeIf { it > 1.0 } ?: route.lengthMeters.toDouble().coerceAtLeast(1.0)
+        val offsetScale = route.lengthMeters.toDouble() / totalLen
+        val scaledAlong = ext.distanceAlongRouteMeters * offsetScale
+        val remainingDist = ext.remainingDistanceMeters.roundToInt()
+        val remainingSec = EtaMath.remainingSeconds(
+            steps = route.steps,
+            alongMeters = scaledAlong,
+            routeLengthMeters = route.lengthMeters.toDouble(),
+            routeTravelSeconds = route.travelTimeSeconds
+        )
+        val activeStep = route.steps.getOrNull(cur.currentStepIndex)
+        val distToStep = if (activeStep != null && activeStep.routeOffsetMeters > 0) {
+            (activeStep.routeOffsetMeters - scaledAlong).roundToInt().coerceAtLeast(0)
+        } else {
+            activeStep?.let { GeoMath.distanceMeters(ext.point, it.point).roundToInt() } ?: remainingDist
+        }
+        _state.update { st ->
+            if (st.mode != NavMode.NAVIGATING || st.routeId != curRouteId || st.isSimulating) return@update st
+            st.copy(
+                snappedLocation = ext.point,
+                bearingDegrees = ext.bearingDeg,
+                traversedPointIndex = max(st.traversedPointIndex, ext.segmentIndex),
+                distanceToNextStepMeters = distToStep,
+                remainingDistanceMeters = remainingDist,
+                remainingTimeSeconds = remainingSec
+            )
+        }
+        return true
+    }
+
     private fun resetPromptTracking() {
         lastPromptStepIndex = -1
         spokenTiersForStep.clear()
@@ -1481,13 +1645,23 @@ class NavigationEngine(
         val d = st.distanceToNextStepMeters
         val isHighway = st.speedKmh >= 75
         val isRoundabout = step.maneuver == ManeuverKind.ROUNDABOUT
-        val tierNow = if (isHighway) 85 else 55
+        val isArrivalApproach = st.waypoints.isEmpty() &&
+            st.destinationSide != DestinationSide.AHEAD &&
+            st.remainingDistanceMeters in 1..ARRIVAL_SIDE_CALLOUT_MAX_M &&
+            (step.maneuver == ManeuverKind.ARRIVE ||
+                (st.route != null && st.currentStepIndex >= st.route.steps.lastIndex))
+        val tierNow = when {
+            isArrivalApproach -> ARRIVAL_SIDE_CALLOUT_MAX_M
+            isHighway -> 85
+            else -> 55
+        }
         val tierNear = if (isHighway || isRoundabout) 250 else 180
         val tierMid = if (isHighway) 600 else 500
         val tierFar = if (isHighway) 1500 else 900
 
+        val effectiveStepDist = if (isArrivalApproach) min(d, st.remainingDistanceMeters) else d
         val tier = when {
-            d <= tierNow -> TIER_NOW_M
+            effectiveStepDist <= tierNow -> TIER_NOW_M
             d <= tierNear -> TIER_150_M
             d <= tierMid -> TIER_500_M
             isHighway && d <= tierFar -> TIER_FAR_M
@@ -1496,7 +1670,12 @@ class NavigationEngine(
         }
         if (spokenTiersForStep.add(tier)) {
             val isArabic = isArabicLocale()
-            val spoken = formatSpokenStep(step, isArabic)
+            val baseSpoken = formatSpokenStep(step, isArabic)
+            val spoken = if (isArrivalApproach) {
+                VoiceGuidance.appendArrivalSideCue(baseSpoken, st.arrivalSideCue, isArabic)
+            } else {
+                baseSpoken
+            }
             val rounded = roundVoiceDistance(d)
             val prompt = when (tier) {
                 TIER_NOW_M -> spoken
@@ -1527,6 +1706,16 @@ class NavigationEngine(
         data class Coordinates(val point: GeoPoint, val label: String?) : ParsedGeoTarget()
         data class Query(val text: String) : ParsedGeoTarget()
     }
+
+    data class TunnelExtrapolation(
+        val point: GeoPoint,
+        val segmentIndex: Int,
+        val bearingDeg: Float,
+        val distanceAlongRouteMeters: Double,
+        val remainingDistanceMeters: Double,
+        val decayedSpeedKmh: Int,
+        val elapsedGapMs: Long
+    )
 
     companion object {
         /**
@@ -1638,9 +1827,24 @@ class NavigationEngine(
         const val OFF_ROUTE_CONSECUTIVE_FIXES = 2
         const val IMMEDIATE_OFF_ROUTE_DIST_M = 22.0
         const val IMMEDIATE_OFF_ROUTE_HEADING_DEG = 55f
+        const val PARALLEL_OFF_ROUTE_MIN_M = 25.0
+        const val PARALLEL_OFF_ROUTE_MAX_M = 55.0
+        const val PARALLEL_HEADING_ALIGN_DEG = 35f
+        const val PARALLEL_HOLD_DURATION_MS = 4_000L
+        const val PARALLEL_CONSECUTIVE_FIXES = 3
+        const val GENUINE_TURN_OFF_ROUTE_DIST_M = 28.0
+        const val GENUINE_TURN_HEADING_DIV_DEG = 45f
+        const val SEVERE_OFF_ROUTE_DIST_M = 60.0
         const val WRONG_WAY_ANGLE_DEG = 110f
         const val STOP_REACHED_M = 80.0
         const val REROUTE_COOLDOWN_MS = 4_000L
+        const val TUNNEL_DR_MIN_SPEED_KMH = 20f
+        const val TUNNEL_DR_ACTIVATION_GAP_MS = 2_500L
+        const val TUNNEL_DR_MAX_DURATION_MS = 20_000L
+        const val TUNNEL_DR_TICK_MS = 500L
+        private const val TUNNEL_DR_DECAY_RATE_PER_SEC = 0.035
+        const val ARRIVAL_SIDE_MIN_LATERAL_M = 4.0
+        const val ARRIVAL_SIDE_CALLOUT_MAX_M = 80
 
         internal fun shouldTriggerImmediateOffRoute(
             distOffRouteMeters: Double,
@@ -1653,6 +1857,162 @@ class NavigationEngine(
             }
             if (distOffRouteMeters <= IMMEDIATE_OFF_ROUTE_DIST_M) return false
             return abs(GeoMath.shortestAngleDelta(bearingDeg, segBearingDeg)) > IMMEDIATE_OFF_ROUTE_HEADING_DEG
+        }
+
+        /**
+         * Heading-weighted off-route hysteresis for overpasses and parallel service roads:
+         * - Moderate off-route (25-55m) with heading aligned <= 35 deg holds off rerouting until
+         *   sustained >= 4s or >= 3 consecutive fixes.
+         * - Genuine turns away (heading divergence > 45 deg and distance > 28m, or > 55 deg and > 22m)
+         *   reroute immediately.
+         * - Severe off-route (> 60m) or unaligned off-route reroutes promptly after 2 consecutive fixes.
+         */
+        internal fun shouldTriggerOffRouteReroute(
+            distOffRouteMeters: Double,
+            offRouteLimitMeters: Double = OFF_ROUTE_THRESHOLD_M,
+            hasValidBearing: Boolean,
+            bearingDeg: Float,
+            segBearingDeg: Float?,
+            consecutiveOffRouteFixes: Int,
+            offRouteSustainedMs: Long = 0L,
+            consecutiveWrongWayFixes: Int = 0
+        ): Boolean {
+            if (!distOffRouteMeters.isFinite() || distOffRouteMeters < 0.0) return false
+            if (consecutiveWrongWayFixes >= OFF_ROUTE_CONSECUTIVE_FIXES) return true
+
+            val headingDeltaDeg: Float? = if (
+                hasValidBearing && segBearingDeg != null && bearingDeg.isFinite() && segBearingDeg.isFinite()
+            ) {
+                abs(GeoMath.shortestAngleDelta(bearingDeg, segBearingDeg))
+            } else {
+                null
+            }
+
+            // Genuine turn away from the active route: prompt immediate reroute
+            if (headingDeltaDeg != null &&
+                ((headingDeltaDeg > GENUINE_TURN_HEADING_DIV_DEG && distOffRouteMeters > GENUINE_TURN_OFF_ROUTE_DIST_M) ||
+                    (headingDeltaDeg > IMMEDIATE_OFF_ROUTE_HEADING_DEG && distOffRouteMeters > IMMEDIATE_OFF_ROUTE_DIST_M))
+            ) {
+                return true
+            }
+
+            // Severe off-route (> 60m): bypass parallel-road hold and reroute promptly
+            if (distOffRouteMeters > SEVERE_OFF_ROUTE_DIST_M) {
+                return consecutiveOffRouteFixes >= OFF_ROUTE_CONSECUTIVE_FIXES
+            }
+
+            // Parallel service-road / stacked-highway hysteresis zone (25-55m and heading <= 35 deg)
+            if (distOffRouteMeters in PARALLEL_OFF_ROUTE_MIN_M..PARALLEL_OFF_ROUTE_MAX_M &&
+                headingDeltaDeg != null &&
+                headingDeltaDeg <= PARALLEL_HEADING_ALIGN_DEG
+            ) {
+                if (distOffRouteMeters <= offRouteLimitMeters && consecutiveOffRouteFixes < PARALLEL_CONSECUTIVE_FIXES) {
+                    return false
+                }
+                return offRouteSustainedMs >= PARALLEL_HOLD_DURATION_MS ||
+                    consecutiveOffRouteFixes >= PARALLEL_CONSECUTIVE_FIXES
+            }
+
+            return distOffRouteMeters > offRouteLimitMeters &&
+                consecutiveOffRouteFixes >= OFF_ROUTE_CONSECUTIVE_FIXES
+        }
+
+        /**
+         * Gentle tunnel dead-reckoning along the active route polyline.
+         * Activates ONLY when active navigation is running, last valid speed >= 20 km/h,
+         * and no fresh GPS fix has arrived for > 2.5s (strictly capped at 20s max).
+         */
+        internal fun extrapolateTunnelPosition(
+            activeRoute: RoutePlan?,
+            geom: PrecomputedRouteGeometry? = null,
+            baseAlongMeters: Double,
+            lastValidSpeedKmh: Float,
+            elapsedGapMs: Long,
+            fallbackBearingDeg: Float = 0f
+        ): TunnelExtrapolation? {
+            if (activeRoute == null || activeRoute.points.size < 2) return null
+            if (!lastValidSpeedKmh.isFinite() || lastValidSpeedKmh < TUNNEL_DR_MIN_SPEED_KMH) return null
+            if (!baseAlongMeters.isFinite() || baseAlongMeters < 0.0) return null
+            if (elapsedGapMs <= TUNNEL_DR_ACTIVATION_GAP_MS || elapsedGapMs > TUNNEL_DR_MAX_DURATION_MS) return null
+
+            val routeGeom = geom ?: GeoMath.precomputeRoute(activeRoute.points)
+            if (routeGeom.points.size < 2 || routeGeom.totalLengthMeters <= 1.0) return null
+
+            val activeDtSec = (elapsedGapMs - TUNNEL_DR_ACTIVATION_GAP_MS) / 1000.0
+            val v0Mps = lastValidSpeedKmh / 3.6
+            val decay = exp(-TUNNEL_DR_DECAY_RATE_PER_SEC * activeDtSec)
+            val deltaMeters = (v0Mps / TUNNEL_DR_DECAY_RATE_PER_SEC) * (1.0 - decay)
+            val maxSafeAlong = (routeGeom.totalLengthMeters - ARRIVAL_THRESHOLD_M - 5.0)
+                .coerceAtLeast(baseAlongMeters.coerceAtMost(routeGeom.totalLengthMeters))
+            val targetAlong = (baseAlongMeters + deltaMeters).coerceIn(0.0, maxSafeAlong)
+
+            val (point, segIdx) = GeoMath.pointAtDistanceAlongRoute(routeGeom, targetAlong) ?: return null
+            val segBearing = routeGeom.segmentBearings.getOrNull(segIdx)?.takeIf { it.isFinite() }
+                ?: if (fallbackBearingDeg.isFinite()) fallbackBearingDeg else 0f
+            val decayedKmh = (lastValidSpeedKmh * decay).roundToInt().coerceAtLeast(0)
+            val remaining = (routeGeom.totalLengthMeters - targetAlong).coerceAtLeast(0.0)
+            return TunnelExtrapolation(
+                point = point,
+                segmentIndex = segIdx,
+                bearingDeg = ((segBearing % 360f) + 360f) % 360f,
+                distanceAlongRouteMeters = targetAlong,
+                remainingDistanceMeters = remaining,
+                decayedSpeedKmh = decayedKmh,
+                elapsedGapMs = elapsedGapMs
+            )
+        }
+
+        /**
+         * 2D cross-product geometry comparing the final route segment vector against the exact
+         * destination coordinate. Requires >= 4m lateral offset to report LEFT or RIGHT.
+         */
+        internal fun computeDestinationSide(
+            routePoints: List<GeoPoint>,
+            destination: GeoPoint,
+            minLateralOffsetMeters: Double = ARRIVAL_SIDE_MIN_LATERAL_M
+        ): DestinationSide {
+            if (routePoints.size < 2) return DestinationSide.AHEAD
+            if (!destination.lat.isFinite() || !destination.lon.isFinite()) return DestinationSide.AHEAD
+            val endPt = routePoints.last()
+            if (!endPt.lat.isFinite() || !endPt.lon.isFinite()) return DestinationSide.AHEAD
+
+            // Walk backward to find a non-degenerate final approach segment (>= 3m)
+            var startPt: GeoPoint? = null
+            for (i in routePoints.lastIndex - 1 downTo 0) {
+                val cand = routePoints[i]
+                if (!cand.lat.isFinite() || !cand.lon.isFinite()) continue
+                if (GeoMath.distanceMeters(cand, endPt) >= 3.0) {
+                    startPt = cand
+                    break
+                }
+            }
+            if (startPt == null) {
+                val first = routePoints.first()
+                if (!first.lat.isFinite() || !first.lon.isFinite() || GeoMath.distanceMeters(first, endPt) < 0.5) {
+                    return DestinationSide.AHEAD
+                }
+                startPt = first
+            }
+
+            val cosLat = cos(Math.toRadians(endPt.lat))
+            if (!cosLat.isFinite() || abs(cosLat) < 1e-6) return DestinationSide.AHEAD
+            val metersPerDegLat = 111_195.0
+            val metersPerDegLon = metersPerDegLat * cosLat
+
+            val vx = (endPt.lon - startPt.lon) * metersPerDegLon
+            val vy = (endPt.lat - startPt.lat) * metersPerDegLat
+            val lenV = hypot(vx, vy)
+            if (lenV < 0.5) return DestinationSide.AHEAD
+
+            val wx = (destination.lon - startPt.lon) * metersPerDegLon
+            val wy = (destination.lat - startPt.lat) * metersPerDegLat
+            // 2D cross product (East=+X, North=+Y): positive = LEFT of travel vector, negative = RIGHT
+            val signedLateralMeters = (vx * wy - vy * wx) / lenV
+            return when {
+                signedLateralMeters >= minLateralOffsetMeters -> DestinationSide.LEFT
+                signedLateralMeters <= -minLateralOffsetMeters -> DestinationSide.RIGHT
+                else -> DestinationSide.AHEAD
+            }
         }
         const val SPEED_ALERT_TOLERANCE_KMH = 5
         const val SPEED_ALERT_COOLDOWN_MS = 90_000L

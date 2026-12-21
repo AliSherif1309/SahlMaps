@@ -81,6 +81,7 @@ jobs:
         if: steps.version.outputs.should_build == 'true'
         env:
           KEYSTORE_PASS: ${{ secrets.KEYSTORE_PASS }}
+          TOMTOM_API_KEY: ${{ secrets.TOMTOM_API_KEY }}
         run: |
           if [ -f "./gradlew" ]; then
             chmod +x ./gradlew
@@ -123,6 +124,7 @@ jobs:
 
           "$APKSIGNER" verify --verbose "$APK_NAME"
           python3 tools/prepare_thmanyah.py --check-apk "$APK_NAME"
+          sha256sum "$APK_NAME" > SHA256SUMS.txt
 
       - name: Publish to GitHub Releases
         if: steps.version.outputs.should_build == 'true'
@@ -133,9 +135,9 @@ jobs:
           RELEASE_EXISTS: ${{ steps.version.outputs.exists }}
         run: |
           if [ "${RELEASE_EXISTS}" = "true" ]; then
-            gh release upload "${TAG}" "${APK_NAME}" --clobber
+            gh release upload "${TAG}" "${APK_NAME}" SHA256SUMS.txt --clobber
           else
-            gh release create "${TAG}" "${APK_NAME}" \
+            gh release create "${TAG}" "${APK_NAME}" SHA256SUMS.txt \
               --title "SahlMaps v${VERSION_NAME}" \
               --notes "[skip ci] Remote signed release from main."
           fi

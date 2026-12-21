@@ -190,4 +190,20 @@ class VoiceGuidance(context: Context) : TextToSpeech.OnInitListener {
         runCatching { tts?.shutdown() }
         tts = null
     }
+
+    companion object {
+        /**
+         * Appends a crisp localized arrival side cue ("on your right" / "على يمينك")
+         * to an arrival prompt or banner instruction without duplicating an existing cue.
+         */
+        fun appendArrivalSideCue(basePrompt: String, sideCue: String?, isArabic: Boolean): String {
+            val trimmedBase = basePrompt.trim()
+            val trimmedCue = sideCue?.trim().orEmpty()
+            if (trimmedCue.isEmpty()) return trimmedBase
+            if (trimmedBase.isEmpty()) return trimmedCue
+            if (trimmedBase.contains(trimmedCue, ignoreCase = true)) return trimmedBase
+            val sep = if (isArabic) "، " else ", "
+            return "$trimmedBase$sep$trimmedCue"
+        }
+    }
 }
