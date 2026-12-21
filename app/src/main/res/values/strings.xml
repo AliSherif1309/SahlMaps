@@ -78,6 +78,7 @@
     <string name="update_checking">Checking for updates…</string>
     <string name="update_available_fmt">New version available: %1$s</string>
     <string name="update_up_to_date_fmt">Up to date (v%1$s)</string>
+    <string name="update_check_failed_fmt">Update check failed (%1$s) — tap to retry</string>
     <string name="update_now_btn">Update Now</string>
     <string name="sahl_union_title">Sahl Union</string>
     <string name="voice_in_meters_fmt">In %1$d meters, %2$s</string>

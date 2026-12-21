@@ -708,13 +708,22 @@ class SettingsActivity : AppCompatActivity() {
             }
             updateStatus.text = getString(R.string.update_checking)
             lifecycleScope.launch {
-                val found = withContext(Dispatchers.IO) { Updater.fetchNewer() }
-                if (found != null) {
-                    pendingRelease = found
-                    updateStatus.text = getString(R.string.update_available_fmt, found.name)
-                    updateBtn.text = getString(R.string.update_now_btn)
-                } else {
-                    updateStatus.text = getString(R.string.update_up_to_date_fmt, BuildConfig.VERSION_NAME)
+                when (val result = withContext(Dispatchers.IO) { Updater.checkForUpdate() }) {
+                    is Updater.CheckResult.UpdateAvailable -> {
+                        pendingRelease = result.release
+                        updateStatus.text = getString(R.string.update_available_fmt, result.release.name)
+                        updateBtn.text = getString(R.string.update_now_btn)
+                    }
+                    is Updater.CheckResult.UpToDate -> {
+                        pendingRelease = null
+                        updateStatus.text = getString(R.string.update_up_to_date_fmt, BuildConfig.VERSION_NAME)
+                        updateBtn.text = getString(R.string.update_check_btn)
+                    }
+                    is Updater.CheckResult.Failed -> {
+                        pendingRelease = null
+                        updateStatus.text = getString(R.string.update_check_failed_fmt, result.reason)
+                        updateBtn.text = getString(R.string.update_check_btn)
+                    }
                 }
             }
         }
