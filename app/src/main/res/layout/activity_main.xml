@@ -880,8 +880,8 @@
         android:id="@+id/rightActionRail"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:layout_gravity="end|bottom"
-        android:layout_marginEnd="14dp"
+        android:layout_gravity="right|bottom"
+        android:layout_marginRight="14dp"
         android:layout_marginBottom="16dp"
         android:gravity="center_horizontal"
         android:orientation="vertical">
@@ -1121,7 +1121,7 @@
             <LinearLayout
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_gravity="start|bottom"
+                android:layout_gravity="left|bottom"
                 android:orientation="vertical">
 
                 <!-- Simulation Active Pill -->
@@ -1155,13 +1155,13 @@
                     app:strokeWidth="1dp" />
             </LinearLayout>
 
-            <!-- Speedometer + Speed Limit strictly above bottomCard -->
+            <!-- Speedometer + Speed Limit strictly above bottomCard on physical right -->
             <com.google.android.material.card.MaterialCardView
                 android:id="@+id/speedCard"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:minWidth="64dp"
-                android:layout_gravity="end|bottom"
+                android:layout_gravity="right|bottom"
                 android:visibility="gone"
                 app:cardBackgroundColor="@color/sahl_glass_dark"
                 app:cardCornerRadius="20dp"
