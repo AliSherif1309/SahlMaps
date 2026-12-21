@@ -84,6 +84,7 @@ class NavigationEngine(
     @Volatile private var lastPromptStepIndex: Int = -1
     private val spokenTiersForStep = ConcurrentHashMap.newKeySet<Int>()
     private val announcedIncidentIds = ConcurrentHashMap.newKeySet<String>()
+    private val incidentAlertDeduplicator = IncidentAlertDeduplicator()
     private val announcedReportIds = ConcurrentHashMap.newKeySet<String>()
     private val dismissedReportIds = ConcurrentHashMap.newKeySet<String>()
     private val cameraAlertCooldowns = ConcurrentHashMap<String, Long>()
@@ -741,6 +742,7 @@ class NavigationEngine(
         val route = _state.value.route ?: return
         resetPromptTracking()
         announcedIncidentIds.clear()
+        incidentAlertDeduplicator.resetTrip()
         announcedReportIds.clear()
         activeCameraId = null
         activeCameraMinDistMeters = null
@@ -784,6 +786,7 @@ class NavigationEngine(
         stopSimulation()
         resetPromptTracking()
         announcedIncidentIds.clear()
+        incidentAlertDeduplicator.resetTrip()
         announcedReportIds.clear()
         activeCameraId = null
         activeCameraMinDistMeters = null
@@ -1449,7 +1452,15 @@ class NavigationEngine(
         if (st.travelMode != TravelMode.CAR) return
         if (st.voiceMuted || st.mode != NavMode.NAVIGATING) return
         val inc = st.upcomingIncident ?: return
-        if (announcedIncidentIds.add(inc.id)) {
+        val shouldAnnounce = incidentAlertDeduplicator.shouldShowIncident(
+            id = inc.id,
+            lat = inc.point.lat,
+            lon = inc.point.lon,
+            kind = inc.kind.name,
+            routeId = st.routeId
+        )
+        if (shouldAnnounce) {
+            announcedIncidentIds.add(inc.id)
             speakSafely(appContext.getString(R.string.incident_ahead_spoken, inc.description), VoiceGuidance.Priority.NORMAL)
         }
     }

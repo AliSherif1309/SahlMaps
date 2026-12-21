@@ -874,58 +874,67 @@ object MapRouteRenderer {
         return bmp
     }
 
-    private fun createEtaPillBitmap(label: String, isSelected: Boolean, isDark: Boolean): Bitmap {
+    private fun createEtaPillBitmap(
+        label: String,
+        isSelected: Boolean,
+        isDark: Boolean,
+        isFaster: Boolean = false
+    ): Bitmap {
         val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            textSize = 34f
+            textSize = 36f
             typeface = runCatching { com.aly.typography.ArabicFonts.boldTypeface() }
                 .getOrDefault(Typeface.create(Typeface.DEFAULT, Typeface.BOLD))
             color = when {
+                isFaster && isDark -> Color.parseColor("#4DF0B8")
+                isFaster -> Color.parseColor("#006E53")
                 isSelected -> Color.parseColor("#F8F5EE")
-                isDark -> Color.parseColor("#E8EEF5")
+                isDark -> Color.parseColor("#F8F5EE")
                 else -> Color.parseColor("#182622")
             }
         }
         val textWidth = textPaint.measureText(label)
-        val hPad = 26f
-        val vPad = 14f
+        val hPad = 28f
+        val vPad = 15f
         val fm = textPaint.fontMetrics
         val textHeight = fm.descent - fm.ascent
-        val w = (textWidth + hPad * 2f).toInt().coerceAtLeast(88)
-        val h = (textHeight + vPad * 2f + 8f).toInt().coerceAtLeast(56)
+        val w = (textWidth + hPad * 2f).toInt().coerceAtLeast(96)
+        val h = (textHeight + vPad * 2f + 10f).toInt().coerceAtLeast(62)
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
         val rect = RectF(4f, 2f, w - 4f, h - 6f)
         val radius = rect.height() / 2f
 
-        // Subtle shadow
+        // Subtle shadow for crisp elevation above map labels
         canvas.drawRoundRect(
             RectF(rect.left, rect.top + 3f, rect.right, rect.bottom + 3f),
             radius,
             radius,
             Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = 0x4D000000
+                color = 0x5A000000
                 style = Paint.Style.FILL
             }
         )
-        // Pill fill (high-contrast solid dark emerald #F20D261F)
+        // High-contrast rounded pill fill
         val bgColor = when {
-            isSelected -> 0xF20D261F.toInt()
-            isDark -> 0xF20D261F.toInt()
-            else -> 0xF2FAF8F2.toInt()
+            isSelected -> 0xF50E2A22.toInt()
+            isDark -> 0xF50E2A22.toInt()
+            else -> 0xFAFFFFFF.toInt()
         }
         canvas.drawRoundRect(rect, radius, radius, Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = bgColor
             style = Paint.Style.FILL
         })
-        // Pill border (crisp 1.5dp warm-gold #E5BC54)
+        // Crisp border: bright emerald if faster, warm gold in Night, dark slate in Day
         val strokeColor = when {
+            isFaster && isDark -> Color.parseColor("#1FD199")
+            isFaster -> Color.parseColor("#008A68")
             isDark || isSelected -> Color.parseColor("#E5BC54")
-            else -> Color.parseColor("#0E4D3B")
+            else -> Color.parseColor("#1D3530")
         }
         canvas.drawRoundRect(rect, radius, radius, Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = strokeColor
             style = Paint.Style.STROKE
-            strokeWidth = 3.5f
+            strokeWidth = 4.2f
         })
         val baseline = rect.centerY() - (fm.ascent + fm.descent) / 2f
         canvas.drawText(label, rect.centerX() - textWidth / 2f, baseline, textPaint)
@@ -1250,13 +1259,13 @@ object MapRouteRenderer {
                 else -> "road-labels"
             }
 
-            // High-contrast alternative routes (cool-silver #A8C2BA with bold #081B15 casing, +3dp wider)
+            // Unmistakable alternative routes: cool steel-blue core with crisp dark casing
             addLayerBelowIfMissing(
                 style,
                 LineLayer(LYR_ALT_ROUTES_CASING, SRC_ALT_ROUTES).withProperties(
-                    lineColor("#081B15"),
-                    lineOpacity(0.95f),
-                    lineWidth(zoomWidthExpr(1.4f, 8 to 7.5f, 13 to 11.0f, 17 to 14.5f)),
+                    lineColor("#091E18"),
+                    lineOpacity(0.96f),
+                    lineWidth(zoomWidthExpr(1.4f, 8 to 8.5f, 13 to 11.5f, 17 to 15.5f)),
                     lineCap(Property.LINE_CAP_ROUND),
                     lineJoin(Property.LINE_JOIN_ROUND)
                 ),
@@ -1265,9 +1274,9 @@ object MapRouteRenderer {
             addLayerBelowIfMissing(
                 style,
                 LineLayer(LYR_ALT_ROUTES, SRC_ALT_ROUTES).withProperties(
-                    lineColor("#A8C2BA"),
-                    lineOpacity(0.92f),
-                    lineWidth(zoomWidthExpr(1.4f, 8 to 4.5f, 13 to 8f, 17 to 11.5f)),
+                    lineColor("#5E9BB5"),
+                    lineOpacity(0.95f),
+                    lineWidth(zoomWidthExpr(1.4f, 8 to 5.5f, 13 to 7.5f, 17 to 11.5f)),
                     lineCap(Property.LINE_CAP_ROUND),
                     lineJoin(Property.LINE_JOIN_ROUND)
                 ),
@@ -1429,14 +1438,16 @@ object MapRouteRenderer {
                 labelAnchor
             )
 
-            // Floating alternative-route ETA pills (tappable on map)
+            // Floating alternative-route ETA pills (always visible above street labels, tappable on map)
             addLayerIfMissing(
                 style,
                 SymbolLayer(LYR_ALT_ETA_PILLS, SRC_ALT_ETA_PILLS).withProperties(
                     iconImage(Expression.get("icon")),
-                    iconSize(0.75f),
+                    iconSize(0.88f),
                     iconAllowOverlap(true),
-                    iconIgnorePlacement(true)
+                    textAllowOverlap(true),
+                    iconIgnorePlacement(true),
+                    textIgnorePlacement(true)
                 )
             )
 
@@ -1910,8 +1921,8 @@ object MapRouteRenderer {
         st.lastRouteThemeIsDark = isDark
         runCatching {
             if (isDark) {
-                style.getLayerAs<LineLayer>(LYR_ALT_ROUTES_CASING)?.setProperties(lineColor("#081B15"))
-                style.getLayerAs<LineLayer>(LYR_ALT_ROUTES)?.setProperties(lineColor("#A8C2BA"))
+                style.getLayerAs<LineLayer>(LYR_ALT_ROUTES_CASING)?.setProperties(lineColor("#091E18"), lineOpacity(0.96f))
+                style.getLayerAs<LineLayer>(LYR_ALT_ROUTES)?.setProperties(lineColor("#5E9BB5"), lineOpacity(0.95f))
                 style.getLayerAs<LineLayer>(LYR_ROUTE_TRAVERSED)?.setProperties(lineColor("#1A3A32"), lineOpacity(0.10f))
                 style.getLayerAs<LineLayer>(LYR_ROUTE_SHADOW)?.setProperties(lineColor("#030C09"), lineOpacity(0.55f))
                 style.getLayerAs<LineLayer>(LYR_ROUTE_GLOW)?.setProperties(lineColor("#10B981"), lineOpacity(0.34f))
@@ -1923,8 +1934,8 @@ object MapRouteRenderer {
                 style.getLayerAs<LineLayer>(LYR_ROUTE_SHEEN)?.setProperties(lineColor("#FFFFFF"), lineOpacity(0.28f))
             } else {
                 // High-Contrast Daylight: vivid emerald/teal core + crisp white highlight + dark casing
-                style.getLayerAs<LineLayer>(LYR_ALT_ROUTES_CASING)?.setProperties(lineColor("#FFFFFF"))
-                style.getLayerAs<LineLayer>(LYR_ALT_ROUTES)?.setProperties(lineColor("#5A6E68"))
+                style.getLayerAs<LineLayer>(LYR_ALT_ROUTES_CASING)?.setProperties(lineColor("#2B3E4A"), lineOpacity(0.92f))
+                style.getLayerAs<LineLayer>(LYR_ALT_ROUTES)?.setProperties(lineColor("#5A7D95"), lineOpacity(0.95f))
                 style.getLayerAs<LineLayer>(LYR_ROUTE_TRAVERSED)?.setProperties(lineColor("#8A9E98"), lineOpacity(0.35f))
                 style.getLayerAs<LineLayer>(LYR_ROUTE_SHADOW)?.setProperties(lineColor("#053328"), lineOpacity(0.28f))
                 style.getLayerAs<LineLayer>(LYR_ROUTE_GLOW)?.setProperties(lineColor("#007A5E"), lineOpacity(0.18f))
@@ -2349,6 +2360,7 @@ object MapRouteRenderer {
         st.lastAltPillsSig = sig
 
         val activeRoutePts = alternatives.getOrNull(selectedIndex)?.points
+        val activeTravelSec = alternatives.getOrNull(selectedIndex)?.travelTimeSeconds
         st.etaPillJob?.cancel()
         st.etaPillJob = computeScope.launch {
             val entries = ArrayList<Triple<Int, GeoPoint, String>>(alternatives.size)
@@ -2356,12 +2368,19 @@ object MapRouteRenderer {
                 // During active navigation, hide the redundant "Fastest" label on the active route
                 // so only actionable alternative fork deltas appear on screen.
                 if (isNavigating && idx == selectedIndex) return@forEachIndexed
-                val anchor = if (isNavigating && idx != selectedIndex && !activeRoutePts.isNullOrEmpty()) {
-                    AlternativeRoutePolicy.findForkPillAnchor(
-                        altPoints = alt.points,
-                        activePoints = activeRoutePts,
-                        activeTraversedIndex = activeTraversedIndex
-                    )
+                val anchor = if (idx != selectedIndex && !activeRoutePts.isNullOrEmpty()) {
+                    if (isNavigating) {
+                        AlternativeRoutePolicy.findForkPillAnchor(
+                            altPoints = alt.points,
+                            activePoints = activeRoutePts,
+                            activeTraversedIndex = activeTraversedIndex
+                        )
+                    } else {
+                        AlternativeRoutePolicy.findDivergentMidpointAnchor(
+                            altPoints = alt.points,
+                            primaryPoints = activeRoutePts
+                        )
+                    }
                 } else {
                     val otherPts = alternatives.mapIndexedNotNull { oIdx, other ->
                         if (oIdx == idx) null else other.points
@@ -2376,10 +2395,13 @@ object MapRouteRenderer {
                 val features = ArrayList<Feature>(entries.size)
                 for ((idx, anchor, label) in entries) {
                     val isSelected = idx == selectedIndex
+                    val isFaster = !isSelected &&
+                        activeTravelSec != null &&
+                        alternatives.getOrNull(idx)?.let { it.travelTimeSeconds < activeTravelSec && label.startsWith("-") } == true
                     val imgId = "sahl-eta-pill-$idx"
-                    val cacheKey = "eta:$label:$isSelected:$isDark"
+                    val cacheKey = "eta:$label:$isSelected:$isDark:$isFaster"
                     val bmp = etaPillCache.get(cacheKey)?.takeUnless { it.isRecycled }
-                        ?: createEtaPillBitmap(label, isSelected, isDark).also { etaPillCache.put(cacheKey, it) }
+                        ?: createEtaPillBitmap(label, isSelected, isDark, isFaster).also { etaPillCache.put(cacheKey, it) }
                     addImageIfValid(style, imgId, bmp)
                     features.add(
                         Feature.fromGeometry(Point.fromLngLat(anchor.lon, anchor.lat)).apply {

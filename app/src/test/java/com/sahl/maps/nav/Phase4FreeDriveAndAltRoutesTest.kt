@@ -56,17 +56,17 @@ class Phase4FreeDriveAndAltRoutesTest {
 
     @Test
     fun altRouteDeltaLabel_formatsEnglishAndArabic() {
-        // Similar ETA
-        assertEquals("Similar ETA", AlternativeRoutePolicy.formatDeltaLabel(610, 600, isArabic = false))
+        // Same ETA
+        assertEquals("Same", AlternativeRoutePolicy.formatDeltaLabel(610, 600, isArabic = false))
         assertEquals("نفس الوقت", AlternativeRoutePolicy.formatDeltaLabel(610, 600, isArabic = true))
 
         // Slower (+2 min)
         assertEquals("+2 min", AlternativeRoutePolicy.formatDeltaLabel(720, 600, isArabic = false))
         assertEquals("+2 د", AlternativeRoutePolicy.formatDeltaLabel(720, 600, isArabic = true))
 
-        // Faster (-4 min / وفّر 4 د)
+        // Faster (-4 min / -4 د)
         assertEquals("-4 min", AlternativeRoutePolicy.formatDeltaLabel(360, 600, isArabic = false))
-        assertEquals("وفّر 4 د", AlternativeRoutePolicy.formatDeltaLabel(360, 600, isArabic = true))
+        assertEquals("-4 د", AlternativeRoutePolicy.formatDeltaLabel(360, 600, isArabic = true))
     }
 
     @Test

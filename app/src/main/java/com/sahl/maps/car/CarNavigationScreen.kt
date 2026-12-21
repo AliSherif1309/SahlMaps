@@ -23,6 +23,7 @@ import com.sahl.maps.R
 import com.sahl.maps.SahlMapsApp
 import com.sahl.maps.data.NavMode
 import com.sahl.maps.data.NavState
+import com.sahl.maps.nav.IncidentAlertDeduplicator
 import com.sahl.maps.nav.TrafficAheadPolicy
 import com.sahl.maps.ui.Formatters
 import kotlinx.coroutines.CoroutineScope
@@ -52,6 +53,7 @@ class CarNavigationScreen(
     private var lastPushedPreviewRouteId: Long = -1L
     private var lastShownAlertSig: String? = null
     private var lastShownAlertId: Int? = null
+    private val alertDeduplicator = IncidentAlertDeduplicator()
     private var lastShownError: String? = null
     private var lastBgLocBlocked: Boolean = false
 
@@ -209,6 +211,9 @@ class CarNavigationScreen(
             lastShownAlertId?.let { id -> runCatching { appMgr.dismissAlert(id) } }
             lastShownAlertId = null
             lastShownAlertSig = null
+            if (st.mode == NavMode.EXPLORE || st.mode == NavMode.ARRIVED) {
+                alertDeduplicator.resetTrip()
+            }
             return
         }
 
@@ -224,22 +229,53 @@ class CarNavigationScreen(
                 } ?: -1
                 "cam:${st.upcomingCamera.id}:$bucket" to buildActiveAlert(st)
             }
-            st.upcomingReport != null && st.mode == NavMode.NAVIGATING ->
-                "rep:${st.upcomingReport.id}" to buildActiveAlert(st)
-            jamAhead != null && st.mode == NavMode.NAVIGATING -> {
-                val bucket = TrafficAheadPolicy.bucketJamDistance(jamAhead.distanceMeters)
-                "jam:${st.routeId}:${jamAhead.startPointIndex}:$bucket" to buildJamAlert(jamAhead)
+            st.upcomingReport != null && st.mode == NavMode.NAVIGATING -> {
+                val rep = st.upcomingReport
+                val sig = "rep:${st.routeId}:${rep.id}"
+                if (sig == lastShownAlertSig) {
+                    sig to null
+                } else if (alertDeduplicator.shouldShowReport(rep.id, rep.point.lat, rep.point.lon, rep.kind.name, st.routeId)) {
+                    sig to buildActiveAlert(st)
+                } else {
+                    null to null
+                }
             }
-            st.upcomingIncident != null && st.mode == NavMode.NAVIGATING ->
-                "inc:${st.upcomingIncident.id}" to buildActiveAlert(st)
+            jamAhead != null && st.mode == NavMode.NAVIGATING -> {
+                val jamPt = st.route?.points?.getOrNull(jamAhead.startPointIndex)
+                val sig = "jam:${st.routeId}:${jamAhead.startPointIndex}"
+                if (sig == lastShownAlertSig) {
+                    sig to null
+                } else if (alertDeduplicator.shouldShowJam(
+                        routeId = st.routeId,
+                        startPointIndex = jamAhead.startPointIndex,
+                        lat = jamPt?.lat ?: Double.NaN,
+                        lon = jamPt?.lon ?: Double.NaN
+                    )
+                ) {
+                    sig to buildJamAlert(jamAhead)
+                } else {
+                    null to null
+                }
+            }
+            st.upcomingIncident != null && st.mode == NavMode.NAVIGATING -> {
+                val inc = st.upcomingIncident
+                val sig = "inc:${st.routeId}:${inc.id}"
+                if (sig == lastShownAlertSig) {
+                    sig to null
+                } else if (alertDeduplicator.shouldShowIncident(inc.id, inc.point.lat, inc.point.lon, inc.kind.name, st.routeId)) {
+                    sig to buildActiveAlert(st)
+                } else {
+                    null to null
+                }
+            }
             else -> null to null
         }
 
-        if (sig == null || alert == null) {
+        if (sig == null) {
             lastShownAlertId?.let { id -> runCatching { appMgr.dismissAlert(id) } }
             lastShownAlertId = null
             lastShownAlertSig = null
-        } else if (sig != lastShownAlertSig) {
+        } else if (alert != null && sig != lastShownAlertSig) {
             lastShownAlertSig = sig
             lastShownAlertId = alert.id
             runCatching { appMgr.showAlert(alert) }
@@ -506,7 +542,7 @@ class CarNavigationScreen(
             return Alert.Builder(
                 ALERT_ID_REPORT,
                 CarText.create(title),
-                12_000L
+                IncidentAlertDeduplicator.BANNER_AUTO_DISMISS_MS
             )
                 .setIcon(CarIconCache.get(carContext, R.drawable.ic_report))
                 .addAction(
@@ -538,7 +574,7 @@ class CarNavigationScreen(
             return Alert.Builder(
                 ALERT_ID_INCIDENT,
                 CarText.create(inc.description.ifBlank { carContext.getString(R.string.hazard_road) }),
-                10_000L
+                IncidentAlertDeduplicator.BANNER_AUTO_DISMISS_MS
             )
                 .setIcon(CarIconCache.get(carContext, R.drawable.ic_warning))
                 .setCallback(object : AlertCallback {
@@ -563,7 +599,7 @@ class CarNavigationScreen(
         return Alert.Builder(
             ALERT_ID_JAM,
             CarText.create(title),
-            20_000L
+            IncidentAlertDeduplicator.BANNER_AUTO_DISMISS_MS
         )
             .setIcon(CarIconCache.get(carContext, R.drawable.ic_traffic))
             .setCallback(object : AlertCallback {
