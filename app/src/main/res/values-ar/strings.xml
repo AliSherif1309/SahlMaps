@@ -378,4 +378,25 @@
     <string name="bg_loc_settings_open_btn">فتح إعدادات الموقع</string>
     <string name="aa_bg_loc_needed_msg">فعّل إذن الموقع \"طوال الوقت\" على الهاتف للتشغيل التلقائي</string>
     <string name="bg_loc_dismiss">إغلاق</string>
+    <string name="settings_engines_title">محركات الخرائط والتوجيه</string>
+    <string name="settings_map_engine_label">محرك نمط وبلاطات الخريطة الأساسية</string>
+    <string name="settings_routing_engine_label">محرك التوجيه والمسارات</string>
+    <string name="engine_recommended_badge">مُوصى به</string>
+    <string name="engine_map_openfreemap_title">OpenFreeMap</string>
+    <string name="engine_map_openfreemap_sub">افتراضي، مجاني، سريع، مع سمة الزمرد الداكن الكاملة</string>
+    <string name="engine_map_tomtom_title">خرائط TomTom</string>
+    <string name="engine_map_tomtom_sub">يستخدم مفتاح TomTom؛ يعود إلى OpenFreeMap عند فقده أو تعذره</string>
+    <string name="engine_routing_tomtom_title">توجيه TomTom</string>
+    <string name="engine_routing_tomtom_sub">افتراضي، 20 ألف طلب شهرياً مجاناً مع حركة المرور الحية</string>
+    <string name="engine_routing_google_title">Google Routes</string>
+    <string name="engine_routing_google_sub">يستخدم مفتاح Google المحفوظ لديك (باقة Pro)</string>
+    <string name="engine_routing_google_helper">لاستخدام Google Routes، فعّل واجهة Routes API على نفس مفتاح Google Maps Platform المحفوظ في قسم مفاتيح API بالأسفل.</string>
+    <string name="engine_map_applied">تم تحديث محرك الخريطة</string>
+    <string name="engine_routing_applied">تم تحديث محرك التوجيه</string>
+    <string name="engine_map_tomtom_fallback_note">مفتاح TomTom غير موجود؛ سيُستخدم OpenFreeMap حتى حفظ المفتاح</string>
+    <string name="engine_routing_google_missing_note">مفتاح Google غير موجود؛ سيعود التوجيه إلى TomTom حتى حفظ المفتاح</string>
+    <string name="routing_fallback_google_missing_key">مفتاح Google غير موجود؛ تم التبديل إلى توجيه TomTom</string>
+    <string name="routing_fallback_google_quota">تم بلوغ حصة Google Routes؛ تم التبديل إلى توجيه TomTom</string>
+    <string name="routing_fallback_google_auth">مفتاح Google Routes غير مصرّح به؛ تم التبديل إلى توجيه TomTom</string>
+    <string name="routing_fallback_google_unavailable">تعذر الاتصال بـ Google Routes؛ تم التبديل إلى توجيه TomTom</string>
 </resources>

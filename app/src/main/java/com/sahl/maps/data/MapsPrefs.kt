@@ -8,8 +8,26 @@ class MapsPrefs(context: Context) {
 
     enum class LabelLanguage { AUTO, ARABIC, ENGLISH }
 
+    enum class MapBaseEngine {
+        OPEN_FREE_MAP,
+        TOMTOM_MAPS
+    }
+
+    enum class RoutingEngine {
+        TOMTOM_ROUTING,
+        GOOGLE_ROUTES
+    }
+
     private val prefs: SharedPreferences =
         context.getSharedPreferences("sahl_maps_prefs", Context.MODE_PRIVATE)
+
+    fun registerOnChangeListener(listener: SharedPreferences.OnSharedPreferenceChangeListener) {
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+    }
+
+    fun unregisterOnChangeListener(listener: SharedPreferences.OnSharedPreferenceChangeListener) {
+        prefs.unregisterOnSharedPreferenceChangeListener(listener)
+    }
 
     var tomtomApiKey: String
         get() {
@@ -142,7 +160,29 @@ class MapsPrefs(context: Context) {
             prefs.edit().putFloat(KEY_PUCK_SIZE_SCALE, clampPuckSizeScale(value)).apply()
         }
 
+    var mapBaseEngine: MapBaseEngine
+        get() {
+            val raw = prefs.getString(KEY_MAP_BASE_ENGINE, MapBaseEngine.OPEN_FREE_MAP.name)
+            return runCatching { MapBaseEngine.valueOf(raw ?: "") }
+                .getOrDefault(MapBaseEngine.OPEN_FREE_MAP)
+        }
+        set(value) {
+            prefs.edit().putString(KEY_MAP_BASE_ENGINE, value.name).apply()
+        }
+
+    var routingEngine: RoutingEngine
+        get() {
+            val raw = prefs.getString(KEY_ROUTING_ENGINE, RoutingEngine.TOMTOM_ROUTING.name)
+            return runCatching { RoutingEngine.valueOf(raw ?: "") }
+                .getOrDefault(RoutingEngine.TOMTOM_ROUTING)
+        }
+        set(value) {
+            prefs.edit().putString(KEY_ROUTING_ENGINE, value.name).apply()
+        }
+
     companion object {
+        const val KEY_MAP_BASE_ENGINE = "map_base_engine"
+        const val KEY_ROUTING_ENGINE = "routing_engine"
         private const val KEY_TOMTOM_API = "tomtom_api_key"
         private const val KEY_GOOGLE_PLACES_API = "google_places_api_key"
         private const val KEY_THEME = "map_theme"

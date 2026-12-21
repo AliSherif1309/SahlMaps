@@ -765,6 +765,251 @@ class SettingsActivity : AppCompatActivity() {
             refreshBackgroundLocationCard()
         })
 
+        // Navigation & Map Engines Card
+        addCard(card(getString(R.string.settings_engines_title)) {
+            val darkSurface = if (pal.isDark) Color.parseColor("#091E18") else pal.innerBg
+            val selectedSurface = if (pal.isDark) Color.parseColor("#0E2A22") else 0x140B5D4B
+            val goldAccent = if (pal.isDark) Color.parseColor("#E5BC54") else Color.parseColor("#0B5D4B")
+            val emeraldBadgeBg = if (pal.isDark) Color.parseColor("#0B5D4B") else Color.parseColor("#0B5D4B")
+            val badgeTextColor = Color.parseColor("#E5BC54")
+
+            fun makeEngineRow(
+                title: String,
+                subtitle: String,
+                recommended: Boolean,
+                selected: Boolean,
+                onSelect: () -> Unit
+            ): Triple<LinearLayout, View, View> {
+                val radioRing = View(this@SettingsActivity).apply {
+                    background = roundedDrawable(
+                        fillColor = if (selected) goldAccent else Color.TRANSPARENT,
+                        radiusDp = 10f,
+                        context = this@SettingsActivity,
+                        strokeColor = if (selected) goldAccent else pal.textSecondary,
+                        strokeDp = 1.8f
+                    )
+                }
+                val radioInner = View(this@SettingsActivity).apply {
+                    visibility = if (selected) View.VISIBLE else View.GONE
+                    background = roundedDrawable(
+                        fillColor = darkSurface,
+                        radiusDp = 4f,
+                        context = this@SettingsActivity,
+                        strokeColor = Color.TRANSPARENT,
+                        strokeDp = 0f
+                    )
+                }
+                val row = LinearLayout(this@SettingsActivity).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    isClickable = true
+                    isFocusable = true
+                    val padH = dp(this@SettingsActivity, 12f)
+                    val padV = dp(this@SettingsActivity, 10f)
+                    setPadding(padH, padV, padH, padV)
+                    background = roundedDrawable(
+                        fillColor = if (selected) selectedSurface else darkSurface,
+                        radiusDp = 12f,
+                        context = this@SettingsActivity,
+                        strokeColor = if (selected) goldAccent else pal.hairline,
+                        strokeDp = if (selected) 1.6f else 1f
+                    )
+                    setOnClickListener {
+                        performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                        onSelect()
+                    }
+                }
+                val radioFrame = android.widget.FrameLayout(this@SettingsActivity).apply {
+                    addView(radioRing, android.widget.FrameLayout.LayoutParams(
+                        dp(this@SettingsActivity, 18f), dp(this@SettingsActivity, 18f), Gravity.CENTER
+                    ))
+                    addView(radioInner, android.widget.FrameLayout.LayoutParams(
+                        dp(this@SettingsActivity, 8f), dp(this@SettingsActivity, 8f), Gravity.CENTER
+                    ))
+                }
+                row.addView(radioFrame, LinearLayout.LayoutParams(
+                    dp(this@SettingsActivity, 22f), dp(this@SettingsActivity, 22f)
+                ).apply { marginEnd = dp(this@SettingsActivity, 12f) })
+
+                val textCol = LinearLayout(this@SettingsActivity).apply {
+                    orientation = LinearLayout.VERTICAL
+                }
+                val titleRow = LinearLayout(this@SettingsActivity).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                }
+                titleRow.addView(TextView(this@SettingsActivity).apply {
+                    text = title
+                    setTextColor(pal.textPrimary)
+                    textSize = 14f
+                    setTypeface(typeface, Typeface.BOLD)
+                    textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+                })
+                if (recommended) {
+                    titleRow.addView(TextView(this@SettingsActivity).apply {
+                        text = getString(R.string.engine_recommended_badge)
+                        setTextColor(badgeTextColor)
+                        textSize = 10.5f
+                        setTypeface(typeface, Typeface.BOLD)
+                        setPadding(
+                            dp(this@SettingsActivity, 7f),
+                            dp(this@SettingsActivity, 2f),
+                            dp(this@SettingsActivity, 7f),
+                            dp(this@SettingsActivity, 2f)
+                        )
+                        background = roundedDrawable(
+                            fillColor = emeraldBadgeBg,
+                            radiusDp = 8f,
+                            context = this@SettingsActivity,
+                            strokeColor = Color.TRANSPARENT,
+                            strokeDp = 0f
+                        )
+                    }, LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    ).apply { marginStart = dp(this@SettingsActivity, 8f) })
+                }
+                textCol.addView(titleRow)
+                textCol.addView(TextView(this@SettingsActivity).apply {
+                    text = subtitle
+                    setTextColor(pal.textSecondary)
+                    textSize = 11.5f
+                    textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+                    setPadding(0, dp(this@SettingsActivity, 2f), 0, 0)
+                })
+                row.addView(textCol, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+                return Triple(row, radioRing, radioInner)
+            }
+
+            fun updateRowSelected(triple: Triple<LinearLayout, View, View>, selected: Boolean) {
+                val (row, ring, inner) = triple
+                row.background = roundedDrawable(
+                    fillColor = if (selected) selectedSurface else darkSurface,
+                    radiusDp = 12f,
+                    context = this@SettingsActivity,
+                    strokeColor = if (selected) goldAccent else pal.hairline,
+                    strokeDp = if (selected) 1.6f else 1f
+                )
+                ring.background = roundedDrawable(
+                    fillColor = if (selected) goldAccent else Color.TRANSPARENT,
+                    radiusDp = 10f,
+                    context = this@SettingsActivity,
+                    strokeColor = if (selected) goldAccent else pal.textSecondary,
+                    strokeDp = 1.8f
+                )
+                inner.visibility = if (selected) View.VISIBLE else View.GONE
+            }
+
+            // Group A: Map Base Style / Tiles Engine
+            addView(TextView(this@SettingsActivity).apply {
+                text = getString(R.string.settings_map_engine_label)
+                setTextColor(pal.textPrimary)
+                textSize = 13f
+                setTypeface(typeface, Typeface.BOLD)
+                textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+                setPadding(0, 0, 0, dp(this@SettingsActivity, 8f))
+            })
+
+            lateinit var ofmRow: Triple<LinearLayout, View, View>
+            lateinit var ttMapRow: Triple<LinearLayout, View, View>
+            val currentMapEngine = prefs.mapBaseEngine
+            ofmRow = makeEngineRow(
+                title = getString(R.string.engine_map_openfreemap_title),
+                subtitle = getString(R.string.engine_map_openfreemap_sub),
+                recommended = true,
+                selected = currentMapEngine == MapsPrefs.MapBaseEngine.OPEN_FREE_MAP
+            ) {
+                prefs.mapBaseEngine = MapsPrefs.MapBaseEngine.OPEN_FREE_MAP
+                updateRowSelected(ofmRow, true)
+                updateRowSelected(ttMapRow, false)
+                Toast.makeText(this@SettingsActivity, R.string.engine_map_applied, Toast.LENGTH_SHORT).show()
+            }
+            ttMapRow = makeEngineRow(
+                title = getString(R.string.engine_map_tomtom_title),
+                subtitle = getString(R.string.engine_map_tomtom_sub),
+                recommended = false,
+                selected = currentMapEngine == MapsPrefs.MapBaseEngine.TOMTOM_MAPS
+            ) {
+                prefs.mapBaseEngine = MapsPrefs.MapBaseEngine.TOMTOM_MAPS
+                updateRowSelected(ofmRow, false)
+                updateRowSelected(ttMapRow, true)
+                val msg = if (prefs.tomtomApiKey.isBlank()) {
+                    R.string.engine_map_tomtom_fallback_note
+                } else {
+                    R.string.engine_map_applied
+                }
+                Toast.makeText(this@SettingsActivity, msg, Toast.LENGTH_SHORT).show()
+            }
+            addView(ofmRow.first, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(this@SettingsActivity, 8f) })
+            addView(ttMapRow.first, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+            ))
+
+            addView(buildHairlineDivider(this@SettingsActivity, pal).apply {
+                (layoutParams as? LinearLayout.LayoutParams)?.apply {
+                    topMargin = dp(this@SettingsActivity, 14f)
+                    bottomMargin = dp(this@SettingsActivity, 12f)
+                }
+            })
+
+            // Group B: Routing Engine
+            addView(TextView(this@SettingsActivity).apply {
+                text = getString(R.string.settings_routing_engine_label)
+                setTextColor(pal.textPrimary)
+                textSize = 13f
+                setTypeface(typeface, Typeface.BOLD)
+                textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+                setPadding(0, 0, 0, dp(this@SettingsActivity, 8f))
+            })
+
+            lateinit var ttRouteRow: Triple<LinearLayout, View, View>
+            lateinit var googleRouteRow: Triple<LinearLayout, View, View>
+            val currentRoutingEngine = prefs.routingEngine
+            ttRouteRow = makeEngineRow(
+                title = getString(R.string.engine_routing_tomtom_title),
+                subtitle = getString(R.string.engine_routing_tomtom_sub),
+                recommended = true,
+                selected = currentRoutingEngine == MapsPrefs.RoutingEngine.TOMTOM_ROUTING
+            ) {
+                prefs.routingEngine = MapsPrefs.RoutingEngine.TOMTOM_ROUTING
+                updateRowSelected(ttRouteRow, true)
+                updateRowSelected(googleRouteRow, false)
+                Toast.makeText(this@SettingsActivity, R.string.engine_routing_applied, Toast.LENGTH_SHORT).show()
+            }
+            googleRouteRow = makeEngineRow(
+                title = getString(R.string.engine_routing_google_title),
+                subtitle = getString(R.string.engine_routing_google_sub),
+                recommended = false,
+                selected = currentRoutingEngine == MapsPrefs.RoutingEngine.GOOGLE_ROUTES
+            ) {
+                prefs.routingEngine = MapsPrefs.RoutingEngine.GOOGLE_ROUTES
+                updateRowSelected(ttRouteRow, false)
+                updateRowSelected(googleRouteRow, true)
+                val msg = if (prefs.googlePlacesApiKey.isBlank()) {
+                    R.string.engine_routing_google_missing_note
+                } else {
+                    R.string.engine_routing_applied
+                }
+                Toast.makeText(this@SettingsActivity, msg, Toast.LENGTH_SHORT).show()
+            }
+            addView(ttRouteRow.first, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(this@SettingsActivity, 8f) })
+            addView(googleRouteRow.first, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+            ))
+
+            addView(TextView(this@SettingsActivity).apply {
+                text = getString(R.string.engine_routing_google_helper)
+                setTextColor(pal.textSecondary)
+                textSize = 11.5f
+                textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+                setPadding(0, dp(this@SettingsActivity, 10f), 0, 0)
+            })
+        })
+
         // Android Auto Sideloading Guide Card
         addCard(card(getString(R.string.settings_auto_title)) {
             addView(TextView(this@SettingsActivity).apply {
