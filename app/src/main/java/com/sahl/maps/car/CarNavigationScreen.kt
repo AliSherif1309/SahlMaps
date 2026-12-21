@@ -53,6 +53,7 @@ class CarNavigationScreen(
     private var lastShownAlertSig: String? = null
     private var lastShownAlertId: Int? = null
     private var lastShownError: String? = null
+    private var lastBgLocBlocked: Boolean = false
 
     init {
         lifecycle.addObserver(object : DefaultLifecycleObserver {
@@ -60,6 +61,14 @@ class CarNavigationScreen(
                 collectScope?.cancel()
                 val s = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
                 collectScope = s
+                s.launch {
+                    com.sahl.maps.nav.NavigationService.backgroundLocationBlockedFlow.collectLatest { blocked ->
+                        if (blocked != lastBgLocBlocked) {
+                            lastBgLocBlocked = blocked
+                            invalidate()
+                        }
+                    }
+                }
                 s.launch {
                     app.navEngine.state.collectLatest { st ->
                         currentState = st
@@ -177,6 +186,14 @@ class CarNavigationScreen(
                     if (msgText.isNotBlank()) setText(msgText)
                     setImage(CarIconCache.get(carContext, R.drawable.ic_maneuver_arrive))
                 }
+                .build()
+            builder.setNavigationInfo(msgInfo)
+        } else if (com.sahl.maps.nav.NavigationService.backgroundLocationBlockedFlow.value &&
+            !com.sahl.maps.nav.NavigationService.hasBackgroundLocationPermission(carContext)
+        ) {
+            val msgInfo = MessageInfo.Builder(carContext.getString(R.string.bg_loc_banner_title))
+                .setText(carContext.getString(R.string.aa_bg_loc_needed_msg))
+                .setImage(CarIconCache.get(carContext, R.drawable.ic_warning))
                 .build()
             builder.setNavigationInfo(msgInfo)
         }

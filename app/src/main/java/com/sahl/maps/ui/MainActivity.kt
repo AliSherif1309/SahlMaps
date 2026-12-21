@@ -221,6 +221,10 @@ class MainActivity : AppCompatActivity(), LocationListener {
     private lateinit var btnVoiceSearch: ImageButton
     private lateinit var btnClearSearch: ImageButton
     private lateinit var searchResultsCard: MaterialCardView
+    private lateinit var bgLocationBanner: MaterialCardView
+    private lateinit var btnBgLocationSettings: MaterialButton
+    private lateinit var btnDismissBgLocation: ImageButton
+    private var bgLocBannerDismissed: Boolean = false
     private lateinit var searchResultsList: LinearLayout
     private lateinit var recentsContainer: LinearLayout
     private lateinit var altRoutesScroll: View
@@ -469,6 +473,23 @@ class MainActivity : AppCompatActivity(), LocationListener {
         btnVoiceSearch = findViewById(R.id.btnVoiceSearch)
         btnClearSearch = findViewById(R.id.btnClearSearch)
         searchResultsCard = findViewById(R.id.searchResultsCard)
+        bgLocationBanner = findViewById(R.id.bgLocationBanner)
+        btnBgLocationSettings = findViewById(R.id.btnBgLocationSettings)
+        btnDismissBgLocation = findViewById(R.id.btnDismissBgLocation)
+        btnBgLocationSettings.setOnClickListener {
+            runCatching {
+                startActivity(
+                    Intent(
+                        android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                        android.net.Uri.fromParts("package", packageName, null)
+                    )
+                )
+            }
+        }
+        btnDismissBgLocation.setOnClickListener {
+            bgLocBannerDismissed = true
+            bgLocationBanner.visibility = View.GONE
+        }
         searchResultsList = findViewById(R.id.searchResultsList)
         recentsContainer = findViewById(R.id.recentsContainer)
         altRoutesScroll = findViewById(R.id.altRoutesScroll)
@@ -921,10 +942,17 @@ class MainActivity : AppCompatActivity(), LocationListener {
             }
 
             if ((st.mode == NavMode.PREVIEW || st.mode == NavMode.NAVIGATING) && st.alternatives.size > 1) {
-                val pillHit = runCatching {
-                    val tapScreen = mlMap.projection.toScreenLocation(latLng)
-                    mlMap.queryRenderedFeatures(tapScreen, MapRouteRenderer.LYR_ALT_ETA_PILLS).firstOrNull()
-                }.getOrNull()
+                val tapScreen = runCatching { mlMap.projection.toScreenLocation(latLng) }.getOrNull()
+                val tolPx = dp(this, com.sahl.maps.nav.AlternativeRoutePolicy.TAP_TOLERANCE_DP).toFloat()
+                val tapBox = tapScreen?.let {
+                    android.graphics.RectF(it.x - tolPx, it.y - tolPx, it.x + tolPx, it.y + tolPx)
+                }
+
+                val pillHit = if (tapBox != null) {
+                    runCatching {
+                        mlMap.queryRenderedFeatures(tapBox, MapRouteRenderer.LYR_ALT_ETA_PILLS).firstOrNull()
+                    }.getOrNull()
+                } else null
                 val pillIdx = pillHit?.getNumberProperty("routeIndex")?.toInt()
                 if (pillIdx != null && pillIdx in st.alternatives.indices && pillIdx != st.selectedRouteIndex) {
                     rootContainer.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
@@ -932,16 +960,38 @@ class MainActivity : AppCompatActivity(), LocationListener {
                     return@addOnMapClickListener true
                 }
 
-                var bestIdx = -1
-                var bestDist = 140.0 // meters tap tolerance
-                st.alternatives.forEachIndexed { idx, alt ->
-                    val d = GeoMath.distanceToPolylineMeters(tapPt, alt.points)
-                    if (d < bestDist) {
-                        bestDist = d
-                        bestIdx = idx
-                    }
+                val lineHit = if (tapBox != null) {
+                    runCatching {
+                        mlMap.queryRenderedFeatures(
+                            tapBox,
+                            MapRouteRenderer.LYR_ALT_ROUTES,
+                            MapRouteRenderer.LYR_ALT_ROUTES_CASING
+                        ).firstOrNull()
+                    }.getOrNull()
+                } else null
+                val lineIdx = lineHit?.getNumberProperty("routeIndex")?.toInt()
+                if (lineIdx != null && lineIdx in st.alternatives.indices && lineIdx != st.selectedRouteIndex) {
+                    rootContainer.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+                    app.navEngine.selectAlternativeRoute(lineIdx)
+                    return@addOnMapClickListener true
                 }
-                if (bestIdx >= 0 && bestIdx != st.selectedRouteIndex) {
+
+                val metersPerPx = runCatching {
+                    mlMap.projection.getMetersPerPixelAtLatitude(latLng.latitude)
+                }.getOrDefault(0.0)
+                val maxDistMeters = com.sahl.maps.nav.AlternativeRoutePolicy.screenMetersTolerance(
+                    metersPerPixel = metersPerPx,
+                    tolerancePx = tolPx.toDouble(),
+                    minMeters = 140.0
+                )
+                val bestIdx = com.sahl.maps.nav.AlternativeRoutePolicy.findTappedAlternativeIndex(
+                    tapPoint = tapPt,
+                    alternatives = st.alternatives,
+                    selectedIndex = st.selectedRouteIndex,
+                    maxDistanceMeters = maxDistMeters
+                )
+                if (bestIdx >= 0) {
+                    rootContainer.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
                     app.navEngine.selectAlternativeRoute(bestIdx)
                     return@addOnMapClickListener true
                 }
@@ -4203,6 +4253,13 @@ class MainActivity : AppCompatActivity(), LocationListener {
         if (app.navEngine.state.value.mode != NavMode.NAVIGATING) {
             startPassiveLocation()
         }
+        NavigationService.clearBackgroundLocationBlockedIfGranted(this)
+        NavigationService.resumeIfCarSessionPending(this)
+        val shouldShowBgBanner = android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q &&
+            !bgLocBannerDismissed &&
+            NavigationService.hasLocationPermission(this) &&
+            !NavigationService.hasBackgroundLocationPermission(this)
+        bgLocationBanner.visibility = if (shouldShowBgBanner) View.VISIBLE else View.GONE
         val camCenter = app.navEngine.state.value.takeIf { it.hasLocationFix }?.displayLocation
         if (camCenter != null) {
             lifecycleScope.launch {

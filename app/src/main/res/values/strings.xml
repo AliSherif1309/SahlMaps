@@ -369,4 +369,13 @@
     <string name="car_cat_pharmacies">Pharmacies</string>
     <string name="car_cat_parking">Parking</string>
     <string name="car_cat_hospitals">Hospitals &amp; Clinics</string>
+    <string name="bg_loc_banner_title">Allow background location</string>
+    <string name="bg_loc_banner_body">Set location to \"Allow all the time\" so Android Auto acquires GPS automatically without unlocking your phone.</string>
+    <string name="bg_loc_banner_btn">Settings</string>
+    <string name="bg_loc_settings_title">Android Auto background GPS</string>
+    <string name="bg_loc_settings_granted">Enabled (Allow all the time). Android Auto can acquire GPS while your phone is locked.</string>
+    <string name="bg_loc_settings_missing">Set location permission to \"Allow all the time\" so Android Auto starts GPS automatically without opening the app.</string>
+    <string name="bg_loc_settings_open_btn">Open Location Settings</string>
+    <string name="aa_bg_loc_needed_msg">Enable \'Allow all the time\' location on phone for hands-free start</string>
+    <string name="bg_loc_dismiss">Dismiss</string>
 </resources>

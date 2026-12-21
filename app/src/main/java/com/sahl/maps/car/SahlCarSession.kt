@@ -65,10 +65,13 @@ class SahlCarSession(private val isCluster: Boolean = false) : Session() {
             lifecycle.addObserver(object : DefaultLifecycleObserver {
                 override fun onCreate(owner: LifecycleOwner) {
                     if (!isCluster) {
+                        com.sahl.maps.nav.NavigationService.clearBackgroundLocationBlockedIfGranted(carContext)
                         runCatching {
                             com.sahl.maps.nav.NavigationService.onCarSessionConnected(carContext)
                         }
-                        registerBackupCarGps(app)
+                        if (com.sahl.maps.nav.NavigationService.hasLocationPermission(carContext)) {
+                            registerBackupCarGps(app)
+                        }
                     }
                     scope.launch {
                         app.navEngine.state.collectLatest { st ->
@@ -80,10 +83,13 @@ class SahlCarSession(private val isCluster: Boolean = false) : Session() {
                 override fun onStart(owner: LifecycleOwner) {
                     mapRenderer?.setHostVisible(true)
                     if (!isCluster) {
+                        com.sahl.maps.nav.NavigationService.clearBackgroundLocationBlockedIfGranted(carContext)
                         runCatching {
                             com.sahl.maps.nav.NavigationService.onCarSessionConnected(carContext)
                         }
-                        if (backupLocationListener == null) {
+                        if (backupLocationListener == null &&
+                            com.sahl.maps.nav.NavigationService.hasLocationPermission(carContext)
+                        ) {
                             registerBackupCarGps(app)
                         }
                     }

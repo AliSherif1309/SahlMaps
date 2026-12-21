@@ -294,6 +294,86 @@
                 </LinearLayout>
             </HorizontalScrollView>
 
+            <!-- Non-blocking Background Location Banner for Android Auto cold-start GPS -->
+            <com.google.android.material.card.MaterialCardView
+                android:id="@+id/bgLocationBanner"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:visibility="gone"
+                app:cardBackgroundColor="#F00E2A22"
+                app:cardCornerRadius="16dp"
+                app:cardElevation="6dp"
+                app:strokeColor="#80E5BC54"
+                app:strokeWidth="1dp">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal"
+                    android:paddingStart="12dp"
+                    android:paddingTop="10dp"
+                    android:paddingEnd="8dp"
+                    android:paddingBottom="10dp">
+
+                    <ImageView
+                        android:layout_width="20dp"
+                        android:layout_height="20dp"
+                        android:layout_marginEnd="10dp"
+                        android:contentDescription="@string/bg_loc_banner_title"
+                        android:src="@drawable/ic_warning"
+                        app:tint="@color/sahl_warm_gold" />
+
+                    <LinearLayout
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:orientation="vertical">
+
+                        <TextView
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:text="@string/bg_loc_banner_title"
+                            android:textAlignment="viewStart"
+                            android:textColor="@color/sahl_warm_gold"
+                            android:textSize="12.5sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="2dp"
+                            android:text="@string/bg_loc_banner_body"
+                            android:textAlignment="viewStart"
+                            android:textColor="@color/sahl_text_dark"
+                            android:textSize="11.5sp" />
+                    </LinearLayout>
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btnBgLocationSettings"
+                        style="@style/Widget.Material3.Button.TextButton"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:minWidth="0dp"
+                        android:paddingStart="10dp"
+                        android:paddingEnd="10dp"
+                        android:text="@string/bg_loc_banner_btn"
+                        android:textColor="@color/sahl_warm_gold"
+                        android:textSize="12sp"
+                        android:textStyle="bold" />
+
+                    <ImageButton
+                        android:id="@+id/btnDismissBgLocation"
+                        android:layout_width="32dp"
+                        android:layout_height="32dp"
+                        android:background="?attr/selectableItemBackgroundBorderless"
+                        android:contentDescription="@string/bg_loc_dismiss"
+                        android:src="@drawable/ic_close"
+                        app:tint="@color/sahl_muted_dark" />
+                </LinearLayout>
+            </com.google.android.material.card.MaterialCardView>
+
             <!-- Search Results Card -->
             <com.google.android.material.card.MaterialCardView
                 android:id="@+id/searchResultsCard"

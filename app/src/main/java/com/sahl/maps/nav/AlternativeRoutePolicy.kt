@@ -38,6 +38,48 @@ object AlternativeRoutePolicy {
     const val FORK_PILL_MIN_OFFSET_M = 180.0
     const val FORK_PILL_TARGET_OFFSET_M = 260.0
     const val FORK_PILL_MAX_OFFSET_M = 350.0
+    const val TAP_TOLERANCE_DP = 28f
+
+    /**
+     * Converts a screen-space tap radius in pixels to meters at the current map zoom level,
+     * clamped to sensible bounds so route tapping works both zoomed-in and zoomed-out.
+     */
+    fun screenMetersTolerance(
+        metersPerPixel: Double,
+        tolerancePx: Double,
+        minMeters: Double = 60.0,
+        maxMeters: Double = 5_000.0
+    ): Double {
+        if (!metersPerPixel.isFinite() || metersPerPixel <= 0.0 || !tolerancePx.isFinite() || tolerancePx <= 0.0) {
+            return minMeters
+        }
+        return (metersPerPixel * tolerancePx).coerceIn(minMeters, maxMeters)
+    }
+
+    /**
+     * Returns the index of the closest non-selected alternative route within [maxDistanceMeters]
+     * of [tapPoint], or -1 if no alternative route was hit.
+     */
+    fun findTappedAlternativeIndex(
+        tapPoint: GeoPoint,
+        alternatives: List<RoutePlan>,
+        selectedIndex: Int,
+        maxDistanceMeters: Double
+    ): Int {
+        if (alternatives.size < 2 || !tapPoint.lat.isFinite() || !tapPoint.lon.isFinite()) return -1
+        if (!maxDistanceMeters.isFinite() || maxDistanceMeters <= 0.0) return -1
+        var bestIdx = -1
+        var bestDist = maxDistanceMeters
+        alternatives.forEachIndexed { idx, alt ->
+            if (idx == selectedIndex || alt.points.size < 2) return@forEachIndexed
+            val d = GeoMath.distanceToPolylineMeters(tapPoint, alt.points)
+            if (d <= bestDist) {
+                bestDist = d
+                bestIdx = idx
+            }
+        }
+        return bestIdx
+    }
 
     /**
      * Places an alternative route's time-delta pill ~180–350m past the first divergence (fork)

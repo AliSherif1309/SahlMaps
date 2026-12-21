@@ -369,4 +369,13 @@
     <string name="car_cat_pharmacies">صيدليات</string>
     <string name="car_cat_parking">مواقف</string>
     <string name="car_cat_hospitals">مستشفيات</string>
+    <string name="bg_loc_banner_title">السماح بالموقع في الخلفية</string>
+    <string name="bg_loc_banner_body">اضبط إذن الموقع على \"السماح طوال الوقت\" ليعمل GPS تلقائياً في Android Auto دون فتح قفل الهاتف.</string>
+    <string name="bg_loc_banner_btn">الإعدادات</string>
+    <string name="bg_loc_settings_title">GPS بالخلفية لـ Android Auto</string>
+    <string name="bg_loc_settings_granted">مفعّل (السماح طوال الوقت). يمكن لـ Android Auto تحديد الموقع حتى مع قفل الهاتف.</string>
+    <string name="bg_loc_settings_missing">اضبط إذن الموقع على \"السماح طوال الوقت\" ليبدأ GPS تلقائياً في Android Auto دون فتح التطبيق.</string>
+    <string name="bg_loc_settings_open_btn">فتح إعدادات الموقع</string>
+    <string name="aa_bg_loc_needed_msg">فعّل إذن الموقع \"طوال الوقت\" على الهاتف للتشغيل التلقائي</string>
+    <string name="bg_loc_dismiss">إغلاق</string>
 </resources>

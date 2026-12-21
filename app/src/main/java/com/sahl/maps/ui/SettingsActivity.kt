@@ -61,6 +61,8 @@ class SettingsActivity : AppCompatActivity() {
     private lateinit var btnCancelOffline: MaterialButton
     private lateinit var btnDownloadOffline: MaterialButton
     private lateinit var tvCameraStatus: TextView
+    private var tvBgLocStatus: TextView? = null
+    private var btnBgLocSettings: MaterialButton? = null
     private lateinit var uiPalette: SahlUiPalette
     private var activeDownloadHandle: OfflineRegionManager.DownloadHandle? = null
 
@@ -726,6 +728,43 @@ class SettingsActivity : AppCompatActivity() {
             addCard(unionView)
         }
 
+        // Android Auto Background Location Card
+        addCard(card(getString(R.string.bg_loc_settings_title)) {
+            tvBgLocStatus = TextView(this@SettingsActivity).apply {
+                setTextColor(pal.textSecondary)
+                textSize = 13f
+                textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+            }
+            addView(tvBgLocStatus)
+            btnBgLocSettings = MaterialButton(
+                this@SettingsActivity,
+                null,
+                com.google.android.material.R.attr.materialButtonOutlinedStyle
+            ).apply {
+                text = getString(R.string.bg_loc_settings_open_btn)
+                setTextColor(accentTitle)
+                strokeColor = ColorStateList.valueOf(pal.gold)
+                cornerRadius = dp(this@SettingsActivity, 14f)
+                setOnClickListener {
+                    runCatching {
+                        val intent = Intent(
+                            android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                            android.net.Uri.fromParts("package", packageName, null)
+                        )
+                        startActivity(intent)
+                    }
+                }
+            }
+            addView(
+                btnBgLocSettings,
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { topMargin = dp(this@SettingsActivity, 10f) }
+            )
+            refreshBackgroundLocationCard()
+        })
+
         // Android Auto Sideloading Guide Card
         addCard(card(getString(R.string.settings_auto_title)) {
             addView(TextView(this@SettingsActivity).apply {
@@ -1110,6 +1149,23 @@ class SettingsActivity : AppCompatActivity() {
                 }
             }
         }
+    }
+
+    private fun refreshBackgroundLocationCard() {
+        val granted = com.sahl.maps.nav.NavigationService.hasBackgroundLocationPermission(this)
+        tvBgLocStatus?.text = getString(
+            if (granted) R.string.bg_loc_settings_granted else R.string.bg_loc_settings_missing
+        )
+        btnBgLocSettings?.visibility = if (granted) View.GONE else View.VISIBLE
+        if (granted) {
+            com.sahl.maps.nav.NavigationService.clearBackgroundLocationBlockedIfGranted(this)
+            com.sahl.maps.nav.NavigationService.resumeIfCarSessionPending(this)
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        refreshBackgroundLocationCard()
     }
 
     override fun onDestroy() {
