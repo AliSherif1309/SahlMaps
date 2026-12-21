@@ -18,6 +18,7 @@ import androidx.car.app.SurfaceContainer
 import com.sahl.maps.R
 import com.sahl.maps.SahlMapsApp
 import com.sahl.maps.data.ManeuverKind
+import com.sahl.maps.data.MapsPrefs
 import com.sahl.maps.data.NavMode
 import com.sahl.maps.data.NavState
 import com.sahl.maps.data.RoutePlan
