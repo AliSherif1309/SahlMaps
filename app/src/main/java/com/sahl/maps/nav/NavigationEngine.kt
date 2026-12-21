@@ -1007,12 +1007,14 @@ class NavigationEngine(
             activeStep?.let { GeoMath.distanceMeters(snappedPos, it.point).roundToInt() } ?: remainingDist
         }
 
-        val effectiveBearing = when {
-            hasValidBearing -> safeBearing
-            speedKmh < 5 -> cur.bearingDegrees
-            snapAligned && segBearing != null && distToStep > 80 -> segBearing
-            else -> cur.bearingDegrees
-        }
+        val effectiveBearing = resolveEffectiveBearing(
+            safeBearing = safeBearing,
+            currentBearing = cur.bearingDegrees,
+            hasValidBearing = hasValidBearing,
+            speedKmh = speedKmh,
+            snapAligned = snapAligned,
+            segBearing = segBearing
+        )
 
         val routeSpeedLimit = route.speedLimitSections
             .firstOrNull { snap.segmentIndex in it.startPointIndex..it.endPointIndex }
@@ -1622,6 +1624,20 @@ class NavigationEngine(
                 .filter { it.points.size >= 2 }
                 .take(safeMax)
             return (listOf(activeRoute) + extras) to 0
+        }
+
+        internal fun resolveEffectiveBearing(
+            safeBearing: Float,
+            currentBearing: Float,
+            hasValidBearing: Boolean,
+            speedKmh: Int,
+            snapAligned: Boolean,
+            segBearing: Float?
+        ): Float = when {
+            snapAligned && segBearing != null && segBearing.isFinite() -> ((segBearing % 360f) + 360f) % 360f
+            hasValidBearing -> safeBearing
+            speedKmh < 5 -> currentBearing
+            else -> currentBearing
         }
 
         internal fun pickFasterRouteCandidate(
