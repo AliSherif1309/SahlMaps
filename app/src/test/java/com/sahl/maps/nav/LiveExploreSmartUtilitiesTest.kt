@@ -29,7 +29,7 @@ class LiveExploreSmartUtilitiesTest {
             labelLanguage = MapsPrefs.LabelLanguage.AUTO,
             showTraffic = true,
             tomtomApiKey = "test-key",
-            isSystemDark = true
+            systemDarkMode = true
         )
         val root = JSONObject(styleJson)
         val layers = root.getJSONArray("layers")
