@@ -1596,6 +1596,15 @@ object MapRouteRenderer {
         }
     }
 
+    fun setOverlayVisibility(style: Style, showIncidents: Boolean, showCameras: Boolean) {
+        runOnMainIfLoaded(style) {
+            val incVis = if (showIncidents) Property.VISIBLE else Property.NONE
+            val camVis = if (showCameras) Property.VISIBLE else Property.NONE
+            style.getLayer(LYR_INCIDENTS)?.setProperties(PropertyFactory.visibility(incVis))
+            style.getLayer(LYR_CAMERAS)?.setProperties(PropertyFactory.visibility(camVis))
+        }
+    }
+
     fun updateSavedPins(style: Style, home: PlaceResult?, work: PlaceResult?, parkedCar: ParkedCar?) {
         runOnMainIfLoaded(style) {
             ensureLayers(style)

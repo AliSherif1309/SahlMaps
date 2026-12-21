@@ -218,7 +218,12 @@ class SavedPlacesStore(context: Context) {
                 val lon = obj.optDouble("lon", Double.NaN)
                 val ts = obj.optLong("ts", 0L)
                 if (lat.isNaN() || lon.isNaN() || ts <= 0L) null
-                else ParkedCar(GeoPoint(lat, lon), ts, obj.optString("address", ""))
+                else ParkedCar(
+                    point = GeoPoint(lat, lon),
+                    savedAtMillis = ts,
+                    address = obj.optString("address", ""),
+                    note = obj.optString("note", "")
+                )
             }.getOrNull()
         }
         set(value) {
@@ -230,6 +235,7 @@ class SavedPlacesStore(context: Context) {
                     put("lon", value.point.lon)
                     put("ts", value.savedAtMillis)
                     put("address", value.address)
+                    if (value.note.isNotBlank()) put("note", value.note.trim())
                 }
                 prefs.edit().putString(KEY_PARKED_CAR, obj.toString()).apply()
             }

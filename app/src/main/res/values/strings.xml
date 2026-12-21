@@ -344,4 +344,22 @@
     <string name="no_category_places">No places in this category yet.</string>
     <string name="set_home_prompt">Set Home</string>
     <string name="set_work_prompt">Set Work</string>
+    <string name="settings_show_incidents">Traffic Incidents</string>
+    <string name="settings_show_cameras">Speed &amp; Enforcement Cameras</string>
+    <string name="settings_auto_save_parking">Auto-save My Car on AA disconnect</string>
+    <string name="settings_auto_save_parking_sub">Saves your GPS position when a drive session ends</string>
+    <string name="parking_note_label">Spot note (optional)</string>
+    <string name="parking_note_hint">e.g. P2 - B4</string>
+    <string name="parking_note_saved">Parking note saved</string>
+    <string name="camera_source_osm">OpenStreetMap</string>
+    <string name="camera_source_imported">Imported</string>
+    <string name="camera_source_custom">Saved by you</string>
+    <string name="camera_speed_limit_fmt">Speed limit: %1$s</string>
+    <string name="camera_source_fmt">Source: %1$s</string>
+    <string name="camera_deleted_toast">Camera deleted</string>
+    <string name="incident_kind_accident">Accident</string>
+    <string name="incident_kind_roadwork">Roadwork</string>
+    <string name="incident_kind_closure">Road Closure</string>
+    <string name="incident_kind_jam">Traffic Jam</string>
+    <string name="incident_kind_other">Traffic Incident</string>
 </resources>

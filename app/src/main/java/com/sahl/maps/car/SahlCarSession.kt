@@ -79,7 +79,7 @@ class SahlCarSession(private val isCluster: Boolean = false) : Session() {
                     }
                     if (!isCluster) {
                         val st = app.navEngine.state.value
-                        if (st.hasLocationFix && !st.isSimulating) {
+                        if (app.prefs.autoSaveParkingOnCarDisconnect && st.hasLocationFix && !st.isSimulating) {
                             app.navEngine.saveParkedCarHere()
                         }
                         com.sahl.maps.nav.NavigationService.onCarSessionDisconnected(

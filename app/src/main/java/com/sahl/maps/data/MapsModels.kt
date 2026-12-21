@@ -43,7 +43,8 @@ data class PlaceResult(
 data class ParkedCar(
     val point: GeoPoint,
     val savedAtMillis: Long,
-    val address: String = ""
+    val address: String = "",
+    val note: String = ""
 )
 
 enum class IncidentKind {

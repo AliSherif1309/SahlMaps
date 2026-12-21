@@ -103,6 +103,26 @@ internal fun MainActivity.showMapLayersSheet() {
             if (on) refreshIncidentsForVisibleBounds(force = true)
         }
     })
+    root.addView(layerToggle(getString(R.string.settings_show_incidents), app.prefs.showTrafficIncidents) { on ->
+        app.prefs.showTrafficIncidents = on
+        map?.getStyle { style ->
+            com.sahl.maps.ui.MapRouteRenderer.setOverlayVisibility(
+                style,
+                showIncidents = on,
+                showCameras = app.prefs.showSpeedCameras
+            )
+        }
+    })
+    root.addView(layerToggle(getString(R.string.settings_show_cameras), app.prefs.showSpeedCameras) { on ->
+        app.prefs.showSpeedCameras = on
+        map?.getStyle { style ->
+            com.sahl.maps.ui.MapRouteRenderer.setOverlayVisibility(
+                style,
+                showIncidents = app.prefs.showTrafficIncidents,
+                showCameras = on
+            )
+        }
+    })
     root.addView(layerToggle(getString(R.string.settings_avoid_tolls), app.prefs.avoidTolls) { on ->
         app.prefs.avoidTolls = on
         chipPreviewAvoidTolls.isChecked = on
