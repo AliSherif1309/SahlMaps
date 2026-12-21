@@ -173,21 +173,31 @@ object MapRouteRenderer {
         val rawPoints: List<GeoPoint>,
         val smoothedPoints: List<GeoPoint>,
         val smoothedMapLibrePts: List<Point>,
+        val smoothedCumulativeDistances: DoubleArray,
         val origToSmoothed: IntArray,
         val trafficSections: List<CachedTrafficSection>
     )
 
     private class StyleRenderState {
         var routeCache: RouteGeometryCache? = null
+        var lastRouteKey: String = ""
+        var lastAltsSig: String = ""
+        var lastRouteIsNav: Boolean = false
         var lastTrimmedLat: Double = Double.NaN
         var lastTrimmedLon: Double = Double.NaN
+        var lastTrimmedSegIdx: Int = -1
+        var lastTrimmedAlongM: Double = -1.0
         var lastTrimTimeMs: Long = 0L
+        var lastTrafficSig: String = ""
+        var lastPuckConfigSig: String = ""
         var lastIncidentsSig: Int = 0
         var lastReportsSig: Int = 0
         var lastCamerasSig: Int = 0
         var lastSavedPinsSig: Int = 0
         var lastAltPillsSig: String = ""
         var lastTurnArrowSig: String = ""
+        var lastTurnArrowVisible: Boolean = false
+        var lastTurnArrowHeadLarge: Boolean = false
         var routeJob: Job? = null
         var trimJob: Job? = null
         var etaPillJob: Job? = null
@@ -206,15 +216,28 @@ object MapRouteRenderer {
         return bmp
     }
 
-    private fun getOrBuildRouteCache(st: StyleRenderState, route: RoutePlan, validRoutePts: List<GeoPoint>): RouteGeometryCache {
+    private fun computeCumulativeDistances(points: List<GeoPoint>): DoubleArray {
+        val cum = DoubleArray(points.size)
+        for (i in 1 until points.size) {
+            cum[i] = cum[i - 1] + GeoMath.distanceMeters(points[i - 1], points[i])
+        }
+        return cum
+    }
+
+    private fun buildRouteKey(route: RoutePlan, validRoutePts: List<GeoPoint>): String {
         val firstPt = validRoutePts.first()
         val lastPt = validRoutePts.last()
         val trafficHash = route.trafficSections.hashCode()
-        val routeKey = "${validRoutePts.size}:${firstPt.lat}:${firstPt.lon}:${lastPt.lat}:${lastPt.lon}:$trafficHash"
+        return "${validRoutePts.size}:${firstPt.lat}:${firstPt.lon}:${lastPt.lat}:${lastPt.lon}:$trafficHash"
+    }
+
+    private fun getOrBuildRouteCache(st: StyleRenderState, route: RoutePlan, validRoutePts: List<GeoPoint>): RouteGeometryCache {
+        val routeKey = buildRouteKey(route, validRoutePts)
         val existing = st.routeCache
         if (existing != null && existing.key == routeKey) return existing
         val smoothed = smoothRouteCorners(validRoutePts)
         val mlPts = smoothed.points.map { Point.fromLngLat(it.lon, it.lat) }
+        val cumDist = computeCumulativeDistances(smoothed.points)
         val origToSmoothed = smoothed.originalToSmoothedIndex
         val maxSmoothIdx = smoothed.points.lastIndex
         val traffic = route.trafficSections.mapNotNull { sec ->
@@ -225,7 +248,7 @@ object MapRouteRenderer {
             val eSmooth = origToSmoothed[eRaw].coerceIn(sSmooth, maxSmoothIdx)
             if (eSmooth - sSmooth < 1) null else CachedTrafficSection(sSmooth, eSmooth, sec.level)
         }
-        val built = RouteGeometryCache(routeKey, validRoutePts, smoothed.points, mlPts, origToSmoothed, traffic)
+        val built = RouteGeometryCache(routeKey, validRoutePts, smoothed.points, mlPts, cumDist, origToSmoothed, traffic)
         st.routeCache = built
         return built
     }
@@ -1068,8 +1091,12 @@ object MapRouteRenderer {
         currentAvatarStyle = puckStyle.toNavAvatarStyle()
         currentAvatarColor = puckStyle.toNavAvatarColor()
         val resolvedSize = studioPuckIconSize(isCarSurface, isNavigating, currentPuckSizeScale)
+        val configSig = "${puckStyle.name}:$isCarSurface:$isNavigating:$currentPuckSizeScale"
         runOnMainIfLoaded(style) {
             ensureLayers(style)
+            val st = stateFor(style)
+            if (st.lastPuckConfigSig == configSig) return@runOnMainIfLoaded
+            st.lastPuckConfigSig = configSig
             val bmp = NavAvatarRenderer.renderVehiclePuck(puckStyle)
             addRawImageIfValid(style, IMG_PUCK_CHEVRON, bmp)
             style.getLayerAs<CircleLayer>(LYR_USER_HALO)?.setProperties(
@@ -1100,6 +1127,7 @@ object MapRouteRenderer {
         currentAvatarColor = avatarColor
         runOnMainIfLoaded(style) {
             ensureLayers(style)
+            stateFor(style).lastPuckConfigSig = ""
             val bmp = NavAvatarRenderer.renderPuckBitmap(avatarStyle, avatarColor)
             addImageIfValid(style, IMG_PUCK_CHEVRON, bmp)
             style.getLayerAs<CircleLayer>(LYR_USER_HALO)?.setProperties(
@@ -1759,6 +1787,75 @@ object MapRouteRenderer {
         }
     }
 
+    internal const val TRIM_MIN_MOVE_M = 2.0
+    internal const val TRIM_FAST_MOVE_M = 4.0
+    internal const val TRIM_MIN_INTERVAL_MS = 100L
+    internal const val TURN_ARROW_HIDE_HYSTERESIS_M = 20
+    internal const val TURN_ARROW_LARGE_ENTER_M = 120
+    internal const val TURN_ARROW_LARGE_EXIT_M = 135
+
+    /**
+     * Strict monotonic forward gate for active-route trimming.
+     * Prevents the route ribbon vertex-0 from jumping backward or churning on tiny (<2m) GPS jitter.
+     */
+    internal fun shouldAdvanceTrim(
+        elapsedMs: Long,
+        nextAlongM: Double,
+        lastAlongM: Double,
+        nextSegIdx: Int,
+        lastSegIdx: Int,
+        minMoveM: Double = TRIM_MIN_MOVE_M,
+        fastMoveM: Double = TRIM_FAST_MOVE_M,
+        minIntervalMs: Long = TRIM_MIN_INTERVAL_MS
+    ): Boolean {
+        if (!nextAlongM.isFinite() || nextSegIdx < 0) return false
+        if (lastAlongM < 0.0 || lastSegIdx < 0) return true
+        if (nextSegIdx < lastSegIdx || nextAlongM < lastAlongM) return false
+        val forwardM = nextAlongM - lastAlongM
+        if (forwardM < minMoveM) return false
+        return forwardM >= fastMoveM || elapsedMs >= minIntervalMs
+    }
+
+    /**
+     * Visibility & head-scale hysteresis for the junction turn arrow so it never flickers
+     * on/off at 350m or pulses between 0.44x/0.56x at 120m under GPS distance jitter.
+     */
+    internal fun computeTurnArrowVisibilityAndScale(
+        distanceToStepMeters: Int,
+        currentlyVisible: Boolean,
+        currentlyLarge: Boolean
+    ): Pair<Boolean, Boolean> {
+        if (distanceToStepMeters <= 0) return false to false
+        val visible = if (currentlyVisible) {
+            distanceToStepMeters <= TURN_ARROW_VISIBILITY_M + TURN_ARROW_HIDE_HYSTERESIS_M
+        } else {
+            distanceToStepMeters <= TURN_ARROW_VISIBILITY_M
+        }
+        if (!visible) return false to false
+        val large = if (currentlyLarge) {
+            distanceToStepMeters <= TURN_ARROW_LARGE_EXIT_M
+        } else {
+            distanceToStepMeters <= TURN_ARROW_LARGE_ENTER_M
+        }
+        return true to large
+    }
+
+    private fun computeAlongDistance(
+        points: List<GeoPoint>,
+        cumDistances: DoubleArray,
+        segIdx: Int,
+        splitPt: GeoPoint
+    ): Double {
+        if (points.size < 2 || cumDistances.size != points.size) return 0.0
+        val clamped = segIdx.coerceIn(0, points.lastIndex - 1)
+        return cumDistances[clamped] + GeoMath.distanceMeters(points[clamped], splitPt)
+    }
+
+    private fun buildAlternativesSig(alternatives: List<RoutePlan>, selectedIndex: Int): String =
+        "$selectedIndex|${alternatives.size}|" + alternatives.joinToString(";") {
+            "${it.points.size}:${it.lengthMeters}:${it.travelTimeSeconds}"
+        }
+
     fun updateRoute(
         style: Style,
         route: RoutePlan?,
@@ -1778,12 +1875,20 @@ object MapRouteRenderer {
         if (route == null || validRoutePts.size < 2 || !hasValidDest) {
             st.routeJob?.cancel()
             st.trimJob?.cancel()
+            st.lastRouteKey = ""
+            st.lastAltsSig = ""
+            st.lastRouteIsNav = false
             st.lastTrimmedLat = Double.NaN
             st.lastTrimmedLon = Double.NaN
+            st.lastTrimmedSegIdx = -1
+            st.lastTrimmedAlongM = -1.0
             st.lastTrimTimeMs = 0L
+            st.lastTrafficSig = ""
             st.routeCache = null
             st.lastAltPillsSig = ""
             st.lastTurnArrowSig = ""
+            st.lastTurnArrowVisible = false
+            st.lastTurnArrowHeadLarge = false
             runOnMainIfLoaded(style) {
                 ensureLayers(style)
                 style.getSourceAs<GeoJsonSource>(SRC_ALT_ROUTES)?.setGeoJson(emptyFeatureCollection)
@@ -1797,6 +1902,53 @@ object MapRouteRenderer {
                 style.getSourceAs<GeoJsonSource>(SRC_TURN_ARROW_HEAD)?.setGeoJson(emptyFeatureCollection)
             }
             return
+        }
+
+        val routeKey = buildRouteKey(route, validRoutePts)
+        val altsSig = buildAlternativesSig(alternatives, selectedIndex)
+        val isNav = snappedPoint != null
+        val routeChanged = routeKey != st.lastRouteKey
+        val altsChanged = altsSig != st.lastAltsSig
+        val modeChanged = isNav != st.lastRouteIsNav
+
+        // During active navigation, ChoreographerNavLoop.trimActiveRouteToPoint() is the single
+        // owner of vertex-0 trimming. Do NOT cancel trimJob or overwrite SRC_ROUTE_BASE with raw
+        // GPS fixes on every NavState emission (causes visible vertex-0 ribbon flicker ahead of puck).
+        if (!routeChanged && !modeChanged && isNav) {
+            if (altsChanged) {
+                st.lastAltsSig = altsSig
+                computeScope.launch {
+                    val altFeatures = alternatives.mapIndexedNotNull { idx, alt ->
+                        if (idx == selectedIndex) return@mapIndexedNotNull null
+                        val validAltPts = alt.points.filter { it.lat.isFinite() && it.lon.isFinite() }
+                        if (validAltPts.size < 2) return@mapIndexedNotNull null
+                        Feature.fromGeometry(LineString.fromLngLats(validAltPts.map { Point.fromLngLat(it.lon, it.lat) })).apply {
+                            addNumberProperty("routeIndex", idx)
+                        }
+                    }
+                    val altCollection = FeatureCollection.fromFeatures(altFeatures)
+                    runOnMainIfLoaded(style) {
+                        ensureLayers(style)
+                        style.getSourceAs<GeoJsonSource>(SRC_ALT_ROUTES)?.setGeoJson(altCollection)
+                    }
+                }
+            }
+            return
+        }
+        if (!routeChanged && !altsChanged && !modeChanged) {
+            return
+        }
+
+        st.lastRouteKey = routeKey
+        st.lastAltsSig = altsSig
+        st.lastRouteIsNav = isNav
+        if (routeChanged || modeChanged) {
+            st.lastTrimmedLat = Double.NaN
+            st.lastTrimmedLon = Double.NaN
+            st.lastTrimmedSegIdx = -1
+            st.lastTrimmedAlongM = -1.0
+            st.lastTrimTimeMs = 0L
+            st.lastTrafficSig = ""
         }
 
         st.routeJob?.cancel()
@@ -1826,18 +1978,14 @@ object MapRouteRenderer {
                 null
             }
 
+            // Use the smoothed polyline projection directly as vertex 0 so route updates and
+            // ChoreographerNavLoop trimming share the exact same geometry anchor.
             val aheadMlPts: List<Point> = if (proj != null) {
-                val base = GeoMath.remainingRoutePoints(cache.smoothedPoints, proj.projected, proj.segmentIndex)
-                val anchored = anchorRemainingRoutePoints(base, snappedPoint)
-                anchored.map { Point.fromLngLat(it.lon, it.lat) }
+                GeoMath.remainingRoutePoints(cache.smoothedPoints, proj.projected, proj.segmentIndex)
+                    .map { Point.fromLngLat(it.lon, it.lat) }
             } else {
-                val base = cache.smoothedPoints.subList(mappedIdx, cache.smoothedPoints.size)
-                val anchored = if (snappedPoint != null && snappedPoint.lat.isFinite() && snappedPoint.lon.isFinite()) {
-                    anchorRemainingRoutePoints(base, snappedPoint)
-                } else {
-                    base
-                }
-                anchored.map { Point.fromLngLat(it.lon, it.lat) }
+                cache.smoothedPoints.subList(mappedIdx, cache.smoothedPoints.size)
+                    .map { Point.fromLngLat(it.lon, it.lat) }
             }
             val aheadFeature = if (aheadMlPts.size >= 2) {
                 Feature.fromGeometry(LineString.fromLngLats(aheadMlPts))
@@ -1848,6 +1996,7 @@ object MapRouteRenderer {
             val heavyFeatures = ArrayList<Feature>(cache.trafficSections.size)
             val splitSeg = proj?.segmentIndex ?: mappedIdx
             val splitGeo = proj?.projected
+            val trafficSigBuilder = StringBuilder()
             for (sec in cache.trafficSections) {
                 val segGeo = if (splitGeo != null) {
                     sliceTrafficSegment(cache.smoothedPoints, sec.startIdx, sec.endIdx, splitSeg, splitGeo)
@@ -1857,6 +2006,8 @@ object MapRouteRenderer {
                     if (end - start >= 1) cache.smoothedPoints.subList(start, end + 1) else null
                 }
                 if (segGeo != null && segGeo.size >= 2) {
+                    val activeStart = if (sec.startIdx <= splitSeg) splitSeg else sec.startIdx
+                    trafficSigBuilder.append(sec.level.ordinal).append(':').append(activeStart).append('-').append(sec.endIdx).append(';')
                     val feat = Feature.fromGeometry(LineString.fromLngLats(segGeo.map { Point.fromLngLat(it.lon, it.lat) }))
                     when (sec.level) {
                         CongestionLevel.MODERATE -> modFeatures.add(feat)
@@ -1866,12 +2017,18 @@ object MapRouteRenderer {
                     }
                 }
             }
+            val nextTrafficSig = trafficSigBuilder.toString()
 
             val altCollection = FeatureCollection.fromFeatures(altFeatures)
             val modCollection = FeatureCollection.fromFeatures(modFeatures)
             val slowCollection = FeatureCollection.fromFeatures(slowFeatures)
             val heavyCollection = FeatureCollection.fromFeatures(heavyFeatures)
             val destFeature = Feature.fromGeometry(Point.fromLngLat(destPt!!.lon, destPt.lat))
+            val initialAlongM = if (proj != null) {
+                computeAlongDistance(cache.smoothedPoints, cache.smoothedCumulativeDistances, proj.segmentIndex, proj.projected)
+            } else {
+                -1.0
+            }
 
             runOnMainIfLoaded(style) {
                 ensureLayers(style)
@@ -1888,6 +2045,14 @@ object MapRouteRenderer {
                 style.getSourceAs<GeoJsonSource>(SRC_ROUTE_TRAFFIC_SLOW)?.setGeoJson(slowCollection)
                 style.getSourceAs<GeoJsonSource>(SRC_ROUTE_TRAFFIC_HEAVY)?.setGeoJson(heavyCollection)
                 style.getSourceAs<GeoJsonSource>(SRC_DEST)?.setGeoJson(destFeature)
+                if (proj != null) {
+                    st.lastTrimmedLat = proj.projected.lat
+                    st.lastTrimmedLon = proj.projected.lon
+                    st.lastTrimmedSegIdx = proj.segmentIndex
+                    st.lastTrimmedAlongM = initialAlongM
+                    st.lastTrimTimeMs = SystemClock.uptimeMillis()
+                }
+                st.lastTrafficSig = nextTrafficSig
             }
         }
     }
@@ -1905,12 +2070,12 @@ object MapRouteRenderer {
         val nowMs = SystemClock.uptimeMillis()
         if (st.lastTrimmedLat.isFinite() && st.lastTrimmedLon.isFinite()) {
             val movedM = GeoMath.distanceMeters(GeoPoint(st.lastTrimmedLat, st.lastTrimmedLon), point)
-            if (movedM < 1.5 || (movedM < 3.0 && (nowMs - st.lastTrimTimeMs) < 90L)) return
+            if (movedM < TRIM_MIN_MOVE_M || (movedM < TRIM_FAST_MOVE_M && (nowMs - st.lastTrimTimeMs) < TRIM_MIN_INTERVAL_MS)) {
+                return
+            }
         }
-        st.lastTrimmedLat = point.lat
-        st.lastTrimmedLon = point.lon
-        st.lastTrimTimeMs = nowMs
 
+        val jobRouteKey = cache.key
         st.trimJob?.cancel()
         st.trimJob = computeScope.launch {
             val mappedHint = if (cache.origToSmoothed.isNotEmpty()) {
@@ -1919,47 +2084,85 @@ object MapRouteRenderer {
             } else {
                 hintSegmentIndex
             }
+            val effectiveHint = if (st.lastTrimmedSegIdx >= 0) {
+                maxOf(mappedHint, st.lastTrimmedSegIdx)
+            } else {
+                mappedHint
+            }
 
-            val proj = projectOntoPolyline(cache.smoothedPoints, point, mappedHint) ?: return@launch
+            val proj = projectOntoPolyline(cache.smoothedPoints, point, effectiveHint) ?: return@launch
             val segIdx = proj.segmentIndex
             val splitGeo = proj.projected
+            val nextAlongM = computeAlongDistance(cache.smoothedPoints, cache.smoothedCumulativeDistances, segIdx, splitGeo)
+            val elapsedMs = nowMs - st.lastTrimTimeMs
+
+            // Strictly monotonic forward trim: never pull route vertex-0 backward on GPS jitter.
+            if (!shouldAdvanceTrim(
+                    elapsedMs = elapsedMs,
+                    nextAlongM = nextAlongM,
+                    lastAlongM = st.lastTrimmedAlongM,
+                    nextSegIdx = segIdx,
+                    lastSegIdx = st.lastTrimmedSegIdx
+                )
+            ) {
+                return@launch
+            }
+
             val remaining = GeoMath.remainingRoutePoints(cache.smoothedPoints, splitGeo, segIdx)
             if (remaining.size < 2) return@launch
             val aheadFeature = Feature.fromGeometry(
                 LineString.fromLngLats(remaining.map { Point.fromLngLat(it.lon, it.lat) })
             )
 
-            val modCollection: FeatureCollection?
-            val slowCollection: FeatureCollection?
-            val heavyCollection: FeatureCollection?
+            // Only rebuild/resubmit traffic overlays when the split point actually intersects a
+            // traffic section or the set of active sections ahead changes.
+            var modCollection: FeatureCollection? = null
+            var slowCollection: FeatureCollection? = null
+            var heavyCollection: FeatureCollection? = null
+            var nextTrafficSig = st.lastTrafficSig
             if (cache.trafficSections.isNotEmpty()) {
-                val modFeatures = ArrayList<Feature>(cache.trafficSections.size)
-                val slowFeatures = ArrayList<Feature>(cache.trafficSections.size)
-                val heavyFeatures = ArrayList<Feature>(cache.trafficSections.size)
+                val sigBuilder = StringBuilder()
+                var splitInsideTraffic = false
                 for (sec in cache.trafficSections) {
-                    val segGeo = sliceTrafficSegment(cache.smoothedPoints, sec.startIdx, sec.endIdx, segIdx, splitGeo)
-                    if (segGeo != null && segGeo.size >= 2) {
-                        val feat = Feature.fromGeometry(LineString.fromLngLats(segGeo.map { Point.fromLngLat(it.lon, it.lat) }))
-                        when (sec.level) {
-                            CongestionLevel.MODERATE -> modFeatures.add(feat)
-                            CongestionLevel.SLOW -> slowFeatures.add(feat)
-                            CongestionLevel.HEAVY -> heavyFeatures.add(feat)
-                            CongestionLevel.CLEAR -> Unit
+                    if (sec.endIdx <= segIdx) continue
+                    if (sec.startIdx <= segIdx) splitInsideTraffic = true
+                    val activeStart = if (sec.startIdx <= segIdx) segIdx else sec.startIdx
+                    sigBuilder.append(sec.level.ordinal).append(':').append(activeStart).append('-').append(sec.endIdx).append(';')
+                }
+                nextTrafficSig = sigBuilder.toString()
+                if (splitInsideTraffic || nextTrafficSig != st.lastTrafficSig) {
+                    val modFeatures = ArrayList<Feature>(cache.trafficSections.size)
+                    val slowFeatures = ArrayList<Feature>(cache.trafficSections.size)
+                    val heavyFeatures = ArrayList<Feature>(cache.trafficSections.size)
+                    for (sec in cache.trafficSections) {
+                        val segGeo = sliceTrafficSegment(cache.smoothedPoints, sec.startIdx, sec.endIdx, segIdx, splitGeo)
+                        if (segGeo != null && segGeo.size >= 2) {
+                            val feat = Feature.fromGeometry(LineString.fromLngLats(segGeo.map { Point.fromLngLat(it.lon, it.lat) }))
+                            when (sec.level) {
+                                CongestionLevel.MODERATE -> modFeatures.add(feat)
+                                CongestionLevel.SLOW -> slowFeatures.add(feat)
+                                CongestionLevel.HEAVY -> heavyFeatures.add(feat)
+                                CongestionLevel.CLEAR -> Unit
+                            }
                         }
                     }
+                    modCollection = FeatureCollection.fromFeatures(modFeatures)
+                    slowCollection = FeatureCollection.fromFeatures(slowFeatures)
+                    heavyCollection = FeatureCollection.fromFeatures(heavyFeatures)
                 }
-                modCollection = FeatureCollection.fromFeatures(modFeatures)
-                slowCollection = FeatureCollection.fromFeatures(slowFeatures)
-                heavyCollection = FeatureCollection.fromFeatures(heavyFeatures)
-            } else {
-                modCollection = null
-                slowCollection = null
-                heavyCollection = null
             }
 
             runOnMainIfLoaded(style) {
+                if (st.lastRouteKey != jobRouteKey) return@runOnMainIfLoaded
+                if (st.lastTrimmedAlongM >= 0.0 && nextAlongM < st.lastTrimmedAlongM) return@runOnMainIfLoaded
+                st.lastTrimmedLat = splitGeo.lat
+                st.lastTrimmedLon = splitGeo.lon
+                st.lastTrimmedSegIdx = segIdx
+                st.lastTrimmedAlongM = nextAlongM
+                st.lastTrimTimeMs = SystemClock.uptimeMillis()
                 style.getSourceAs<GeoJsonSource>(SRC_ROUTE_BASE)?.setGeoJson(aheadFeature)
                 if (modCollection != null && slowCollection != null && heavyCollection != null) {
+                    st.lastTrafficSig = nextTrafficSig
                     style.getSourceAs<GeoJsonSource>(SRC_ROUTE_TRAFFIC_MOD)?.setGeoJson(modCollection)
                     style.getSourceAs<GeoJsonSource>(SRC_ROUTE_TRAFFIC_SLOW)?.setGeoJson(slowCollection)
                     style.getSourceAs<GeoJsonSource>(SRC_ROUTE_TRAFFIC_HEAVY)?.setGeoJson(heavyCollection)
@@ -1977,20 +2180,33 @@ object MapRouteRenderer {
         runOnMainIfLoaded(style) {
             ensureLayers(style)
             val st = stateFor(style)
-            val headScale = if (distanceToStepMeters <= 120) 0.56 else 0.44
             val cache = st.routeCache
             val rawPoints = cache?.rawPoints.orEmpty()
-            val sig = if (maneuverPoint == null || distanceToStepMeters !in 1..TURN_ARROW_VISIBILITY_M || rawPoints.size < 2) {
+            val (visible, isLarge) = if (maneuverPoint == null || rawPoints.size < 2) {
+                false to false
+            } else {
+                computeTurnArrowVisibilityAndScale(
+                    distanceToStepMeters = distanceToStepMeters,
+                    currentlyVisible = st.lastTurnArrowVisible,
+                    currentlyLarge = st.lastTurnArrowHeadLarge
+                )
+            }
+            st.lastTurnArrowVisible = visible
+            st.lastTurnArrowHeadLarge = isLarge
+            val headScale = if (isLarge) 0.56 else 0.44
+            // Exclude hintSegmentIndex from signature: the turn arrow is anchored at maneuverPoint,
+            // so redrawing it as the car crosses every polyline vertex causes unnecessary flicker.
+            val sig = if (!visible || maneuverPoint == null) {
                 "empty"
             } else {
-                "${cache?.key}:${maneuverPoint.lat}:${maneuverPoint.lon}:$hintSegmentIndex:$headScale"
+                "${cache?.key}:${maneuverPoint.lat}:${maneuverPoint.lon}:$headScale"
             }
             if (sig == st.lastTurnArrowSig) return@runOnMainIfLoaded
             st.lastTurnArrowSig = sig
 
             val lineSrc = style.getSourceAs<GeoJsonSource>(SRC_TURN_ARROW_LINE) ?: return@runOnMainIfLoaded
             val headSrc = style.getSourceAs<GeoJsonSource>(SRC_TURN_ARROW_HEAD) ?: return@runOnMainIfLoaded
-            if (maneuverPoint == null || distanceToStepMeters !in 1..TURN_ARROW_VISIBILITY_M || rawPoints.size < 2) {
+            if (!visible || maneuverPoint == null) {
                 lineSrc.setGeoJson(emptyFeatureCollection)
                 headSrc.setGeoJson(emptyFeatureCollection)
                 return@runOnMainIfLoaded

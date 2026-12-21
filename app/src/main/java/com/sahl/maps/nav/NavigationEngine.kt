@@ -125,6 +125,7 @@ class NavigationEngine(
     @Volatile private var lastRealFix: RealFix? = null
     @Volatile private var lastAcceptedFixElapsedNanos: Long = 0L
     @Volatile private var lastAcceptedFixWallMs: Long = 0L
+    @Volatile private var lastSnappedAlongMeters: Double = -1.0
     @Volatile private var smoothedSpeedKmh: Float? = null
     @Volatile private var lastFreeDriveSpeedLookupMs: Long = 0L
     @Volatile private var lastFreeDriveSpeedLookupPoint: GeoPoint? = null
@@ -639,6 +640,7 @@ class NavigationEngine(
         resetPromptTracking()
         consecutiveOffRouteFixes = 0
         consecutiveWrongWayFixes = 0
+        lastSnappedAlongMeters = -1.0
         val newRouteId = routeIdCounter.incrementAndGet()
         val geom = GeoMath.precomputeRoute(plan.points)
         precomputedGeoms.clear()
@@ -720,6 +722,7 @@ class NavigationEngine(
         announcedReportIds.clear()
         activeCameraId = null
         activeCameraMinDistMeters = null
+        lastSnappedAlongMeters = -1.0
         navigationStartTimeMs = System.currentTimeMillis()
         lastFasterRouteCheckMs = navigationStartTimeMs
         _state.update {
@@ -766,6 +769,7 @@ class NavigationEngine(
         precomputedGeoms.clear()
         consecutiveOffRouteFixes = 0
         consecutiveWrongWayFixes = 0
+        lastSnappedAlongMeters = -1.0
         rerouteFailureCount = 0
         wasOverSpeedLimit = false
         underLimitSinceMs = 0L
@@ -1081,7 +1085,22 @@ class NavigationEngine(
             !cur.isRerouting &&
             (now - lastRerouteTimeMs) > rerouteCooldownMs
 
-        val effectiveTraversed = if (snapAligned) snap.segmentIndex else cur.traversedPointIndex
+        val effectiveTraversed = advanceTraversedIndexMonotonic(
+            currentIndex = cur.traversedPointIndex,
+            snappedIndex = snap.segmentIndex,
+            snapAligned = snapAligned,
+            isOnRoute = isOnRoute,
+            currentAlongMeters = lastSnappedAlongMeters,
+            snappedAlongMeters = alongDist
+        )
+        if (snapAligned && isOnRoute) {
+            if (lastSnappedAlongMeters < 0.0 ||
+                alongDist >= lastSnappedAlongMeters ||
+                (lastSnappedAlongMeters - alongDist) > MAX_BACKWARD_PROGRESS_RESET_M
+            ) {
+                lastSnappedAlongMeters = alongDist
+            }
+        }
         val upcomingIncident = GeoMath.findUpcomingIncident(cur.incidents, route.points, effectiveTraversed)
         val activeReports = cachedActiveReports
         val upcomingReportPair = GeoMath.findUpcomingReport(
@@ -1624,6 +1643,25 @@ class NavigationEngine(
                 .filter { it.points.size >= 2 }
                 .take(safeMax)
             return (listOf(activeRoute) + extras) to 0
+        }
+
+        const val MAX_BACKWARD_PROGRESS_RESET_M = 35.0
+
+        internal fun advanceTraversedIndexMonotonic(
+            currentIndex: Int,
+            snappedIndex: Int,
+            snapAligned: Boolean,
+            isOnRoute: Boolean,
+            currentAlongMeters: Double,
+            snappedAlongMeters: Double,
+            maxBackwardResetMeters: Double = MAX_BACKWARD_PROGRESS_RESET_M
+        ): Int {
+            if (!snapAligned || !isOnRoute) return currentIndex
+            if (snappedIndex >= currentIndex) return snappedIndex
+            if (currentAlongMeters >= 0.0 && (currentAlongMeters - snappedAlongMeters) > maxBackwardResetMeters) {
+                return snappedIndex
+            }
+            return currentIndex
         }
 
         internal fun resolveEffectiveBearing(
