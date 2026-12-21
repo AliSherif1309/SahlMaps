@@ -12,9 +12,9 @@ import kotlin.math.roundToInt
  */
 object AlternativeRoutePolicy {
 
-    const val AUTO_ADOPT_SNAP_THRESHOLD_M = 28.0
-    const val AUTO_ADOPT_MIN_PROGRESS_M = 45.0
-    const val ACTIVE_ROUTE_CLEAR_MARGIN_M = 18.0
+    const val AUTO_ADOPT_SNAP_THRESHOLD_M = 25.0
+    const val AUTO_ADOPT_MIN_PROGRESS_M = 35.0
+    const val ACTIVE_ROUTE_CLEAR_MARGIN_M = 16.0
 
     fun formatDeltaLabel(
         altTravelSeconds: Int,

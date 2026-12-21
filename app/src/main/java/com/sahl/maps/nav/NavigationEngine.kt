@@ -1026,7 +1026,13 @@ class NavigationEngine(
             }
         }
 
-        // Off-route hysteresis (3 consecutive fixes) + wrong-way detection
+        // Off-route hysteresis (2 consecutive fixes > 30m, OR immediate > 22m + >55 deg divergence) + wrong-way
+        val immediateOffRoute = shouldTriggerImmediateOffRoute(
+            distOffRouteMeters = snap.distanceOffRouteMeters,
+            hasValidBearing = hasValidBearing,
+            bearingDeg = safeBearing,
+            segBearingDeg = segBearing
+        )
         if (!isOnRoute) {
             consecutiveOffRouteFixes++
         } else {
@@ -1038,7 +1044,8 @@ class NavigationEngine(
             consecutiveWrongWayFixes = 0
         }
         val rerouteCooldownMs = (REROUTE_COOLDOWN_MS * (1L shl rerouteFailureCount.coerceAtMost(2))).coerceAtMost(60_000L)
-        val shouldReroute = (consecutiveOffRouteFixes >= OFF_ROUTE_CONSECUTIVE_FIXES ||
+        val shouldReroute = (immediateOffRoute ||
+            consecutiveOffRouteFixes >= OFF_ROUTE_CONSECUTIVE_FIXES ||
             consecutiveWrongWayFixes >= OFF_ROUTE_CONSECUTIVE_FIXES) &&
             !cur.isRerouting &&
             (now - lastRerouteTimeMs) > rerouteCooldownMs
@@ -1054,6 +1061,7 @@ class NavigationEngine(
 
         val isCarMode = cur.travelMode == TravelMode.CAR
         val camAlert = if (isCarMode && !fromSimulation && prefs.speedAlertsEnabled) {
+            val turnPoints = route.steps.drop(stepIdx).map { it.point }
             evaluateApproachingCamera(
                 point = snappedPos,
                 bearingDeg = effectiveBearing,
@@ -1062,7 +1070,9 @@ class NavigationEngine(
                 nowMs = now,
                 voiceMuted = cur.voiceMuted,
                 routePoints = route.points,
-                traversedIndex = effectiveTraversed
+                traversedIndex = effectiveTraversed,
+                accuracyMeters = safeAccuracy,
+                upcomingTurnPoints = turnPoints
             )
         } else null
 
@@ -1134,7 +1144,9 @@ class NavigationEngine(
         nowMs: Long,
         voiceMuted: Boolean,
         routePoints: List<GeoPoint>?,
-        traversedIndex: Int
+        traversedIndex: Int,
+        accuracyMeters: Float = 0f,
+        upcomingTurnPoints: List<GeoPoint>? = null
     ): CameraAlertState? {
         val store = cameraStore ?: return null
         val allCameras = store.getAllCameras()
@@ -1149,7 +1161,9 @@ class NavigationEngine(
             routePoints = routePoints,
             traversedPointIndex = traversedIndex,
             activeCameraId = activeCameraId,
-            activeCameraMinDistMeters = activeCameraMinDistMeters
+            activeCameraMinDistMeters = activeCameraMinDistMeters,
+            accuracyMeters = accuracyMeters,
+            upcomingTurnPoints = upcomingTurnPoints
         )
         if (visibleAlert == null) {
             activeCameraId = null
@@ -1527,12 +1541,27 @@ class NavigationEngine(
         const val STEP_ADVANCE_THRESHOLD_M = 28.0
         const val STEP_ADVANCE_AFTER_M = 12.0
         const val STEP_PROXIMITY_ADVANCE_M = 22.0
-        const val OFF_ROUTE_THRESHOLD_M = 70.0
-        const val MAX_OFF_ROUTE_THRESHOLD_M = 150.0
-        const val OFF_ROUTE_CONSECUTIVE_FIXES = 3
+        const val OFF_ROUTE_THRESHOLD_M = 30.0
+        const val MAX_OFF_ROUTE_THRESHOLD_M = 120.0
+        const val OFF_ROUTE_CONSECUTIVE_FIXES = 2
+        const val IMMEDIATE_OFF_ROUTE_DIST_M = 22.0
+        const val IMMEDIATE_OFF_ROUTE_HEADING_DEG = 55f
         const val WRONG_WAY_ANGLE_DEG = 110f
         const val STOP_REACHED_M = 80.0
-        const val REROUTE_COOLDOWN_MS = 12_000L
+        const val REROUTE_COOLDOWN_MS = 4_000L
+
+        internal fun shouldTriggerImmediateOffRoute(
+            distOffRouteMeters: Double,
+            hasValidBearing: Boolean,
+            bearingDeg: Float,
+            segBearingDeg: Float?
+        ): Boolean {
+            if (!hasValidBearing || segBearingDeg == null || !bearingDeg.isFinite() || !segBearingDeg.isFinite()) {
+                return false
+            }
+            if (distOffRouteMeters <= IMMEDIATE_OFF_ROUTE_DIST_M) return false
+            return abs(GeoMath.shortestAngleDelta(bearingDeg, segBearingDeg)) > IMMEDIATE_OFF_ROUTE_HEADING_DEG
+        }
         const val SPEED_ALERT_TOLERANCE_KMH = 5
         const val SPEED_ALERT_COOLDOWN_MS = 90_000L
         const val MIN_BEARING_SPEED_KMH = 3

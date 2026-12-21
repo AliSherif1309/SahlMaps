@@ -362,4 +362,11 @@
     <string name="incident_kind_closure">Road Closure</string>
     <string name="incident_kind_jam">Traffic Jam</string>
     <string name="incident_kind_other">Traffic Incident</string>
+    <string name="car_categories_title">Categories</string>
+    <string name="car_cat_fuel">Fuel &amp; Gas Stations</string>
+    <string name="car_cat_mosques">Mosques</string>
+    <string name="car_cat_food">Restaurants &amp; Coffee</string>
+    <string name="car_cat_pharmacies">Pharmacies</string>
+    <string name="car_cat_parking">Parking</string>
+    <string name="car_cat_hospitals">Hospitals &amp; Clinics</string>
 </resources>

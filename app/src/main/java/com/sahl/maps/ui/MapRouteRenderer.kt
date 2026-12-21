@@ -1367,15 +1367,15 @@ object MapRouteRenderer {
                 )
             )
 
-            // Offline OSM & personal enforcement cameras (non-overlapping at explore/city zoom)
+            // Offline OSM & personal enforcement cameras (1.35x clearer, non-overlapping at explore/city zoom)
             addLayerIfMissing(
                 style,
                 SymbolLayer(LYR_CAMERAS, SRC_CAMERAS).withProperties(
                     iconImage(Expression.coalesce(Expression.get("icon"), Expression.literal(IMG_CAM_SPEED))),
-                    iconSize(zoomWidthExpr(1.2f, 11 to 0.36f, 14 to 0.48f, 17 to 0.60f)),
+                    iconSize(zoomWidthExpr(1.2f, 11 to 0.48f, 14 to 0.65f, 17 to 0.81f)),
                     iconAllowOverlap(false),
                     iconIgnorePlacement(false)
-                ).apply { minZoom = 12.0f }
+                ).apply { minZoom = 11.5f }
             )
 
             // Home, Work & Parked Car map pins
@@ -1605,6 +1605,32 @@ object MapRouteRenderer {
         }
     }
 
+    /**
+     * Ensures vertex 0 of the remaining active route polyline is always anchored at the exact
+     * smoothed/interpolated puck position before the next upcoming route vertex, eliminating
+     * flicker or gaps right in front of the navigation arrow nose.
+     */
+    internal fun anchorRemainingRoutePoints(
+        aheadPoints: List<GeoPoint>,
+        puckAnchor: GeoPoint?
+    ): List<GeoPoint> {
+        if (puckAnchor == null || !puckAnchor.lat.isFinite() || !puckAnchor.lon.isFinite()) {
+            return aheadPoints
+        }
+        if (aheadPoints.isEmpty()) return listOf(puckAnchor)
+        val first = aheadPoints.first()
+        if (GeoMath.distanceMeters(first, puckAnchor) <= 0.3) {
+            return buildList(aheadPoints.size) {
+                add(puckAnchor)
+                for (i in 1 until aheadPoints.size) add(aheadPoints[i])
+            }
+        }
+        return buildList(aheadPoints.size + 1) {
+            add(puckAnchor)
+            addAll(aheadPoints)
+        }
+    }
+
     fun updateSavedPins(style: Style, home: PlaceResult?, work: PlaceResult?, parkedCar: ParkedCar?) {
         runOnMainIfLoaded(style) {
             ensureLayers(style)
@@ -1773,10 +1799,17 @@ object MapRouteRenderer {
             }
 
             val aheadMlPts: List<Point> = if (proj != null) {
-                GeoMath.remainingRoutePoints(cache.smoothedPoints, proj.projected, proj.segmentIndex)
-                    .map { Point.fromLngLat(it.lon, it.lat) }
+                val base = GeoMath.remainingRoutePoints(cache.smoothedPoints, proj.projected, proj.segmentIndex)
+                val anchored = anchorRemainingRoutePoints(base, snappedPoint)
+                anchored.map { Point.fromLngLat(it.lon, it.lat) }
             } else {
-                allMlPts.subList(mappedIdx, allMlPts.size)
+                val base = cache.smoothedPoints.subList(mappedIdx, cache.smoothedPoints.size)
+                val anchored = if (snappedPoint != null && snappedPoint.lat.isFinite() && snappedPoint.lon.isFinite()) {
+                    anchorRemainingRoutePoints(base, snappedPoint)
+                } else {
+                    base
+                }
+                anchored.map { Point.fromLngLat(it.lon, it.lat) }
             }
             val aheadFeature = if (aheadMlPts.size >= 2) {
                 Feature.fromGeometry(LineString.fromLngLats(aheadMlPts))
