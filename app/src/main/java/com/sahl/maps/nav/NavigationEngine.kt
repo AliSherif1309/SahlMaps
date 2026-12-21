@@ -1567,9 +1567,9 @@ class NavigationEngine(
         const val MIN_BEARING_SPEED_KMH = 3
         const val INCIDENTS_REFRESH_MS = 90_000L
         const val FASTER_ROUTE_CHECK_INTERVAL_MS = 210_000L // ~3.5 minutes
-        const val ALT_REFRESH_INTERVAL_MS = 150_000L // 2.5 minutes
-        const val ALT_REFRESH_MIN_DRIVEN_M = 2_000.0 // 2.0 km driven
-        const val ALT_REFRESH_MIN_REMAINING_M = 1_500.0 // > 1.5 km remaining
+        const val ALT_REFRESH_INTERVAL_MS = 90_000L // 1.5 minutes
+        const val ALT_REFRESH_MIN_DRIVEN_M = 1_200.0 // 1.2 km driven
+        const val ALT_REFRESH_MIN_REMAINING_M = 1_000.0 // > 1.0 km remaining
         const val ALT_REFRESH_MIN_SPEED_KMH = 8f
 
         internal fun shouldPollAlternatives(speedKmh: Float): Boolean =
