@@ -241,9 +241,11 @@ class CarMapSurfaceRenderer(
         if (visible) {
             mv.onStart()
             mv.onResume()
+            speedHudView?.setHostActive(true)
             recenter()
         } else {
             navFrameLoop.cancel()
+            speedHudView?.setHostActive(false)
             mv.onPause()
             mv.onStop()
         }

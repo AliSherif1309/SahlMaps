@@ -1,5 +1,6 @@
 package com.sahl.maps.car
 
+import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
@@ -7,6 +8,9 @@ import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.view.View
+import android.view.animation.DecelerateInterpolator
+import android.view.animation.LinearInterpolator
+import android.view.animation.OvershootInterpolator
 import com.aly.typography.ArabicFonts
 import com.sahl.maps.R
 import com.sahl.maps.data.CongestionLevel
@@ -14,6 +18,7 @@ import com.sahl.maps.data.RoutePlan
 import com.sahl.maps.nav.GeoMath
 import com.sahl.maps.nav.SpeedAlertLevel
 import com.sahl.maps.nav.SpeedHudPolicy
+import com.sahl.maps.ui.HudCraftAnimator
 
 internal enum class HudTrafficSeverity {
     CLEAR,
@@ -79,10 +84,37 @@ internal class CarSpeedHudView(context: Context) : View(context) {
         traversedPointIndex = 0
     )
 
+    private var paletteInitialized: Boolean = false
+    private var renderedBgColor: Int = COLOR_BG_GLASS
+    private var renderedSpeedTextColor: Int = COLOR_TEXT_PRIMARY
+    private var renderedUnitTextColor: Int = COLOR_GOLD
+    private var renderedBorderColor: Int = HudBorderStyle.DEFAULT.color
+    private var colorCrossfadeAnimator: ValueAnimator? = null
+    private var overspeedPulseAnimator: ValueAnimator? = null
+    private var overspeedPulsePhase: Float = 0f
+    private var limitSignPopAnimator: ValueAnimator? = null
+    private var hostActive: Boolean = true
+    private var limitSignScale: Float = 1f
+
+    fun setHostActive(active: Boolean) {
+        if (this.hostActive == active) return
+        this.hostActive = active
+        updateOverspeedPulseState()
+    }
+
+    internal val isOverspeedPulseRunning: Boolean
+        get() = overspeedPulseAnimator?.isRunning == true
+
+    internal val speedTextFontFeatureSettings: String?
+        get() = speedTextPaint.fontFeatureSettings
+
+    internal val currentLimitSignScale: Float
+        get() = limitSignScale
+
     fun setDarkTheme(isDark: Boolean) {
         if (this.isDarkTheme == isDark) return
         this.isDarkTheme = isDark
-        applyPalette()
+        applyPalette(animate = true)
         invalidate()
     }
 
@@ -107,6 +139,7 @@ internal class CarSpeedHudView(context: Context) : View(context) {
         textAlign = Paint.Align.CENTER
         typeface = boldTypeface
         textSize = dp(25f)
+        fontFeatureSettings = HudCraftAnimator.TABULAR_NUMERALS_FEATURE
     }
     private val unitTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = COLOR_GOLD
@@ -128,6 +161,7 @@ internal class CarSpeedHudView(context: Context) : View(context) {
         textAlign = Paint.Align.CENTER
         typeface = boldTypeface
         textSize = dp(16f)
+        fontFeatureSettings = HudCraftAnimator.TABULAR_NUMERALS_FEATURE
     }
     private val delayDotHaloPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = 0x55FFB300
@@ -142,6 +176,7 @@ internal class CarSpeedHudView(context: Context) : View(context) {
         textAlign = Paint.Align.LEFT
         typeface = boldTypeface
         textSize = sp(9.5f)
+        fontFeatureSettings = HudCraftAnimator.TABULAR_NUMERALS_FEATURE
     }
     private val trackBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = COLOR_TRACK_TRAVERSED
@@ -232,6 +267,7 @@ internal class CarSpeedHudView(context: Context) : View(context) {
             }
         }
 
+        val previousLimit = this.speedLimitKmh
         this.speedKmh = safeSpeed
         this.speedLimitKmh = safeLimit
         this.alertLevel = nextLevel
@@ -239,7 +275,15 @@ internal class CarSpeedHudView(context: Context) : View(context) {
         this.traversedIndex = traversedPointIndex
         this.trafficState = nextTraffic
 
-        applyPalette()
+        applyPalette(animate = paletteInitialized)
+        updateOverspeedPulseState()
+        if (safeLimit != null && safeLimit != previousLimit) {
+            triggerLimitSignPop()
+        } else if (safeLimit == null) {
+            limitSignPopAnimator?.cancel()
+            limitSignPopAnimator = null
+            limitSignScale = 1f
+        }
 
         if (limitPresenceChanged || heightLayoutChanged) {
             requestLayout()
@@ -247,32 +291,69 @@ internal class CarSpeedHudView(context: Context) : View(context) {
         invalidate()
     }
 
-    private fun applyPalette() {
+    private fun applyPalette(animate: Boolean) {
+        val targetBg: Int
+        val targetSpeedText: Int
+        val targetUnitText: Int
         when (alertLevel) {
             SpeedAlertLevel.OVER_RED -> {
-                bgPaint.color = COLOR_RED_BG
-                speedTextPaint.color = COLOR_RED_TEXT
-                unitTextPaint.color = COLOR_TRAFFIC_HEAVY
+                targetBg = COLOR_RED_BG
+                targetSpeedText = COLOR_RED_TEXT
+                targetUnitText = COLOR_TRAFFIC_HEAVY
             }
             SpeedAlertLevel.WARNING_AMBER -> {
-                bgPaint.color = if (isDarkTheme) COLOR_BG_GLASS else COLOR_LIGHT_BG
-                speedTextPaint.color = if (isDarkTheme) COLOR_AMBER_TEXT else COLOR_AMBER_TEXT_LIGHT
-                unitTextPaint.color = if (isDarkTheme) COLOR_TRAFFIC_MOD else COLOR_TRAFFIC_MOD_LIGHT
+                targetBg = if (isDarkTheme) COLOR_BG_GLASS else COLOR_LIGHT_BG
+                targetSpeedText = if (isDarkTheme) COLOR_AMBER_TEXT else COLOR_AMBER_TEXT_LIGHT
+                targetUnitText = if (isDarkTheme) COLOR_TRAFFIC_MOD else COLOR_TRAFFIC_MOD_LIGHT
             }
             SpeedAlertLevel.NORMAL -> {
-                bgPaint.color = if (isDarkTheme) COLOR_BG_GLASS else COLOR_LIGHT_BG
-                speedTextPaint.color = if (isDarkTheme) COLOR_TEXT_PRIMARY else COLOR_LIGHT_TEXT
-                unitTextPaint.color = if (isDarkTheme) COLOR_GOLD else COLOR_LIGHT_UNIT
+                targetBg = if (isDarkTheme) COLOR_BG_GLASS else COLOR_LIGHT_BG
+                targetSpeedText = if (isDarkTheme) COLOR_TEXT_PRIMARY else COLOR_LIGHT_TEXT
+                targetUnitText = if (isDarkTheme) COLOR_GOLD else COLOR_LIGHT_UNIT
             }
         }
 
         val border = trafficState.borderStyle
-        borderPaint.color = when {
+        val targetBorder = when {
             !isDarkTheme && border == HudBorderStyle.DEFAULT -> COLOR_LIGHT_BORDER
             !isDarkTheme && border == HudBorderStyle.MODERATE_TRAFFIC -> COLOR_TRAFFIC_MOD_LIGHT
             else -> border.color
         }
         borderPaint.strokeWidth = dp(border.strokeWidthDp)
+
+        val colorsChanged = !paletteInitialized ||
+            renderedBgColor != targetBg ||
+            renderedSpeedTextColor != targetSpeedText ||
+            renderedUnitTextColor != targetUnitText ||
+            renderedBorderColor != targetBorder
+
+        if (!paletteInitialized || !animate) {
+            colorCrossfadeAnimator?.cancel()
+            colorCrossfadeAnimator = null
+            applyRenderedColors(targetBg, targetSpeedText, targetUnitText, targetBorder)
+            paletteInitialized = true
+        } else if (colorsChanged) {
+            val fromBg = renderedBgColor
+            val fromSpeed = renderedSpeedTextColor
+            val fromUnit = renderedUnitTextColor
+            val fromBorder = renderedBorderColor
+            colorCrossfadeAnimator?.cancel()
+            colorCrossfadeAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
+                duration = HudCraftAnimator.COLOR_CROSSFADE_DURATION_MS
+                interpolator = DecelerateInterpolator()
+                addUpdateListener { anim ->
+                    val f = anim.animatedValue as Float
+                    applyRenderedColors(
+                        bg = HudCraftAnimator.blendArgb(fromBg, targetBg, f),
+                        speedText = HudCraftAnimator.blendArgb(fromSpeed, targetSpeedText, f),
+                        unitText = HudCraftAnimator.blendArgb(fromUnit, targetUnitText, f),
+                        border = HudCraftAnimator.blendArgb(fromBorder, targetBorder, f)
+                    )
+                    invalidate()
+                }
+                start()
+            }
+        }
 
         val accent = if (!isDarkTheme && trafficState.severity == HudTrafficSeverity.MODERATE) {
             COLOR_TRAFFIC_MOD_LIGHT
@@ -285,7 +366,84 @@ internal class CarSpeedHudView(context: Context) : View(context) {
         delayTextPaint.color = accent
         delayDotHaloPaint.color = Color.argb(0x55, Color.red(accent), Color.green(accent), Color.blue(accent))
         trackBgPaint.color = if (isDarkTheme) COLOR_TRACK_TRAVERSED else COLOR_TRACK_TRAVERSED_LIGHT
-        progressDotStrokePaint.color = bgPaint.color
+    }
+
+    private fun applyRenderedColors(bg: Int, speedText: Int, unitText: Int, border: Int) {
+        renderedBgColor = bg
+        renderedSpeedTextColor = speedText
+        renderedUnitTextColor = unitText
+        renderedBorderColor = border
+        bgPaint.color = bg
+        speedTextPaint.color = speedText
+        unitTextPaint.color = unitText
+        borderPaint.color = border
+        progressDotStrokePaint.color = bg
+    }
+
+    private fun updateOverspeedPulseState() {
+        if (alertLevel == SpeedAlertLevel.OVER_RED && visibility == View.VISIBLE && hostActive) {
+            if (overspeedPulseAnimator?.isRunning == true) return
+            overspeedPulseAnimator?.cancel()
+            overspeedPulseAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
+                duration = HudCraftAnimator.OVERSPEED_PULSE_PERIOD_MS
+                repeatCount = ValueAnimator.INFINITE
+                repeatMode = ValueAnimator.RESTART
+                interpolator = LinearInterpolator()
+                addUpdateListener { anim ->
+                    overspeedPulsePhase = anim.animatedValue as Float
+                    invalidate()
+                }
+                start()
+            }
+        } else {
+            stopOverspeedPulse()
+        }
+    }
+
+    private fun stopOverspeedPulse() {
+        overspeedPulseAnimator?.cancel()
+        overspeedPulseAnimator = null
+        overspeedPulsePhase = 0f
+        borderPaint.color = renderedBorderColor
+        borderPaint.strokeWidth = dp(trafficState.borderStyle.strokeWidthDp)
+    }
+
+    private fun triggerLimitSignPop() {
+        limitSignPopAnimator?.cancel()
+        limitSignScale = HudCraftAnimator.LIMIT_SIGN_POP_START_SCALE
+        limitSignPopAnimator = ValueAnimator.ofFloat(HudCraftAnimator.LIMIT_SIGN_POP_START_SCALE, 1f).apply {
+            duration = HudCraftAnimator.LIMIT_SIGN_POP_DURATION_MS
+            interpolator = OvershootInterpolator(1.2f)
+            addUpdateListener { anim ->
+                limitSignScale = anim.animatedValue as Float
+                invalidate()
+            }
+            start()
+        }
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        updateOverspeedPulseState()
+    }
+
+    override fun onDetachedFromWindow() {
+        stopOverspeedPulse()
+        colorCrossfadeAnimator?.cancel()
+        colorCrossfadeAnimator = null
+        limitSignPopAnimator?.cancel()
+        limitSignPopAnimator = null
+        limitSignScale = 1f
+        super.onDetachedFromWindow()
+    }
+
+    override fun onVisibilityChanged(changedView: View, visibility: Int) {
+        super.onVisibilityChanged(changedView, visibility)
+        if (visibility != View.VISIBLE) {
+            stopOverspeedPulse()
+        } else {
+            updateOverspeedPulseState()
+        }
     }
 
     private fun fracForIndex(idx: Int, totalPts: Int): Float {
@@ -322,6 +480,15 @@ internal class CarSpeedHudView(context: Context) : View(context) {
         val w = width.toFloat()
         val h = height.toFloat()
         if (w <= 0f || h <= 0f) return
+
+        if (alertLevel == SpeedAlertLevel.OVER_RED && isOverspeedPulseRunning) {
+            val wave = HudCraftAnimator.sinusoidalPulse01(overspeedPulsePhase)
+            borderPaint.color = HudCraftAnimator.pulseColorAlpha(renderedBorderColor, overspeedPulsePhase, minFraction = 0.45f)
+            borderPaint.strokeWidth = dp(trafficState.borderStyle.strokeWidthDp + 0.6f * wave)
+        } else {
+            borderPaint.color = renderedBorderColor
+            borderPaint.strokeWidth = dp(trafficState.borderStyle.strokeWidthDp)
+        }
 
         val strokeHalf = borderPaint.strokeWidth / 2f
         val corner = dp(16f)
@@ -426,12 +593,20 @@ internal class CarSpeedHudView(context: Context) : View(context) {
     }
 
     private fun drawLimitSign(canvas: Canvas, cx: Float, cy: Float, radius: Float, limit: Int) {
+        val scaled = limitSignScale != 1f
+        if (scaled) {
+            canvas.save()
+            canvas.scale(limitSignScale, limitSignScale, cx, cy)
+        }
         canvas.drawCircle(cx, cy, radius, limitFillPaint)
         canvas.drawCircle(cx, cy, radius - limitRingPaint.strokeWidth / 2f, limitRingPaint)
         limitTextPaint.textSize = if (limit >= 100) dp(14f) else dp(16f)
         val fm = limitTextPaint.fontMetrics
         val textY = cy - (fm.ascent + fm.descent) / 2f
         canvas.drawText(limit.toString(), cx, textY, limitTextPaint)
+        if (scaled) {
+            canvas.restore()
+        }
     }
 
     internal companion object {
