@@ -16,38 +16,51 @@ import com.sahl.maps.data.CameraType
 import com.sahl.maps.data.HazardKind
 
 /**
- * Driver-safe 1-tap Waze-style hazard reporting grid for Android Auto (max 6 tiles),
- * plus a header action to pin personal cameras (Speed, Seatbelt & Phone, Red Light).
+ * Driver-safe 1-tap Waze-style hazard reporting & camera pinning menu for Android Auto
+ * (accessible during both free-drive and active navigation; obeys AA GridTemplate limits).
  */
 class CarReportScreen(
     carContext: CarContext,
     private val app: SahlMapsApp
 ) : Screen(carContext) {
 
+    private sealed class ReportTile(val labelRes: Int, val iconRes: Int) {
+        class Hazard(val kind: HazardKind, labelRes: Int, iconRes: Int) : ReportTile(labelRes, iconRes)
+        object AddCamera : ReportTile(R.string.car_add_camera_action, R.drawable.ic_speed_camera)
+    }
+
     override fun onGetTemplate(): Template {
         val gridLimit = runCatching {
             carContext.getCarService(ConstraintManager::class.java)
                 .getContentLimit(ConstraintManager.CONTENT_LIMIT_TYPE_GRID)
         }.getOrDefault(6).coerceIn(1, 6)
+
         val listBuilder = ItemList.Builder()
-        val items = listOf(
-            Triple(HazardKind.ACCIDENT, R.string.hazard_accident, R.drawable.ic_warning),
-            Triple(HazardKind.TRAFFIC_JAM, R.string.hazard_jam, R.drawable.ic_traffic),
-            Triple(HazardKind.POLICE, R.string.hazard_police, R.drawable.ic_police),
-            Triple(HazardKind.SPEED_CAMERA, R.string.hazard_speed_camera, R.drawable.ic_speed_camera),
-            Triple(HazardKind.HAZARD, R.string.hazard_road, R.drawable.ic_report),
-            Triple(HazardKind.ROADWORK, R.string.hazard_roadwork, R.drawable.ic_roadwork)
+        val tiles = listOf(
+            ReportTile.AddCamera,
+            ReportTile.Hazard(HazardKind.ACCIDENT, R.string.hazard_accident, R.drawable.ic_warning),
+            ReportTile.Hazard(HazardKind.TRAFFIC_JAM, R.string.hazard_jam, R.drawable.ic_traffic),
+            ReportTile.Hazard(HazardKind.POLICE, R.string.hazard_police, R.drawable.ic_police),
+            ReportTile.Hazard(HazardKind.HAZARD, R.string.hazard_road, R.drawable.ic_report),
+            ReportTile.Hazard(HazardKind.ROADWORK, R.string.hazard_roadwork, R.drawable.ic_roadwork)
         )
 
-        items.take(gridLimit).forEach { (kind, labelRes, iconRes) ->
+        tiles.take(gridLimit).forEach { tile ->
             listBuilder.addItem(
                 GridItem.Builder()
-                    .setTitle(carContext.getString(labelRes))
-                    .setImage(CarIconCache.get(carContext, iconRes))
+                    .setTitle(carContext.getString(tile.labelRes))
+                    .setImage(CarIconCache.get(carContext, tile.iconRes))
                     .setOnClickListener {
-                        app.navEngine.reportHazard(kind)
-                        CarToast.makeText(carContext, R.string.report_thanks, CarToast.LENGTH_SHORT).show()
-                        screenManager.pop()
+                        when (tile) {
+                            ReportTile.AddCamera -> {
+                                screenManager.push(CarCameraPinScreen(carContext, app))
+                            }
+                            is ReportTile.Hazard -> {
+                                app.navEngine.reportHazard(tile.kind)
+                                CarToast.makeText(carContext, R.string.report_thanks, CarToast.LENGTH_SHORT).show()
+                                screenManager.pop()
+                            }
+                        }
                     }
                     .build()
             )
@@ -56,7 +69,8 @@ class CarReportScreen(
         val actionStrip = ActionStrip.Builder()
             .addAction(
                 Action.Builder()
-                    .setTitle(carContext.getString(R.string.car_save_camera_action))
+                    .setTitle(carContext.getString(R.string.car_add_camera_action))
+                    .setIcon(CarIconCache.get(carContext, R.drawable.ic_speed_camera))
                     .setOnClickListener { screenManager.push(CarCameraPinScreen(carContext, app)) }
                     .build()
             )
@@ -72,43 +86,60 @@ class CarReportScreen(
 }
 
 /**
- * 1-tap personal camera pinning screen for Android Auto (Speed, Seatbelt & Phone, Red Light).
+ * 1-tap driver-safe camera pinning screen for Android Auto:
+ * - Seatbelt & Phone Camera (SEATBELT_PHONE)
+ * - Speed Camera (SPEED)
+ * - Red-Light Camera (RED_LIGHT)
+ *
+ * Saves at current GPS location, travel bearing, and current road speed limit (if known)
+ * into persistent [com.sahl.maps.data.CameraStore], immediately refreshing both Phone and
+ * Android Auto map camera layers.
  */
 class CarCameraPinScreen(
     carContext: CarContext,
     private val app: SahlMapsApp
 ) : Screen(carContext) {
 
+    internal data class CameraOption(
+        val type: CameraType,
+        val labelRes: Int,
+        val iconRes: Int
+    )
+
     override fun onGetTemplate(): Template {
         val gridLimit = runCatching {
             carContext.getCarService(ConstraintManager::class.java)
                 .getContentLimit(ConstraintManager.CONTENT_LIMIT_TYPE_GRID)
         }.getOrDefault(6).coerceIn(1, 6)
+
         val listBuilder = ItemList.Builder()
-        val types = listOf(
-            Triple(CameraType.SPEED, R.string.camera_speed, R.drawable.ic_speed_camera),
-            Triple(CameraType.SEATBELT_PHONE, R.string.camera_seatbelt_phone, R.drawable.ic_warning),
-            Triple(CameraType.RED_LIGHT, R.string.camera_red_light, R.drawable.ic_traffic),
-            Triple(CameraType.SURVEILLANCE, R.string.camera_surveillance, R.drawable.ic_report)
-        )
-        types.take(gridLimit).forEach { (type, labelRes, iconRes) ->
+        CAMERA_OPTIONS.take(gridLimit).forEach { opt ->
             listBuilder.addItem(
                 GridItem.Builder()
-                    .setTitle(carContext.getString(labelRes))
-                    .setImage(CarIconCache.get(carContext, iconRes))
+                    .setTitle(carContext.getString(opt.labelRes))
+                    .setImage(CarIconCache.get(carContext, opt.iconRes))
                     .setOnClickListener {
-                        app.navEngine.saveCustomCameraHere(type)
-                        val msg = carContext.getString(R.string.camera_saved_toast, carContext.getString(labelRes))
+                        app.navEngine.saveCustomCameraHere(opt.type)
+                        val msg = carContext.getString(R.string.camera_saved_toast, carContext.getString(opt.labelRes))
                         CarToast.makeText(carContext, msg, CarToast.LENGTH_SHORT).show()
                         screenManager.popToRoot()
                     }
                     .build()
             )
         }
+
         return GridTemplate.Builder()
-            .setTitle(carContext.getString(R.string.camera_save_section))
+            .setTitle(carContext.getString(R.string.car_add_camera_title))
             .setHeaderAction(Action.BACK)
             .setSingleList(listBuilder.build())
             .build()
+    }
+
+    internal companion object {
+        val CAMERA_OPTIONS: List<CameraOption> = listOf(
+            CameraOption(CameraType.SEATBELT_PHONE, R.string.car_camera_seatbelt, R.drawable.ic_camera_seatbelt),
+            CameraOption(CameraType.SPEED, R.string.car_camera_speed, R.drawable.ic_speed_camera),
+            CameraOption(CameraType.RED_LIGHT, R.string.car_camera_red_light, R.drawable.ic_camera_red_light)
+        )
     }
 }

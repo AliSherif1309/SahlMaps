@@ -175,19 +175,19 @@ class SahlAltRouteAndCarCameraV225Test {
 
     @Test
     fun goldDashedTrackTokensAndEmphasis_distinguishCompetitiveVsInferiorRoutes() {
-        assertEquals("#E5BC54", MapRouteRenderer.NIGHT_ALT_ROUTE_COLOR)
+        assertEquals("#F0CE74", MapRouteRenderer.NIGHT_ALT_ROUTE_COLOR)
         assertEquals("#D4A11E", MapRouteRenderer.DAY_ALT_ROUTE_COLOR)
-        assertEquals("#2E2204", MapRouteRenderer.ALT_ROUTE_CASING_COLOR)
-        assertEquals("#2E2204", MapRouteRenderer.NIGHT_ALT_ROUTE_CASING_COLOR)
-        assertEquals("#2E2204", MapRouteRenderer.DAY_ALT_ROUTE_CASING_COLOR)
-        assertEquals(2.2f, MapRouteRenderer.ALT_ROUTE_DASH_ARRAY[0], 0.001f)
-        assertEquals(1.4f, MapRouteRenderer.ALT_ROUTE_DASH_ARRAY[1], 0.001f)
+        assertEquals("#0B1F1A", MapRouteRenderer.ALT_ROUTE_CASING_COLOR)
+        assertEquals("#0B1F1A", MapRouteRenderer.NIGHT_ALT_ROUTE_CASING_COLOR)
+        assertEquals("#6E5A28", MapRouteRenderer.DAY_ALT_ROUTE_CASING_COLOR)
+        assertEquals(3.0f, MapRouteRenderer.ALT_ROUTE_DASH_ARRAY[0], 0.001f)
+        assertEquals(2.0f, MapRouteRenderer.ALT_ROUTE_DASH_ARRAY[1], 0.001f)
         assertTrue(MapRouteRenderer.ALT_PILL_ICON_ALLOW_OVERLAP)
         assertTrue(MapRouteRenderer.ALT_PILL_ICON_IGNORE_PLACEMENT)
 
-        // Width ~82% of active route (active clear at z17 = 15.6f, active casing at z17 = 21.4f)
-        assertEquals(0.82f, MapRouteRenderer.ALT_LINE_WIDTH_Z17 / 15.6f, 0.03f)
-        assertEquals(0.82f, MapRouteRenderer.ALT_CASING_WIDTH_Z17 / 21.4f, 0.03f)
+        // Width ~70% of active route (active clear at z17 = 15.6f, active casing at z17 = 21.4f)
+        assertEquals(0.70f, MapRouteRenderer.ALT_LINE_WIDTH_Z17 / 15.6f, 0.03f)
+        assertEquals(0.70f, MapRouteRenderer.ALT_CASING_WIDTH_Z17 / 21.4f, 0.03f)
 
         // Competitive routes (faster, equal, or <= 8 min slower) keep full boldness (opacity 1.0, widthScale 1.0)
         val faster = AlternativeRoutePolicy.classifyAltRouteEmphasis(altTravelSeconds = 480, activeTravelSeconds = 600)

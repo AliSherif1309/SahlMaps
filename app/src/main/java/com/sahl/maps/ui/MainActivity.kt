@@ -302,6 +302,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
     private lateinit var btnShareEta: ImageButton
     private lateinit var btnStartOrEnd: MaterialButton
     private lateinit var btnCancelPreview: MaterialButton
+    private lateinit var bottomStartHudGroup: LinearLayout
     private lateinit var btnSimPill: MaterialButton
     private lateinit var btnRecenterPill: MaterialButton
     private lateinit var fabCompass: FloatingActionButton
@@ -583,6 +584,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
         btnShareEta = findViewById(R.id.btnShareEta)
         btnStartOrEnd = findViewById(R.id.btnStartOrEnd)
         btnCancelPreview = findViewById(R.id.btnCancelPreview)
+        bottomStartHudGroup = findViewById(R.id.bottomStartHudGroup)
         btnSimPill = findViewById(R.id.btnSimPill)
         btnRecenterPill = findViewById(R.id.btnRecenterPill)
         fabCompass = findViewById(R.id.fabCompass)
@@ -662,13 +664,20 @@ class MainActivity : AppCompatActivity(), LocationListener {
             searchOverlay.setPadding(
                 bars.left + dp14, bars.top + dp14, bars.right + dp14, maxOf(bars.bottom, ime.bottom)
             )
+            val isRtl = rootContainer.layoutDirection == View.LAYOUT_DIRECTION_RTL
+            val startInset = if (isRtl) bars.right else bars.left
+            val endInset = if (isRtl) bars.left else bars.right
             (fabCompass.layoutParams as? ViewGroup.MarginLayoutParams)?.let { lp ->
-                lp.leftMargin = bars.left + dp14
+                lp.marginEnd = endInset + dp14
                 fabCompass.layoutParams = lp
             }
             (rightActionRail.layoutParams as? ViewGroup.MarginLayoutParams)?.let { lp ->
-                lp.rightMargin = bars.right + dp14
+                lp.marginEnd = endInset + dp14
                 rightActionRail.layoutParams = lp
+            }
+            (bottomStartHudGroup.layoutParams as? ViewGroup.MarginLayoutParams)?.let { lp ->
+                lp.marginStart = startInset + dp14
+                bottomStartHudGroup.layoutParams = lp
             }
             updateCompassTopMargin()
             insets
@@ -679,6 +688,9 @@ class MainActivity : AppCompatActivity(), LocationListener {
             updateCompassTopMargin()
         }
         bottomOverlayContainer.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            updateRightRailTranslation()
+        }
+        exploreBottomSheet.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
             updateRightRailTranslation()
         }
     }
@@ -694,29 +706,55 @@ class MainActivity : AppCompatActivity(), LocationListener {
 
     private fun updateRightRailTranslation() {
         val mode = app.navEngine.state.value.mode
-        var offsetPx = NavHudTransitionHelper.computeRightRailOffsetPx(
+        val dp16 = dp(this, 16f)
+        val dp96 = dp(this, 96f)
+        val dp6 = dp(this, 6f)
+        val dp10 = dp(this, 10f)
+        val dp12 = dp(this, 12f)
+
+        val rawRailOffsetPx = NavHudTransitionHelper.computeBottomFloatingHudOffsetPx(
             mode = mode,
             rootHeight = rootContainer.height,
             sheetTop = exploreBottomSheet.top,
             bottomOverlayHeight = bottomOverlayContainer.height,
             navBarBottomInset = navBarBottomInset,
-            dp16 = dp(this, 16f),
-            dp96 = dp(this, 96f),
-            dp6 = dp(this, 6f)
+            dp16 = dp16,
+            dp96 = dp96,
+            dp6 = dp6,
+            sheetGapPx = dp10
         )
-        if (mode == NavMode.NAVIGATING && rightActionRail.top > 0) {
-            val topFloor = if (fabCompass.visibility == View.VISIBLE) {
-                val fabBottom = if (fabCompass.bottom > 0) fabCompass.bottom
-                else ((fabCompass.layoutParams as? ViewGroup.MarginLayoutParams)?.topMargin ?: 0) + fabCompass.measuredHeight
-                maxOf(topOverlayContainer.bottom, fabBottom)
-            } else {
-                topOverlayContainer.bottom
-            }
-            val minDockTop = topFloor + dp(this, 10f)
-            val maxOffset = (rightActionRail.top - minDockTop).coerceAtLeast(0)
-            offsetPx = minOf(offsetPx, maxOffset)
+        val endTopFloor = if (fabCompass.visibility == View.VISIBLE) {
+            val fabBottom = if (fabCompass.bottom > 0) fabCompass.bottom
+            else ((fabCompass.layoutParams as? ViewGroup.MarginLayoutParams)?.topMargin ?: 0) + fabCompass.measuredHeight
+            maxOf(topOverlayContainer.bottom, fabBottom) + dp10
+        } else {
+            topOverlayContainer.bottom + dp10
         }
-        rightActionRail.translationY = -offsetPx.toFloat()
+        val railOffsetPx = NavHudTransitionHelper.clampHudOffsetBelowTopFloor(
+            desiredOffsetPx = rawRailOffsetPx,
+            viewTopWithoutTranslation = rightActionRail.top,
+            topFloorPx = endTopFloor
+        )
+        rightActionRail.translationY = -railOffsetPx.toFloat()
+
+        val rawStartHudOffsetPx = NavHudTransitionHelper.computeBottomFloatingHudOffsetPx(
+            mode = mode,
+            rootHeight = rootContainer.height,
+            sheetTop = exploreBottomSheet.top,
+            bottomOverlayHeight = bottomOverlayContainer.height,
+            navBarBottomInset = navBarBottomInset,
+            dp16 = dp16,
+            dp96 = dp96,
+            dp6 = dp6,
+            sheetGapPx = dp12
+        )
+        val startTopFloor = topOverlayContainer.bottom + dp10
+        val startHudOffsetPx = NavHudTransitionHelper.clampHudOffsetBelowTopFloor(
+            desiredOffsetPx = rawStartHudOffsetPx,
+            viewTopWithoutTranslation = bottomStartHudGroup.top,
+            topFloorPx = startTopFloor
+        )
+        bottomStartHudGroup.translationY = -startHudOffsetPx.toFloat()
     }
 
     private fun setupExploreBottomSheet() {
@@ -3422,6 +3460,21 @@ class MainActivity : AppCompatActivity(), LocationListener {
             app.navEngine.state.collectLatest { st ->
                 if (!isFinishing && !isDestroyed) {
                     renderState(st)
+                }
+            }
+        }
+        lifecycleScope.launch {
+            app.cameraStore.camerasRevision.collectLatest { rev ->
+                if (rev <= 0L || isFinishing || isDestroyed) return@collectLatest
+                map?.getStyle { style ->
+                    if (isFinishing || isDestroyed) return@getStyle
+                    MapRouteRenderer.updateCameras(style, app.cameraStore.getAllCameras())
+                    MapRouteRenderer.setOverlayVisibility(
+                        style = style,
+                        showIncidents = app.prefs.showTrafficIncidents,
+                        showCameras = app.prefs.showSpeedCameras
+                    )
+                    MapRouteRenderer.ensureCameraLayerOnTop(style)
                 }
             }
         }

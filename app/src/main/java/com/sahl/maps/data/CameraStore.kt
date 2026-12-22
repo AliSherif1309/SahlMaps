@@ -2,6 +2,9 @@ package com.sahl.maps.data
 
 import android.content.Context
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -67,6 +70,9 @@ class CameraStore(private val context: Context) {
     private val prefs get() = context.getSharedPreferences("sahl_cameras_meta", Context.MODE_PRIVATE)
 
     private val fileLock = Any()
+
+    private val _camerasRevision = MutableStateFlow(0L)
+    val camerasRevision: StateFlow<Long> = _camerasRevision.asStateFlow()
 
     @Volatile
     private var autoSyncInFlight = false
@@ -162,6 +168,7 @@ class CameraStore(private val context: Context) {
     private fun invalidateMergedCaches() {
         cachedBuiltInMerged = null
         cachedAllMerged = null
+        _camerasRevision.value = _camerasRevision.value + 1L
     }
 
     fun saveCustomCamera(

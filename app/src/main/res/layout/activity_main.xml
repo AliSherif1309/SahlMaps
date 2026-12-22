@@ -867,13 +867,13 @@
         app:shapeAppearanceOverlay="@style/ShapeAppearance.Material3.Corner.Full"
         app:tint="@null" />
 
-    <!-- Right Action Rail (Unified Glass Control Dock + Explore Recenter FAB) -->
+    <!-- End Action Rail (Unified Glass Control Dock + Explore Recenter FAB; opposite speedCard in LTR & RTL) -->
     <LinearLayout
         android:id="@+id/rightActionRail"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:layout_gravity="right|bottom"
-        android:layout_marginRight="14dp"
+        android:layout_gravity="end|bottom"
+        android:layout_marginEnd="14dp"
         android:layout_marginBottom="16dp"
         android:gravity="center_horizontal"
         android:orientation="vertical">
@@ -1009,6 +1009,113 @@
             app:tint="@color/sahl_warm_gold" />
     </LinearLayout>
 
+    <!-- Bottom-Start Floating HUD (Sim Pill, Nav Recenter Pill, Speedometer)
+         Strictly separated from end-side map controls in both LTR & RTL and anchored above
+         exploreBottomSheet (Explore) or bottomCard (Preview / Navigating / Arrived). -->
+    <LinearLayout
+        android:id="@+id/bottomStartHudGroup"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="start|bottom"
+        android:layout_marginStart="14dp"
+        android:layout_marginBottom="16dp"
+        android:gravity="start|bottom"
+        android:orientation="vertical">
+
+        <!-- Simulation Active Pill -->
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnSimPill"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="6dp"
+            android:text="@string/sim_stop_pill"
+            android:textColor="@color/sahl_deep_emerald_dark"
+            android:textStyle="bold"
+            android:visibility="gone"
+            app:backgroundTint="@color/sahl_warm_gold"
+            app:cornerRadius="20dp"
+            app:icon="@drawable/ic_close"
+            app:iconTint="@color/sahl_deep_emerald_dark" />
+
+        <!-- Single Recenter Pill during Active Navigation -->
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnRecenterPill"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="8dp"
+            android:text="@string/recenter_pill"
+            android:textColor="@color/sahl_text_dark"
+            android:visibility="gone"
+            app:backgroundTint="@color/sahl_deep_emerald"
+            app:cornerRadius="20dp"
+            app:icon="@drawable/ic_recenter"
+            app:iconTint="@color/sahl_warm_gold"
+            app:strokeColor="@color/sahl_warm_gold"
+            app:strokeWidth="1dp" />
+
+        <!-- Speedometer + Speed Limit strictly on bottom-start above bottomSheet / bottomCard -->
+        <com.google.android.material.card.MaterialCardView
+            android:id="@+id/speedCard"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="start|bottom"
+            android:minWidth="64dp"
+            android:visibility="gone"
+            app:cardBackgroundColor="@color/sahl_glass_dark"
+            app:cardCornerRadius="20dp"
+            app:cardElevation="6dp"
+            app:strokeColor="@color/sahl_hairline_dark"
+            app:strokeWidth="1dp">
+
+            <LinearLayout
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:gravity="center"
+                android:minWidth="64dp"
+                android:orientation="vertical"
+                android:paddingStart="10dp"
+                android:paddingTop="8dp"
+                android:paddingEnd="10dp"
+                android:paddingBottom="8dp">
+
+                <TextView
+                    android:id="@+id/tvSpeedLimit"
+                    android:layout_width="44dp"
+                    android:layout_height="44dp"
+                    android:layout_marginBottom="4dp"
+                    android:background="@drawable/bg_speed_limit_ring"
+                    android:fontFeatureSettings="tnum"
+                    android:gravity="center"
+                    android:maxLines="1"
+                    android:textColor="#111827"
+                    android:textSize="13sp"
+                    android:textStyle="bold"
+                    android:visibility="gone"
+                    app:autoSizeMaxTextSize="14sp"
+                    app:autoSizeMinTextSize="10sp"
+                    app:autoSizeTextType="uniform" />
+
+                <TextView
+                    android:id="@+id/tvSpeed"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:fontFeatureSettings="tnum"
+                    android:text="0"
+                    android:textColor="@color/sahl_text_dark"
+                    android:textSize="24sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/tvSpeedUnit"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="@string/speed_unit"
+                    android:textColor="@color/sahl_muted_dark"
+                    android:textSize="10sp" />
+            </LinearLayout>
+        </com.google.android.material.card.MaterialCardView>
+    </LinearLayout>
+
     <!-- Edge-to-Edge Draggable Explore Bottom Sheet (PEEK / HALF / EXPANDED) -->
     <LinearLayout
         android:id="@+id/exploreBottomSheet"
@@ -1092,7 +1199,7 @@
         </LinearLayout>
     </LinearLayout>
 
-    <!-- Bottom Overlay Container (Preview / Active Nav / Arrived HUD + Bottom Card) -->
+    <!-- Bottom Overlay Container (Preview / Active Nav / Arrived Bottom Card) -->
     <LinearLayout
         android:id="@+id/bottomOverlayContainer"
         android:layout_width="match_parent"
@@ -1103,112 +1210,6 @@
         android:paddingStart="14dp"
         android:paddingEnd="14dp"
         android:paddingBottom="16dp">
-
-        <!-- Floating HUD Row strictly ABOVE bottomCard (prevents speedometer clipping) -->
-        <FrameLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginBottom="10dp">
-
-            <LinearLayout
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_gravity="left|bottom"
-                android:orientation="vertical">
-
-                <!-- Simulation Active Pill -->
-                <com.google.android.material.button.MaterialButton
-                    android:id="@+id/btnSimPill"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginBottom="6dp"
-                    android:text="@string/sim_stop_pill"
-                    android:textColor="@color/sahl_deep_emerald_dark"
-                    android:textStyle="bold"
-                    android:visibility="gone"
-                    app:backgroundTint="@color/sahl_warm_gold"
-                    app:cornerRadius="20dp"
-                    app:icon="@drawable/ic_close"
-                    app:iconTint="@color/sahl_deep_emerald_dark" />
-
-                <!-- Single Recenter Pill during Active Navigation -->
-                <com.google.android.material.button.MaterialButton
-                    android:id="@+id/btnRecenterPill"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="@string/recenter_pill"
-                    android:textColor="@color/sahl_text_dark"
-                    android:visibility="gone"
-                    app:backgroundTint="@color/sahl_deep_emerald"
-                    app:cornerRadius="20dp"
-                    app:icon="@drawable/ic_recenter"
-                    app:iconTint="@color/sahl_warm_gold"
-                    app:strokeColor="@color/sahl_warm_gold"
-                    app:strokeWidth="1dp" />
-            </LinearLayout>
-
-            <!-- Speedometer + Speed Limit strictly above bottomCard on physical right -->
-            <com.google.android.material.card.MaterialCardView
-                android:id="@+id/speedCard"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:minWidth="64dp"
-                android:layout_gravity="right|bottom"
-                android:visibility="gone"
-                app:cardBackgroundColor="@color/sahl_glass_dark"
-                app:cardCornerRadius="20dp"
-                app:cardElevation="6dp"
-                app:strokeColor="@color/sahl_hairline_dark"
-                app:strokeWidth="1dp">
-
-                <LinearLayout
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:gravity="center"
-                    android:minWidth="64dp"
-                    android:orientation="vertical"
-                    android:paddingStart="10dp"
-                    android:paddingTop="8dp"
-                    android:paddingEnd="10dp"
-                    android:paddingBottom="8dp">
-
-                    <TextView
-                        android:id="@+id/tvSpeedLimit"
-                        android:layout_width="44dp"
-                        android:layout_height="44dp"
-                        android:layout_marginBottom="4dp"
-                        android:background="@drawable/bg_speed_limit_ring"
-                        android:fontFeatureSettings="tnum"
-                        android:gravity="center"
-                        android:maxLines="1"
-                        android:textColor="#111827"
-                        android:textSize="13sp"
-                        android:textStyle="bold"
-                        android:visibility="gone"
-                        app:autoSizeMaxTextSize="14sp"
-                        app:autoSizeMinTextSize="10sp"
-                        app:autoSizeTextType="uniform" />
-
-                    <TextView
-                        android:id="@+id/tvSpeed"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:fontFeatureSettings="tnum"
-                        android:text="0"
-                        android:textColor="@color/sahl_text_dark"
-                        android:textSize="24sp"
-                        android:textStyle="bold" />
-
-                    <TextView
-                        android:id="@+id/tvSpeedUnit"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:text="@string/speed_unit"
-                        android:textColor="@color/sahl_muted_dark"
-                        android:textSize="10sp" />
-                </LinearLayout>
-            </com.google.android.material.card.MaterialCardView>
-        </FrameLayout>
 
         <com.google.android.material.card.MaterialCardView
             android:id="@+id/bottomCard"

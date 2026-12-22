@@ -425,4 +425,10 @@
     <string name="camera_ahead_now_spoken">%1$s ahead now</string>
     <string name="report_ahead_now_spoken">%1$s reported ahead now</string>
     <string name="faster_route_spoken_duration_fmt">Faster route found, saving %1$s</string>
+    <string name="car_add_camera_action">Add Camera</string>
+    <string name="car_add_camera_title">Add Camera</string>
+    <string name="car_report_action">Report</string>
+    <string name="car_camera_seatbelt">Seatbelt &amp; Phone Camera</string>
+    <string name="car_camera_speed">Speed Camera</string>
+    <string name="car_camera_red_light">Red-Light Camera</string>
 </resources>

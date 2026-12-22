@@ -54,7 +54,7 @@ class CarSpeedHudPositionTest {
     }
 
     @Test
-    fun activityMainXml_pinsSpeedHudAndRightRailToPhysicalRightForLtrAndRtl() {
+    fun activityMainXml_separatesSpeedCardAtBottomStartFromEndActionRailForLtrAndRtl() {
         val factory = DocumentBuilderFactory.newInstance().apply {
             setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true)
             setFeature("http://apache.org/xml/features/disallow-doctype-decl", true)
@@ -70,15 +70,20 @@ class CarSpeedHudPositionTest {
             if (id.isNotBlank()) byId[id.substringAfter("/")] = el
         }
 
+        val bottomStartHud = byId.getValue("bottomStartHudGroup")
+        assertEquals("start|bottom", bottomStartHud.getAttribute("android:layout_gravity"))
+        assertEquals("14dp", bottomStartHud.getAttribute("android:layout_marginStart"))
+
         val speedCard = byId.getValue("speedCard")
-        assertEquals("right|bottom", speedCard.getAttribute("android:layout_gravity"))
+        assertEquals("start|bottom", speedCard.getAttribute("android:layout_gravity"))
+        assertEquals("bottomStartHudGroup", (speedCard.parentNode as Element).getAttribute("android:id").substringAfter("/"))
 
         val rightRail = byId.getValue("rightActionRail")
-        assertEquals("right|bottom", rightRail.getAttribute("android:layout_gravity"))
-        assertEquals("14dp", rightRail.getAttribute("android:layout_marginRight"))
+        assertEquals("end|bottom", rightRail.getAttribute("android:layout_gravity"))
+        assertEquals("14dp", rightRail.getAttribute("android:layout_marginEnd"))
 
         val simPillParent = byId.getValue("btnSimPill").parentNode as Element
-        assertEquals("left|bottom", simPillParent.getAttribute("android:layout_gravity"))
+        assertEquals("bottomStartHudGroup", simPillParent.getAttribute("android:id").substringAfter("/"))
     }
 
     @Test

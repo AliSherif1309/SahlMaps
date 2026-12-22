@@ -4,6 +4,7 @@ import androidx.car.app.CarContext
 import androidx.car.app.Screen
 import androidx.car.app.constraints.ConstraintManager
 import androidx.car.app.model.Action
+import androidx.car.app.model.ActionStrip
 import androidx.car.app.model.CarIcon
 import androidx.car.app.model.ItemList
 import androidx.car.app.model.ListTemplate
@@ -130,9 +131,26 @@ class CarQuickStopsScreen(
             carContext.getString(R.string.quick_stops_title)
         }
 
+        val actionStrip = ActionStrip.Builder()
+            .addAction(
+                Action.Builder()
+                    .setTitle(carContext.getString(R.string.car_add_camera_action))
+                    .setIcon(CarIconCache.get(carContext, R.drawable.ic_speed_camera))
+                    .setOnClickListener { screenManager.push(CarCameraPinScreen(carContext, app)) }
+                    .build()
+            )
+            .addAction(
+                Action.Builder()
+                    .setIcon(CarIconCache.get(carContext, R.drawable.ic_report))
+                    .setOnClickListener { screenManager.push(CarReportScreen(carContext, app)) }
+                    .build()
+            )
+            .build()
+
         return ListTemplate.Builder()
             .setTitle(title)
             .setHeaderAction(Action.BACK)
+            .setActionStrip(actionStrip)
             .setSingleList(listBuilder.build())
             .build()
     }

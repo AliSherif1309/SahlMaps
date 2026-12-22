@@ -36,6 +36,12 @@ object AlternativeRoutePolicy {
         val branchSide: ForkBranchSide
     )
 
+    data class ClippedAltRoute(
+        val points: List<GeoPoint>,
+        val forkPoint: GeoPoint,
+        val gate: ForkGateGeometry
+    )
+
     data class AltRouteEmphasis(
         val isInferior: Boolean,
         val isFaster: Boolean,
@@ -120,6 +126,8 @@ object AlternativeRoutePolicy {
     }
 
     const val FORK_DIVERGENCE_THRESHOLD_M = 28.0
+    const val FORK_VISUAL_OVERLAP_M = 5.0
+    const val FORK_PASSED_TOLERANCE_M = 5.0
     const val FORK_PILL_MIN_OFFSET_M = 150.0
     const val FORK_PILL_TARGET_OFFSET_M = 240.0
     const val FORK_PILL_MAX_OFFSET_M = 350.0
@@ -455,6 +463,296 @@ object AlternativeRoutePolicy {
             branchBearingDeg = branchBearing,
             activeBearingDeg = activeBearing,
             branchSide = side
+        )
+    }
+
+    private fun buildCumulativeDistances(points: List<GeoPoint>): DoubleArray {
+        val cum = DoubleArray(points.size)
+        for (i in 1 until points.size) {
+            cum[i] = cum[i - 1] + GeoMath.distanceMeters(points[i - 1], points[i])
+        }
+        return cum
+    }
+
+    /**
+     * Slices [altPoints] so rendering starts strictly at the upcoming divergence `forkPoint`
+     * (with a tiny [overlapMeters] ~5m lead-in at the fork dot so the junction connects seamlessly)
+     * and NEVER draws the shared trunk behind the puck or underneath the active route.
+     *
+     * Returns `null` (hiding/dropping the alternative) when:
+     * - The alternative's divergence fork has already been passed behind the user's current progress, OR
+     * - No upcoming divergence >= [divergenceThresholdMeters] exists ahead on [activePoints].
+     */
+    fun clipAltRouteFromFork(
+        altPoints: List<GeoPoint>,
+        activePoints: List<GeoPoint>,
+        activeTraversedIndex: Int = 0,
+        snappedPoint: GeoPoint? = null,
+        divergenceThresholdMeters: Double = FORK_DIVERGENCE_THRESHOLD_M,
+        overlapMeters: Double = FORK_VISUAL_OVERLAP_M,
+        minOffsetPastForkMeters: Double = FORK_PILL_MIN_OFFSET_M,
+        targetOffsetPastForkMeters: Double = FORK_PILL_TARGET_OFFSET_M,
+        maxOffsetPastForkMeters: Double = FORK_PILL_MAX_OFFSET_M
+    ): ClippedAltRoute? {
+        if (altPoints.size < 2 || activePoints.size < 2) return null
+
+        val clampedActiveIdx = activeTraversedIndex.coerceIn(0, activePoints.lastIndex)
+        val activeCum = buildCumulativeDistances(activePoints)
+        val validSnap = snappedPoint?.takeIf { it.lat.isFinite() && it.lon.isFinite() }
+
+        val userPos: GeoPoint
+        val userSegIdx: Int
+        val userAlongActive: Double
+        val remainingActive: List<GeoPoint>
+        if (validSnap != null) {
+            val snapActive = GeoMath.snapToPolyline(validSnap, activePoints, hintSegmentIndex = clampedActiveIdx)
+            userPos = snapActive.snappedPoint
+            userSegIdx = snapActive.segmentIndex.coerceIn(0, activePoints.lastIndex - 1)
+            userAlongActive = snapActive.distanceAlongRouteMeters
+            remainingActive = GeoMath.remainingRoutePoints(activePoints, userPos, userSegIdx)
+        } else {
+            if (clampedActiveIdx >= activePoints.lastIndex) return null
+            userPos = activePoints[clampedActiveIdx]
+            userSegIdx = clampedActiveIdx.coerceAtMost(activePoints.lastIndex - 1)
+            userAlongActive = activeCum[clampedActiveIdx]
+            remainingActive = activePoints.subList(clampedActiveIdx, activePoints.size)
+        }
+        if (remainingActive.size < 2) return null
+
+        val hasUserProgress = clampedActiveIdx > 0 || (validSnap != null && userAlongActive > FORK_PASSED_TOLERANCE_M)
+
+        val userAltSnap = if (hasUserProgress) {
+            GeoMath.snapToPolyline(userPos, altPoints, hintSegmentIndex = 0)
+        } else {
+            null
+        }
+
+        val startPt = userAltSnap?.snappedPoint ?: altPoints.first()
+        val startSegIdx = userAltSnap?.segmentIndex?.coerceIn(0, altPoints.lastIndex - 1) ?: 0
+        val scanStartIdx = if (userAltSnap != null) {
+            (startSegIdx + 1).coerceAtMost(altPoints.lastIndex)
+        } else {
+            1
+        }
+
+        var prevPt = startPt
+        var prevDist = GeoMath.distanceToPolylineMeters(startPt, remainingActive)
+        var prevAltIdx = startSegIdx
+        // If the driver already progressed past the fork, altPoints at userPos is already >= threshold away.
+        // Drop it unless it later rejoins remainingActive and forks again ahead.
+        var awaitingRejoin = hasUserProgress && prevDist >= divergenceThresholdMeters
+
+        var forkPoint: GeoPoint? = null
+        var firstDivIdx = -1
+        var firstDivDist = 0.0
+        var forkPrevPt: GeoPoint = prevPt
+        var forkPrevAltIdx = prevAltIdx
+
+        // Edge case: at route start (no progress yet), if alt[0] is already separated >= threshold
+        if (!hasUserProgress && prevDist >= divergenceThresholdMeters) {
+            forkPoint = altPoints.first()
+            firstDivIdx = 0
+            firstDivDist = prevDist
+            forkPrevPt = altPoints.first()
+            forkPrevAltIdx = 0
+        } else {
+            for (i in scanStartIdx..altPoints.lastIndex) {
+                val curPt = altPoints[i]
+                val d = GeoMath.distanceToPolylineMeters(curPt, remainingActive)
+                if (awaitingRejoin) {
+                    if (d < divergenceThresholdMeters) {
+                        awaitingRejoin = false
+                        prevPt = curPt
+                        prevDist = d
+                        prevAltIdx = i
+                    }
+                    continue
+                }
+                if (d >= divergenceThresholdMeters) {
+                    val denom = (d - prevDist).coerceAtLeast(1e-4)
+                    val frac = ((divergenceThresholdMeters - prevDist) / denom).coerceIn(0.0, 1.0)
+                    val candidateFork = GeoPoint(
+                        lat = prevPt.lat + (curPt.lat - prevPt.lat) * frac,
+                        lon = prevPt.lon + (curPt.lon - prevPt.lon) * frac
+                    )
+                    if (hasUserProgress) {
+                        val forkActiveSnap = GeoMath.snapToPolyline(candidateFork, activePoints, hintSegmentIndex = userSegIdx)
+                        if (forkActiveSnap.distanceAlongRouteMeters < userAlongActive - FORK_PASSED_TOLERANCE_M) {
+                            // Fork lies strictly behind the driver's current route progress — drop unless it rejoins & forks later.
+                            awaitingRejoin = true
+                            continue
+                        }
+                    }
+                    forkPoint = candidateFork
+                    firstDivIdx = i
+                    firstDivDist = d
+                    forkPrevPt = prevPt
+                    forkPrevAltIdx = prevAltIdx
+                    break
+                } else {
+                    prevPt = curPt
+                    prevDist = d
+                    prevAltIdx = i
+                }
+            }
+        }
+
+        val resolvedFork = forkPoint ?: return null
+
+        // Build tiny ~5m visual lead-in overlap before forkPoint along altPoints so the junction connects
+        // seamlessly under the fork dot without ever extending behind the user's puck or along the shared trunk.
+        val clipped = ArrayList<GeoPoint>((altPoints.size - firstDivIdx).coerceAtLeast(0) + 4)
+        val safeOverlap = overlapMeters.coerceAtLeast(0.0)
+        if (safeOverlap > 0.0 && firstDivIdx > 0) {
+            val leadBack = ArrayList<GeoPoint>(3)
+            var remaining = safeOverlap
+            var cur = resolvedFork
+            // First step back to forkPrevPt (which may be userAltSnap.snappedPoint or altPoints[firstDivIdx - 1])
+            val dFirst = GeoMath.distanceMeters(cur, forkPrevPt)
+            if (dFirst >= remaining && dFirst > 1e-4) {
+                val frac = (remaining / dFirst).coerceIn(0.0, 1.0)
+                leadBack.add(
+                    GeoPoint(
+                        lat = cur.lat + (forkPrevPt.lat - cur.lat) * frac,
+                        lon = cur.lon + (forkPrevPt.lon - cur.lon) * frac
+                    )
+                )
+                remaining = 0.0
+            } else {
+                if (dFirst > 0.1) {
+                    leadBack.add(forkPrevPt)
+                    remaining -= dFirst
+                    cur = forkPrevPt
+                }
+                val minVertexIdx = if (hasUserProgress) (startSegIdx + 1).coerceAtMost(altPoints.lastIndex) else 0
+                var k = forkPrevAltIdx - 1
+                while (remaining > 0.05 && k >= minVertexIdx) {
+                    val prevVertex = altPoints[k]
+                    val segLen = GeoMath.distanceMeters(cur, prevVertex)
+                    if (segLen >= remaining && segLen > 1e-4) {
+                        val frac = (remaining / segLen).coerceIn(0.0, 1.0)
+                        leadBack.add(
+                            GeoPoint(
+                                lat = cur.lat + (prevVertex.lat - cur.lat) * frac,
+                                lon = cur.lon + (prevVertex.lon - cur.lon) * frac
+                            )
+                        )
+                        remaining = 0.0
+                    } else {
+                        if (segLen > 0.1) {
+                            leadBack.add(prevVertex)
+                            remaining -= segLen
+                            cur = prevVertex
+                        }
+                        k--
+                    }
+                }
+                if (remaining > 0.05 && hasUserProgress && GeoMath.distanceMeters(cur, startPt) > 0.1) {
+                    val segLen = GeoMath.distanceMeters(cur, startPt)
+                    val frac = (remaining / segLen).coerceIn(0.0, 1.0)
+                    leadBack.add(
+                        GeoPoint(
+                            lat = cur.lat + (startPt.lat - cur.lat) * frac,
+                            lon = cur.lon + (startPt.lon - cur.lon) * frac
+                        )
+                    )
+                }
+            }
+            for (idx in leadBack.lastIndex downTo 0) {
+                clipped.add(leadBack[idx])
+            }
+        }
+        if (clipped.isEmpty() || GeoMath.distanceMeters(clipped.last(), resolvedFork) > 0.1) {
+            clipped.add(resolvedFork)
+        }
+        val tailStart = if (firstDivIdx == 0) 1 else firstDivIdx
+        for (i in tailStart..altPoints.lastIndex) {
+            val pt = altPoints[i]
+            if (GeoMath.distanceMeters(clipped.last(), pt) > 0.1) {
+                clipped.add(pt)
+            }
+        }
+        if (clipped.size < 2) return null
+
+        // Measure the contiguous diverged branch starting at resolvedFork for pillAnchor & branchSide.
+        var divEndIdx = firstDivIdx
+        var divEndDist = firstDivDist
+        var afterEndDist = 0.0
+        while (divEndIdx + 1 <= altPoints.lastIndex) {
+            val nextDist = GeoMath.distanceToPolylineMeters(altPoints[divEndIdx + 1], remainingActive)
+            if (nextDist >= divergenceThresholdMeters) {
+                divEndIdx++
+                divEndDist = nextDist
+            } else {
+                afterEndDist = nextDist
+                break
+            }
+        }
+
+        val branchPoints = ArrayList<GeoPoint>((divEndIdx - firstDivIdx).coerceAtLeast(0) + 3)
+        branchPoints.add(resolvedFork)
+        for (i in firstDivIdx..divEndIdx) {
+            if (GeoMath.distanceMeters(branchPoints.last(), altPoints[i]) > 0.1) {
+                branchPoints.add(altPoints[i])
+            }
+        }
+        if (divEndIdx < altPoints.lastIndex) {
+            val a = altPoints[divEndIdx]
+            val b = altPoints[divEndIdx + 1]
+            val denom = (divEndDist - afterEndDist).coerceAtLeast(1e-4)
+            val frac = ((divEndDist - divergenceThresholdMeters) / denom).coerceIn(0.0, 1.0)
+            branchPoints.add(
+                GeoPoint(
+                    lat = a.lat + (b.lat - a.lat) * frac,
+                    lon = a.lon + (b.lon - a.lon) * frac
+                )
+            )
+        }
+
+        val branchLenMeters = polylineLengthMeters(branchPoints)
+        val pillAnchor = if (branchLenMeters <= 1e-4) {
+            altPoints[firstDivIdx]
+        } else {
+            val anchorOffsetMeters = if (branchLenMeters < FORK_SHORT_BRANCH_THRESHOLD_M) {
+                branchLenMeters * 0.5
+            } else {
+                val desired = targetOffsetPastForkMeters.coerceIn(minOffsetPastForkMeters, maxOffsetPastForkMeters)
+                minOf(desired, (branchLenMeters - 50.0).coerceAtLeast(branchLenMeters * 0.5))
+            }
+            walkAlongPoints(branchPoints, anchorOffsetMeters, startIdx = 0)
+        }
+
+        val activeSnap = GeoMath.snapToPolyline(resolvedFork, remainingActive, hintSegmentIndex = 0)
+        val activeSegIdx = activeSnap.segmentIndex.coerceIn(0, (remainingActive.lastIndex - 1).coerceAtLeast(0))
+        val activeAhead = walkAlongPoints(remainingActive, targetMeters = 80.0, startIdx = activeSegIdx)
+        val activeBearing = if (GeoMath.distanceMeters(remainingActive[activeSegIdx], activeAhead) >= 4.0) {
+            GeoMath.bearingDegrees(remainingActive[activeSegIdx], activeAhead)
+        } else {
+            GeoMath.segmentBearingDegrees(remainingActive, activeSegIdx) ?: 0f
+        }
+        val branchBearing = if (GeoMath.distanceMeters(resolvedFork, pillAnchor) >= 4.0) {
+            GeoMath.bearingDegrees(resolvedFork, pillAnchor)
+        } else {
+            activeBearing
+        }
+        val signedTurnDeg = GeoMath.shortestAngleDelta(activeBearing, branchBearing)
+        val side = when {
+            signedTurnDeg <= -12f -> ForkBranchSide.LEFT
+            signedTurnDeg >= 12f -> ForkBranchSide.RIGHT
+            else -> ForkBranchSide.AHEAD
+        }
+
+        val gate = ForkGateGeometry(
+            forkPoint = resolvedFork,
+            pillAnchor = pillAnchor,
+            branchBearingDeg = branchBearing,
+            activeBearingDeg = activeBearing,
+            branchSide = side
+        )
+        return ClippedAltRoute(
+            points = clipped,
+            forkPoint = resolvedFork,
+            gate = gate
         )
     }
 
