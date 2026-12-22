@@ -34,10 +34,12 @@ object AlternativeRoutePolicy {
         }
     }
 
-    const val FORK_DIVERGENCE_THRESHOLD_M = 30.0
-    const val FORK_PILL_MIN_OFFSET_M = 180.0
-    const val FORK_PILL_TARGET_OFFSET_M = 260.0
+    const val FORK_DIVERGENCE_THRESHOLD_M = 28.0
+    const val FORK_PILL_MIN_OFFSET_M = 150.0
+    const val FORK_PILL_TARGET_OFFSET_M = 240.0
     const val FORK_PILL_MAX_OFFSET_M = 350.0
+    const val FORK_SHORT_BRANCH_THRESHOLD_M = 300.0
+    const val FORK_EARLY_FALLBACK_OFFSET_M = 220.0
     const val TAP_TOLERANCE_DP = 28f
 
     /**
@@ -159,8 +161,169 @@ object AlternativeRoutePolicy {
         return altPoints[(bestStart + bestEnd) / 2]
     }
 
+    private fun polylineLengthMeters(points: List<GeoPoint>, startIdx: Int = 0, endIdx: Int = points.lastIndex): Double {
+        if (points.size < 2 || startIdx >= endIdx) return 0.0
+        var total = 0.0
+        for (i in startIdx until endIdx) {
+            total += GeoMath.distanceMeters(points[i], points[i + 1])
+        }
+        return total
+    }
+
+    private fun walkAlongPoints(points: List<GeoPoint>, targetMeters: Double, startIdx: Int = 0): GeoPoint {
+        val safeStart = startIdx.coerceIn(0, points.lastIndex)
+        if (points.size < 2 || safeStart >= points.lastIndex || targetMeters <= 0.0) {
+            return points[safeStart]
+        }
+        var walked = 0.0
+        for (i in safeStart until points.lastIndex) {
+            val a = points[i]
+            val b = points[i + 1]
+            val segLen = GeoMath.distanceMeters(a, b)
+            if (segLen <= 1e-4) continue
+            if (walked + segLen >= targetMeters) {
+                val frac = ((targetMeters - walked) / segLen).coerceIn(0.0, 1.0)
+                return GeoPoint(
+                    lat = a.lat + (b.lat - a.lat) * frac,
+                    lon = a.lon + (b.lon - a.lon) * frac
+                )
+            }
+            walked += segLen
+        }
+        return points.last()
+    }
+
     /**
-     * Places an alternative route's time-delta pill ~180–350m past the first divergence (fork)
+     * Computes the near-fork callout anchor for an alternative route's `+X min` pill (shared by
+     * Phone and Android Auto):
+     * 1. Anchors at the user's current progress along [activePoints] (`activeTraversedIndex`),
+     *    projecting onto [altPoints] so already-traversed segments behind the driver are skipped.
+     * 2. Scans forward to locate the first divergence point where [altPoints] separates from the
+     *    remaining active route by at least [divergenceThresholdMeters] (default 28m).
+     * 3. Anchors the callout along the diverged branch ~150m–350m past divergence (or at the
+     *    midpoint of the diverged branch if shorter than 300m, clamped close to the upcoming fork).
+     * 4. Falls back safely to an early-route point if routes overlap or no fork is found.
+     */
+    fun computeAltRouteCalloutPoint(
+        altPoints: List<GeoPoint>,
+        activePoints: List<GeoPoint>,
+        activeTraversedIndex: Int = 0,
+        divergenceThresholdMeters: Double = FORK_DIVERGENCE_THRESHOLD_M,
+        minOffsetPastForkMeters: Double = FORK_PILL_MIN_OFFSET_M,
+        targetOffsetPastForkMeters: Double = FORK_PILL_TARGET_OFFSET_M,
+        maxOffsetPastForkMeters: Double = FORK_PILL_MAX_OFFSET_M
+    ): GeoPoint? {
+        if (altPoints.isEmpty()) return null
+        if (altPoints.size == 1) return altPoints.first()
+
+        if (activePoints.size < 2) {
+            val totalLen = polylineLengthMeters(altPoints)
+            val earlyOffset = minOf(FORK_EARLY_FALLBACK_OFFSET_M, totalLen * 0.25)
+            return walkAlongPoints(altPoints, earlyOffset, startIdx = 0)
+        }
+
+        val clampedActiveIdx = activeTraversedIndex.coerceIn(0, activePoints.lastIndex)
+        val userPos = activePoints[clampedActiveIdx]
+        val remainingActive = if (clampedActiveIdx < activePoints.lastIndex) {
+            activePoints.subList(clampedActiveIdx, activePoints.size)
+        } else {
+            listOf(activePoints[activePoints.lastIndex - 1], activePoints.last())
+        }
+
+        // Skip any already-traversed prefix on altPoints behind the user's current progress.
+        val altStartIdx = if (clampedActiveIdx > 0) {
+            val snap = GeoMath.snapToPolyline(userPos, altPoints, hintSegmentIndex = 0)
+            val segStart = snap.segmentIndex.coerceIn(0, altPoints.lastIndex)
+            if (GeoMath.distanceMeters(altPoints[segStart], snap.snappedPoint) <= 1.0) {
+                segStart
+            } else {
+                (segStart + 1).coerceAtMost(altPoints.lastIndex)
+            }
+        } else {
+            0
+        }
+
+        // Scan forward from altStartIdx for the first divergence >= divergenceThresholdMeters.
+        var firstDivIdx = -1
+        var prevDist = 0.0
+        var firstDivDist = 0.0
+        for (i in altStartIdx..altPoints.lastIndex) {
+            val d = GeoMath.distanceToPolylineMeters(altPoints[i], remainingActive)
+            if (d >= divergenceThresholdMeters) {
+                firstDivIdx = i
+                firstDivDist = d
+                break
+            }
+            prevDist = d
+        }
+
+        if (firstDivIdx < 0) {
+            // Safe early-route fallback when routes overlap or no fork exists ahead.
+            val remLen = polylineLengthMeters(altPoints, startIdx = altStartIdx)
+            val earlyOffset = minOf(FORK_EARLY_FALLBACK_OFFSET_M, remLen * 0.25)
+            return walkAlongPoints(altPoints, earlyOffset, startIdx = altStartIdx)
+        }
+
+        // Measure the contiguous diverged branch starting at firstDivIdx.
+        var divEndIdx = firstDivIdx
+        var divEndDist = firstDivDist
+        var afterEndDist = 0.0
+        while (divEndIdx + 1 <= altPoints.lastIndex) {
+            val nextDist = GeoMath.distanceToPolylineMeters(altPoints[divEndIdx + 1], remainingActive)
+            if (nextDist >= divergenceThresholdMeters) {
+                divEndIdx++
+                divEndDist = nextDist
+            } else {
+                afterEndDist = nextDist
+                break
+            }
+        }
+
+        val branchPoints = ArrayList<GeoPoint>((divEndIdx - firstDivIdx) + 3)
+        if (firstDivIdx > altStartIdx) {
+            val a = altPoints[firstDivIdx - 1]
+            val b = altPoints[firstDivIdx]
+            val denom = (firstDivDist - prevDist).coerceAtLeast(1e-4)
+            val frac = ((divergenceThresholdMeters - prevDist) / denom).coerceIn(0.0, 1.0)
+            branchPoints.add(
+                GeoPoint(
+                    lat = a.lat + (b.lat - a.lat) * frac,
+                    lon = a.lon + (b.lon - a.lon) * frac
+                )
+            )
+        }
+        for (i in firstDivIdx..divEndIdx) {
+            branchPoints.add(altPoints[i])
+        }
+        if (divEndIdx < altPoints.lastIndex) {
+            val a = altPoints[divEndIdx]
+            val b = altPoints[divEndIdx + 1]
+            val denom = (divEndDist - afterEndDist).coerceAtLeast(1e-4)
+            val frac = ((divEndDist - divergenceThresholdMeters) / denom).coerceIn(0.0, 1.0)
+            branchPoints.add(
+                GeoPoint(
+                    lat = a.lat + (b.lat - a.lat) * frac,
+                    lon = a.lon + (b.lon - a.lon) * frac
+                )
+            )
+        }
+
+        val branchLenMeters = polylineLengthMeters(branchPoints)
+        if (branchLenMeters <= 1e-4) {
+            return altPoints[firstDivIdx]
+        }
+
+        val anchorOffsetMeters = if (branchLenMeters < FORK_SHORT_BRANCH_THRESHOLD_M) {
+            branchLenMeters * 0.5
+        } else {
+            val desired = targetOffsetPastForkMeters.coerceIn(minOffsetPastForkMeters, maxOffsetPastForkMeters)
+            minOf(desired, (branchLenMeters - 50.0).coerceAtLeast(branchLenMeters * 0.5))
+        }
+        return walkAlongPoints(branchPoints, anchorOffsetMeters, startIdx = 0)
+    }
+
+    /**
+     * Places an alternative route's time-delta pill ~150–350m past the first divergence (fork)
      * point ahead of the driver so it remains visible on screen at 3D navigation zoom.
      */
     fun findForkPillAnchor(
@@ -171,48 +334,15 @@ object AlternativeRoutePolicy {
         targetOffsetPastForkMeters: Double = FORK_PILL_TARGET_OFFSET_M,
         maxOffsetPastForkMeters: Double = FORK_PILL_MAX_OFFSET_M,
         divergenceThresholdMeters: Double = FORK_DIVERGENCE_THRESHOLD_M
-    ): GeoPoint? {
-        if (altPoints.size < 2) return altPoints.firstOrNull()
-        if (activePoints.size < 2) return altPoints[altPoints.size / 2]
-
-        val clampedStart = activeTraversedIndex.coerceIn(0, activePoints.lastIndex)
-        val remainingActive = if (clampedStart > 0) activePoints.subList(clampedStart, activePoints.size) else activePoints
-        if (remainingActive.size < 2) return altPoints[altPoints.size / 2]
-
-        // Find the first index on altPoints that diverges clearly from the remaining active route.
-        var forkIdx = -1
-        for (i in altPoints.indices) {
-            val pt = altPoints[i]
-            val distToActive = GeoMath.distanceToPolylineMeters(pt, remainingActive)
-            if (distToActive >= divergenceThresholdMeters) {
-                forkIdx = i
-                break
-            }
-        }
-
-        if (forkIdx < 0) {
-            return altPoints[altPoints.size / 2]
-        }
-
-        val targetOffset = targetOffsetPastForkMeters.coerceIn(minOffsetPastForkMeters, maxOffsetPastForkMeters)
-        val anchorStart = (forkIdx - 1).coerceAtLeast(0)
-        var walked = 0.0
-        for (i in anchorStart until altPoints.lastIndex) {
-            val a = altPoints[i]
-            val b = altPoints[i + 1]
-            val segLen = GeoMath.distanceMeters(a, b)
-            if (segLen <= 1e-4) continue
-            if (walked + segLen >= targetOffset) {
-                val frac = ((targetOffset - walked) / segLen).coerceIn(0.0, 1.0)
-                return GeoPoint(
-                    lat = a.lat + (b.lat - a.lat) * frac,
-                    lon = a.lon + (b.lon - a.lon) * frac
-                )
-            }
-            walked += segLen
-        }
-        return altPoints.last()
-    }
+    ): GeoPoint? = computeAltRouteCalloutPoint(
+        altPoints = altPoints,
+        activePoints = activePoints,
+        activeTraversedIndex = activeTraversedIndex,
+        divergenceThresholdMeters = divergenceThresholdMeters,
+        minOffsetPastForkMeters = minOffsetPastForkMeters,
+        targetOffsetPastForkMeters = targetOffsetPastForkMeters,
+        maxOffsetPastForkMeters = maxOffsetPastForkMeters
+    )
 
     /**
      * Tracks whether the driver has physically turned onto one of the displayed alternative routes

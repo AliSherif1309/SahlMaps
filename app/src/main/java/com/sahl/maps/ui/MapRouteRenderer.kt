@@ -30,11 +30,15 @@ import com.sahl.maps.data.ParkedCar
 import com.sahl.maps.data.PlaceResult
 import com.sahl.maps.data.RoadReport
 import com.sahl.maps.data.RoutePlan
+import com.sahl.maps.data.SahlMapStyles
 import com.sahl.maps.nav.AlternativeRoutePolicy
 import com.sahl.maps.nav.GeoMath
 import org.maplibre.android.maps.Style
 import org.maplibre.android.style.expressions.Expression
+import org.maplibre.android.style.layers.BackgroundLayer
 import org.maplibre.android.style.layers.CircleLayer
+import org.maplibre.android.style.layers.FillExtrusionLayer
+import org.maplibre.android.style.layers.FillLayer
 import org.maplibre.android.style.layers.Layer
 import org.maplibre.android.style.layers.LineLayer
 import org.maplibre.android.style.layers.Property
@@ -1352,6 +1356,185 @@ object MapRouteRenderer {
         }
     }
 
+    /**
+     * Resolves a safe label anchor layer ID below which route ribbons should be inserted so
+     * street names, highway shields, and POI labels remain legible on both OpenFreeMap and
+     * TomTom Vector styles.
+     */
+    private fun resolveRouteLabelAnchor(style: Style): String? {
+        if (style.getLayer("poi-landmarks") != null) return "poi-landmarks"
+        if (style.getLayer("highway-shields") != null) return "highway-shields"
+        if (style.getLayer("road-labels") != null) return "road-labels"
+        return runCatching {
+            style.layers.firstOrNull { layer ->
+                if (layer !is SymbolLayer) return@firstOrNull false
+                val id = layer.id.lowercase(java.util.Locale.ROOT)
+                !id.startsWith("sahl-") && !id.contains("oneway") && !id.contains("arrow")
+            }?.id
+        }.getOrNull()
+    }
+
+    /**
+     * Safe, defensive runtime style polish pass for TomTom Vector styles after `onStyleLoaded`:
+     * - Fixes Night-mode dark-on-dark POI/road/place text labels to crisp off-white (#E2ECE8)
+     *   with a clean dark halo (#0A1613, width 1.4f).
+     * - Subtly deepens Night background/land/water/park contrast toward Sahl's slate-emerald feel
+     *   while preserving TomTom's clean road geometry and directional arrows.
+     * - Adds subtle 3D building extrusions if the loaded TomTom vector style contains a building
+     *   footprint layer (never crashing if layer IDs or schemas differ).
+     */
+    fun polishTomTomVectorStyle(style: Style, isDark: Boolean) {
+        if (!style.isFullyLoaded) return
+        runOnMainIfLoaded(style) {
+            val layersSnapshot = runCatching { style.layers.toList() }.getOrElse { return@runOnMainIfLoaded }
+            var hasExisting3dBuildings = false
+            var buildingSourceId: String? = null
+            var buildingSourceLayer: String? = null
+
+            for (layer in layersSnapshot) {
+                runCatching {
+                    when (layer) {
+                        is BackgroundLayer -> {
+                            val role = SahlMapStyles.classifyTomTomLayer(layer.id, "background")
+                            if (isDark && role == SahlMapStyles.TomTomLayerRole.BACKGROUND) {
+                                layer.setProperties(backgroundColor(SahlMapStyles.TOMTOM_NIGHT_BG_COLOR))
+                            }
+                        }
+                        is SymbolLayer -> {
+                            val hasText = runCatching {
+                                val tf = layer.textField
+                                tf.isValue || tf.isExpression
+                            }.getOrDefault(false)
+                            val role = SahlMapStyles.classifyTomTomLayer(
+                                layerId = layer.id,
+                                layerType = "symbol",
+                                sourceLayer = runCatching { layer.sourceLayer }.getOrNull(),
+                                hasTextField = hasText
+                            )
+                            if (isDark && role == SahlMapStyles.TomTomLayerRole.TEXT_SYMBOL) {
+                                layer.setProperties(
+                                    textColor(SahlMapStyles.TOMTOM_NIGHT_TEXT_COLOR),
+                                    textHaloColor(SahlMapStyles.TOMTOM_NIGHT_TEXT_HALO_COLOR),
+                                    textHaloWidth(SahlMapStyles.TOMTOM_NIGHT_TEXT_HALO_WIDTH),
+                                    textHaloBlur(0.4f)
+                                )
+                            }
+                        }
+                        is FillExtrusionLayer -> {
+                            val role = SahlMapStyles.classifyTomTomLayer(
+                                layerId = layer.id,
+                                layerType = "fill-extrusion",
+                                sourceLayer = runCatching { layer.sourceLayer }.getOrNull()
+                            )
+                            if (role == SahlMapStyles.TomTomLayerRole.BUILDING_FOOTPRINT) {
+                                hasExisting3dBuildings = true
+                                layer.setProperties(
+                                    fillExtrusionColor(
+                                        if (isDark) SahlMapStyles.TOMTOM_NIGHT_BUILDING_3D_COLOR
+                                        else SahlMapStyles.TOMTOM_DAY_BUILDING_3D_COLOR
+                                    ),
+                                    fillExtrusionOpacity(if (isDark) 0.50f else 0.45f),
+                                    fillExtrusionVerticalGradient(true)
+                                )
+                            }
+                        }
+                        is FillLayer -> {
+                            val srcLayer = runCatching { layer.sourceLayer }.getOrNull()
+                            val role = SahlMapStyles.classifyTomTomLayer(
+                                layerId = layer.id,
+                                layerType = "fill",
+                                sourceLayer = srcLayer
+                            )
+                            when (role) {
+                                SahlMapStyles.TomTomLayerRole.WATER_FILL -> {
+                                    if (isDark) layer.setProperties(fillColor(SahlMapStyles.TOMTOM_NIGHT_WATER_COLOR))
+                                }
+                                SahlMapStyles.TomTomLayerRole.PARK_FILL -> {
+                                    if (isDark) layer.setProperties(fillColor(SahlMapStyles.TOMTOM_NIGHT_PARK_COLOR))
+                                }
+                                SahlMapStyles.TomTomLayerRole.LAND_FILL -> {
+                                    if (isDark) layer.setProperties(fillColor(SahlMapStyles.TOMTOM_NIGHT_LAND_COLOR))
+                                }
+                                SahlMapStyles.TomTomLayerRole.BUILDING_FOOTPRINT -> {
+                                    if (buildingSourceId == null && !srcLayer.isNullOrBlank()) {
+                                        val srcId = runCatching { layer.sourceId }.getOrNull()
+                                        if (!srcId.isNullOrBlank()) {
+                                            buildingSourceId = srcId
+                                            buildingSourceLayer = srcLayer
+                                        }
+                                    }
+                                    if (isDark) {
+                                        layer.setProperties(fillColor(SahlMapStyles.TOMTOM_NIGHT_BUILDING_3D_COLOR))
+                                    }
+                                }
+                                else -> Unit
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Enable subtle 3D building extrusions if the TomTom vector style includes a building footprint layer
+            if (!hasExisting3dBuildings &&
+                !buildingSourceId.isNullOrBlank() &&
+                !buildingSourceLayer.isNullOrBlank() &&
+                style.getLayer(SahlMapStyles.TOMTOM_BUILDING_3D_LAYER_ID) == null
+            ) {
+                runCatching {
+                    val extrusion = FillExtrusionLayer(
+                        SahlMapStyles.TOMTOM_BUILDING_3D_LAYER_ID,
+                        buildingSourceId!!
+                    ).apply {
+                        sourceLayer = buildingSourceLayer!!
+                        minZoom = 14f
+                        setProperties(
+                            fillExtrusionColor(
+                                if (isDark) SahlMapStyles.TOMTOM_NIGHT_BUILDING_3D_COLOR
+                                else SahlMapStyles.TOMTOM_DAY_BUILDING_3D_COLOR
+                            ),
+                            fillExtrusionHeight(
+                                Expression.min(
+                                    Expression.literal(125.0),
+                                    Expression.product(
+                                        Expression.literal(0.65),
+                                        Expression.coalesce(
+                                            Expression.get("height"),
+                                            Expression.get("render_height"),
+                                            Expression.literal(12.0)
+                                        )
+                                    )
+                                )
+                            ),
+                            fillExtrusionBase(
+                                Expression.coalesce(
+                                    Expression.get("min_height"),
+                                    Expression.get("render_min_height"),
+                                    Expression.literal(0.0)
+                                )
+                            ),
+                            fillExtrusionOpacity(
+                                Expression.interpolate(
+                                    Expression.linear(),
+                                    Expression.zoom(),
+                                    Expression.stop(14.0, 0.0),
+                                    Expression.stop(15.2, if (isDark) 0.48 else 0.44),
+                                    Expression.stop(18.5, if (isDark) 0.32 else 0.28)
+                                )
+                            ),
+                            fillExtrusionVerticalGradient(true)
+                        )
+                    }
+                    val anchor = resolveRouteLabelAnchor(style)
+                    if (anchor != null && style.getLayer(anchor) != null) {
+                        style.addLayerBelow(extrusion, anchor)
+                    } else {
+                        style.addLayer(extrusion)
+                    }
+                }
+            }
+        }
+    }
+
     fun ensureLayers(style: Style) {
         runOnMainIfLoaded(style) {
             if (style.getSource(SRC_ROUTE_BASE) != null && style.getLayer(LYR_USER_CHEVRON) != null) return@runOnMainIfLoaded
@@ -1407,20 +1590,16 @@ object MapRouteRenderer {
             addSourceIfMissing(style, GeoJsonSource(SRC_DROPPED_PIN))
             addSourceIfMissing(style, GeoJsonSource(SRC_USER))
 
-            // Anchor route layers BELOW poi-landmarks / highway-shields so labels & shields stay readable
-            val labelAnchor = when {
-                style.getLayer("poi-landmarks") != null -> "poi-landmarks"
-                style.getLayer("highway-shields") != null -> "highway-shields"
-                else -> "road-labels"
-            }
+            // Anchor route layers BELOW street/POI labels & highway shields so labels stay readable
+            val labelAnchor = resolveRouteLabelAnchor(style) ?: "road-labels"
 
-            // Unmistakable alternative routes: cool steel-blue core with crisp dark casing
+            // Calmer, thinner muted slate-blue alternative routes with dark casing
             addLayerBelowIfMissing(
                 style,
                 LineLayer(LYR_ALT_ROUTES_CASING, SRC_ALT_ROUTES).withProperties(
-                    lineColor("#091E18"),
-                    lineOpacity(0.96f),
-                    lineWidth(zoomWidthExpr(1.4f, 8 to 8.5f, 13 to 11.5f, 17 to 15.5f)),
+                    lineColor(NIGHT_ALT_ROUTE_CASING_COLOR),
+                    lineOpacity(0.92f),
+                    lineWidth(zoomWidthExpr(1.4f, 8 to 6.8f, 13 to 9.6f, 17 to 13.0f)),
                     lineCap(Property.LINE_CAP_ROUND),
                     lineJoin(Property.LINE_JOIN_ROUND)
                 ),
@@ -1429,9 +1608,9 @@ object MapRouteRenderer {
             addLayerBelowIfMissing(
                 style,
                 LineLayer(LYR_ALT_ROUTES, SRC_ALT_ROUTES).withProperties(
-                    lineColor("#5E9BB5"),
-                    lineOpacity(0.95f),
-                    lineWidth(zoomWidthExpr(1.4f, 8 to 5.5f, 13 to 7.5f, 17 to 11.5f)),
+                    lineColor(NIGHT_ALT_ROUTE_COLOR),
+                    lineOpacity(0.88f),
+                    lineWidth(zoomWidthExpr(1.4f, 8 to 4.4f, 13 to 6.4f, 17 to 9.2f)),
                     lineCap(Property.LINE_CAP_ROUND),
                     lineJoin(Property.LINE_JOIN_ROUND)
                 ),
@@ -1451,13 +1630,13 @@ object MapRouteRenderer {
                 labelAnchor
             )
 
-            // Luxury Velvet-Emerald glowing route ribbon: dark outer casing -> soft neon glow -> vivid emerald core
+            // High-contrast Active Route ribbon: soft shadow -> emerald glow -> wide dark casing (#071A15) -> vivid emerald/cyan core
             addLayerBelowIfMissing(
                 style,
                 LineLayer(LYR_ROUTE_SHADOW, SRC_ROUTE_BASE).withProperties(
                     lineColor("#030C09"),
-                    lineOpacity(0.55f),
-                    lineWidth(zoomWidthExpr(1.5f, 8 to 10.5f, 13 to 18.0f, 17 to 26.5f)),
+                    lineOpacity(0.58f),
+                    lineWidth(zoomWidthExpr(1.5f, 8 to 11.2f, 13 to 19.2f, 17 to 28.0f)),
                     lineBlur(5.0f),
                     lineTranslate(arrayOf(0f, 2.5f)),
                     lineCap(Property.LINE_CAP_ROUND),
@@ -1469,8 +1648,8 @@ object MapRouteRenderer {
                 style,
                 LineLayer("sahl-route-glow", SRC_ROUTE_BASE).withProperties(
                     lineColor("#10B981"),
-                    lineOpacity(0.34f),
-                    lineWidth(zoomWidthExpr(1.5f, 8 to 9.0f, 13 to 16.0f, 17 to 24.0f)),
+                    lineOpacity(0.32f),
+                    lineWidth(zoomWidthExpr(1.5f, 8 to 9.6f, 13 to 17.0f, 17 to 25.0f)),
                     lineBlur(8.0f),
                     lineCap(Property.LINE_CAP_ROUND),
                     lineJoin(Property.LINE_JOIN_ROUND)
@@ -1480,8 +1659,8 @@ object MapRouteRenderer {
             addLayerBelowIfMissing(
                 style,
                 LineLayer(LYR_ROUTE_CASING, SRC_ROUTE_BASE).withProperties(
-                    lineColor("#043D2E"),
-                    lineWidth(zoomWidthExpr(1.5f, 8 to 7.2f, 13 to 13.0f, 17 to 19.6f)),
+                    lineColor(NIGHT_ROUTE_CASING_COLOR),
+                    lineWidth(zoomWidthExpr(1.5f, 8 to 8.2f, 13 to 14.4f, 17 to 21.4f)),
                     lineCap(Property.LINE_CAP_ROUND),
                     lineJoin(Property.LINE_JOIN_ROUND)
                 ),
@@ -1490,8 +1669,8 @@ object MapRouteRenderer {
             addLayerBelowIfMissing(
                 style,
                 LineLayer(LYR_ROUTE_CLEAR, SRC_ROUTE_BASE).withProperties(
-                    lineColor("#1FD199"),
-                    lineWidth(zoomWidthExpr(1.5f, 8 to 5.0f, 13 to 9.8f, 17 to 15.0f)),
+                    lineColor(NIGHT_ROUTE_CLEAR_COLOR),
+                    lineWidth(zoomWidthExpr(1.5f, 8 to 5.2f, 13 to 10.2f, 17 to 15.6f)),
                     lineCap(Property.LINE_CAP_ROUND),
                     lineJoin(Property.LINE_JOIN_ROUND)
                 ),
@@ -1501,7 +1680,7 @@ object MapRouteRenderer {
                 style,
                 LineLayer(LYR_ROUTE_MOD, SRC_ROUTE_TRAFFIC_MOD).withProperties(
                     lineColor(NIGHT_ROUTE_MOD_COLOR),
-                    lineWidth(zoomWidthExpr(1.5f, 8 to 5.0f, 13 to 9.8f, 17 to 15.0f)),
+                    lineWidth(zoomWidthExpr(1.5f, 8 to 5.2f, 13 to 10.2f, 17 to 15.6f)),
                     lineCap(Property.LINE_CAP_ROUND),
                     lineJoin(Property.LINE_JOIN_ROUND)
                 ),
@@ -1511,7 +1690,7 @@ object MapRouteRenderer {
                 style,
                 LineLayer(LYR_ROUTE_SLOW, SRC_ROUTE_TRAFFIC_SLOW).withProperties(
                     lineColor(NIGHT_ROUTE_SLOW_COLOR),
-                    lineWidth(zoomWidthExpr(1.5f, 8 to 5.0f, 13 to 9.8f, 17 to 15.0f)),
+                    lineWidth(zoomWidthExpr(1.5f, 8 to 5.2f, 13 to 10.2f, 17 to 15.6f)),
                     lineCap(Property.LINE_CAP_ROUND),
                     lineJoin(Property.LINE_JOIN_ROUND)
                 ),
@@ -1521,7 +1700,7 @@ object MapRouteRenderer {
                 style,
                 LineLayer(LYR_ROUTE_HEAVY, SRC_ROUTE_TRAFFIC_HEAVY).withProperties(
                     lineColor(NIGHT_ROUTE_HEAVY_COLOR),
-                    lineWidth(zoomWidthExpr(1.5f, 8 to 5.0f, 13 to 9.8f, 17 to 15.0f)),
+                    lineWidth(zoomWidthExpr(1.5f, 8 to 5.2f, 13 to 10.2f, 17 to 15.6f)),
                     lineCap(Property.LINE_CAP_ROUND),
                     lineJoin(Property.LINE_JOIN_ROUND)
                 ),
@@ -2033,6 +2212,10 @@ object MapRouteRenderer {
         return forwardM >= fastMoveM || elapsedMs >= minIntervalMs
     }
 
+    internal const val NIGHT_ROUTE_CASING_COLOR = "#071A15"
+    internal const val NIGHT_ROUTE_CLEAR_COLOR = "#1FD199"
+    internal const val NIGHT_ALT_ROUTE_CASING_COLOR = "#091916"
+    internal const val NIGHT_ALT_ROUTE_COLOR = "#4E6B7A"
     internal const val NIGHT_ROUTE_MOD_COLOR = "#FFB300"
     internal const val NIGHT_ROUTE_SLOW_COLOR = "#FF6D00"
     internal const val NIGHT_ROUTE_HEAVY_COLOR = "#FF3B30"
@@ -2147,13 +2330,13 @@ object MapRouteRenderer {
         runCatching {
             val (modColor, slowColor, heavyColor) = routeTrafficColors(isDark)
             if (isDark) {
-                style.getLayerAs<LineLayer>(LYR_ALT_ROUTES_CASING)?.setProperties(lineColor("#091E18"), lineOpacity(0.96f))
-                style.getLayerAs<LineLayer>(LYR_ALT_ROUTES)?.setProperties(lineColor("#5E9BB5"), lineOpacity(0.95f))
+                style.getLayerAs<LineLayer>(LYR_ALT_ROUTES_CASING)?.setProperties(lineColor(NIGHT_ALT_ROUTE_CASING_COLOR), lineOpacity(0.92f))
+                style.getLayerAs<LineLayer>(LYR_ALT_ROUTES)?.setProperties(lineColor(NIGHT_ALT_ROUTE_COLOR), lineOpacity(0.88f))
                 style.getLayerAs<LineLayer>(LYR_ROUTE_TRAVERSED)?.setProperties(lineColor("#1A3A32"), lineOpacity(0.10f))
-                style.getLayerAs<LineLayer>(LYR_ROUTE_SHADOW)?.setProperties(lineColor("#030C09"), lineOpacity(0.55f))
-                style.getLayerAs<LineLayer>(LYR_ROUTE_GLOW)?.setProperties(lineColor("#10B981"), lineOpacity(0.34f))
-                style.getLayerAs<LineLayer>(LYR_ROUTE_CASING)?.setProperties(lineColor("#043D2E"))
-                style.getLayerAs<LineLayer>(LYR_ROUTE_CLEAR)?.setProperties(lineColor("#1FD199"))
+                style.getLayerAs<LineLayer>(LYR_ROUTE_SHADOW)?.setProperties(lineColor("#030C09"), lineOpacity(0.58f))
+                style.getLayerAs<LineLayer>(LYR_ROUTE_GLOW)?.setProperties(lineColor("#10B981"), lineOpacity(0.32f))
+                style.getLayerAs<LineLayer>(LYR_ROUTE_CASING)?.setProperties(lineColor(NIGHT_ROUTE_CASING_COLOR))
+                style.getLayerAs<LineLayer>(LYR_ROUTE_CLEAR)?.setProperties(lineColor(NIGHT_ROUTE_CLEAR_COLOR))
                 style.getLayerAs<LineLayer>(LYR_ROUTE_MOD)?.setProperties(lineColor(modColor))
                 style.getLayerAs<LineLayer>(LYR_ROUTE_SLOW)?.setProperties(lineColor(slowColor))
                 style.getLayerAs<LineLayer>(LYR_ROUTE_HEAVY)?.setProperties(lineColor(heavyColor))
@@ -2645,7 +2828,7 @@ object MapRouteRenderer {
             return
         }
         val labels = alternatives.mapIndexed { idx, alt -> formatEta(alt, idx, idx == selectedIndex) }
-        val forkBucket = if (isNavigating) activeTraversedIndex / 10 else -1
+        val forkBucket = if (isNavigating) activeTraversedIndex / 5 else 0
         val sig = "$selectedIndex|$isDark|$isNavigating|$forkBucket|${alternatives.size}|${labels.joinToString("|")}|${alternatives.first().lengthMeters}"
         if (sig == st.lastAltPillsSig) return
         st.lastAltPillsSig = sig
@@ -2660,18 +2843,11 @@ object MapRouteRenderer {
                 // so only actionable alternative fork deltas appear on screen.
                 if (isNavigating && idx == selectedIndex) return@forEachIndexed
                 val anchor = if (idx != selectedIndex && !activeRoutePts.isNullOrEmpty()) {
-                    if (isNavigating) {
-                        AlternativeRoutePolicy.findForkPillAnchor(
-                            altPoints = alt.points,
-                            activePoints = activeRoutePts,
-                            activeTraversedIndex = activeTraversedIndex
-                        )
-                    } else {
-                        AlternativeRoutePolicy.findDivergentMidpointAnchor(
-                            altPoints = alt.points,
-                            primaryPoints = activeRoutePts
-                        )
-                    }
+                    AlternativeRoutePolicy.computeAltRouteCalloutPoint(
+                        altPoints = alt.points,
+                        activePoints = activeRoutePts,
+                        activeTraversedIndex = if (isNavigating) activeTraversedIndex else 0
+                    )
                 } else {
                     val otherPts = alternatives.mapIndexedNotNull { oIdx, other ->
                         if (oIdx == idx) null else other.points

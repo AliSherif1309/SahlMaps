@@ -140,11 +140,9 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="8dp"
+                android:clipChildren="false"
                 android:clipToPadding="false"
-                android:fadingEdge="horizontal"
-                android:fadingEdgeLength="36dp"
-                android:paddingEnd="28dp"
-                android:requiresFadingEdge="horizontal"
+                android:overScrollMode="ifContentScrolls"
                 android:scrollbars="none">
 
                 <LinearLayout
@@ -155,143 +153,81 @@
                     android:gravity="center_vertical"
                     android:orientation="horizontal"
                     android:paddingStart="2dp"
-                    android:paddingTop="2dp"
-                    android:paddingEnd="12dp"
-                    android:paddingBottom="2dp">
+                    android:paddingTop="4dp"
+                    android:paddingEnd="14dp"
+                    android:paddingBottom="4dp">
 
                     <com.google.android.material.chip.Chip
                         android:id="@+id/chipHome"
+                        style="@style/Widget.SahlMaps.QuickChip"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_marginEnd="8dp"
                         android:text="@string/chip_home"
-                        android:textColor="@color/sahl_text_dark"
-                        app:chipBackgroundColor="#EB0B1F19"
-                        app:chipCornerRadius="18dp"
-                        app:chipIcon="@drawable/ic_home"
-                        app:chipIconSize="16dp"
-                        app:chipIconTint="@color/sahl_warm_gold"
-                        app:chipMinHeight="38dp"
-                        app:chipStrokeColor="#40E5BC54"
-                        app:chipStrokeWidth="1dp"
-                        app:elevation="3dp" />
+                        app:chipIcon="@drawable/ic_home" />
 
                     <com.google.android.material.chip.Chip
                         android:id="@+id/chipWork"
+                        style="@style/Widget.SahlMaps.QuickChip"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_marginEnd="8dp"
                         android:text="@string/chip_work"
-                        android:textColor="@color/sahl_text_dark"
-                        app:chipBackgroundColor="#EB0B1F19"
-                        app:chipCornerRadius="18dp"
-                        app:chipIcon="@drawable/ic_work"
-                        app:chipIconSize="16dp"
-                        app:chipIconTint="@color/sahl_warm_gold"
-                        app:chipMinHeight="38dp"
-                        app:chipStrokeColor="#40E5BC54"
-                        app:chipStrokeWidth="1dp"
-                        app:elevation="3dp" />
+                        app:chipIcon="@drawable/ic_work" />
 
                     <com.google.android.material.chip.Chip
                         android:id="@+id/chipMyCar"
+                        style="@style/Widget.SahlMaps.QuickChip"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_marginEnd="8dp"
                         android:text="@string/chip_my_car"
-                        android:textColor="@color/sahl_text_dark"
                         android:visibility="gone"
-                        app:chipBackgroundColor="#EB0E2A22"
-                        app:chipCornerRadius="18dp"
-                        app:chipIcon="@drawable/ic_parking"
-                        app:chipIconSize="16dp"
-                        app:chipIconTint="@color/sahl_warm_gold"
-                        app:chipMinHeight="38dp"
-                        app:chipStrokeColor="#66E5BC54"
-                        app:chipStrokeWidth="1dp"
-                        app:elevation="3dp" />
+                        app:chipIcon="@drawable/ic_parking" />
 
                     <com.google.android.material.chip.Chip
                         android:id="@+id/chipMosque"
+                        style="@style/Widget.SahlMaps.QuickChip"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_marginEnd="8dp"
                         android:text="@string/chip_mosque"
-                        android:textColor="@color/sahl_text_dark"
-                        app:chipBackgroundColor="#EB0E2A22"
-                        app:chipCornerRadius="18dp"
-                        app:chipEndPadding="14dp"
-                        app:chipIcon="@drawable/ic_mosque"
-                        app:chipIconSize="16dp"
-                        app:chipIconTint="@color/sahl_warm_gold"
-                        app:chipMinHeight="38dp"
-                        app:chipStartPadding="10dp"
-                        app:chipStrokeColor="#66E5BC54"
-                        app:chipStrokeWidth="1dp"
-                        app:elevation="3dp" />
+                        app:chipIcon="@drawable/ic_mosque" />
 
                     <com.google.android.material.chip.Chip
                         android:id="@+id/chipFuel"
+                        style="@style/Widget.SahlMaps.QuickChip"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_marginEnd="8dp"
                         android:text="@string/chip_fuel"
-                        android:textColor="@color/sahl_text_dark"
-                        app:chipBackgroundColor="@color/sahl_glass_elevated_dark"
-                        app:chipCornerRadius="18dp"
-                        app:chipIcon="@drawable/ic_fuel"
-                        app:chipIconSize="16dp"
-                        app:chipIconTint="@color/sahl_warm_gold"
-                        app:chipStrokeColor="@color/sahl_hairline_dark"
-                        app:chipStrokeWidth="1dp"
-                        app:elevation="3dp" />
+                        app:chipIcon="@drawable/ic_fuel" />
 
                     <com.google.android.material.chip.Chip
                         android:id="@+id/chipCoffee"
+                        style="@style/Widget.SahlMaps.QuickChip"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_marginEnd="8dp"
                         android:text="@string/stop_coffee"
-                        android:textColor="@color/sahl_text_dark"
-                        app:chipBackgroundColor="@color/sahl_glass_elevated_dark"
-                        app:chipCornerRadius="18dp"
-                        app:chipIcon="@drawable/ic_coffee"
-                        app:chipIconSize="16dp"
-                        app:chipIconTint="@color/sahl_warm_gold"
-                        app:chipStrokeColor="@color/sahl_hairline_dark"
-                        app:chipStrokeWidth="1dp"
-                        app:elevation="3dp" />
+                        app:chipIcon="@drawable/ic_coffee" />
 
                     <com.google.android.material.chip.Chip
                         android:id="@+id/chipPharmacy"
+                        style="@style/Widget.SahlMaps.QuickChip"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_marginEnd="8dp"
                         android:text="@string/stop_pharmacy"
-                        android:textColor="@color/sahl_text_dark"
-                        app:chipBackgroundColor="@color/sahl_glass_elevated_dark"
-                        app:chipCornerRadius="18dp"
-                        app:chipIcon="@drawable/ic_pharmacy"
-                        app:chipIconSize="16dp"
-                        app:chipIconTint="@color/sahl_warm_gold"
-                        app:chipStrokeColor="@color/sahl_hairline_dark"
-                        app:chipStrokeWidth="1dp"
-                        app:elevation="3dp" />
+                        app:chipIcon="@drawable/ic_pharmacy" />
 
                     <com.google.android.material.chip.Chip
                         android:id="@+id/chipParking"
+                        style="@style/Widget.SahlMaps.QuickChip"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:text="@string/chip_save_parking"
-                        android:textColor="@color/sahl_text_dark"
-                        app:chipBackgroundColor="@color/sahl_glass_elevated_dark"
-                        app:chipCornerRadius="18dp"
-                        app:chipIcon="@drawable/ic_parking"
-                        app:chipIconSize="16dp"
-                        app:chipIconTint="@color/sahl_warm_gold"
-                        app:chipStrokeColor="@color/sahl_hairline_dark"
-                        app:chipStrokeWidth="1dp"
-                        app:elevation="3dp" />
+                        app:chipIcon="@drawable/ic_parking" />
                 </LinearLayout>
             </HorizontalScrollView>
 

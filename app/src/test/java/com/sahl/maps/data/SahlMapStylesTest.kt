@@ -22,12 +22,16 @@ class SahlMapStylesTest {
         assertTrue(json.contains("test-key-123"))
         assertTrue(json.contains("\"fill-extrusion\""))
         assertTrue(json.contains("\"exponential\""))
+        assertTrue(json.contains("\"road-service\""))
         assertTrue(json.contains("\"road-minor-casing\""))
         assertTrue(json.contains("\"road-secondary\""))
         assertTrue(json.contains("\"road-primary\""))
         assertTrue(json.contains("\"symbol-spacing\""))
-        for (hex in listOf("#071813", "#07282A", "#0B241D", "#1B4B3E", "#235F4F", "#4F462E", "#061510", "#E5BC54")) {
-            assertTrue("Missing Velvet-Emerald color $hex", json.contains(hex))
+        for (hex in listOf("#071813", "#07282A", "#0B241D", "#2E423E", "#131F1D", "#243431", "#1D2B28", "#101917", "#1B2825", "#172321", "#E5BC54")) {
+            assertTrue("Missing calm slate-emerald color $hex", json.contains(hex))
+        }
+        for (neon in listOf("#4EA68B", "#3C8C74", "#2E6E5B", "#235F4F", "#225848")) {
+            assertFalse("Neon cyan/teal base road hex $neon must not appear in Night style", json.contains(neon, ignoreCase = true))
         }
         assertTrue("3D buildings should fade to dark-emerald translucent opacity", json.contains("0.54"))
     }
@@ -202,8 +206,11 @@ class SahlMapStylesTest {
             systemDarkMode = true,
             highContrastCar = true
         )
-        for (hex in listOf("#091E18", "#2E6E5B", "#3C8C74", "#4EA68B", "#8A764A", "#FFFFFF")) {
-            assertTrue("Missing boosted night car contrast color $hex", json.contains(hex))
+        for (hex in listOf("#091E18", "#334945", "#293B37", "#21312E", "#1E2D2A", "#131F1D", "#101917", "#FFFFFF")) {
+            assertTrue("Missing calm car slate-emerald color $hex", json.contains(hex))
+        }
+        for (neon in listOf("#4EA68B", "#3C8C74", "#2E6E5B")) {
+            assertFalse("Neon cyan hex $neon must not appear in Night car style", json.contains(neon, ignoreCase = true))
         }
         val obj = JSONObject(json)
         val roadLabels = (0 until obj.getJSONArray("layers").length())
