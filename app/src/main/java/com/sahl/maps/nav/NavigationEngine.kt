@@ -49,7 +49,8 @@ class NavigationEngine(
     private val enableVoice: Boolean = true,
     private val roadReports: RoadReportsStore? = null,
     private val cameraStore: CameraStore? = null,
-    private val googleClient: GoogleRoutesClient = GoogleRoutesClient()
+    private val googleClient: GoogleRoutesClient = GoogleRoutesClient(),
+    voiceOverride: VoiceGuidance? = null
 ) {
 
     private val _notices = MutableSharedFlow<String>(extraBufferCapacity = 4)
@@ -58,7 +59,8 @@ class NavigationEngine(
     private val navDispatcher = Dispatchers.Default.limitedParallelism(1)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val computeScope = CoroutineScope(SupervisorJob() + navDispatcher)
-    private val voice: VoiceGuidance? = if (enableVoice) runCatching { VoiceGuidance(appContext) }.getOrNull() else null
+    private val voice: VoiceGuidance? = voiceOverride
+        ?: if (enableVoice) runCatching { VoiceGuidance(appContext) }.getOrNull() else null
     private val routeIdCounter = AtomicLong(1L)
     private val routingGeneration = AtomicLong(0L)
     private var routingJob: Job? = null
@@ -219,6 +221,9 @@ class NavigationEngine(
     fun setVoiceMuted(muted: Boolean) {
         prefs.voiceEnabled = !muted
         _state.update { it.copy(voiceMuted = muted) }
+        if (muted) {
+            runCatching { voice?.stop() }
+        }
     }
 
     fun toggleVoiceMute(): Boolean {
@@ -917,7 +922,7 @@ class NavigationEngine(
             val freeOverLimit = freeLevel == SpeedAlertLevel.OVER_RED
             val effectiveFreeBearing = if (hasValidBearing) safeBearing else cur.bearingDegrees
             val nowMs = System.currentTimeMillis()
-            val camAlert = if (isCarMode && !fromSimulation && prefs.speedAlertsEnabled &&
+            val camEval = if (isCarMode && !fromSimulation && prefs.speedAlertsEnabled &&
                 (CameraAlertEngine.isFreeDriveCoPilotSpeed(speedKmh) || activeCameraId != null)
             ) {
                 evaluateApproachingCamera(
@@ -932,6 +937,7 @@ class NavigationEngine(
                     accuracyMeters = safeAccuracy
                 )
             } else null
+            val camAlert = camEval?.alert
             _state.update {
                 it.copy(
                     currentLocation = point,
@@ -1221,7 +1227,7 @@ class NavigationEngine(
         )
 
         val isCarMode = cur.travelMode == TravelMode.CAR
-        val camAlert = if (isCarMode && !fromSimulation && prefs.speedAlertsEnabled) {
+        val camEval = if (isCarMode && !fromSimulation && prefs.speedAlertsEnabled) {
             val turnPoints = route.steps.drop(stepIdx).map { it.point }
             evaluateApproachingCamera(
                 point = snappedPos,
@@ -1233,9 +1239,12 @@ class NavigationEngine(
                 routePoints = route.points,
                 traversedIndex = effectiveTraversed,
                 accuracyMeters = safeAccuracy,
-                upcomingTurnPoints = turnPoints
+                upcomingTurnPoints = turnPoints,
+                imminentTurnMeters = distToStep,
+                deferVoice = true
             )
         } else null
+        val camAlert = camEval?.alert
 
         // Auto-dismiss stale faster-route suggestion after 90s
         val clearStaleFasterRoute = cur.fasterRoute != null &&
@@ -1301,12 +1310,31 @@ class NavigationEngine(
                 isReroute = true
             )
         } else {
-            announceTieredPromptIfNeeded()
+            val deferredCamCue = camEval?.voiceCue
+            if (distToStep <= IMMINENT_TURN_DISTANCE_M) {
+                // Imminent turn takes precedence; camera alert queues behind it via QUEUE_ADD.
+                announceTieredPromptIfNeeded()
+                deferredCamCue?.let { speakSafely(it.text, it.priority) }
+            } else {
+                // Camera alert speaks first at HIGH; far turn/incident/report queue cleanly via QUEUE_ADD.
+                deferredCamCue?.let { speakSafely(it.text, it.priority) }
+                announceTieredPromptIfNeeded()
+            }
             announceUpcomingIncidentIfNeeded()
             announceUpcomingReportIfNeeded()
             checkFasterRouteIfDue(now)
         }
     }
+
+    private data class CameraVoiceCue(
+        val text: String,
+        val priority: VoiceGuidance.Priority
+    )
+
+    private data class CameraEvaluation(
+        val alert: CameraAlertState?,
+        val voiceCue: CameraVoiceCue? = null
+    )
 
     private fun evaluateApproachingCamera(
         point: GeoPoint,
@@ -1318,8 +1346,10 @@ class NavigationEngine(
         routePoints: List<GeoPoint>?,
         traversedIndex: Int,
         accuracyMeters: Float = 0f,
-        upcomingTurnPoints: List<GeoPoint>? = null
-    ): CameraAlertState? {
+        upcomingTurnPoints: List<GeoPoint>? = null,
+        imminentTurnMeters: Int? = null,
+        deferVoice: Boolean = false
+    ): CameraEvaluation? {
         val store = cameraStore ?: return null
         val allCameras = store.getAllCameras()
         if (allCameras.isEmpty()) return null
@@ -1351,6 +1381,7 @@ class NavigationEngine(
         }
 
         // 2. Voice cooldown gated separately so TTS speaks once per 90s while banner counts down
+        var deferredCue: CameraVoiceCue? = null
         val lastSpoken = cameraAlertCooldowns[visibleAlert.camera.id]
         if (lastSpoken == null || (nowMs - lastSpoken) >= CameraAlertEngine.DEFAULT_COOLDOWN_MS) {
             cameraAlertCooldowns[visibleAlert.camera.id] = nowMs
@@ -1359,18 +1390,25 @@ class NavigationEngine(
                 cameraAlertCooldowns.entries.removeIf { (nowMs - it.value) > CameraAlertEngine.DEFAULT_COOLDOWN_MS * 2 }
             }
             if (!voiceMuted) {
-                val roundedDist = roundVoiceDistance(visibleAlert.distanceMeters)
-                speakSafely(
-                    appContext.getString(
-                        R.string.camera_ahead_spoken,
-                        cameraTypeLabel(visibleAlert.camera.type),
-                        roundedDist
-                    ),
-                    VoiceGuidance.Priority.HIGH
+                val camLabel = cameraTypeLabel(visibleAlert.camera.type)
+                val spokenText = if (visibleAlert.distanceMeters < IMMEDIATE_VOICE_DISTANCE_M) {
+                    appContext.getString(R.string.camera_ahead_now_spoken, camLabel)
+                } else {
+                    val roundedDist = roundVoiceDistance(visibleAlert.distanceMeters)
+                    appContext.getString(R.string.camera_ahead_spoken, camLabel, roundedDist)
+                }
+                val camPriority = cameraAlertPriority(
+                    isNavigating = routePoints != null,
+                    distanceToNextStepMeters = imminentTurnMeters
                 )
+                if (deferVoice) {
+                    deferredCue = CameraVoiceCue(spokenText, camPriority)
+                } else {
+                    speakSafely(spokenText, camPriority)
+                }
             }
         }
-        return visibleAlert
+        return CameraEvaluation(visibleAlert, deferredCue)
     }
 
     private fun detectCountryCodeIfNeeded(point: GeoPoint) {
@@ -1443,10 +1481,12 @@ class NavigationEngine(
         val rep = st.upcomingReport ?: return
         val dist = st.distanceToUpcomingReportMeters ?: return
         if (announcedReportIds.add(rep.id)) {
-            speakSafely(
-                appContext.getString(R.string.report_ahead_spoken, hazardLabel(rep.kind), roundVoiceDistance(dist)),
-                VoiceGuidance.Priority.NORMAL
-            )
+            val spoken = if (dist < IMMEDIATE_VOICE_DISTANCE_M) {
+                appContext.getString(R.string.report_ahead_now_spoken, hazardLabel(rep.kind))
+            } else {
+                appContext.getString(R.string.report_ahead_spoken, hazardLabel(rep.kind), roundVoiceDistance(dist))
+            }
+            speakSafely(spoken, VoiceGuidance.Priority.NORMAL)
         }
     }
 
@@ -1527,7 +1567,11 @@ class NavigationEngine(
                         )
                     }
                     if (!_state.value.voiceMuted) {
-                        speakSafely(appContext.getString(R.string.faster_route_spoken, savedMin), VoiceGuidance.Priority.NORMAL)
+                        val durationText = formatMinutesSaved(savedMin, isArabicLocale())
+                        speakSafely(
+                            appContext.getString(R.string.faster_route_spoken_duration_fmt, durationText),
+                            VoiceGuidance.Priority.NORMAL
+                        )
                     }
                 } else {
                     _state.update {
@@ -1656,56 +1700,31 @@ class NavigationEngine(
             st.remainingDistanceMeters in 1..ARRIVAL_SIDE_CALLOUT_MAX_M &&
             (step.maneuver == ManeuverKind.ARRIVE ||
                 (st.route != null && st.currentStepIndex >= st.route.steps.lastIndex))
-        val tierNow = when {
-            isArrivalApproach -> ARRIVAL_SIDE_CALLOUT_MAX_M
-            isHighway -> 85
-            else -> 55
-        }
-        val tierNear = if (isHighway || isRoundabout) 250 else 180
-        val tierMid = if (isHighway) 600 else 500
-        val tierFar = if (isHighway) 1500 else 900
-
         val effectiveStepDist = if (isArrivalApproach) min(d, st.remainingDistanceMeters) else d
-        val tier = when {
-            effectiveStepDist <= tierNow -> TIER_NOW_M
-            d <= tierNear -> TIER_150_M
-            d <= tierMid -> TIER_500_M
-            isHighway && d <= tierFar -> TIER_FAR_M
-            spokenTiersForStep.isEmpty() -> TIER_INITIAL
-            else -> return
+        val tier = selectPromptTier(
+            distanceMeters = d,
+            effectiveStepDistMeters = effectiveStepDist,
+            isHighway = isHighway,
+            isRoundabout = isRoundabout,
+            isArrivalApproach = isArrivalApproach,
+            spokenTiers = spokenTiersForStep
+        ) ?: return
+
+        val isArabic = isArabicLocale()
+        val baseSpoken = formatSpokenStep(step, isArabic)
+        val spoken = if (isArrivalApproach) {
+            VoiceGuidance.appendArrivalSideCue(baseSpoken, st.arrivalSideCue, isArabic)
+        } else {
+            baseSpoken
         }
-        if (spokenTiersForStep.add(tier)) {
-            val isArabic = isArabicLocale()
-            val baseSpoken = formatSpokenStep(step, isArabic)
-            val spoken = if (isArrivalApproach) {
-                VoiceGuidance.appendArrivalSideCue(baseSpoken, st.arrivalSideCue, isArabic)
-            } else {
-                baseSpoken
-            }
-            val rounded = roundVoiceDistance(d)
-            val prompt = when (tier) {
-                TIER_NOW_M -> spoken
-                TIER_150_M, TIER_500_M, TIER_FAR_M -> {
-                    if (rounded >= 1000) {
-                        val kmText = String.format(Locale.US, "%.1f", rounded / 1000.0)
-                        if (isArabic) "بعد $kmText كيلومتر، $spoken" else "In $kmText kilometers, $spoken"
-                    } else {
-                        appContext.getString(R.string.voice_in_meters_fmt, rounded, spoken)
-                    }
-                }
-                TIER_INITIAL -> {
-                    if (rounded >= 1000) {
-                        val kmText = String.format(Locale.US, "%.1f", rounded / 1000.0)
-                        if (isArabic) "واصل السير لمسافة $kmText كيلومتر، ثم $spoken" else "Continue for $kmText kilometers, then $spoken"
-                    } else if (rounded >= 150) {
-                        appContext.getString(R.string.voice_in_meters_fmt, rounded, spoken)
-                    } else spoken
-                }
-                else -> spoken
-            }
-            val prio = if (tier == TIER_NOW_M) VoiceGuidance.Priority.CRITICAL else VoiceGuidance.Priority.NORMAL
-            speakSafely(prompt, prio)
-        }
+        val prompt = formatTurnPrompt(
+            tier = tier,
+            distanceMeters = effectiveStepDist,
+            spokenStep = spoken,
+            isArabic = isArabic
+        )
+        val prio = turnPromptPriority(tier = tier, distanceMeters = effectiveStepDist)
+        speakSafely(prompt, prio)
     }
 
     sealed class ParsedGeoTarget {
@@ -1801,8 +1820,289 @@ class NavigationEngine(
             return false
         }
 
+        private val RAW_ENUM_INSTRUCTION_REGEX = Regex("""^[A-Z]+_[A-Z0-9_]+$""")
+        private val ROUNDABOUT_ABBREV_REGEX = Regex("""\bR\s*/\s*A\b""", RegexOption.IGNORE_CASE)
+        private val SPACED_SLASH_REGEX = Regex("""\s+/\s+""")
+        private val TIGHT_WORD_SLASH_REGEX = Regex("""(\b\p{L}+)/(\p{L}+\b)""")
+        private val AMPERSAND_REGEX = Regex("""\s*&\s*""")
+        private val QATAR_RING_ROAD_REGEX = Regex("""\b([A-G])\s*-\s*Ring\b""", RegexOption.IGNORE_CASE)
+        private val ST_ABBREV_REGEX = Regex(
+            """\bSt\.?(?=$|\s*[,،;:]|\s+(?:to|toward|towards|for|via|then|and|or|north|south|east|west|onto|into|after|before|near|at|in|on)\b|\s+\d)""",
+            RegexOption.IGNORE_CASE
+        )
+        private val DR_ABBREV_REGEX = Regex(
+            """\bDr\.?(?=$|\s*[,،;:]|\s+(?:to|toward|towards|for|via|then|and|or|north|south|east|west|onto|into|after|before|near|at|in|on)\b|\s+\d)""",
+            RegexOption.IGNORE_CASE
+        )
+        private val RD_ABBREV_REGEX = Regex("""\bRd\.?(?=$|[\s,،;:])""", RegexOption.IGNORE_CASE)
+        private val AVE_ABBREV_REGEX = Regex("""\bAve\.?(?=$|[\s,،;:])""", RegexOption.IGNORE_CASE)
+        private val BLVD_ABBREV_REGEX = Regex("""\bBlvd\.?(?=$|[\s,،;:])""", RegexOption.IGNORE_CASE)
+        private val EXPY_ABBREV_REGEX = Regex("""\bExpy\.?(?=$|[\s,،;:])""", RegexOption.IGNORE_CASE)
+        private val HWY_ABBREV_REGEX = Regex("""\bHwy\.?(?=$|[\s,،;:])""", RegexOption.IGNORE_CASE)
+        private val PKWY_ABBREV_REGEX = Regex("""\bPkwy\.?(?=$|[\s,،;:])""", RegexOption.IGNORE_CASE)
+        private val JCT_ABBREV_REGEX = Regex("""\bJct\.?(?=$|[\s,،;:])""", RegexOption.IGNORE_CASE)
+        private val EN_CARDINAL_EXIT_REGEX = Regex("""\b(take)\s+exit\s+(\d+)\b""", RegexOption.IGNORE_CASE)
+        private val AR_CARDINAL_EXIT_REGEX = Regex("""المخرج\s+(\d+)""")
+
+        /**
+         * Formats roundabout exits as natural ordinals (`2nd exit` / `المخرج الثاني`).
+         */
+        internal fun formatRoundaboutExitOrdinal(exit: Int, isArabic: Boolean): String {
+            val n = exit.coerceAtLeast(1)
+            if (isArabic) {
+                return when (n) {
+                    1 -> "المخرج الأول"
+                    2 -> "المخرج الثاني"
+                    3 -> "المخرج الثالث"
+                    4 -> "المخرج الرابع"
+                    5 -> "المخرج الخامس"
+                    6 -> "المخرج السادس"
+                    7 -> "المخرج السابع"
+                    8 -> "المخرج الثامن"
+                    9 -> "المخرج التاسع"
+                    10 -> "المخرج العاشر"
+                    else -> "المخرج رقم $n"
+                }
+            }
+            val mod100 = n % 100
+            val suffix = if (mod100 in 11..13) {
+                "th"
+            } else {
+                when (n % 10) {
+                    1 -> "st"
+                    2 -> "nd"
+                    3 -> "rd"
+                    else -> "th"
+                }
+            }
+            return "${n}${suffix} exit"
+        }
+
+        /**
+         * Cleans navigation text for bilingual Arabic/English TTS with Qatar/GCC road
+         * abbreviation expansion (`St`/`St.` -> `Street`, `Rd` -> `Road`, `R/A` -> `Roundabout`,
+         * `D-Ring`/`C-Ring`, dual-name `/` separators, and `&` -> `and`/`و`).
+         */
+        internal fun sanitizeForSpeech(text: String, isArabic: Boolean): String {
+            val trimmed = text.trim()
+            if (trimmed.isEmpty()) return ""
+            if (RAW_ENUM_INSTRUCTION_REGEX.matches(trimmed)) {
+                return TomTomClient.humanizeManeuver(trimmed, isArabic)
+            }
+            val sep = if (isArabic) "، " else ", "
+            var out = trimmed
+            // Expand R/A before generic slash cleanup.
+            out = ROUNDABOUT_ABBREV_REGEX.replace(out, "Roundabout")
+            // Clean dual-name "/" separators without touching km/h or كم/س.
+            out = SPACED_SLASH_REGEX.replace(out, sep)
+            out = TIGHT_WORD_SLASH_REGEX.replace(out) { m ->
+                val left = m.groupValues[1]
+                val right = m.groupValues[2]
+                if ((left.equals("km", ignoreCase = true) && right.equals("h", ignoreCase = true)) ||
+                    (left == "كم" && right == "س")
+                ) {
+                    m.value
+                } else {
+                    "$left$sep$right"
+                }
+            }
+            // Expand ampersands to spoken conjunctions.
+            out = AMPERSAND_REGEX.replace(out, if (isArabic) " و " else " and ")
+            // Pronounce Doha ring roads cleanly ("D-Ring Rd" -> "D Ring Road").
+            out = QATAR_RING_ROAD_REGEX.replace(out) { m ->
+                "${m.groupValues[1].uppercase(Locale.ROOT)} Ring"
+            }
+            // Expand common Qatar/GCC street & road abbreviations safely.
+            out = ST_ABBREV_REGEX.replace(out, "Street")
+            out = RD_ABBREV_REGEX.replace(out, "Road")
+            out = AVE_ABBREV_REGEX.replace(out, "Avenue")
+            out = BLVD_ABBREV_REGEX.replace(out, "Boulevard")
+            out = EXPY_ABBREV_REGEX.replace(out, "Expressway")
+            out = HWY_ABBREV_REGEX.replace(out, "Highway")
+            out = PKWY_ABBREV_REGEX.replace(out, "Parkway")
+            out = DR_ABBREV_REGEX.replace(out, "Drive")
+            out = JCT_ABBREV_REGEX.replace(out, "Junction")
+            // Upgrade cardinal roundabout exits in prebuilt instructions to natural ordinals.
+            out = if (isArabic) {
+                AR_CARDINAL_EXIT_REGEX.replace(out) { m ->
+                    val n = m.groupValues[1].toIntOrNull()
+                    if (n != null && n > 0) formatRoundaboutExitOrdinal(n, isArabic = true) else m.value
+                }
+            } else {
+                EN_CARDINAL_EXIT_REGEX.replace(out) { m ->
+                    val verb = m.groupValues[1]
+                    val n = m.groupValues[2].toIntOrNull()
+                    if (n != null && n > 0) "$verb the ${formatRoundaboutExitOrdinal(n, isArabic = false)}" else m.value
+                }
+            }
+            return out
+                .replace(Regex("""\s+"""), " ")
+                .replace(Regex("""\s*([,،])\s*"""), sep)
+                .replace(Regex("""(?:[,،]\s*){2,}"""), sep)
+                .trim()
+        }
+
+        internal fun formatSpokenKilometers(roundedMeters: Int, isArabic: Boolean): String {
+            val tenths = (roundedMeters.coerceAtLeast(1000) / 100)
+            val whole = tenths / 10
+            val frac = tenths % 10
+            if (isArabic) {
+                return when {
+                    tenths == 10 -> "كيلومتر واحد"
+                    tenths == 20 -> "كيلومترين"
+                    frac == 0 && whole in 3..10 -> "$whole كيلومترات"
+                    frac == 0 -> "$whole كيلومتر"
+                    else -> "$whole.$frac كيلومتر"
+                }
+            }
+            return when {
+                tenths == 10 -> "1 kilometer"
+                frac == 0 -> "$whole kilometers"
+                else -> "$whole.$frac kilometers"
+            }
+        }
+
+        internal fun formatMinutesSaved(minutes: Int, isArabic: Boolean): String {
+            val m = minutes.coerceAtLeast(1)
+            if (isArabic) {
+                return when {
+                    m == 1 -> "دقيقة واحدة"
+                    m == 2 -> "دقيقتين"
+                    m in 3..10 -> "$m دقائق"
+                    else -> "$m دقيقة"
+                }
+            }
+            return if (m == 1) "1 minute" else "$m minutes"
+        }
+
+        internal fun formatFasterRouteSpoken(minutes: Int, isArabic: Boolean): String {
+            val dur = formatMinutesSaved(minutes, isArabic)
+            return if (isArabic) {
+                "يوجد مسار أسرع يوفّر $dur"
+            } else {
+                "Faster route found, saving $dur"
+            }
+        }
+
+        internal fun formatTurnPrompt(
+            tier: Int,
+            distanceMeters: Int,
+            spokenStep: String,
+            isArabic: Boolean
+        ): String {
+            val step = spokenStep.trim()
+            if (step.isEmpty()) return ""
+            if (distanceMeters < IMMEDIATE_VOICE_DISTANCE_M) {
+                return if (isArabic) "الآن، $step" else "Now, $step"
+            }
+            val rounded = roundVoiceDistance(distanceMeters)
+            return when (tier) {
+                TIER_NOW_M -> step
+                TIER_150_M, TIER_500_M, TIER_FAR_M -> {
+                    if (rounded >= 1000) {
+                        val km = formatSpokenKilometers(rounded, isArabic)
+                        if (isArabic) "بعد $km، $step" else "In $km, $step"
+                    } else {
+                        if (isArabic) "بعد $rounded متر، $step" else "In $rounded meters, $step"
+                    }
+                }
+                TIER_INITIAL -> {
+                    if (rounded >= 1000) {
+                        val km = formatSpokenKilometers(rounded, isArabic)
+                        if (isArabic) "واصل السير لمسافة $km، ثم $step" else "Continue for $km, then $step"
+                    } else if (rounded >= 150) {
+                        if (isArabic) "بعد $rounded متر، $step" else "In $rounded meters, $step"
+                    } else {
+                        step
+                    }
+                }
+                else -> step
+            }
+        }
+
+        internal fun turnPromptPriority(tier: Int, distanceMeters: Int): VoiceGuidance.Priority = when {
+            tier == TIER_NOW_M -> VoiceGuidance.Priority.CRITICAL
+            distanceMeters <= IMMINENT_TURN_DISTANCE_M || tier == TIER_150_M -> VoiceGuidance.Priority.HIGH
+            else -> VoiceGuidance.Priority.NORMAL
+        }
+
+        internal fun cameraAlertPriority(
+            isNavigating: Boolean,
+            distanceToNextStepMeters: Int?
+        ): VoiceGuidance.Priority {
+            if (isNavigating && distanceToNextStepMeters != null && distanceToNextStepMeters <= IMMINENT_TURN_DISTANCE_M) {
+                return VoiceGuidance.Priority.NORMAL
+            }
+            return VoiceGuidance.Priority.HIGH
+        }
+
+        /**
+         * Resolves the next voice prompt tier for the active step and marks suppressed tiers
+         * so a step starting just outside `tierMid` (e.g. 650m) does not fire back-to-back
+         * `TIER_INITIAL` and `TIER_500_M` prompts seconds apart.
+         */
+        internal fun selectPromptTier(
+            distanceMeters: Int,
+            effectiveStepDistMeters: Int,
+            isHighway: Boolean,
+            isRoundabout: Boolean,
+            isArrivalApproach: Boolean,
+            spokenTiers: MutableSet<Int>
+        ): Int? {
+            val tierNow = when {
+                isArrivalApproach -> ARRIVAL_SIDE_CALLOUT_MAX_M
+                isHighway -> 85
+                else -> 55
+            }
+            val tierNear = if (isHighway || isRoundabout) 250 else 180
+            val tierMid = if (isHighway) 600 else 500
+            val tierFar = if (isHighway) 1500 else 900
+
+            val tier = when {
+                effectiveStepDistMeters <= tierNow -> TIER_NOW_M
+                distanceMeters <= tierNear -> TIER_150_M
+                distanceMeters <= tierMid -> TIER_500_M
+                isHighway && distanceMeters <= tierFar -> TIER_FAR_M
+                spokenTiers.isEmpty() -> TIER_INITIAL
+                else -> return null
+            }
+            if (!spokenTiers.add(tier)) return null
+
+            // Trim redundant back-to-back prompts when TIER_INITIAL is already close to the next tier,
+            // and mark outer tiers covered whenever a closer tier fires first.
+            when (tier) {
+                TIER_INITIAL -> {
+                    if (distanceMeters <= tierMid + INITIAL_SUPPRESS_MID_MARGIN_M) {
+                        spokenTiers.add(TIER_500_M)
+                    }
+                    if (isHighway && distanceMeters <= tierFar + INITIAL_SUPPRESS_FAR_MARGIN_M) {
+                        spokenTiers.add(TIER_FAR_M)
+                    }
+                }
+                TIER_FAR_M -> {
+                    spokenTiers.add(TIER_INITIAL)
+                }
+                TIER_500_M -> {
+                    spokenTiers.add(TIER_INITIAL)
+                    spokenTiers.add(TIER_FAR_M)
+                }
+                TIER_150_M -> {
+                    spokenTiers.add(TIER_INITIAL)
+                    spokenTiers.add(TIER_FAR_M)
+                    spokenTiers.add(TIER_500_M)
+                }
+                TIER_NOW_M -> {
+                    spokenTiers.add(TIER_INITIAL)
+                    spokenTiers.add(TIER_FAR_M)
+                    spokenTiers.add(TIER_500_M)
+                    spokenTiers.add(TIER_150_M)
+                }
+            }
+            return tier
+        }
+
         internal fun formatSpokenStep(step: NavStep, isArabic: Boolean): String {
-            val base = step.instruction.trim()
+            val base = sanitizeForSpeech(step.instruction, isArabic)
             val sep = if (isArabic) "، " else ", "
             if (step.maneuver == ManeuverKind.ROUNDABOUT) {
                 val exit = step.roundaboutExitNumber
@@ -1810,7 +2110,14 @@ class NavigationEngine(
                     val hasExitWord = base.contains("exit", ignoreCase = true) ||
                         base.contains("مخرج")
                     if (!hasExitWord) {
-                        val suffix = if (isArabic) "خذ المخرج $exit" else "Take exit $exit"
+                        val ordinal = formatRoundaboutExitOrdinal(exit, isArabic)
+                        val suffix = if (isArabic) {
+                            "خذ $ordinal"
+                        } else if (base.isNotBlank()) {
+                            "take the $ordinal"
+                        } else {
+                            "Take the $ordinal"
+                        }
                         return if (base.isNotBlank()) "$base$sep$suffix" else suffix
                     }
                 }
@@ -2098,10 +2405,14 @@ class NavigationEngine(
         const val COUNTRY_DETECT_MIN_MOVE_M = 5_000.0
         const val COUNTRY_DETECT_FAIL_COOLDOWN_MS = 60_000L
 
-        private const val TIER_INITIAL = 1000
-        private const val TIER_FAR_M = 1500
-        private const val TIER_500_M = 500
-        private const val TIER_150_M = 150
-        private const val TIER_NOW_M = 45
+        internal const val IMMINENT_TURN_DISTANCE_M = 200
+        internal const val IMMEDIATE_VOICE_DISTANCE_M = 15
+        internal const val INITIAL_SUPPRESS_MID_MARGIN_M = 350
+        internal const val INITIAL_SUPPRESS_FAR_MARGIN_M = 400
+        internal const val TIER_INITIAL = 1000
+        internal const val TIER_FAR_M = 1500
+        internal const val TIER_500_M = 500
+        internal const val TIER_150_M = 150
+        internal const val TIER_NOW_M = 45
     }
 }

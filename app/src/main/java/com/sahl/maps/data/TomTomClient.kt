@@ -160,7 +160,8 @@ class TomTomClient {
             travelMode = travelMode,
             maxAlternatives = if (waypoints.isNotEmpty()) 0 else maxAlternatives
         )
-        runCatching { parseRoutesResponse(httpGet(url), destination) }
+        val isAr = language.startsWith("ar", ignoreCase = true)
+        runCatching { parseRoutesResponse(httpGet(url), destination, isArabic = isAr) }
     }
 
     suspend fun fetchTrafficIncidents(
@@ -553,10 +554,10 @@ class TomTomClient {
             return ZonedDateTime.of(date, time, zoneId).toInstant().toEpochMilli()
         }
 
-        fun parseRouteResponse(json: String, destination: PlaceResult): RoutePlan =
-            parseRoutesResponse(json, destination).first()
+        fun parseRouteResponse(json: String, destination: PlaceResult, isArabic: Boolean = false): RoutePlan =
+            parseRoutesResponse(json, destination, isArabic = isArabic).first()
 
-        fun parseRoutesResponse(json: String, destination: PlaceResult): List<RoutePlan> {
+        fun parseRoutesResponse(json: String, destination: PlaceResult, isArabic: Boolean = false): List<RoutePlan> {
             val root = JSONObject(json)
             val routes = root.optJSONArray("routes")
                 ?: throw IllegalStateException("No routes in response")
@@ -564,12 +565,12 @@ class TomTomClient {
 
             return buildList {
                 for (r in 0 until routes.length()) {
-                    add(parseSingleRoute(routes.getJSONObject(r), destination))
+                    add(parseSingleRoute(routes.getJSONObject(r), destination, isArabic = isArabic))
                 }
             }
         }
 
-        private fun parseSingleRoute(route: JSONObject, destination: PlaceResult): RoutePlan {
+        private fun parseSingleRoute(route: JSONObject, destination: PlaceResult, isArabic: Boolean = false): RoutePlan {
             val summary = route.getJSONObject("summary")
             val lengthMeters = summary.optInt("lengthInMeters", 0)
             val travelTimeSeconds = summary.optInt("travelTimeInSeconds", 0)
@@ -605,11 +606,12 @@ class TomTomClient {
                     val ins = instructions.getJSONObject(i)
                     val ptObj = ins.optJSONObject("point") ?: continue
                     val pt = GeoPoint(ptObj.getDouble("latitude"), ptObj.getDouble("longitude"))
-                    val message = ins.optString("message").ifBlank {
-                        ins.optString("maneuver", "Continue")
+                    val rawManeuver = ins.optString("maneuver", "")
+                    val message = ins.optString("message").trim().ifBlank {
+                        humanizeManeuver(rawManeuver, isArabic = isArabic)
                     }
                     val street = ins.optString("street", "")
-                    val maneuver = mapManeuver(ins.optString("maneuver", ""))
+                    val maneuver = mapManeuver(rawManeuver)
                     val rawExitNum = if (ins.has("roundaboutExitNumber")) {
                         ins.optInt("roundaboutExitNumber").takeIf { it > 0 }
                     } else null
@@ -715,6 +717,49 @@ class TomTomClient {
             magnitudeOfDelay == 2 -> CongestionLevel.SLOW
             magnitudeOfDelay == 1 -> CongestionLevel.MODERATE
             else -> CongestionLevel.CLEAR
+        }
+
+        /**
+         * Converts raw TomTom maneuver enum tokens (e.g. `TURN_RIGHT`, `MAKE_UTURN`,
+         * `MOTORWAY_EXIT_RIGHT`) into natural spoken instructions so TTS never reads raw enum names.
+         */
+        internal fun humanizeManeuver(raw: String?, isArabic: Boolean = false): String {
+            val key = raw?.trim()?.uppercase(Locale.ROOT).orEmpty()
+            return when (key) {
+                "TURN_LEFT" -> if (isArabic) "انعطف يسارًا" else "Turn left"
+                "TURN_RIGHT" -> if (isArabic) "انعطف يمينًا" else "Turn right"
+                "SLIGHT_LEFT", "BEAR_LEFT" -> if (isArabic) "انعطف قليلًا إلى اليسار" else "Turn slight left"
+                "SLIGHT_RIGHT", "BEAR_RIGHT" -> if (isArabic) "انعطف قليلًا إلى اليمين" else "Turn slight right"
+                "KEEP_LEFT", "FORK_LEFT", "MERGE_LEFT_LANE" -> if (isArabic) "الزم اليسار" else "Keep left"
+                "KEEP_RIGHT", "FORK_RIGHT", "MERGE_RIGHT_LANE" -> if (isArabic) "الزم اليمين" else "Keep right"
+                "SHARP_LEFT" -> if (isArabic) "انعطف بحدة إلى اليسار" else "Turn sharp left"
+                "SHARP_RIGHT" -> if (isArabic) "انعطف بحدة إلى اليمين" else "Turn sharp right"
+                "MAKE_UTURN", "TRY_MAKE_UTURN", "UTURN_LEFT", "UTURN_RIGHT" ->
+                    if (isArabic) "استدر للخلف" else "Make a U-turn"
+                "ROUNDABOUT_LEFT", "ROUNDABOUT_RIGHT", "ROUNDABOUT_STRAIGHT",
+                "ROUNDABOUT_BACK", "ROUNDABOUT_CROSS", "EXIT_ROUNDABOUT" ->
+                    if (isArabic) "عند الدوار" else "At the roundabout"
+                "TAKE_EXIT", "MOTORWAY_EXIT_RIGHT", "EXIT_MOTORWAY_RIGHT", "RAMP_RIGHT", "OFF_RAMP_RIGHT" ->
+                    if (isArabic) "اسلك المخرج إلى اليمين" else "Take the exit on the right"
+                "MOTORWAY_EXIT_LEFT", "EXIT_MOTORWAY_LEFT", "RAMP_LEFT", "OFF_RAMP_LEFT" ->
+                    if (isArabic) "اسلك المخرج إلى اليسار" else "Take the exit on the left"
+                "ARRIVE", "ARRIVE_LEFT", "ARRIVE_RIGHT" ->
+                    if (isArabic) "لقد وصلت إلى وجهتك" else "You have arrived"
+                "WAYPOINT_REACHED", "WAYPOINT_LEFT", "WAYPOINT_RIGHT" ->
+                    if (isArabic) "وصلت إلى المحطة" else "You have reached your stop"
+                "DEPART" -> if (isArabic) "ابدأ القيادة" else "Start driving"
+                "STRAIGHT", "FOLLOW", "ENTER_MOTORWAY", "ENTER_HIGHWAY",
+                "SWITCH_PARALLEL_ROAD", "SWITCH_MAIN_ROAD", "" ->
+                    if (isArabic) "واصل السير مستقيمًا" else "Continue straight"
+                else -> {
+                    if (isArabic) {
+                        "واصل السير"
+                    } else {
+                        key.replace('_', ' ').lowercase(Locale.ROOT)
+                            .replaceFirstChar { it.titlecase(Locale.ROOT) }
+                    }
+                }
+            }
         }
 
         fun mapManeuver(raw: String): ManeuverKind = when (raw.uppercase(Locale.ROOT)) {

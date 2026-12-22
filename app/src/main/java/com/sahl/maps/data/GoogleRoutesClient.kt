@@ -229,6 +229,57 @@ class GoogleRoutesClient {
             else -> CongestionLevel.CLEAR
         }
 
+        private val BLOCK_HTML_TAG_REGEX =
+            Regex("""<\s*/?\s*(?:div|p|br|li|tr|h[1-6])\b[^>]*>""", RegexOption.IGNORE_CASE)
+        private val ANY_HTML_TAG_REGEX = Regex("""<[^>]+>""")
+        private val NUMERIC_HTML_ENTITY_REGEX = Regex("""&#(\d+);""")
+        private val HEX_HTML_ENTITY_REGEX = Regex("""&#x([0-9a-fA-F]+);""")
+        private val ARABIC_CHAR_REGEX = Regex("""[\u0600-\u06FF]""")
+
+        /**
+         * Cleans HTML navigation instructions from Google Routes API:
+         * replaces block-level tags (`<div>`, `</div>`, `<br>`, etc.) with `", "` (or `"، "` for Arabic)
+         * before stripping inline tags and decoding HTML entities (`&amp;`, `&nbsp;`, etc.) so adjacent
+         * sentences never concatenate (e.g. `"Salwa RdDestination will be..."`).
+         */
+        internal fun cleanHtmlInstruction(raw: String?): String {
+            if (raw.isNullOrBlank()) return ""
+            val hasArabic = ARABIC_CHAR_REGEX.containsMatchIn(raw)
+            val sep = if (hasArabic) "، " else ", "
+            var text = raw.replace(BLOCK_HTML_TAG_REGEX, sep)
+            text = text.replace(ANY_HTML_TAG_REGEX, "")
+            text = decodeHtmlEntities(text)
+            text = text.replace('\u00A0', ' ')
+                .replace(Regex("""\s+"""), " ")
+                .replace(Regex("""\s*([,،])\s*"""), sep)
+                .replace(Regex("""(?:[,،]\s*){2,}"""), sep)
+                .replace(Regex("""([.!?؟])\s*[,،]\s*"""), "$1 ")
+                .trim()
+                .trimStart(',', '،', ' ')
+                .trimEnd(',', '،', ' ')
+            return text
+        }
+
+        private fun decodeHtmlEntities(input: String): String {
+            if (!input.contains('&')) return input
+            var out = input
+                .replace("&nbsp;", " ", ignoreCase = true)
+                .replace("&amp;", "&", ignoreCase = true)
+                .replace("&quot;", "\"", ignoreCase = true)
+                .replace("&apos;", "'", ignoreCase = true)
+                .replace("&lt;", "<", ignoreCase = true)
+                .replace("&gt;", ">", ignoreCase = true)
+            out = NUMERIC_HTML_ENTITY_REGEX.replace(out) { match ->
+                val cp = match.groupValues[1].toIntOrNull()
+                if (cp != null && Character.isValidCodePoint(cp)) String(Character.toChars(cp)) else match.value
+            }
+            out = HEX_HTML_ENTITY_REGEX.replace(out) { match ->
+                val cp = match.groupValues[1].toIntOrNull(16)
+                if (cp != null && Character.isValidCodePoint(cp)) String(Character.toChars(cp)) else match.value
+            }
+            return out
+        }
+
         internal fun parseStepLanes(arr: JSONArray?): List<LaneHint> =
             TomTomClient.parseLanes(arr)
 
@@ -301,10 +352,7 @@ class GoogleRoutesClient {
                             val s = legSteps.optJSONObject(si) ?: continue
                             val navInstr = s.optJSONObject("navigationInstruction")
                             val rawManeuver = navInstr?.optString("maneuver")
-                            val instruction = navInstr?.optString("instructions")
-                                ?.replace(Regex("<[^>]+>"), "")
-                                ?.trim()
-                                .orEmpty()
+                            val instruction = cleanHtmlInstruction(navInstr?.optString("instructions"))
                             val startLoc = s.optJSONObject("startLocation")?.optJSONObject("latLng")
                             val stepPt = if (startLoc != null) {
                                 GeoPoint(
