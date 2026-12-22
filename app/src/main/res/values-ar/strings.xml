@@ -473,4 +473,14 @@
     <string name="search_provider_applied">تم تحديث مصدر البحث</string>
     <string name="search_provider_google_missing_note">مفتاح Google غير موجود؛ سيعود البحث تلقائيًا إلى TomTom أو OSM حتى حفظ المفتاح</string>
     <string name="search_provider_tomtom_missing_note">مفتاح TomTom غير موجود؛ سيعود البحث تلقائيًا إلى OSM حتى حفظ المفتاح</string>
+
+    <!-- v2.30 Android Auto Recents & Favorites Upgrade -->
+    <string name="car_no_recents">لا توجد وجهات أخيرة</string>
+    <string name="car_no_favorites">لا توجد أماكن مفضّلة بعد</string>
+    <string name="car_badge_saved">محفوظ</string>
+    <string name="car_time_just_now">الآن</string>
+    <string name="car_time_min_ago_fmt">منذ %1$d د</string>
+    <string name="car_time_hr_ago_fmt">منذ %1$d س</string>
+    <string name="car_time_two_days_ago">منذ يومين</string>
+    <string name="car_time_days_ago_fmt">منذ %1$d أيام</string>
 </resources>

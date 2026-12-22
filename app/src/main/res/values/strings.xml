@@ -473,4 +473,14 @@
     <string name="search_provider_applied">Search provider updated</string>
     <string name="search_provider_google_missing_note">Google key missing; search will auto-fallback to TomTom or OSM until a key is saved</string>
     <string name="search_provider_tomtom_missing_note">TomTom key missing; search will auto-fallback to OSM until a key is saved</string>
+
+    <!-- v2.30 Android Auto Recents & Favorites Upgrade -->
+    <string name="car_no_recents">No recent destinations</string>
+    <string name="car_no_favorites">No saved favorites yet</string>
+    <string name="car_badge_saved">Saved</string>
+    <string name="car_time_just_now">Just now</string>
+    <string name="car_time_min_ago_fmt">%1$dm ago</string>
+    <string name="car_time_hr_ago_fmt">%1$dh ago</string>
+    <string name="car_time_two_days_ago">2d ago</string>
+    <string name="car_time_days_ago_fmt">%1$dd ago</string>
 </resources>
