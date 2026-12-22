@@ -1031,7 +1031,11 @@ class MainActivity : AppCompatActivity(), LocationListener {
 
                 val pillHit = if (tapBox != null) {
                     runCatching {
-                        mlMap.queryRenderedFeatures(tapBox, MapRouteRenderer.LYR_ALT_ETA_PILLS).firstOrNull()
+                        mlMap.queryRenderedFeatures(
+                            tapBox,
+                            MapRouteRenderer.LYR_ALT_ETA_PILLS,
+                            MapRouteRenderer.LYR_ALT_FORK_DOT
+                        ).firstOrNull()
                     }.getOrNull()
                 } else null
                 val pillIdx = pillHit?.getNumberProperty("routeIndex")?.toInt()
@@ -4158,6 +4162,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
                     ) { alt, _, isSelected ->
                         formatEtaPillLabel(st.alternatives, alt, isSelected)
                     }
+                    MapRouteRenderer.ensureAltRouteLayersOrdered(style)
                     MapRouteRenderer.ensureCameraLayerOnTop(style)
                     refreshIncidentsForVisibleBounds(force = false)
                 }
@@ -4178,7 +4183,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
             ?: alternatives.firstOrNull()?.travelTimeSeconds
             ?: alt.travelTimeSeconds
         val isArabic = java.util.Locale.getDefault().language.equals("ar", ignoreCase = true)
-        return com.sahl.maps.nav.AlternativeRoutePolicy.formatDeltaLabel(
+        return com.sahl.maps.nav.AlternativeRoutePolicy.formatForkGateDeltaLabel(
             altTravelSeconds = alt.travelTimeSeconds,
             activeTravelSeconds = activeSec,
             isArabic = isArabic

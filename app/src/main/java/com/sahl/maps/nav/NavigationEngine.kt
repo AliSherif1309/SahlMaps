@@ -331,7 +331,15 @@ class NavigationEngine(
         if (wasSimulating) stopSimulation()
         val withWp = suggestion.route.copy(waypoints = cur.waypoints)
         fasterRouteOfferedAtMs = 0L
-        applySelectedRoute(listOf(withWp), 0, autoStart = true, waypoints = cur.waypoints, preserveTripStart = true)
+        val (retainedPlans, selectedIdx) = mergeLiveAlternatives(
+            activeRoute = withWp,
+            divergingCandidates = emptyList(),
+            maxAlternatives = 2,
+            existingAlternatives = cur.alternatives,
+            existingSelectedIndex = -1,
+            traversedPointIndex = 0
+        )
+        applySelectedRoute(retainedPlans, selectedIdx, autoStart = true, waypoints = cur.waypoints, preserveTripStart = true)
         _state.update { it.copy(fasterRoute = null) }
         lastFasterRouteCheckMs = System.currentTimeMillis()
         announceTieredPromptIfNeeded()
@@ -558,9 +566,7 @@ class NavigationEngine(
         val tomtomKey = prefs.tomtomApiKey
         val googleKey = prefs.googlePlacesApiKey
         val requestedEngine = prefs.routingEngine
-        val hasUsableKey = tomtomKey.isNotBlank() ||
-            (requestedEngine == MapsPrefs.RoutingEngine.GOOGLE_ROUTES && googleKey.isNotBlank())
-        if (!hasUsableKey) {
+        if (!hasUsableRoutingKey(requestedEngine, tomtomKey, googleKey)) {
             _state.update {
                 it.copy(
                     isRerouting = false,
@@ -1498,7 +1504,7 @@ class NavigationEngine(
         if (cur.waypoints.isNotEmpty()) return
         if (cur.remainingDistanceMeters < ALT_REFRESH_MIN_REMAINING_M) return
         if (!shouldPollAlternatives(cur.speedKmh.toFloat())) return
-        if (prefs.tomtomApiKey.isBlank()) return
+        if (!hasUsableRoutingKey(prefs.routingEngine, prefs.tomtomApiKey, prefs.googlePlacesApiKey)) return
 
         val origin = cur.displayLocation
         val elapsedMs = nowMs - lastFasterRouteCheckMs
@@ -1547,7 +1553,10 @@ class NavigationEngine(
                 val (mergedAlts, keptIdx) = mergeLiveAlternatives(
                     activeRoute = activeRoute,
                     divergingCandidates = diverging,
-                    maxAlternatives = 2
+                    maxAlternatives = 2,
+                    existingAlternatives = live.alternatives,
+                    existingSelectedIndex = live.selectedRouteIndex,
+                    traversedPointIndex = live.traversedPointIndex
                 )
                 val shouldSuggestFaster = live.fasterRoute == null &&
                     live.remainingTimeSeconds >= FASTER_ROUTE_MIN_REMAINING_SEC
@@ -1811,7 +1820,7 @@ class NavigationEngine(
         ): Boolean {
             if (candidate.size < 2 || current.size < 2) return false
             val rem = current.subList(traversedIndex.coerceIn(0, current.lastIndex - 1), current.size)
-            val samples = 6
+            val samples = 12
             for (i in 1 until samples) {
                 val idx = ((candidate.size - 1) * i / samples).coerceIn(0, candidate.lastIndex)
                 val dist = GeoMath.distanceToPolylineMeters(candidate[idx], rem)
@@ -2339,19 +2348,57 @@ class NavigationEngine(
 
         internal fun shouldPollAlternatives(speedKmh: Float): Boolean =
             speedKmh.isFinite() && speedKmh >= ALT_REFRESH_MIN_SPEED_KMH
+
+        internal fun hasUsableRoutingKey(
+            requestedEngine: MapsPrefs.RoutingEngine,
+            tomtomApiKey: String,
+            googleApiKey: String
+        ): Boolean = tomtomApiKey.isNotBlank() ||
+            (requestedEngine == MapsPrefs.RoutingEngine.GOOGLE_ROUTES && googleApiKey.isNotBlank())
+
         const val FASTER_ROUTE_MIN_SAVINGS_SEC = 180
         const val FASTER_ROUTE_MIN_REMAINING_SEC = 480
 
+        /**
+         * Merges newly polled diverging alternative routes behind [activeRoute] while retaining
+         * any still-diverging existing alternatives when a mid-trip poll returns fewer/no fresh
+         * branches (supporting both TomTom Routing and Google Routes seamlessly).
+         */
         internal fun mergeLiveAlternatives(
             activeRoute: RoutePlan,
             divergingCandidates: List<RoutePlan>,
-            maxAlternatives: Int = 2
+            maxAlternatives: Int = 2,
+            existingAlternatives: List<RoutePlan> = emptyList(),
+            existingSelectedIndex: Int = 0,
+            traversedPointIndex: Int = 0
         ): Pair<List<RoutePlan>, Int> {
             val safeMax = maxAlternatives.coerceAtLeast(0)
-            val extras = divergingCandidates
-                .filter { it.points.size >= 2 }
-                .take(safeMax)
-            return (listOf(activeRoute) + extras) to 0
+            val merged = ArrayList<RoutePlan>(safeMax)
+            for (cand in divergingCandidates) {
+                if (merged.size >= safeMax) break
+                if (cand.points.size >= 2) merged.add(cand)
+            }
+            if (merged.size < safeMax && existingAlternatives.isNotEmpty()) {
+                for (i in existingAlternatives.indices) {
+                    if (merged.size >= safeMax) break
+                    if (i == existingSelectedIndex) continue
+                    val prev = existingAlternatives[i]
+                    if (prev.points.size < 2) continue
+                    if (prev === activeRoute) continue
+                    val stillDiverges = routeDivergesFrom(
+                        candidate = prev.points,
+                        current = activeRoute.points,
+                        traversedIndex = traversedPointIndex,
+                        minSeparationMeters = AlternativeRoutePolicy.FORK_DIVERGENCE_THRESHOLD_M
+                    )
+                    if (!stillDiverges) continue
+                    val duplicateOfFresh = merged.any { fresh ->
+                        !routeDivergesFrom(prev.points, fresh.points, 0, minSeparationMeters = 45.0)
+                    }
+                    if (!duplicateOfFresh) merged.add(prev)
+                }
+            }
+            return (listOf(activeRoute) + merged) to 0
         }
 
         const val MAX_BACKWARD_PROGRESS_RESET_M = 35.0

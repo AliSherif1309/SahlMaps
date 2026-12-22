@@ -7,6 +7,7 @@ import android.graphics.Color
 import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.RadialGradient
 import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
@@ -91,8 +92,13 @@ object MapRouteRenderer {
     private const val IMG_PIN_CAR = "sahl-pin-car"
     private const val IMG_ROUTE_CHEVRON = "sahl-route-chevron-img"
     private const val IMG_TURN_ARROW_HEAD = "sahl-turn-arrow-head-img"
+    private const val IMG_FORK_DOT_GOLD_DARK = "sahl-fork-dot-gold-dark"
+    private const val IMG_FORK_DOT_GOLD_DAY = "sahl-fork-dot-gold-day"
+    private const val IMG_FORK_DOT_FASTER_DARK = "sahl-fork-dot-faster-dark"
+    private const val IMG_FORK_DOT_FASTER_DAY = "sahl-fork-dot-faster-day"
 
     private const val SRC_ALT_ROUTES = "sahl-alt-routes-src"
+    private const val SRC_ALT_FORK_DOTS = "sahl-alt-fork-dots-src"
     private const val SRC_ROUTE_TRAVERSED = "sahl-route-traversed-src"
     private const val SRC_ROUTE_BASE = "sahl-route-base-src"
     private const val SRC_ROUTE_TRAFFIC_MOD = "sahl-route-mod-src"
@@ -111,10 +117,11 @@ object MapRouteRenderer {
 
     const val LYR_ALT_ROUTES_CASING = "sahl-alt-routes-casing"
     const val LYR_ALT_ROUTES = "sahl-alt-routes"
+    const val LYR_ALT_FORK_DOT = "sahl-alt-fork-dot"
     private const val LYR_ROUTE_TRAVERSED = "sahl-route-traversed"
     private const val LYR_ROUTE_SHADOW = "sahl-route-shadow"
     private const val LYR_ROUTE_GLOW = "sahl-route-glow"
-    private const val LYR_ROUTE_CASING = "sahl-route-casing"
+    internal const val LYR_ROUTE_CASING = "sahl-route-casing"
     private const val LYR_ROUTE_CLEAR = "sahl-route-clear"
     private const val LYR_ROUTE_MOD = "sahl-route-mod"
     private const val LYR_ROUTE_SLOW = "sahl-route-slow"
@@ -140,7 +147,120 @@ object MapRouteRenderer {
 
     internal const val CAMERA_ICON_ALLOW_OVERLAP = true
     internal const val CAMERA_ICON_IGNORE_PLACEMENT = true
+    internal const val ALT_PILL_ICON_ALLOW_OVERLAP = true
+    internal const val ALT_PILL_ICON_IGNORE_PLACEMENT = true
     internal val PUCK_LAYER_IDS: List<String> = listOf(LYR_USER_HALO, LYR_USER_CONE, LYR_USER_CHEVRON)
+    internal val ALT_ROUTE_LAYER_IDS: List<String> = listOf(
+        LYR_ALT_ROUTES_CASING,
+        LYR_ALT_ROUTES,
+        LYR_ALT_FORK_DOT,
+        LYR_ALT_ETA_PILLS
+    )
+    private val ACTIVE_ROUTE_CORE_LAYER_IDS: List<String> = listOf(
+        LYR_ROUTE_CASING,
+        LYR_ROUTE_CLEAR,
+        LYR_ROUTE_MOD,
+        LYR_ROUTE_SLOW,
+        LYR_ROUTE_HEAVY,
+        LYR_ROUTE_SHEEN,
+        LYR_ROUTE_CHEVRONS,
+        LYR_TURN_ARROW_SHADOW,
+        LYR_TURN_ARROW_LINE,
+        LYR_TURN_ARROW_HEAD
+    )
+
+    internal data class StyleLayerDescriptor(
+        val id: String,
+        val isSymbol: Boolean
+    )
+
+    internal data class AltRouteLayerPlacement(
+        val alreadyOptimal: Boolean,
+        val belowLayerId: String?,
+        val activeRouteNeedsRelift: Boolean
+    )
+
+    internal fun isBaseGeometryOrTrafficLayer(layer: StyleLayerDescriptor): Boolean {
+        val id = layer.id.lowercase(java.util.Locale.ROOT)
+        if (id == SahlMapStyles.TOMTOM_BUILDING_3D_LAYER_ID) return true
+        if (id.startsWith("sahl-")) return false
+        if (!layer.isSymbol) return true
+        val looksLikeLabel = id.contains("label") ||
+            id.contains("shield") ||
+            id.contains("poi") ||
+            id.contains("place") ||
+            id.contains("name") ||
+            id.contains("text")
+        if (looksLikeLabel) return false
+        return id.contains("oneway") ||
+            id.contains("arrow") ||
+            id.contains("traffic") ||
+            id.contains("flow") ||
+            id.contains("road") ||
+            id.contains("building") ||
+            id.contains("bridge") ||
+            id.contains("tunnel")
+    }
+
+    /**
+     * Resolves the first top-of-stack non-Sahl label layer strictly ABOVE all TomTom Vector &
+     * OpenFreeMap road, building (2D/3D), and traffic layers. Returns `null` if no base label
+     * layer exists above the last road/building/traffic layer (e.g. TomTom traffic sits at top).
+     */
+    internal fun resolveRouteStackAnchor(layers: List<StyleLayerDescriptor>): String? {
+        val lastBaseGeomIdx = layers.indexOfLast { isBaseGeometryOrTrafficLayer(it) }
+        val candidatesAfter = layers
+            .drop(lastBaseGeomIdx + 1)
+            .filter { layer ->
+                layer.isSymbol &&
+                    !layer.id.startsWith("sahl-") &&
+                    !isBaseGeometryOrTrafficLayer(layer)
+            }
+        if (candidatesAfter.isEmpty()) return null
+        val preferred = listOf("poi-landmarks", "highway-shields", "road-labels")
+        for (pref in preferred) {
+            if (candidatesAfter.any { it.id == pref }) return pref
+        }
+        return candidatesAfter.first().id
+    }
+
+    /**
+     * Pure z-order planner ensuring the Sahl alternative-route group
+     * ([LYR_ALT_ROUTES_CASING], [LYR_ALT_ROUTES], [LYR_ALT_FORK_DOT], [LYR_ALT_ETA_PILLS])
+     * is ALWAYS ordered strictly ABOVE all TomTom Vector & OpenFreeMap road/building/traffic
+     * layers and IMMEDIATELY below [LYR_ROUTE_CASING].
+     */
+    internal fun resolveAltRouteLayerPlacement(layers: List<StyleLayerDescriptor>): AltRouteLayerPlacement {
+        val lastBaseGeomIdx = layers.indexOfLast { isBaseGeometryOrTrafficLayer(it) }
+        val activeCasingIdx = layers.indexOfFirst { it.id == LYR_ROUTE_CASING }
+        val activeBuried = activeCasingIdx in 0..lastBaseGeomIdx
+        val altIndices = ALT_ROUTE_LAYER_IDS.map { targetId -> layers.indexOfFirst { it.id == targetId } }
+        val allPresent = altIndices.all { it >= 0 }
+        val consecutiveOrder = allPresent &&
+            (0 until altIndices.lastIndex).all { i -> altIndices[i] + 1 == altIndices[i + 1] }
+        val aboveAllBaseGeom = allPresent && altIndices.first() > lastBaseGeomIdx
+
+        val anchor = resolveRouteStackAnchor(layers)
+        if (activeBuried) {
+            return AltRouteLayerPlacement(
+                alreadyOptimal = false,
+                belowLayerId = anchor,
+                activeRouteNeedsRelift = true
+            )
+        }
+        val immediatelyBelowActiveCasing = if (activeCasingIdx >= 0) {
+            allPresent && altIndices.last() + 1 == activeCasingIdx
+        } else {
+            true
+        }
+        val optimal = consecutiveOrder && aboveAllBaseGeom && immediatelyBelowActiveCasing
+        val targetBelow = if (activeCasingIdx >= 0) LYR_ROUTE_CASING else anchor
+        return AltRouteLayerPlacement(
+            alreadyOptimal = optimal,
+            belowLayerId = targetBelow,
+            activeRouteNeedsRelift = false
+        )
+    }
 
     internal data class CameraLayerPlacement(
         val alreadyOptimal: Boolean,
@@ -1058,72 +1178,257 @@ object MapRouteRenderer {
         return bmp
     }
 
-    private fun createEtaPillBitmap(
+    internal data class ForkGatePalette(
+        val bgHex: String,
+        val textHex: String,
+        val borderHex: String,
+        val arrowHex: String
+    )
+
+    internal const val FORK_GATE_DAY_BG = "#FFFDF7"
+    internal const val FORK_GATE_DAY_TEXT = "#1C1A12"
+    internal const val FORK_GATE_DAY_BORDER = "#B8860B"
+    internal const val FORK_GATE_NIGHT_BG = "#1A170C"
+    internal const val FORK_GATE_NIGHT_TEXT = "#FFF7E0"
+    internal const val FORK_GATE_NIGHT_BORDER = "#E5BC54"
+    internal const val FORK_GATE_FASTER_ACCENT = "#1FD199"
+
+    internal fun resolveForkGatePalette(
+        isSelected: Boolean,
+        isDark: Boolean,
+        isFaster: Boolean
+    ): ForkGatePalette = when {
+        isSelected -> ForkGatePalette(
+            bgHex = "#0E2A22",
+            textHex = "#F8F5EE",
+            borderHex = FORK_GATE_FASTER_ACCENT,
+            arrowHex = FORK_GATE_FASTER_ACCENT
+        )
+        isDark -> ForkGatePalette(
+            bgHex = FORK_GATE_NIGHT_BG,
+            textHex = FORK_GATE_NIGHT_TEXT,
+            borderHex = if (isFaster) FORK_GATE_FASTER_ACCENT else FORK_GATE_NIGHT_BORDER,
+            arrowHex = if (isFaster) FORK_GATE_FASTER_ACCENT else FORK_GATE_NIGHT_BORDER
+        )
+        else -> ForkGatePalette(
+            bgHex = FORK_GATE_DAY_BG,
+            textHex = FORK_GATE_DAY_TEXT,
+            borderHex = if (isFaster) FORK_GATE_FASTER_ACCENT else FORK_GATE_DAY_BORDER,
+            arrowHex = if (isFaster) FORK_GATE_FASTER_ACCENT else FORK_GATE_DAY_BORDER
+        )
+    }
+
+    private fun forkDotImageId(isFaster: Boolean, isDark: Boolean): String = when {
+        isFaster && isDark -> IMG_FORK_DOT_FASTER_DARK
+        isFaster -> IMG_FORK_DOT_FASTER_DAY
+        isDark -> IMG_FORK_DOT_GOLD_DARK
+        else -> IMG_FORK_DOT_GOLD_DAY
+    }
+
+    private fun forkDotBitmap(isFaster: Boolean, isDark: Boolean): Bitmap {
+        val key = forkDotImageId(isFaster, isDark)
+        val cached = badgeCache[key]
+        if (cached != null && !cached.isRecycled) return cached
+        val fresh = createForkDotBitmap(isFaster = isFaster, isDark = isDark)
+        badgeCache[key] = fresh
+        return fresh
+    }
+
+    /**
+     * Renders a crisp glowing divergence-node dot via Android Canvas (zero emojis):
+     * warm Sahl Gold for standard alternatives, vivid Emerald (#1FD199) for faster alternatives.
+     */
+    internal fun createForkDotBitmap(isFaster: Boolean, isDark: Boolean): Bitmap {
+        val size = 56
+        val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+        val cx = size / 2f
+        val cy = size / 2f
+
+        val coreHex = when {
+            isFaster -> FORK_GATE_FASTER_ACCENT
+            isDark -> NIGHT_ALT_ROUTE_COLOR
+            else -> DAY_ALT_ROUTE_COLOR
+        }
+        val glowRgb = Color.parseColor(coreHex) and 0x00FFFFFF
+        val casingHex = if (isFaster) "#06291F" else ALT_ROUTE_CASING_COLOR
+
+        // Outer soft radial glow
+        val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+            shader = RadialGradient(
+                cx,
+                cy,
+                25f,
+                intArrayOf((0xB8 shl 24) or glowRgb, (0x44 shl 24) or glowRgb, 0x00000000),
+                floatArrayOf(0f, 0.55f, 1f),
+                Shader.TileMode.CLAMP
+            )
+        }
+        canvas.drawCircle(cx, cy, 25f, glowPaint)
+
+        // Dark bronze-espresso (or deep emerald) crisp border ring
+        canvas.drawCircle(cx, cy, 12.5f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor(casingHex)
+            style = Paint.Style.FILL
+        })
+
+        // Bright glowing gold / emerald core
+        canvas.drawCircle(cx, cy, 8.8f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor(coreHex)
+            style = Paint.Style.FILL
+        })
+
+        // Tiny ivory center specular glint
+        canvas.drawCircle(cx - 2.0f, cy - 2.0f, 2.8f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#FFFDF7")
+            alpha = 215
+            style = Paint.Style.FILL
+        })
+        return bmp
+    }
+
+    /**
+     * Renders Sahl's sharp Fork Gate Badge pill via pure Android Canvas & vector Path (zero emojis),
+     * including a small crisp directional arrow pointing into the alternative branch.
+     */
+    internal fun createForkGatePillBitmap(
         label: String,
         isSelected: Boolean,
         isDark: Boolean,
-        isFaster: Boolean = false
+        isFaster: Boolean = false,
+        branchSide: AlternativeRoutePolicy.ForkBranchSide? = null
     ): Bitmap {
+        val palette = resolveForkGatePalette(isSelected = isSelected, isDark = isDark, isFaster = isFaster)
         val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            textSize = 36f
+            textSize = 34f
             typeface = runCatching { com.aly.typography.ArabicFonts.boldTypeface() }
                 .getOrDefault(Typeface.create(Typeface.DEFAULT, Typeface.BOLD))
-            color = when {
-                isFaster && isDark -> Color.parseColor("#4DF0B8")
-                isFaster -> Color.parseColor("#006E53")
-                isSelected -> Color.parseColor("#F8F5EE")
-                isDark -> Color.parseColor("#F8F5EE")
-                else -> Color.parseColor("#182622")
-            }
+            color = Color.parseColor(palette.textHex)
         }
         val textWidth = textPaint.measureText(label)
-        val hPad = 28f
-        val vPad = 15f
+        val showArrow = !isSelected && branchSide != null
+        val arrowBoxW = if (showArrow) 24f else 0f
+        val arrowGap = if (showArrow) 8f else 0f
+        val hPad = 20f
+        val vPad = 13f
         val fm = textPaint.fontMetrics
         val textHeight = fm.descent - fm.ascent
-        val w = (textWidth + hPad * 2f).toInt().coerceAtLeast(96)
-        val h = (textHeight + vPad * 2f + 10f).toInt().coerceAtLeast(62)
+        val contentW = textWidth + arrowBoxW + arrowGap
+        val w = (contentW + hPad * 2f + 10f).toInt().coerceAtLeast(86)
+        val h = (textHeight + vPad * 2f + 10f).toInt().coerceAtLeast(58)
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
-        val rect = RectF(4f, 2f, w - 4f, h - 6f)
-        val radius = rect.height() / 2f
+        val rect = RectF(5f, 3f, w - 5f, h - 7f)
+        val radius = 15f
 
-        // Subtle shadow for crisp elevation above map labels
+        // Crisp elevation shadow above map geometry
         canvas.drawRoundRect(
             RectF(rect.left, rect.top + 3f, rect.right, rect.bottom + 3f),
             radius,
             radius,
             Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = 0x5A000000
+                color = 0x62000000
                 style = Paint.Style.FILL
             }
         )
-        // High-contrast rounded pill fill
-        val bgColor = when {
-            isSelected -> 0xF50E2A22.toInt()
-            isDark -> 0xF50E2A22.toInt()
-            else -> 0xFAFFFFFF.toInt()
-        }
+        // High-contrast sharp pill fill
         canvas.drawRoundRect(rect, radius, radius, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = bgColor
+            color = Color.parseColor(palette.bgHex)
             style = Paint.Style.FILL
         })
-        // Crisp border: bright emerald if faster, warm gold in Night, dark slate in Day
-        val strokeColor = when {
-            isFaster && isDark -> Color.parseColor("#1FD199")
-            isFaster -> Color.parseColor("#008A68")
-            isDark || isSelected -> Color.parseColor("#E5BC54")
-            else -> Color.parseColor("#1D3530")
-        }
+        // Sharp high-contrast border
         canvas.drawRoundRect(rect, radius, radius, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = strokeColor
+            color = Color.parseColor(palette.borderHex)
             style = Paint.Style.STROKE
-            strokeWidth = 4.2f
+            strokeWidth = 4.4f
         })
+
+        val contentStartX = rect.centerX() - contentW / 2f
         val baseline = rect.centerY() - (fm.ascent + fm.descent) / 2f
-        canvas.drawText(label, rect.centerX() - textWidth / 2f, baseline, textPaint)
+        val arrowOnRight = showArrow && branchSide == AlternativeRoutePolicy.ForkBranchSide.RIGHT
+        val textX = if (showArrow && !arrowOnRight) contentStartX + arrowBoxW + arrowGap else contentStartX
+        canvas.drawText(label, textX, baseline, textPaint)
+
+        if (showArrow && branchSide != null) {
+            val arrowCenterX = if (arrowOnRight) {
+                textX + textWidth + arrowGap + arrowBoxW / 2f
+            } else {
+                contentStartX + arrowBoxW / 2f
+            }
+            drawForkGateArrow(
+                canvas = canvas,
+                cx = arrowCenterX,
+                cy = rect.centerY(),
+                side = branchSide,
+                colorInt = Color.parseColor(palette.arrowHex)
+            )
+        }
         return bmp
     }
+
+    private fun drawForkGateArrow(
+        canvas: Canvas,
+        cx: Float,
+        cy: Float,
+        side: AlternativeRoutePolicy.ForkBranchSide,
+        colorInt: Int
+    ) {
+        val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = colorInt
+            style = Paint.Style.STROKE
+            strokeWidth = 4.2f
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+        }
+        val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = colorInt
+            style = Paint.Style.FILL
+        }
+        val shaft = Path()
+        val head = Path()
+        when (side) {
+            AlternativeRoutePolicy.ForkBranchSide.RIGHT -> {
+                shaft.moveTo(cx - 7.5f, cy + 7.5f)
+                shaft.lineTo(cx + 5.0f, cy - 5.0f)
+                head.moveTo(cx + 9.0f, cy - 9.0f)
+                head.lineTo(cx - 1.5f, cy - 7.5f)
+                head.lineTo(cx + 7.5f, cy + 1.5f)
+                head.close()
+            }
+            AlternativeRoutePolicy.ForkBranchSide.LEFT -> {
+                shaft.moveTo(cx + 7.5f, cy + 7.5f)
+                shaft.lineTo(cx - 5.0f, cy - 5.0f)
+                head.moveTo(cx - 9.0f, cy - 9.0f)
+                head.lineTo(cx + 1.5f, cy - 7.5f)
+                head.lineTo(cx - 7.5f, cy + 1.5f)
+                head.close()
+            }
+            AlternativeRoutePolicy.ForkBranchSide.AHEAD -> {
+                shaft.moveTo(cx, cy + 8.5f)
+                shaft.lineTo(cx, cy - 3.5f)
+                head.moveTo(cx, cy - 10.0f)
+                head.lineTo(cx - 7.0f, cy - 1.0f)
+                head.lineTo(cx + 7.0f, cy - 1.0f)
+                head.close()
+            }
+        }
+        canvas.drawPath(shaft, strokePaint)
+        canvas.drawPath(head, fillPaint)
+    }
+
+    private fun createEtaPillBitmap(
+        label: String,
+        isSelected: Boolean,
+        isDark: Boolean,
+        isFaster: Boolean = false
+    ): Bitmap = createForkGatePillBitmap(
+        label = label,
+        isSelected = isSelected,
+        isDark = isDark,
+        isFaster = isFaster,
+        branchSide = null
+    )
 
     private fun routeChevronBitmap(): Bitmap {
         val cached = badgeCache[IMG_ROUTE_CHEVRON]
@@ -1449,21 +1754,138 @@ object MapRouteRenderer {
     }
 
     /**
-     * Resolves a safe label anchor layer ID below which route ribbons should be inserted so
-     * street names, highway shields, and POI labels remain legible on both OpenFreeMap and
-     * TomTom Vector styles.
+     * Resolves a safe label anchor layer ID strictly ABOVE all TomTom Vector & OpenFreeMap
+     * road, building (2D/3D), and traffic layers so route & alternative ribbons are never buried.
      */
     private fun resolveRouteLabelAnchor(style: Style): String? {
-        if (style.getLayer("poi-landmarks") != null) return "poi-landmarks"
-        if (style.getLayer("highway-shields") != null) return "highway-shields"
-        if (style.getLayer("road-labels") != null) return "road-labels"
-        return runCatching {
-            style.layers.firstOrNull { layer ->
-                if (layer !is SymbolLayer) return@firstOrNull false
-                val id = layer.id.lowercase(java.util.Locale.ROOT)
-                !id.startsWith("sahl-") && !id.contains("oneway") && !id.contains("arrow")
-            }?.id
-        }.getOrNull()
+        val descriptors = runCatching {
+            style.layers.map { StyleLayerDescriptor(id = it.id, isSymbol = it is SymbolLayer) }
+        }.getOrDefault(emptyList())
+        return resolveRouteStackAnchor(descriptors)
+    }
+
+    private fun scaledZoomWidthExpr(base: Float, vararg stops: Pair<Int, Float>): Expression {
+        val safeBase = if (base.isFinite() && base > 0f && base != 1f) base.toDouble() else 1.5
+        val scaleExpr = Expression.coalesce(Expression.get("widthScale"), Expression.literal(1.0))
+        val exprStops = stops.map { (z, w) ->
+            Expression.stop(z.toDouble(), Expression.product(Expression.literal(w.toDouble()), scaleExpr))
+        }.toTypedArray()
+        return Expression.interpolate(
+            Expression.exponential(safeBase),
+            Expression.zoom(),
+            *exprStops
+        )
+    }
+
+    private fun buildAltCasingLayer(): LineLayer =
+        LineLayer(LYR_ALT_ROUTES_CASING, SRC_ALT_ROUTES).withProperties(
+            lineColor(ALT_ROUTE_CASING_COLOR),
+            lineOpacity(Expression.coalesce(Expression.get("casingOpacity"), Expression.literal(1.0))),
+            lineWidth(scaledZoomWidthExpr(1.5f, 8 to ALT_CASING_WIDTH_Z8, 13 to ALT_CASING_WIDTH_Z13, 17 to ALT_CASING_WIDTH_Z17)),
+            lineCap(Property.LINE_CAP_ROUND),
+            lineJoin(Property.LINE_JOIN_ROUND)
+        )
+
+    private fun buildAltLineLayer(isDark: Boolean): LineLayer =
+        LineLayer(LYR_ALT_ROUTES, SRC_ALT_ROUTES).withProperties(
+            lineColor(if (isDark) NIGHT_ALT_ROUTE_COLOR else DAY_ALT_ROUTE_COLOR),
+            lineOpacity(Expression.coalesce(Expression.get("opacity"), Expression.literal(1.0))),
+            lineDasharray(ALT_ROUTE_DASH_ARRAY),
+            lineWidth(scaledZoomWidthExpr(1.5f, 8 to ALT_LINE_WIDTH_Z8, 13 to ALT_LINE_WIDTH_Z13, 17 to ALT_LINE_WIDTH_Z17)),
+            lineCap(Property.LINE_CAP_BUTT),
+            lineJoin(Property.LINE_JOIN_ROUND)
+        )
+
+    private fun buildAltForkDotLayer(): SymbolLayer =
+        SymbolLayer(LYR_ALT_FORK_DOT, SRC_ALT_FORK_DOTS).withProperties(
+            iconImage(Expression.coalesce(Expression.get("icon"), Expression.literal(IMG_FORK_DOT_GOLD_DARK))),
+            iconSize(zoomWidthExpr(1.2f, 9 to 0.56f, 13 to 0.72f, 17 to 0.88f)),
+            iconOpacity(Expression.coalesce(Expression.get("opacity"), Expression.literal(1.0))),
+            iconAllowOverlap(ALT_PILL_ICON_ALLOW_OVERLAP),
+            iconIgnorePlacement(ALT_PILL_ICON_IGNORE_PLACEMENT),
+            iconPitchAlignment(Property.ICON_PITCH_ALIGNMENT_MAP),
+            iconRotationAlignment(Property.ICON_ROTATION_ALIGNMENT_VIEWPORT)
+        )
+
+    private fun buildAltEtaPillsLayer(): SymbolLayer =
+        SymbolLayer(LYR_ALT_ETA_PILLS, SRC_ALT_ETA_PILLS).withProperties(
+            iconImage(Expression.get("icon")),
+            iconSize(0.86f),
+            iconOpacity(Expression.coalesce(Expression.get("opacity"), Expression.literal(1.0))),
+            iconAllowOverlap(ALT_PILL_ICON_ALLOW_OVERLAP),
+            textAllowOverlap(true),
+            iconIgnorePlacement(ALT_PILL_ICON_IGNORE_PLACEMENT),
+            textIgnorePlacement(true),
+            iconPitchAlignment(Property.ICON_PITCH_ALIGNMENT_VIEWPORT),
+            iconRotationAlignment(Property.ICON_ROTATION_ALIGNMENT_VIEWPORT)
+        )
+
+    /**
+     * Guarantees all Sahl alternative-route layers ([LYR_ALT_ROUTES_CASING], [LYR_ALT_ROUTES],
+     * [LYR_ALT_FORK_DOT], [LYR_ALT_ETA_PILLS]) sit strictly ABOVE all TomTom Vector & OpenFreeMap
+     * road, building (2D/3D), and traffic layers, and immediately below [LYR_ROUTE_CASING].
+     * Safe to invoke after every style load or theme switch.
+     */
+    fun ensureAltRouteLayersOrdered(style: Style) {
+        runOnMainIfLoaded(style) {
+            addSourceIfMissing(style, GeoJsonSource(SRC_ALT_ROUTES))
+            addSourceIfMissing(style, GeoJsonSource(SRC_ALT_FORK_DOTS))
+            addSourceIfMissing(style, GeoJsonSource(SRC_ALT_ETA_PILLS))
+
+            val descriptors = runCatching {
+                style.layers.map { StyleLayerDescriptor(id = it.id, isSymbol = it is SymbolLayer) }
+            }.getOrDefault(emptyList())
+            val plan = resolveAltRouteLayerPlacement(descriptors)
+            if (plan.alreadyOptimal) return@runOnMainIfLoaded
+
+            val st = stateFor(style)
+            val isDark = st.lastRouteThemeIsDark ?: true
+            runCatching {
+                // If active route core itself was buried under TomTom traffic/buildings, lift it above them first.
+                if (plan.activeRouteNeedsRelift) {
+                    val liftAnchor = plan.belowLayerId
+                        ?: listOf(LYR_INCIDENTS, LYR_REPORTS, LYR_CAMERAS, LYR_USER_HALO, LYR_USER_CHEVRON)
+                            .firstOrNull { style.getLayer(it) != null }
+                    val lifted = ArrayList<Layer>(ACTIVE_ROUTE_CORE_LAYER_IDS.size)
+                    for (id in ACTIVE_ROUTE_CORE_LAYER_IDS) {
+                        val existing = style.getLayer(id) ?: continue
+                        style.removeLayer(id)
+                        lifted.add(existing)
+                    }
+                    for (layer in lifted) {
+                        if (liftAnchor != null && style.getLayer(liftAnchor) != null) {
+                            style.addLayerBelow(layer, liftAnchor)
+                        } else {
+                            style.addLayer(layer)
+                        }
+                    }
+                }
+
+                for (id in ALT_ROUTE_LAYER_IDS) {
+                    if (style.getLayer(id) != null) {
+                        style.removeLayer(id)
+                    }
+                }
+                val freshAltLayers: List<Layer> = listOf(
+                    buildAltCasingLayer(),
+                    buildAltLineLayer(isDark),
+                    buildAltForkDotLayer(),
+                    buildAltEtaPillsLayer()
+                )
+                val below = if (style.getLayer(LYR_ROUTE_CASING) != null) {
+                    LYR_ROUTE_CASING
+                } else {
+                    plan.belowLayerId
+                }
+                for (layer in freshAltLayers) {
+                    if (below != null && style.getLayer(below) != null) {
+                        style.addLayerBelow(layer, below)
+                    } else {
+                        style.addLayer(layer)
+                    }
+                }
+            }
+        }
     }
 
     /**
@@ -1646,13 +2068,21 @@ object MapRouteRenderer {
                             fillExtrusionVerticalGradient(true)
                         )
                     }
-                    val anchor = resolveRouteLabelAnchor(style)
+                    val anchor = listOf(
+                        LYR_ROUTE_TRAVERSED,
+                        LYR_ROUTE_SHADOW,
+                        LYR_ALT_ROUTES_CASING,
+                        LYR_ROUTE_CASING
+                    ).firstOrNull { style.getLayer(it) != null } ?: resolveRouteLabelAnchor(style)
                     if (anchor != null && style.getLayer(anchor) != null) {
                         style.addLayerBelow(extrusion, anchor)
                     } else {
                         style.addLayer(extrusion)
                     }
                 }
+            }
+            if (style.getLayer(LYR_ROUTE_CASING) != null || style.getLayer(LYR_ALT_ROUTES) != null) {
+                ensureAltRouteLayersOrdered(style)
             }
             if (style.getLayer(LYR_CAMERAS) != null) {
                 ensureCameraLayerOnTop(style)
@@ -1663,6 +2093,7 @@ object MapRouteRenderer {
     fun ensureLayers(style: Style) {
         runOnMainIfLoaded(style) {
             if (style.getSource(SRC_ROUTE_BASE) != null && style.getLayer(LYR_USER_CHEVRON) != null) {
+                ensureAltRouteLayersOrdered(style)
                 ensureCameraLayerOnTop(style)
                 return@runOnMainIfLoaded
             }
@@ -1702,8 +2133,13 @@ object MapRouteRenderer {
             addImageIfValid(style, IMG_PIN_CAR, incidentBadgeBitmap(IMG_PIN_CAR, "#D4A359", "P"))
             addImageIfValid(style, IMG_ROUTE_CHEVRON, routeChevronBitmap())
             addImageIfValid(style, IMG_TURN_ARROW_HEAD, turnArrowHeadBitmap())
+            addImageIfValid(style, IMG_FORK_DOT_GOLD_DARK, forkDotBitmap(isFaster = false, isDark = true))
+            addImageIfValid(style, IMG_FORK_DOT_GOLD_DAY, forkDotBitmap(isFaster = false, isDark = false))
+            addImageIfValid(style, IMG_FORK_DOT_FASTER_DARK, forkDotBitmap(isFaster = true, isDark = true))
+            addImageIfValid(style, IMG_FORK_DOT_FASTER_DAY, forkDotBitmap(isFaster = true, isDark = false))
 
             addSourceIfMissing(style, GeoJsonSource(SRC_ALT_ROUTES))
+            addSourceIfMissing(style, GeoJsonSource(SRC_ALT_FORK_DOTS))
             addSourceIfMissing(style, GeoJsonSource(SRC_ROUTE_TRAVERSED))
             addSourceIfMissing(style, GeoJsonSource(SRC_ROUTE_BASE))
             addSourceIfMissing(style, GeoJsonSource(SRC_ROUTE_TRAFFIC_MOD))
@@ -1720,49 +2156,29 @@ object MapRouteRenderer {
             addSourceIfMissing(style, GeoJsonSource(SRC_DROPPED_PIN))
             addSourceIfMissing(style, GeoJsonSource(SRC_USER))
 
-            // Anchor route layers BELOW street/POI labels & highway shields so labels stay readable
-            val labelAnchor = resolveRouteLabelAnchor(style) ?: "road-labels"
-
-            // Calmer, thinner muted slate-blue alternative routes with dark casing
-            addLayerBelowIfMissing(
-                style,
-                LineLayer(LYR_ALT_ROUTES_CASING, SRC_ALT_ROUTES).withProperties(
-                    lineColor(NIGHT_ALT_ROUTE_CASING_COLOR),
-                    lineOpacity(0.92f),
-                    lineWidth(zoomWidthExpr(1.4f, 8 to 6.8f, 13 to 9.6f, 17 to 13.0f)),
-                    lineCap(Property.LINE_CAP_ROUND),
-                    lineJoin(Property.LINE_JOIN_ROUND)
-                ),
-                labelAnchor
-            )
-            addLayerBelowIfMissing(
-                style,
-                LineLayer(LYR_ALT_ROUTES, SRC_ALT_ROUTES).withProperties(
-                    lineColor(NIGHT_ALT_ROUTE_COLOR),
-                    lineOpacity(0.88f),
-                    lineWidth(zoomWidthExpr(1.4f, 8 to 4.4f, 13 to 6.4f, 17 to 9.2f)),
-                    lineCap(Property.LINE_CAP_ROUND),
-                    lineJoin(Property.LINE_JOIN_ROUND)
-                ),
-                labelAnchor
-            )
+            // Anchor route stack strictly ABOVE all TomTom Vector & OpenFreeMap road/building/traffic layers.
+            val labelAnchor = resolveRouteLabelAnchor(style)
+            fun addRouteLayer(layer: Layer) {
+                if (labelAnchor != null && style.getLayer(labelAnchor) != null) {
+                    addLayerBelowIfMissing(style, layer, labelAnchor)
+                } else {
+                    addLayerIfMissing(style, layer)
+                }
+            }
 
             // Already-traversed portion whisper-faint behind the user
-            addLayerBelowIfMissing(
-                style,
+            addRouteLayer(
                 LineLayer(LYR_ROUTE_TRAVERSED, SRC_ROUTE_TRAVERSED).withProperties(
                     lineColor("#1A3A32"),
                     lineOpacity(0.10f),
                     lineWidth(zoomWidthExpr(1.4f, 8 to 4f, 13 to 7.5f, 17 to 11f)),
                     lineCap(Property.LINE_CAP_ROUND),
                     lineJoin(Property.LINE_JOIN_ROUND)
-                ),
-                labelAnchor
+                )
             )
 
-            // High-contrast Active Route ribbon: soft shadow -> emerald glow -> wide dark casing (#071A15) -> vivid emerald/cyan core
-            addLayerBelowIfMissing(
-                style,
+            // Active route ambient shadow & emerald glow beneath the alt-route and active-casing stack
+            addRouteLayer(
                 LineLayer(LYR_ROUTE_SHADOW, SRC_ROUTE_BASE).withProperties(
                     lineColor("#030C09"),
                     lineOpacity(0.58f),
@@ -1771,74 +2187,70 @@ object MapRouteRenderer {
                     lineTranslate(arrayOf(0f, 2.5f)),
                     lineCap(Property.LINE_CAP_ROUND),
                     lineJoin(Property.LINE_JOIN_ROUND)
-                ),
-                labelAnchor
+                )
             )
-            addLayerBelowIfMissing(
-                style,
-                LineLayer("sahl-route-glow", SRC_ROUTE_BASE).withProperties(
+            addRouteLayer(
+                LineLayer(LYR_ROUTE_GLOW, SRC_ROUTE_BASE).withProperties(
                     lineColor("#10B981"),
                     lineOpacity(0.32f),
                     lineWidth(zoomWidthExpr(1.5f, 8 to 9.6f, 13 to 17.0f, 17 to 25.0f)),
                     lineBlur(8.0f),
                     lineCap(Property.LINE_CAP_ROUND),
                     lineJoin(Property.LINE_JOIN_ROUND)
-                ),
-                labelAnchor
+                )
             )
-            addLayerBelowIfMissing(
-                style,
+
+            // Sahl Signature Alternative Route: Gold Dashed Track + Glowing Fork Dot + Fork Gate Badge
+            // Ordered strictly ABOVE all road/building/traffic layers and IMMEDIATELY below LYR_ROUTE_CASING
+            val initialDark = st.lastRouteThemeIsDark ?: true
+            addRouteLayer(buildAltCasingLayer())
+            addRouteLayer(buildAltLineLayer(initialDark))
+            addRouteLayer(buildAltForkDotLayer())
+            addRouteLayer(buildAltEtaPillsLayer())
+
+            // High-contrast Active Route ribbon: wide dark casing (#071A15) -> vivid emerald/cyan core
+            addRouteLayer(
                 LineLayer(LYR_ROUTE_CASING, SRC_ROUTE_BASE).withProperties(
                     lineColor(NIGHT_ROUTE_CASING_COLOR),
                     lineWidth(zoomWidthExpr(1.5f, 8 to 8.2f, 13 to 14.4f, 17 to 21.4f)),
                     lineCap(Property.LINE_CAP_ROUND),
                     lineJoin(Property.LINE_JOIN_ROUND)
-                ),
-                labelAnchor
+                )
             )
-            addLayerBelowIfMissing(
-                style,
+            addRouteLayer(
                 LineLayer(LYR_ROUTE_CLEAR, SRC_ROUTE_BASE).withProperties(
                     lineColor(NIGHT_ROUTE_CLEAR_COLOR),
                     lineWidth(zoomWidthExpr(1.5f, 8 to 5.2f, 13 to 10.2f, 17 to 15.6f)),
                     lineCap(Property.LINE_CAP_ROUND),
                     lineJoin(Property.LINE_JOIN_ROUND)
-                ),
-                labelAnchor
+                )
             )
-            addLayerBelowIfMissing(
-                style,
+            addRouteLayer(
                 LineLayer(LYR_ROUTE_MOD, SRC_ROUTE_TRAFFIC_MOD).withProperties(
                     lineColor(NIGHT_ROUTE_MOD_COLOR),
                     lineWidth(zoomWidthExpr(1.5f, 8 to 5.2f, 13 to 10.2f, 17 to 15.6f)),
                     lineCap(Property.LINE_CAP_ROUND),
                     lineJoin(Property.LINE_JOIN_ROUND)
-                ),
-                labelAnchor
+                )
             )
-            addLayerBelowIfMissing(
-                style,
+            addRouteLayer(
                 LineLayer(LYR_ROUTE_SLOW, SRC_ROUTE_TRAFFIC_SLOW).withProperties(
                     lineColor(NIGHT_ROUTE_SLOW_COLOR),
                     lineWidth(zoomWidthExpr(1.5f, 8 to 5.2f, 13 to 10.2f, 17 to 15.6f)),
                     lineCap(Property.LINE_CAP_ROUND),
                     lineJoin(Property.LINE_JOIN_ROUND)
-                ),
-                labelAnchor
+                )
             )
-            addLayerBelowIfMissing(
-                style,
+            addRouteLayer(
                 LineLayer(LYR_ROUTE_HEAVY, SRC_ROUTE_TRAFFIC_HEAVY).withProperties(
                     lineColor(NIGHT_ROUTE_HEAVY_COLOR),
                     lineWidth(zoomWidthExpr(1.5f, 8 to 5.2f, 13 to 10.2f, 17 to 15.6f)),
                     lineCap(Property.LINE_CAP_ROUND),
                     lineJoin(Property.LINE_JOIN_ROUND)
-                ),
-                labelAnchor
+                )
             )
             // Soft centered specular highlight along the ribbon so the route reads as a glossy tube
-            addLayerBelowIfMissing(
-                style,
+            addRouteLayer(
                 LineLayer(LYR_ROUTE_SHEEN, SRC_ROUTE_BASE).withProperties(
                     lineColor("#FFFFFF"),
                     lineOpacity(0.28f),
@@ -1846,11 +2258,9 @@ object MapRouteRenderer {
                     lineBlur(1.2f),
                     lineCap(Property.LINE_CAP_ROUND),
                     lineJoin(Property.LINE_JOIN_ROUND)
-                ),
-                labelAnchor
+                )
             )
-            addLayerBelowIfMissing(
-                style,
+            addRouteLayer(
                 SymbolLayer(LYR_ROUTE_CHEVRONS, SRC_ROUTE_BASE).withProperties(
                     symbolPlacement(Property.SYMBOL_PLACEMENT_LINE),
                     symbolSpacing(80f),
@@ -1861,13 +2271,11 @@ object MapRouteRenderer {
                     iconPitchAlignment(Property.ICON_PITCH_ALIGNMENT_MAP),
                     iconAllowOverlap(false),
                     iconIgnorePlacement(true)
-                ).apply { minZoom = 13.5f },
-                labelAnchor
+                ).apply { minZoom = 13.5f }
             )
 
             // Precision curved junction turn arrow above route/traffic/chevrons, below user puck
-            addLayerBelowIfMissing(
-                style,
+            addRouteLayer(
                 LineLayer(LYR_TURN_ARROW_SHADOW, SRC_TURN_ARROW_LINE).withProperties(
                     lineColor("#05241C"),
                     lineOpacity(0f),
@@ -1877,11 +2285,9 @@ object MapRouteRenderer {
                     lineJoin(Property.LINE_JOIN_ROUND)
                 ).apply {
                     lineOpacityTransition = TransitionOptions(TURN_ARROW_OPACITY_TRANSITION_MS, 0)
-                },
-                labelAnchor
+                }
             )
-            addLayerBelowIfMissing(
-                style,
+            addRouteLayer(
                 LineLayer(LYR_TURN_ARROW_LINE, SRC_TURN_ARROW_LINE).withProperties(
                     lineColor("#FFFFFF"),
                     lineOpacity(0f),
@@ -1890,11 +2296,9 @@ object MapRouteRenderer {
                     lineJoin(Property.LINE_JOIN_ROUND)
                 ).apply {
                     lineOpacityTransition = TransitionOptions(TURN_ARROW_OPACITY_TRANSITION_MS, 0)
-                },
-                labelAnchor
+                }
             )
-            addLayerBelowIfMissing(
-                style,
+            addRouteLayer(
                 SymbolLayer(LYR_TURN_ARROW_HEAD, SRC_TURN_ARROW_HEAD).withProperties(
                     iconImage(IMG_TURN_ARROW_HEAD),
                     iconOpacity(0f),
@@ -1906,21 +2310,7 @@ object MapRouteRenderer {
                     iconIgnorePlacement(true)
                 ).apply {
                     iconOpacityTransition = TransitionOptions(TURN_ARROW_OPACITY_TRANSITION_MS, 0)
-                },
-                labelAnchor
-            )
-
-            // Floating alternative-route ETA pills (always visible above street labels, tappable on map)
-            addLayerIfMissing(
-                style,
-                SymbolLayer(LYR_ALT_ETA_PILLS, SRC_ALT_ETA_PILLS).withProperties(
-                    iconImage(Expression.get("icon")),
-                    iconSize(0.88f),
-                    iconAllowOverlap(true),
-                    textAllowOverlap(true),
-                    iconIgnorePlacement(true),
-                    textIgnorePlacement(true)
-                )
+                }
             )
 
             // Live TomTom Traffic Incidents markers
@@ -2350,8 +2740,19 @@ object MapRouteRenderer {
 
     internal const val NIGHT_ROUTE_CASING_COLOR = "#071A15"
     internal const val NIGHT_ROUTE_CLEAR_COLOR = "#1FD199"
-    internal const val NIGHT_ALT_ROUTE_CASING_COLOR = "#091916"
-    internal const val NIGHT_ALT_ROUTE_COLOR = "#4E6B7A"
+    internal const val ALT_ROUTE_CASING_COLOR = "#2E2204"
+    internal const val NIGHT_ALT_ROUTE_CASING_COLOR = ALT_ROUTE_CASING_COLOR
+    internal const val DAY_ALT_ROUTE_CASING_COLOR = ALT_ROUTE_CASING_COLOR
+    internal const val NIGHT_ALT_ROUTE_COLOR = "#E5BC54"
+    internal const val DAY_ALT_ROUTE_COLOR = "#D4A11E"
+    internal val ALT_ROUTE_DASH_ARRAY: Array<Float> = arrayOf(2.2f, 1.4f)
+    internal const val ALT_ROUTE_WIDTH_RATIO = 0.82f
+    internal const val ALT_CASING_WIDTH_Z8 = 6.8f
+    internal const val ALT_CASING_WIDTH_Z13 = 11.8f
+    internal const val ALT_CASING_WIDTH_Z17 = 17.6f
+    internal const val ALT_LINE_WIDTH_Z8 = 4.3f
+    internal const val ALT_LINE_WIDTH_Z13 = 8.4f
+    internal const val ALT_LINE_WIDTH_Z17 = 12.8f
     internal const val NIGHT_ROUTE_MOD_COLOR = "#FFB300"
     internal const val NIGHT_ROUTE_SLOW_COLOR = "#FF6D00"
     internal const val NIGHT_ROUTE_HEAVY_COLOR = "#FF3B30"
@@ -2454,6 +2855,31 @@ object MapRouteRenderer {
             "${it.points.size}:${it.lengthMeters}:${it.travelTimeSeconds}"
         }
 
+    private fun buildAltRouteFeatureCollection(
+        alternatives: List<RoutePlan>,
+        selectedIndex: Int
+    ): FeatureCollection {
+        val activeTravelSec = alternatives.getOrNull(selectedIndex)?.travelTimeSeconds
+        val altFeatures = alternatives.mapIndexedNotNull { idx, alt ->
+            if (idx == selectedIndex) return@mapIndexedNotNull null
+            val validAltPts = alt.points.filter { it.lat.isFinite() && it.lon.isFinite() }
+            if (validAltPts.size < 2) return@mapIndexedNotNull null
+            val emphasis = AlternativeRoutePolicy.classifyAltRouteEmphasis(
+                altTravelSeconds = alt.travelTimeSeconds,
+                activeTravelSeconds = activeTravelSec ?: alt.travelTimeSeconds
+            )
+            Feature.fromGeometry(LineString.fromLngLats(validAltPts.map { Point.fromLngLat(it.lon, it.lat) })).apply {
+                addNumberProperty("routeIndex", idx)
+                addBooleanProperty("isInferior", emphasis.isInferior)
+                addBooleanProperty("isFaster", emphasis.isFaster)
+                addNumberProperty("opacity", emphasis.lineOpacity.toDouble())
+                addNumberProperty("casingOpacity", emphasis.casingOpacity.toDouble())
+                addNumberProperty("widthScale", emphasis.widthScale.toDouble())
+            }
+        }
+        return FeatureCollection.fromFeatures(altFeatures)
+    }
+
     /**
      * Updates active/alternative route ribbon and traffic layer colors to maintain crisp contrast
      * against either Dark Emerald Night (`isDark = true`) or high-contrast Daylight (`isDark = false`).
@@ -2465,9 +2891,17 @@ object MapRouteRenderer {
         st.lastRouteThemeIsDark = isDark
         runCatching {
             val (modColor, slowColor, heavyColor) = routeTrafficColors(isDark)
+            val altColor = if (isDark) NIGHT_ALT_ROUTE_COLOR else DAY_ALT_ROUTE_COLOR
+            style.getLayerAs<LineLayer>(LYR_ALT_ROUTES_CASING)?.setProperties(
+                lineColor(ALT_ROUTE_CASING_COLOR),
+                lineOpacity(Expression.coalesce(Expression.get("casingOpacity"), Expression.literal(1.0)))
+            )
+            style.getLayerAs<LineLayer>(LYR_ALT_ROUTES)?.setProperties(
+                lineColor(altColor),
+                lineOpacity(Expression.coalesce(Expression.get("opacity"), Expression.literal(1.0))),
+                lineDasharray(ALT_ROUTE_DASH_ARRAY)
+            )
             if (isDark) {
-                style.getLayerAs<LineLayer>(LYR_ALT_ROUTES_CASING)?.setProperties(lineColor(NIGHT_ALT_ROUTE_CASING_COLOR), lineOpacity(0.92f))
-                style.getLayerAs<LineLayer>(LYR_ALT_ROUTES)?.setProperties(lineColor(NIGHT_ALT_ROUTE_COLOR), lineOpacity(0.88f))
                 style.getLayerAs<LineLayer>(LYR_ROUTE_TRAVERSED)?.setProperties(lineColor("#1A3A32"), lineOpacity(0.10f))
                 style.getLayerAs<LineLayer>(LYR_ROUTE_SHADOW)?.setProperties(lineColor("#030C09"), lineOpacity(0.58f))
                 style.getLayerAs<LineLayer>(LYR_ROUTE_GLOW)?.setProperties(lineColor("#10B981"), lineOpacity(0.32f))
@@ -2479,8 +2913,6 @@ object MapRouteRenderer {
                 style.getLayerAs<LineLayer>(LYR_ROUTE_SHEEN)?.setProperties(lineColor("#FFFFFF"), lineOpacity(0.28f))
             } else {
                 // High-Contrast Daylight: vivid emerald/teal core + crisp white highlight + dark casing
-                style.getLayerAs<LineLayer>(LYR_ALT_ROUTES_CASING)?.setProperties(lineColor("#2B3E4A"), lineOpacity(0.92f))
-                style.getLayerAs<LineLayer>(LYR_ALT_ROUTES)?.setProperties(lineColor("#5A7D95"), lineOpacity(0.95f))
                 style.getLayerAs<LineLayer>(LYR_ROUTE_TRAVERSED)?.setProperties(lineColor("#8A9E98"), lineOpacity(0.35f))
                 style.getLayerAs<LineLayer>(LYR_ROUTE_SHADOW)?.setProperties(lineColor("#053328"), lineOpacity(0.28f))
                 style.getLayerAs<LineLayer>(LYR_ROUTE_GLOW)?.setProperties(lineColor("#007A5E"), lineOpacity(0.18f))
@@ -2536,6 +2968,8 @@ object MapRouteRenderer {
                 ensureLayers(style)
                 applyRouteTheme(style, isDark)
                 style.getSourceAs<GeoJsonSource>(SRC_ALT_ROUTES)?.setGeoJson(emptyFeatureCollection)
+                style.getSourceAs<GeoJsonSource>(SRC_ALT_FORK_DOTS)?.setGeoJson(emptyFeatureCollection)
+                style.getSourceAs<GeoJsonSource>(SRC_ALT_ETA_PILLS)?.setGeoJson(emptyFeatureCollection)
                 style.getSourceAs<GeoJsonSource>(SRC_ROUTE_TRAVERSED)?.setGeoJson(emptyFeatureCollection)
                 style.getSourceAs<GeoJsonSource>(SRC_ROUTE_BASE)?.setGeoJson(emptyFeatureCollection)
                 style.getSourceAs<GeoJsonSource>(SRC_ROUTE_TRAFFIC_MOD)?.setGeoJson(emptyFeatureCollection)
@@ -2572,15 +3006,7 @@ object MapRouteRenderer {
             if (altsChanged) {
                 st.lastAltsSig = altsSig
                 computeScope.launch {
-                    val altFeatures = alternatives.mapIndexedNotNull { idx, alt ->
-                        if (idx == selectedIndex) return@mapIndexedNotNull null
-                        val validAltPts = alt.points.filter { it.lat.isFinite() && it.lon.isFinite() }
-                        if (validAltPts.size < 2) return@mapIndexedNotNull null
-                        Feature.fromGeometry(LineString.fromLngLats(validAltPts.map { Point.fromLngLat(it.lon, it.lat) })).apply {
-                            addNumberProperty("routeIndex", idx)
-                        }
-                    }
-                    val altCollection = FeatureCollection.fromFeatures(altFeatures)
+                    val altCollection = buildAltRouteFeatureCollection(alternatives, selectedIndex)
                     runOnMainIfLoaded(style) {
                         ensureLayers(style)
                         applyRouteTheme(style, isDark)
@@ -2618,14 +3044,7 @@ object MapRouteRenderer {
                 traversedPointIndex.coerceIn(0, (allMlPts.lastIndex - 1).coerceAtLeast(0))
             }
 
-            val altFeatures = alternatives.mapIndexedNotNull { idx, alt ->
-                if (idx == selectedIndex) return@mapIndexedNotNull null
-                val validAltPts = alt.points.filter { it.lat.isFinite() && it.lon.isFinite() }
-                if (validAltPts.size < 2) return@mapIndexedNotNull null
-                Feature.fromGeometry(LineString.fromLngLats(validAltPts.map { Point.fromLngLat(it.lon, it.lat) })).apply {
-                    addNumberProperty("routeIndex", idx)
-                }
-            }
+            val altCollection = buildAltRouteFeatureCollection(alternatives, selectedIndex)
 
             val proj = if (snappedPoint != null && snappedPoint.lat.isFinite() && snappedPoint.lon.isFinite()) {
                 projectOntoPolyline(cache.smoothedPoints, snappedPoint, mappedIdx)
@@ -2674,7 +3093,6 @@ object MapRouteRenderer {
             }
             val nextTrafficSig = trafficSigBuilder.toString()
 
-            val altCollection = FeatureCollection.fromFeatures(altFeatures)
             val modCollection = FeatureCollection.fromFeatures(modFeatures)
             val slowCollection = FeatureCollection.fromFeatures(slowFeatures)
             val heavyCollection = FeatureCollection.fromFeatures(heavyFeatures)
@@ -2960,6 +3378,7 @@ object MapRouteRenderer {
             runOnMainIfLoaded(style) {
                 ensureLayers(style)
                 style.getSourceAs<GeoJsonSource>(SRC_ALT_ETA_PILLS)?.setGeoJson(emptyFeatureCollection)
+                style.getSourceAs<GeoJsonSource>(SRC_ALT_FORK_DOTS)?.setGeoJson(emptyFeatureCollection)
             }
             return
         }
@@ -2973,47 +3392,104 @@ object MapRouteRenderer {
         val activeTravelSec = alternatives.getOrNull(selectedIndex)?.travelTimeSeconds
         st.etaPillJob?.cancel()
         st.etaPillJob = computeScope.launch {
-            val entries = ArrayList<Triple<Int, GeoPoint, String>>(alternatives.size)
+            data class PillEntry(
+                val idx: Int,
+                val pillAnchor: GeoPoint,
+                val forkPoint: GeoPoint?,
+                val label: String,
+                val branchSide: AlternativeRoutePolicy.ForkBranchSide?,
+                val isFaster: Boolean,
+                val pillOpacity: Float,
+                val dotOpacity: Float
+            )
+            val entries = ArrayList<PillEntry>(alternatives.size)
             alternatives.forEachIndexed { idx, alt ->
                 // During active navigation, hide the redundant "Fastest" label on the active route
-                // so only actionable alternative fork deltas appear on screen.
+                // so only actionable alternative Fork Gate Badges appear on screen.
                 if (isNavigating && idx == selectedIndex) return@forEachIndexed
-                val anchor = if (idx != selectedIndex && !activeRoutePts.isNullOrEmpty()) {
-                    AlternativeRoutePolicy.computeAltRouteCalloutPoint(
+                if (idx != selectedIndex && !activeRoutePts.isNullOrEmpty()) {
+                    val gate = AlternativeRoutePolicy.computeForkGateGeometry(
                         altPoints = alt.points,
                         activePoints = activeRoutePts,
                         activeTraversedIndex = if (isNavigating) activeTraversedIndex else 0
+                    ) ?: return@forEachIndexed
+                    val emphasis = AlternativeRoutePolicy.classifyAltRouteEmphasis(
+                        altTravelSeconds = alt.travelTimeSeconds,
+                        activeTravelSeconds = activeTravelSec ?: alt.travelTimeSeconds
+                    )
+                    entries.add(
+                        PillEntry(
+                            idx = idx,
+                            pillAnchor = gate.pillAnchor,
+                            forkPoint = gate.forkPoint,
+                            label = labels[idx],
+                            branchSide = gate.branchSide,
+                            isFaster = emphasis.isFaster,
+                            pillOpacity = emphasis.pillOpacity,
+                            dotOpacity = emphasis.lineOpacity
+                        )
                     )
                 } else {
                     val otherPts = alternatives.mapIndexedNotNull { oIdx, other ->
                         if (oIdx == idx) null else other.points
                     }
-                    pickEtaPillAnchor(alt.points, otherPts)
-                } ?: return@forEachIndexed
-                entries.add(Triple(idx, anchor, labels[idx]))
+                    val anchor = pickEtaPillAnchor(alt.points, otherPts) ?: return@forEachIndexed
+                    entries.add(
+                        PillEntry(
+                            idx = idx,
+                            pillAnchor = anchor,
+                            forkPoint = null,
+                            label = labels[idx],
+                            branchSide = null,
+                            isFaster = false,
+                            pillOpacity = 1.0f,
+                            dotOpacity = 1.0f
+                        )
+                    )
+                }
             }
             runOnMainIfLoaded(style) {
                 ensureLayers(style)
-                val src = style.getSourceAs<GeoJsonSource>(SRC_ALT_ETA_PILLS) ?: return@runOnMainIfLoaded
-                val features = ArrayList<Feature>(entries.size)
-                for ((idx, anchor, label) in entries) {
-                    val isSelected = idx == selectedIndex
-                    val isFaster = !isSelected &&
-                        activeTravelSec != null &&
-                        alternatives.getOrNull(idx)?.let { it.travelTimeSeconds < activeTravelSec && label.startsWith("-") } == true
-                    val imgId = "sahl-eta-pill-$idx"
-                    val cacheKey = "eta:$label:$isSelected:$isDark:$isFaster"
+                val pillSrc = style.getSourceAs<GeoJsonSource>(SRC_ALT_ETA_PILLS) ?: return@runOnMainIfLoaded
+                val dotSrc = style.getSourceAs<GeoJsonSource>(SRC_ALT_FORK_DOTS)
+                val pillFeatures = ArrayList<Feature>(entries.size)
+                val dotFeatures = ArrayList<Feature>(entries.size)
+                for (entry in entries) {
+                    val isSelected = entry.idx == selectedIndex
+                    val imgId = "sahl-eta-pill-${entry.idx}"
+                    val sideTag = entry.branchSide?.name ?: "NONE"
+                    val cacheKey = "fg:${entry.label}:$isSelected:$isDark:${entry.isFaster}:$sideTag"
                     val bmp = etaPillCache.get(cacheKey)?.takeUnless { it.isRecycled }
-                        ?: createEtaPillBitmap(label, isSelected, isDark, isFaster).also { etaPillCache.put(cacheKey, it) }
+                        ?: createForkGatePillBitmap(
+                            label = entry.label,
+                            isSelected = isSelected,
+                            isDark = isDark,
+                            isFaster = entry.isFaster,
+                            branchSide = entry.branchSide
+                        ).also { etaPillCache.put(cacheKey, it) }
                     addImageIfValid(style, imgId, bmp)
-                    features.add(
-                        Feature.fromGeometry(Point.fromLngLat(anchor.lon, anchor.lat)).apply {
+                    pillFeatures.add(
+                        Feature.fromGeometry(Point.fromLngLat(entry.pillAnchor.lon, entry.pillAnchor.lat)).apply {
                             addStringProperty("icon", imgId)
-                            addNumberProperty("routeIndex", idx)
+                            addNumberProperty("routeIndex", entry.idx)
+                            addNumberProperty("opacity", entry.pillOpacity.toDouble())
                         }
                     )
+                    val forkPt = entry.forkPoint
+                    if (!isSelected && forkPt != null) {
+                        val dotImgId = forkDotImageId(isFaster = entry.isFaster, isDark = isDark)
+                        addImageIfValid(style, dotImgId, forkDotBitmap(isFaster = entry.isFaster, isDark = isDark))
+                        dotFeatures.add(
+                            Feature.fromGeometry(Point.fromLngLat(forkPt.lon, forkPt.lat)).apply {
+                                addStringProperty("icon", dotImgId)
+                                addNumberProperty("routeIndex", entry.idx)
+                                addNumberProperty("opacity", entry.dotOpacity.toDouble())
+                            }
+                        )
+                    }
                 }
-                src.setGeoJson(FeatureCollection.fromFeatures(features))
+                pillSrc.setGeoJson(FeatureCollection.fromFeatures(pillFeatures))
+                dotSrc?.setGeoJson(FeatureCollection.fromFeatures(dotFeatures))
             }
         }
     }
@@ -3697,11 +4173,13 @@ class ChoreographerNavLoop(
                     upcomingManeuver = upcomingManeuver
                 )
             }
-            val camAlpha = 1.0 - kotlin.math.exp(-dtSec.toDouble() / 0.55)
+            val pitchTau = providedTarget?.pitchTauSec?.coerceAtLeast(0.05) ?: 0.55
+            val camAlpha = 1.0 - kotlin.math.exp(-dtSec.toDouble() / pitchTau)
             cameraZoom = MapRouteRenderer.smoothZoomWithHysteresis(
                 currentZoom = cameraZoom,
                 targetZoom = targetZ,
                 dtSec = dtSec,
+                deadband = providedTarget?.zoomDeadband ?: MapRouteRenderer.AUTO_ZOOM_DEADBAND,
                 tauSec = providedTarget?.zoomTauSec ?: 0.65
             )
             cameraPitch += (targetP - cameraPitch) * camAlpha
