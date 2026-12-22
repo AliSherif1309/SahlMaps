@@ -1,6 +1,7 @@
 package com.sahl.maps.car
 
 import android.graphics.Color
+import androidx.annotation.VisibleForTesting
 import androidx.car.app.AppManager
 import androidx.car.app.CarContext
 import androidx.car.app.CarToast
@@ -343,7 +344,6 @@ class CarNavigationScreen(
                 builder.addAction(
                     Action.Builder()
                         .setIcon(CarIconCache.get(carContext, R.drawable.ic_close))
-                        .setBackgroundColor(CarIconCache.RED_ACCENT)
                         .setOnClickListener { app.navEngine.stopNavigation() }
                         .build()
                 )
@@ -379,7 +379,6 @@ class CarNavigationScreen(
                 builder.addAction(
                     Action.Builder()
                         .setTitle(carContext.getString(R.string.start_navigation))
-                        .setBackgroundColor(CarIconCache.EMERALD_ACCENT)
                         .setOnClickListener { app.navEngine.startNavigation() }
                         .build()
                 )
@@ -490,7 +489,13 @@ class CarNavigationScreen(
         ).show()
     }
 
-    private fun buildActiveAlert(st: NavState): Alert? {
+    @VisibleForTesting
+    internal fun setStateForTest(state: NavState) {
+        currentState = state
+    }
+
+    @VisibleForTesting
+    internal fun buildActiveAlert(st: NavState): Alert? {
         st.fasterRoute?.let { faster ->
             val savedMin = (faster.savedSeconds / 60).coerceAtLeast(1)
             return Alert.Builder(
@@ -611,7 +616,8 @@ class CarNavigationScreen(
         return null
     }
 
-    private fun buildJamAlert(jam: TrafficAheadPolicy.JamAheadAlert): Alert {
+    @VisibleForTesting
+    internal fun buildJamAlert(jam: TrafficAheadPolicy.JamAheadAlert): Alert {
         val isArabic = carContext.resources.configuration.locales.get(0)?.language?.equals("ar", ignoreCase = true) == true
         val title = TrafficAheadPolicy.formatJamAheadMessage(jam.distanceMeters, jam.delaySeconds, isArabic)
         return Alert.Builder(
