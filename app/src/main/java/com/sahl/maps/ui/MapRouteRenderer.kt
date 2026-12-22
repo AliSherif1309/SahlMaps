@@ -81,10 +81,11 @@ object MapRouteRenderer {
     private const val IMG_REP_CAMERA = "sahl-rep-camera"
     private const val IMG_REP_HAZARD = "sahl-rep-hazard"
     private const val IMG_REP_ROADWORK = "sahl-rep-roadwork"
-    private const val IMG_CAM_SPEED = "sahl-cam-speed"
-    private const val IMG_CAM_REDLIGHT = "sahl-cam-redlight"
-    private const val IMG_CAM_SEATBELT = "sahl-cam-seatbelt"
-    private const val IMG_CAM_SURV = "sahl-cam-surv"
+    private const val IMG_CAM_SPEED = CameraIconRenderer.IMG_CAM_SPEED
+    private const val IMG_CAM_REDLIGHT = CameraIconRenderer.IMG_CAM_REDLIGHT
+    private const val IMG_CAM_AVERAGE = CameraIconRenderer.IMG_CAM_AVERAGE
+    private const val IMG_CAM_SEATBELT = CameraIconRenderer.IMG_CAM_SEATBELT
+    private const val IMG_CAM_SURV = CameraIconRenderer.IMG_CAM_SURV
     private const val IMG_PIN_HOME = "sahl-pin-home"
     private const val IMG_PIN_WORK = "sahl-pin-work"
     private const val IMG_PIN_CAR = "sahl-pin-car"
@@ -133,9 +134,40 @@ object MapRouteRenderer {
     private const val LYR_DEST_DOT = "sahl-dest-dot"
     private const val LYR_DROPPED_RING = "sahl-dropped-ring"
     private const val LYR_DROPPED_DOT = "sahl-dropped-dot"
-    private const val LYR_USER_HALO = "sahl-user-halo"
-    private const val LYR_USER_CONE = "sahl-user-cone"
-    private const val LYR_USER_CHEVRON = "sahl-user-chevron"
+    internal const val LYR_USER_HALO = "sahl-user-halo"
+    internal const val LYR_USER_CONE = "sahl-user-cone"
+    internal const val LYR_USER_CHEVRON = "sahl-user-chevron"
+
+    internal const val CAMERA_ICON_ALLOW_OVERLAP = true
+    internal const val CAMERA_ICON_IGNORE_PLACEMENT = true
+    internal val PUCK_LAYER_IDS: List<String> = listOf(LYR_USER_HALO, LYR_USER_CONE, LYR_USER_CHEVRON)
+
+    internal data class CameraLayerPlacement(
+        val alreadyOptimal: Boolean,
+        val belowLayerId: String?
+    )
+
+    /**
+     * Pure z-order planner ensuring [LYR_CAMERAS] always sits above all base map, road, label,
+     * 3D building, traffic, route, incident, report, and pin layers — strictly just below the
+     * navigation puck layers ([PUCK_LAYER_IDS]) or at the very top if no puck layer exists yet.
+     */
+    internal fun resolveCameraLayerPlacement(layerIds: List<String>): CameraLayerPlacement {
+        val puckAnchor = layerIds.firstOrNull { it in PUCK_LAYER_IDS }
+        val camIdx = layerIds.indexOf(LYR_CAMERAS)
+        if (camIdx < 0) {
+            return CameraLayerPlacement(alreadyOptimal = false, belowLayerId = puckAnchor)
+        }
+        if (puckAnchor == null) {
+            return CameraLayerPlacement(alreadyOptimal = (camIdx == layerIds.lastIndex), belowLayerId = null)
+        }
+        val puckIdx = layerIds.indexOf(puckAnchor)
+        val hasNonPuckAbove = ((camIdx + 1) until layerIds.size).any { idx ->
+            layerIds[idx] !in PUCK_LAYER_IDS
+        }
+        val optimal = !hasNonPuckAbove && camIdx < puckIdx
+        return CameraLayerPlacement(alreadyOptimal = optimal, belowLayerId = puckAnchor)
+    }
 
     private val mainHandler: Handler by lazy { Handler(Looper.getMainLooper()) }
     private val badgeCache = ConcurrentHashMap<String, Bitmap>()
@@ -197,7 +229,9 @@ object MapRouteRenderer {
         var lastPuckConfigSig: String = ""
         var lastIncidentsSig: Int = 0
         var lastReportsSig: Int = 0
-        var lastCamerasSig: Int = 0
+        var lastCamerasSig: Long = Long.MIN_VALUE
+        var camerasVisible: Boolean = true
+        val registeredCameraIcons: MutableSet<String> = HashSet()
         var lastSavedPinsSig: Int = 0
         var lastRouteThemeIsDark: Boolean? = null
         var lastAltPillsSig: String = ""
@@ -1136,6 +1170,64 @@ object MapRouteRenderer {
         return fresh
     }
 
+    private fun cameraBadgeBitmap(iconId: String, type: CameraType, speedLimitKmh: Int? = null): Bitmap {
+        val cached = badgeCache[iconId]
+        if (cached != null && !cached.isRecycled) return cached
+        val fresh = CameraIconRenderer.renderCameraIcon(type, speedLimitKmh)
+        badgeCache[iconId] = fresh
+        return fresh
+    }
+
+    private fun ensureCameraIconRegistered(
+        style: Style,
+        st: StyleRenderState,
+        iconId: String,
+        type: CameraType,
+        speedLimitKmh: Int? = null
+    ) {
+        if (st.registeredCameraIcons.contains(iconId)) return
+        addImageIfValid(style, iconId, cameraBadgeBitmap(iconId, type, speedLimitKmh))
+        st.registeredCameraIcons.add(iconId)
+    }
+
+    private fun buildCameraSymbolLayer(visible: Boolean): SymbolLayer =
+        SymbolLayer(LYR_CAMERAS, SRC_CAMERAS).withProperties(
+            iconImage(Expression.coalesce(Expression.get("icon"), Expression.literal(IMG_CAM_SPEED))),
+            iconSize(zoomWidthExpr(1.2f, 9 to 0.36f, 12 to 0.54f, 14 to 0.70f, 17 to 0.86f)),
+            iconAllowOverlap(CAMERA_ICON_ALLOW_OVERLAP),
+            iconIgnorePlacement(CAMERA_ICON_IGNORE_PLACEMENT),
+            iconPitchAlignment(Property.ICON_PITCH_ALIGNMENT_VIEWPORT),
+            iconRotationAlignment(Property.ICON_ROTATION_ALIGNMENT_VIEWPORT),
+            visibility(if (visible) Property.VISIBLE else Property.NONE)
+        )
+
+    /**
+     * Guarantees [LYR_CAMERAS] is always present and stacked at the top of the MapLibre style
+     * above all TomTom/OpenFreeMap roads, labels, 3D buildings, and traffic bands, strictly just
+     * below the navigation puck. Safe to call repeatedly after every style load or switch.
+     */
+    fun ensureCameraLayerOnTop(style: Style) {
+        runOnMainIfLoaded(style) {
+            addSourceIfMissing(style, GeoJsonSource(SRC_CAMERAS))
+            val st = stateFor(style)
+            val layerIds = runCatching { style.layers.map { it.id } }.getOrDefault(emptyList())
+            val plan = resolveCameraLayerPlacement(layerIds)
+            if (plan.alreadyOptimal) return@runOnMainIfLoaded
+            runCatching {
+                if (style.getLayer(LYR_CAMERAS) != null) {
+                    style.removeLayer(LYR_CAMERAS)
+                }
+                val layer = buildCameraSymbolLayer(st.camerasVisible)
+                val below = plan.belowLayerId
+                if (below != null && style.getLayer(below) != null) {
+                    style.addLayerBelow(layer, below)
+                } else {
+                    style.addLayer(layer)
+                }
+            }
+        }
+    }
+
     private fun createIncidentBadgeBitmap(bgHex: String, glyph: String): Bitmap {
         val size = 72
         val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
@@ -1562,12 +1654,18 @@ object MapRouteRenderer {
                     }
                 }
             }
+            if (style.getLayer(LYR_CAMERAS) != null) {
+                ensureCameraLayerOnTop(style)
+            }
         }
     }
 
     fun ensureLayers(style: Style) {
         runOnMainIfLoaded(style) {
-            if (style.getSource(SRC_ROUTE_BASE) != null && style.getLayer(LYR_USER_CHEVRON) != null) return@runOnMainIfLoaded
+            if (style.getSource(SRC_ROUTE_BASE) != null && style.getLayer(LYR_USER_CHEVRON) != null) {
+                ensureCameraLayerOnTop(style)
+                return@runOnMainIfLoaded
+            }
 
             if (useStudioVehiclePuck) {
                 addRawImageIfValid(
@@ -1582,6 +1680,7 @@ object MapRouteRenderer {
                     NavAvatarRenderer.renderPuckBitmap(currentAvatarStyle, currentAvatarColor)
                 )
             }
+            val st = stateFor(style)
             addImageIfValid(style, IMG_HEADING_CONE, renderHeadingConeBitmap())
             addImageIfValid(style, IMG_INC_ACCIDENT, incidentBadgeBitmap(IMG_INC_ACCIDENT, "#EF4444", "!"))
             addImageIfValid(style, IMG_INC_ROADWORK, incidentBadgeBitmap(IMG_INC_ROADWORK, "#F59E0B", "▲"))
@@ -1590,13 +1689,14 @@ object MapRouteRenderer {
             addImageIfValid(style, IMG_REP_ACCIDENT, incidentBadgeBitmap(IMG_REP_ACCIDENT, "#DC2626", "!"))
             addImageIfValid(style, IMG_REP_JAM, incidentBadgeBitmap(IMG_REP_JAM, "#F59E0B", "≡"))
             addImageIfValid(style, IMG_REP_POLICE, incidentBadgeBitmap(IMG_REP_POLICE, "#2563EB", "P"))
-            addImageIfValid(style, IMG_REP_CAMERA, incidentBadgeBitmap(IMG_REP_CAMERA, "#DB2777", "◉"))
+            addImageIfValid(style, IMG_REP_CAMERA, cameraBadgeBitmap(IMG_CAM_SPEED, CameraType.SPEED))
             addImageIfValid(style, IMG_REP_HAZARD, incidentBadgeBitmap(IMG_REP_HAZARD, "#EA580C", "▲"))
             addImageIfValid(style, IMG_REP_ROADWORK, incidentBadgeBitmap(IMG_REP_ROADWORK, "#D97706", "⚒"))
-            addImageIfValid(style, IMG_CAM_SPEED, incidentBadgeBitmap(IMG_CAM_SPEED, "#E11D48", "S"))
-            addImageIfValid(style, IMG_CAM_REDLIGHT, incidentBadgeBitmap(IMG_CAM_REDLIGHT, "#DC2626", "●"))
-            addImageIfValid(style, IMG_CAM_SEATBELT, incidentBadgeBitmap(IMG_CAM_SEATBELT, "#9333EA", "B"))
-            addImageIfValid(style, IMG_CAM_SURV, incidentBadgeBitmap(IMG_CAM_SURV, "#475569", "◉"))
+            ensureCameraIconRegistered(style, st, IMG_CAM_SPEED, CameraType.SPEED)
+            ensureCameraIconRegistered(style, st, IMG_CAM_REDLIGHT, CameraType.RED_LIGHT)
+            ensureCameraIconRegistered(style, st, IMG_CAM_AVERAGE, CameraType.AVERAGE_SPEED)
+            ensureCameraIconRegistered(style, st, IMG_CAM_SEATBELT, CameraType.SEATBELT_PHONE)
+            ensureCameraIconRegistered(style, st, IMG_CAM_SURV, CameraType.SURVEILLANCE)
             addImageIfValid(style, IMG_PIN_HOME, incidentBadgeBitmap(IMG_PIN_HOME, "#0E6B53", "H"))
             addImageIfValid(style, IMG_PIN_WORK, incidentBadgeBitmap(IMG_PIN_WORK, "#1D4ED8", "W"))
             addImageIfValid(style, IMG_PIN_CAR, incidentBadgeBitmap(IMG_PIN_CAR, "#D4A359", "P"))
@@ -1845,17 +1945,6 @@ object MapRouteRenderer {
                 )
             )
 
-            // Offline OSM & personal enforcement cameras (1.35x clearer, non-overlapping at explore/city zoom)
-            addLayerIfMissing(
-                style,
-                SymbolLayer(LYR_CAMERAS, SRC_CAMERAS).withProperties(
-                    iconImage(Expression.coalesce(Expression.get("icon"), Expression.literal(IMG_CAM_SPEED))),
-                    iconSize(zoomWidthExpr(1.2f, 11 to 0.48f, 14 to 0.65f, 17 to 0.81f)),
-                    iconAllowOverlap(false),
-                    iconIgnorePlacement(false)
-                ).apply { minZoom = 11.5f }
-            )
-
             // Home, Work & Parked Car map pins
             addLayerIfMissing(
                 style,
@@ -1914,6 +2003,10 @@ object MapRouteRenderer {
                     circleColor("#EDEBE4")
                 )
             )
+
+            // Offline/bundled & personal enforcement cameras — strictly at top of style stack,
+            // above all base map/traffic/label/pin layers and immediately below the navigation puck.
+            addLayerIfMissing(style, buildCameraSymbolLayer(st.camerasVisible))
 
             // User location subtle accuracy halo + directional heading cone + emerald/gold chevron
             addLayerIfMissing(
@@ -2054,23 +2147,31 @@ object MapRouteRenderer {
     fun updateCameras(style: Style, cameras: List<CameraPin>) {
         runOnMainIfLoaded(style) {
             ensureLayers(style)
+            ensureCameraLayerOnTop(style)
             val st = stateFor(style)
-            val sig = cameras.size * 31 + (cameras.firstOrNull()?.id?.hashCode() ?: 0) + (cameras.lastOrNull()?.id?.hashCode() ?: 0)
-            if (sig == st.lastCamerasSig) return@runOnMainIfLoaded
-            st.lastCamerasSig = sig
+            var rolling = cameras.size.toLong() * 0x9E3779B97F4A7C15UL.toLong()
+            for (c in cameras) {
+                rolling = rolling * 31L + c.id.hashCode() * 17L + c.type.ordinal * 7L + c.label.hashCode()
+            }
+            if (rolling == st.lastCamerasSig) return@runOnMainIfLoaded
+            st.lastCamerasSig = rolling
             val src = style.getSourceAs<GeoJsonSource>(SRC_CAMERAS) ?: return@runOnMainIfLoaded
-            val features = cameras.mapNotNull { cam ->
-                if (!cam.lat.isFinite() || !cam.lon.isFinite()) return@mapNotNull null
-                val icon = when (cam.type) {
-                    CameraType.SPEED, CameraType.AVERAGE_SPEED -> IMG_CAM_SPEED
-                    CameraType.RED_LIGHT -> IMG_CAM_REDLIGHT
-                    CameraType.SEATBELT_PHONE -> IMG_CAM_SEATBELT
-                    CameraType.SURVEILLANCE -> IMG_CAM_SURV
+            val features = ArrayList<Feature>(cameras.size)
+            for (cam in cameras) {
+                if (!cam.lat.isFinite() || !cam.lon.isFinite()) continue
+                val speedKmh = if (cam.type == CameraType.SPEED || cam.type == CameraType.AVERAGE_SPEED) {
+                    CameraIconRenderer.extractSpeedLimitKmh(cam.label)
+                } else {
+                    null
                 }
-                Feature.fromGeometry(Point.fromLngLat(cam.lon, cam.lat)).apply {
-                    addStringProperty("icon", icon)
-                    addStringProperty("id", cam.id)
-                }
+                val icon = CameraIconRenderer.iconIdFor(cam.type, speedKmh)
+                ensureCameraIconRegistered(style, st, icon, cam.type, speedKmh)
+                features.add(
+                    Feature.fromGeometry(Point.fromLngLat(cam.lon, cam.lat)).apply {
+                        addStringProperty("icon", icon)
+                        addStringProperty("id", cam.id)
+                    }
+                )
             }
             src.setGeoJson(FeatureCollection.fromFeatures(features))
         }
@@ -2078,10 +2179,15 @@ object MapRouteRenderer {
 
     fun setOverlayVisibility(style: Style, showIncidents: Boolean, showCameras: Boolean) {
         runOnMainIfLoaded(style) {
+            val st = stateFor(style)
+            st.camerasVisible = showCameras
             val incVis = if (showIncidents) Property.VISIBLE else Property.NONE
             val camVis = if (showCameras) Property.VISIBLE else Property.NONE
             style.getLayer(LYR_INCIDENTS)?.setProperties(visibility(incVis))
             style.getLayer(LYR_CAMERAS)?.setProperties(visibility(camVis))
+            if (showCameras) {
+                ensureCameraLayerOnTop(style)
+            }
         }
     }
 

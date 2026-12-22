@@ -68,9 +68,12 @@ internal fun MainActivity.showCameraDetailSheet(cam: com.sahl.maps.data.CameraPi
     val pal = palette()
     val typeLabel = app.navEngine.cameraTypeLabel(cam.type)
     val sourceLabel = when {
-        cam.isCustom -> getString(R.string.camera_source_custom)
-        cam.id.startsWith("imp", ignoreCase = true) || cam.id.startsWith("csv", ignoreCase = true) || cam.id.startsWith("geo", ignoreCase = true) ->
-            getString(R.string.camera_source_imported)
+        cam.isCustom && cam.id.startsWith("cam_") -> getString(R.string.camera_source_custom)
+        cam.isCustom || cam.id.startsWith("imp_", ignoreCase = true) ||
+            cam.id.startsWith("csv", ignoreCase = true) ||
+            cam.id.startsWith("geo", ignoreCase = true) -> getString(R.string.camera_source_imported)
+        cam.id.startsWith("MCI-", ignoreCase = true) -> getString(R.string.camera_source_mapatlas)
+        cam.id.startsWith("scw_", ignoreCase = true) -> getString(R.string.camera_source_speedcams)
         else -> getString(R.string.camera_source_osm)
     }
     val speedMatch = Regex("\\b(\\d{2,3})\\s*(?:km/h|kph)?\\b", RegexOption.IGNORE_CASE)

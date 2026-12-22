@@ -4158,6 +4158,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
                     ) { alt, _, isSelected ->
                         formatEtaPillLabel(st.alternatives, alt, isSelected)
                     }
+                    MapRouteRenderer.ensureCameraLayerOnTop(style)
                     refreshIncidentsForVisibleBounds(force = false)
                 }
             }
@@ -4237,6 +4238,32 @@ class MainActivity : AppCompatActivity(), LocationListener {
     }
 
     private fun handleJumpIntent(intent: Intent?) {
+        if (intent?.getBooleanExtra(EXTRA_TEST_CAMERA_VISIBILITY, false) == true) {
+            intent.removeExtra(EXTRA_TEST_CAMERA_VISIBILITY)
+            app.prefs.showSpeedCameras = true
+            val allCams = app.cameraStore.getAllCameras()
+            map?.getStyle { style ->
+                MapRouteRenderer.updateCameras(style, allCams)
+                MapRouteRenderer.setOverlayVisibility(
+                    style = style,
+                    showIncidents = app.prefs.showTrafficIncidents,
+                    showCameras = true
+                )
+                MapRouteRenderer.ensureCameraLayerOnTop(style)
+            }
+            val refPt = app.navEngine.state.value.displayLocation
+            val nearest = allCams.minByOrNull { GeoMath.distanceMeters(refPt, it.point) }
+            if (nearest != null) {
+                val pos = CameraPosition.Builder()
+                    .target(LatLng(nearest.lat, nearest.lon))
+                    .zoom(15.2)
+                    .tilt(0.0)
+                    .bearing(0.0)
+                    .build()
+                map?.easeCamera(CameraUpdateFactory.newCameraPosition(pos), 650)
+            }
+            return
+        }
         val arr = intent?.getDoubleArrayExtra(EXTRA_JUMP_BOUNDS) ?: return
         if (arr.size != 4) return
         val bounds = runCatching {
@@ -4552,6 +4579,12 @@ class MainActivity : AppCompatActivity(), LocationListener {
                 sizeScale = app.prefs.puckSizeScale
             )
             MapRouteRenderer.updateCameras(style, app.cameraStore.getAllCameras())
+            MapRouteRenderer.setOverlayVisibility(
+                style = style,
+                showIncidents = app.prefs.showTrafficIncidents,
+                showCameras = app.prefs.showSpeedCameras
+            )
+            MapRouteRenderer.ensureCameraLayerOnTop(style)
             MapRouteRenderer.updateSavedPins(
                 style,
                 app.savedPlaces.home,
@@ -4581,6 +4614,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
                 if (res?.isSuccess == true) {
                     map?.getStyle { style ->
                         MapRouteRenderer.updateCameras(style, app.cameraStore.getAllCameras())
+                        MapRouteRenderer.ensureCameraLayerOnTop(style)
                     }
                 }
             }
@@ -4650,5 +4684,6 @@ class MainActivity : AppCompatActivity(), LocationListener {
         private const val EXPLORE_TILT_DEG = 40.0
         private const val AUTO_RECENTER_DELAY_MS = 8_000L
         const val EXTRA_JUMP_BOUNDS = "extra_jump_bounds"
+        const val EXTRA_TEST_CAMERA_VISIBILITY = "extra_test_camera_visibility"
     }
 }
