@@ -66,6 +66,38 @@ object NavHudTransitionHelper {
         }
     }
 
+    fun computeBottomFloatingHudOffsetPx(
+        mode: NavMode,
+        rootHeight: Int,
+        sheetTop: Int,
+        bottomOverlayHeight: Int,
+        navBarBottomInset: Int,
+        dp16: Int,
+        dp96: Int,
+        dp6: Int,
+        sheetGapPx: Int = 0
+    ): Int {
+        return if (mode == NavMode.EXPLORE) {
+            if (rootHeight > 0 && sheetTop in 1..rootHeight) {
+                (rootHeight - sheetTop - dp16 + sheetGapPx).coerceAtLeast(0)
+            } else {
+                (dp96 + navBarBottomInset - dp16 + sheetGapPx).coerceAtLeast(0)
+            }
+        } else {
+            (bottomOverlayHeight - dp6).coerceAtLeast(0)
+        }
+    }
+
+    fun clampHudOffsetBelowTopFloor(
+        desiredOffsetPx: Int,
+        viewTopWithoutTranslation: Int,
+        topFloorPx: Int
+    ): Int {
+        if (viewTopWithoutTranslation <= 0) return desiredOffsetPx.coerceAtLeast(0)
+        val maxOffset = (viewTopWithoutTranslation - topFloorPx).coerceAtLeast(0)
+        return desiredOffsetPx.coerceIn(0, maxOffset)
+    }
+
     fun computeRightRailOffsetPx(
         mode: NavMode,
         rootHeight: Int,
@@ -75,17 +107,17 @@ object NavHudTransitionHelper {
         dp16: Int,
         dp96: Int,
         dp6: Int
-    ): Int {
-        return if (mode == NavMode.EXPLORE) {
-            if (rootHeight > 0 && sheetTop in 1..rootHeight) {
-                (rootHeight - sheetTop - dp16).coerceAtLeast(0)
-            } else {
-                (dp96 + navBarBottomInset).coerceAtLeast(0)
-            }
-        } else {
-            (bottomOverlayHeight - dp6).coerceAtLeast(0)
-        }
-    }
+    ): Int = computeBottomFloatingHudOffsetPx(
+        mode = mode,
+        rootHeight = rootHeight,
+        sheetTop = sheetTop,
+        bottomOverlayHeight = bottomOverlayHeight,
+        navBarBottomInset = navBarBottomInset,
+        dp16 = dp16,
+        dp96 = dp96,
+        dp6 = dp6,
+        sheetGapPx = 0
+    )
 
     fun computeMapPadding(
         mode: NavMode,

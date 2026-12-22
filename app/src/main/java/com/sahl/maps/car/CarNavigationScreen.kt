@@ -446,8 +446,8 @@ class CarNavigationScreen(
                 )
                 builder.addAction(
                     Action.Builder()
-                        .setIcon(CarIconCache.get(carContext, R.drawable.ic_traffic))
-                        .setOnClickListener { toggleTrafficWithToast() }
+                        .setIcon(CarIconCache.get(carContext, R.drawable.ic_report))
+                        .setOnClickListener { screenManager.push(CarReportScreen(carContext, app)) }
                         .build()
                 )
             }

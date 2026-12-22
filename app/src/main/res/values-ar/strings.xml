@@ -425,4 +425,10 @@
     <string name="camera_ahead_now_spoken">%1$s أمامك الآن</string>
     <string name="report_ahead_now_spoken">تنبيه: %1$s أمامك الآن</string>
     <string name="faster_route_spoken_duration_fmt">يوجد مسار أسرع يوفّر %1$s</string>
+    <string name="car_add_camera_action">إضافة كاميرا</string>
+    <string name="car_add_camera_title">إضافة كاميرا</string>
+    <string name="car_report_action">بلاغ</string>
+    <string name="car_camera_seatbelt">كاميرا حزام وجوال</string>
+    <string name="car_camera_speed">كاميرا سرعة</string>
+    <string name="car_camera_red_light">كاميرا إشارة</string>
 </resources>

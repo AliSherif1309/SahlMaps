@@ -339,6 +339,8 @@ object MapRouteRenderer {
         var routeCache: RouteGeometryCache? = null
         var lastRouteKey: String = ""
         var lastAltsSig: String = ""
+        var lastAltClipBucket: Int = -1
+        var lastAltClippedSig: String = ""
         var lastRouteIsNav: Boolean = false
         var lastTrimmedLat: Double = Double.NaN
         var lastTrimmedLon: Double = Double.NaN
@@ -1251,7 +1253,11 @@ object MapRouteRenderer {
             else -> DAY_ALT_ROUTE_COLOR
         }
         val glowRgb = Color.parseColor(coreHex) and 0x00FFFFFF
-        val casingHex = if (isFaster) "#06291F" else ALT_ROUTE_CASING_COLOR
+        val casingHex = when {
+            isFaster -> "#06291F"
+            isDark -> NIGHT_ALT_ROUTE_CASING_COLOR
+            else -> DAY_ALT_ROUTE_CASING_COLOR
+        }
 
         // Outer soft radial glow
         val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -1777,9 +1783,9 @@ object MapRouteRenderer {
         )
     }
 
-    private fun buildAltCasingLayer(): LineLayer =
+    private fun buildAltCasingLayer(isDark: Boolean): LineLayer =
         LineLayer(LYR_ALT_ROUTES_CASING, SRC_ALT_ROUTES).withProperties(
-            lineColor(ALT_ROUTE_CASING_COLOR),
+            lineColor(if (isDark) NIGHT_ALT_ROUTE_CASING_COLOR else DAY_ALT_ROUTE_CASING_COLOR),
             lineOpacity(Expression.coalesce(Expression.get("casingOpacity"), Expression.literal(1.0))),
             lineWidth(scaledZoomWidthExpr(1.5f, 8 to ALT_CASING_WIDTH_Z8, 13 to ALT_CASING_WIDTH_Z13, 17 to ALT_CASING_WIDTH_Z17)),
             lineCap(Property.LINE_CAP_ROUND),
@@ -1867,7 +1873,7 @@ object MapRouteRenderer {
                     }
                 }
                 val freshAltLayers: List<Layer> = listOf(
-                    buildAltCasingLayer(),
+                    buildAltCasingLayer(isDark),
                     buildAltLineLayer(isDark),
                     buildAltForkDotLayer(),
                     buildAltEtaPillsLayer()
@@ -2203,7 +2209,7 @@ object MapRouteRenderer {
             // Sahl Signature Alternative Route: Gold Dashed Track + Glowing Fork Dot + Fork Gate Badge
             // Ordered strictly ABOVE all road/building/traffic layers and IMMEDIATELY below LYR_ROUTE_CASING
             val initialDark = st.lastRouteThemeIsDark ?: true
-            addRouteLayer(buildAltCasingLayer())
+            addRouteLayer(buildAltCasingLayer(initialDark))
             addRouteLayer(buildAltLineLayer(initialDark))
             addRouteLayer(buildAltForkDotLayer())
             addRouteLayer(buildAltEtaPillsLayer())
@@ -2740,19 +2746,19 @@ object MapRouteRenderer {
 
     internal const val NIGHT_ROUTE_CASING_COLOR = "#071A15"
     internal const val NIGHT_ROUTE_CLEAR_COLOR = "#1FD199"
-    internal const val ALT_ROUTE_CASING_COLOR = "#2E2204"
-    internal const val NIGHT_ALT_ROUTE_CASING_COLOR = ALT_ROUTE_CASING_COLOR
-    internal const val DAY_ALT_ROUTE_CASING_COLOR = ALT_ROUTE_CASING_COLOR
-    internal const val NIGHT_ALT_ROUTE_COLOR = "#E5BC54"
+    internal const val NIGHT_ALT_ROUTE_CASING_COLOR = "#0B1F1A"
+    internal const val DAY_ALT_ROUTE_CASING_COLOR = "#6E5A28"
+    internal const val ALT_ROUTE_CASING_COLOR = NIGHT_ALT_ROUTE_CASING_COLOR
+    internal const val NIGHT_ALT_ROUTE_COLOR = "#F0CE74"
     internal const val DAY_ALT_ROUTE_COLOR = "#D4A11E"
-    internal val ALT_ROUTE_DASH_ARRAY: Array<Float> = arrayOf(2.2f, 1.4f)
-    internal const val ALT_ROUTE_WIDTH_RATIO = 0.82f
-    internal const val ALT_CASING_WIDTH_Z8 = 6.8f
-    internal const val ALT_CASING_WIDTH_Z13 = 11.8f
-    internal const val ALT_CASING_WIDTH_Z17 = 17.6f
-    internal const val ALT_LINE_WIDTH_Z8 = 4.3f
-    internal const val ALT_LINE_WIDTH_Z13 = 8.4f
-    internal const val ALT_LINE_WIDTH_Z17 = 12.8f
+    internal val ALT_ROUTE_DASH_ARRAY: Array<Float> = arrayOf(3.0f, 2.0f)
+    internal const val ALT_ROUTE_WIDTH_RATIO = 0.70f
+    internal const val ALT_CASING_WIDTH_Z8 = 5.7f
+    internal const val ALT_CASING_WIDTH_Z13 = 10.1f
+    internal const val ALT_CASING_WIDTH_Z17 = 15.0f
+    internal const val ALT_LINE_WIDTH_Z8 = 3.6f
+    internal const val ALT_LINE_WIDTH_Z13 = 7.1f
+    internal const val ALT_LINE_WIDTH_Z17 = 10.9f
     internal const val NIGHT_ROUTE_MOD_COLOR = "#FFB300"
     internal const val NIGHT_ROUTE_SLOW_COLOR = "#FF6D00"
     internal const val NIGHT_ROUTE_HEAVY_COLOR = "#FF3B30"
@@ -2857,18 +2863,40 @@ object MapRouteRenderer {
 
     private fun buildAltRouteFeatureCollection(
         alternatives: List<RoutePlan>,
-        selectedIndex: Int
-    ): FeatureCollection {
+        selectedIndex: Int,
+        activePoints: List<GeoPoint>,
+        activeTraversedIndex: Int = 0,
+        snappedPoint: GeoPoint? = null
+    ): Pair<FeatureCollection, String> {
         val activeTravelSec = alternatives.getOrNull(selectedIndex)?.travelTimeSeconds
+        val sigBuilder = StringBuilder()
         val altFeatures = alternatives.mapIndexedNotNull { idx, alt ->
             if (idx == selectedIndex) return@mapIndexedNotNull null
             val validAltPts = alt.points.filter { it.lat.isFinite() && it.lon.isFinite() }
             if (validAltPts.size < 2) return@mapIndexedNotNull null
+            val clipped = if (activePoints.size >= 2) {
+                AlternativeRoutePolicy.clipAltRouteFromFork(
+                    altPoints = validAltPts,
+                    activePoints = activePoints,
+                    activeTraversedIndex = activeTraversedIndex,
+                    snappedPoint = snappedPoint
+                ) ?: return@mapIndexedNotNull null
+            } else {
+                null
+            }
+            val renderPts = clipped?.points ?: validAltPts
+            if (renderPts.size < 2) return@mapIndexedNotNull null
             val emphasis = AlternativeRoutePolicy.classifyAltRouteEmphasis(
                 altTravelSeconds = alt.travelTimeSeconds,
                 activeTravelSeconds = activeTravelSec ?: alt.travelTimeSeconds
             )
-            Feature.fromGeometry(LineString.fromLngLats(validAltPts.map { Point.fromLngLat(it.lon, it.lat) })).apply {
+            val firstPt = renderPts.first()
+            sigBuilder.append(idx).append(':')
+                .append(renderPts.size).append(':')
+                .append((firstPt.lat * 1e5).toLong()).append(',')
+                .append((firstPt.lon * 1e5).toLong()).append(':')
+                .append(emphasis.isInferior).append(';')
+            Feature.fromGeometry(LineString.fromLngLats(renderPts.map { Point.fromLngLat(it.lon, it.lat) })).apply {
                 addNumberProperty("routeIndex", idx)
                 addBooleanProperty("isInferior", emphasis.isInferior)
                 addBooleanProperty("isFaster", emphasis.isFaster)
@@ -2877,7 +2905,7 @@ object MapRouteRenderer {
                 addNumberProperty("widthScale", emphasis.widthScale.toDouble())
             }
         }
-        return FeatureCollection.fromFeatures(altFeatures)
+        return FeatureCollection.fromFeatures(altFeatures) to sigBuilder.toString()
     }
 
     /**
@@ -2892,8 +2920,9 @@ object MapRouteRenderer {
         runCatching {
             val (modColor, slowColor, heavyColor) = routeTrafficColors(isDark)
             val altColor = if (isDark) NIGHT_ALT_ROUTE_COLOR else DAY_ALT_ROUTE_COLOR
+            val altCasingColor = if (isDark) NIGHT_ALT_ROUTE_CASING_COLOR else DAY_ALT_ROUTE_CASING_COLOR
             style.getLayerAs<LineLayer>(LYR_ALT_ROUTES_CASING)?.setProperties(
-                lineColor(ALT_ROUTE_CASING_COLOR),
+                lineColor(altCasingColor),
                 lineOpacity(Expression.coalesce(Expression.get("casingOpacity"), Expression.literal(1.0)))
             )
             style.getLayerAs<LineLayer>(LYR_ALT_ROUTES)?.setProperties(
@@ -2948,6 +2977,8 @@ object MapRouteRenderer {
             st.trimJob?.cancel()
             st.lastRouteKey = ""
             st.lastAltsSig = ""
+            st.lastAltClipBucket = -1
+            st.lastAltClippedSig = ""
             st.lastRouteIsNav = false
             st.lastTrimmedLat = Double.NaN
             st.lastTrimmedLon = Double.NaN
@@ -3002,11 +3033,21 @@ object MapRouteRenderer {
         // During active navigation, ChoreographerNavLoop.trimActiveRouteToPoint() is the single
         // owner of vertex-0 trimming. Do NOT cancel trimJob or overwrite SRC_ROUTE_BASE with raw
         // GPS fixes on every NavState emission (causes visible vertex-0 ribbon flicker ahead of puck).
+        val altClipBucket = if (isNav) traversedPointIndex / 2 else 0
         if (!routeChanged && !modeChanged && isNav) {
-            if (altsChanged) {
+            if (altsChanged || (alternatives.size > 1 && altClipBucket != st.lastAltClipBucket)) {
                 st.lastAltsSig = altsSig
+                st.lastAltClipBucket = altClipBucket
                 computeScope.launch {
-                    val altCollection = buildAltRouteFeatureCollection(alternatives, selectedIndex)
+                    val (altCollection, clippedSig) = buildAltRouteFeatureCollection(
+                        alternatives = alternatives,
+                        selectedIndex = selectedIndex,
+                        activePoints = validRoutePts,
+                        activeTraversedIndex = traversedPointIndex,
+                        snappedPoint = snappedPoint
+                    )
+                    if (!altsChanged && clippedSig == st.lastAltClippedSig) return@launch
+                    st.lastAltClippedSig = clippedSig
                     runOnMainIfLoaded(style) {
                         ensureLayers(style)
                         applyRouteTheme(style, isDark)
@@ -3022,6 +3063,7 @@ object MapRouteRenderer {
 
         st.lastRouteKey = routeKey
         st.lastAltsSig = altsSig
+        st.lastAltClipBucket = altClipBucket
         st.lastRouteIsNav = isNav
         if (routeChanged || modeChanged) {
             st.lastTrimmedLat = Double.NaN
@@ -3044,7 +3086,14 @@ object MapRouteRenderer {
                 traversedPointIndex.coerceIn(0, (allMlPts.lastIndex - 1).coerceAtLeast(0))
             }
 
-            val altCollection = buildAltRouteFeatureCollection(alternatives, selectedIndex)
+            val (altCollection, clippedSig) = buildAltRouteFeatureCollection(
+                alternatives = alternatives,
+                selectedIndex = selectedIndex,
+                activePoints = validRoutePts,
+                activeTraversedIndex = if (isNav) traversedPointIndex else 0,
+                snappedPoint = snappedPoint
+            )
+            st.lastAltClippedSig = clippedSig
 
             val proj = if (snappedPoint != null && snappedPoint.lat.isFinite() && snappedPoint.lon.isFinite()) {
                 projectOntoPolyline(cache.smoothedPoints, snappedPoint, mappedIdx)
@@ -3383,7 +3432,7 @@ object MapRouteRenderer {
             return
         }
         val labels = alternatives.mapIndexed { idx, alt -> formatEta(alt, idx, idx == selectedIndex) }
-        val forkBucket = if (isNavigating) activeTraversedIndex / 5 else 0
+        val forkBucket = if (isNavigating) activeTraversedIndex / 2 else 0
         val sig = "$selectedIndex|$isDark|$isNavigating|$forkBucket|${alternatives.size}|${labels.joinToString("|")}|${alternatives.first().lengthMeters}"
         if (sig == st.lastAltPillsSig) return
         st.lastAltPillsSig = sig
@@ -3408,11 +3457,12 @@ object MapRouteRenderer {
                 // so only actionable alternative Fork Gate Badges appear on screen.
                 if (isNavigating && idx == selectedIndex) return@forEachIndexed
                 if (idx != selectedIndex && !activeRoutePts.isNullOrEmpty()) {
-                    val gate = AlternativeRoutePolicy.computeForkGateGeometry(
+                    val clipped = AlternativeRoutePolicy.clipAltRouteFromFork(
                         altPoints = alt.points,
                         activePoints = activeRoutePts,
                         activeTraversedIndex = if (isNavigating) activeTraversedIndex else 0
                     ) ?: return@forEachIndexed
+                    val gate = clipped.gate
                     val emphasis = AlternativeRoutePolicy.classifyAltRouteEmphasis(
                         altTravelSeconds = alt.travelTimeSeconds,
                         activeTravelSeconds = activeTravelSec ?: alt.travelTimeSeconds

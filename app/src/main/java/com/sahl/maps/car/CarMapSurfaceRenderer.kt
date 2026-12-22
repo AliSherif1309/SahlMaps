@@ -131,6 +131,20 @@ class CarMapSurfaceRenderer(
                 renderNavState(st)
             }
         }
+        scope.launch {
+            app.cameraStore.camerasRevision.collectLatest { rev ->
+                if (rev <= 0L) return@collectLatest
+                map?.getStyle { style ->
+                    MapRouteRenderer.updateCameras(style, app.cameraStore.getAllCameras())
+                    MapRouteRenderer.setOverlayVisibility(
+                        style = style,
+                        showIncidents = app.prefs.showTrafficIncidents,
+                        showCameras = app.prefs.showSpeedCameras
+                    )
+                    MapRouteRenderer.ensureCameraLayerOnTop(style)
+                }
+            }
+        }
     }
 
     override fun onSurfaceAvailable(surfaceContainer: SurfaceContainer) {

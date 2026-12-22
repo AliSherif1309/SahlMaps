@@ -253,7 +253,10 @@ class NavigationEngine(
         val store = cameraStore ?: return null
         val cur = _state.value
         val bearing = cur.bearingDegrees.takeIf { cur.hasValidBearing && it.isFinite() }
-        val pin = store.saveCustomCamera(type, cur.displayLocation, bearing, label)
+        val effectiveLabel = label.trim().ifBlank {
+            cur.currentSpeedLimitKmh?.takeIf { it in 20..160 }?.let { "$it km/h" }.orEmpty()
+        }
+        val pin = store.saveCustomCamera(type, cur.displayLocation, bearing, effectiveLabel)
         // Avoid immediately alerting for the camera we just pinned
         cameraAlertCooldowns[pin.id] = System.currentTimeMillis()
         return pin
