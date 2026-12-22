@@ -418,23 +418,9 @@ class CarNavigationScreen(
                 builder.addAction(
                     Action.Builder()
                         .setTitle(carContext.getString(R.string.car_favorites_label))
+                        .setIcon(CarIconCache.get(carContext, R.drawable.ic_star))
                         .setOnClickListener {
-                            val saved = buildList<com.sahl.maps.data.PlaceResult> {
-                                val seen = mutableSetOf<String>()
-                                app.savedPlaces.home?.let { if (seen.add(it.id)) add(it) }
-                                app.savedPlaces.work?.let { if (seen.add(it.id)) add(it) }
-                                app.savedPlaces.getFavorites().forEach { if (seen.add(it.id)) add(it) }
-                                app.savedPlaces.getRecents().forEach { if (seen.add(it.id)) add(it) }
-                            }
-                            screenManager.push(
-                                CarPlaceListScreen(
-                                    carContext = carContext,
-                                    app = app,
-                                    title = carContext.getString(R.string.car_favorites_label),
-                                    staticPlaces = saved,
-                                    asWaypointStop = false
-                                )
-                            )
+                            screenManager.push(CarFavoritesScreen(carContext, app))
                         }
                         .build()
                 )

@@ -14,7 +14,7 @@ import java.util.concurrent.ConcurrentHashMap
  */
 internal object CarIconCache {
 
-    private val icons = ConcurrentHashMap<Int, CarIcon>()
+    private val icons = ConcurrentHashMap<Long, CarIcon>()
 
     val EMERALD_BG: CarColor = CarColor.createCustom(
         Color.parseColor("#0A4D3C"),
@@ -42,15 +42,35 @@ internal object CarIconCache {
     )
 
     /**
-     * Returns a cached [CarIcon] with [CarColor.DEFAULT] tint so monochrome vector drawables
-     * remain crisp and visible in BOTH Android Auto Light (daytime) and Dark modes.
+     * Enforces standard Car App Library colors only for row icons and non-primary actions,
+     * preventing host contrast / custom-color [IllegalArgumentException] crashes.
      */
-    fun get(context: Context, @DrawableRes resId: Int): CarIcon =
-        icons.computeIfAbsent(resId) {
+    fun sanitizeStandardColor(color: CarColor): CarColor = when (color.type) {
+        CarColor.TYPE_DEFAULT -> CarColor.DEFAULT
+        CarColor.TYPE_PRIMARY -> CarColor.PRIMARY
+        CarColor.TYPE_GREEN -> CarColor.GREEN
+        CarColor.TYPE_YELLOW -> CarColor.YELLOW
+        else -> CarColor.DEFAULT
+    }
+
+    /**
+     * Returns a cached [CarIcon] tinted with a standard Car App Library color
+     * ([CarColor.DEFAULT], [CarColor.PRIMARY], [CarColor.GREEN], or [CarColor.YELLOW])
+     * so vector drawables stay crisp in both Android Auto Day and Night modes.
+     */
+    fun get(
+        context: Context,
+        @DrawableRes resId: Int,
+        tint: CarColor = CarColor.DEFAULT
+    ): CarIcon {
+        val safeTint = sanitizeStandardColor(tint)
+        val key = (resId.toLong() shl 16) or (safeTint.type.toLong() and 0xFFFFL)
+        return icons.computeIfAbsent(key) {
             CarIcon.Builder(IconCompat.createWithResource(context.applicationContext, resId))
-                .setTint(CarColor.DEFAULT)
+                .setTint(safeTint)
                 .build()
         }
+    }
 
     fun clear() {
         icons.clear()

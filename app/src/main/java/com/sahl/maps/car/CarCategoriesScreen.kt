@@ -51,10 +51,10 @@ class CarCategoriesScreen(
         val CATEGORIES = listOf(
             Triple(R.string.car_cat_fuel, "gas station", R.drawable.ic_fuel),
             Triple(R.string.car_cat_mosques, "mosque", R.drawable.ic_mosque),
-            Triple(R.string.car_cat_food, "restaurant", R.drawable.ic_coffee),
+            Triple(R.string.car_cat_food, "restaurant", R.drawable.ic_food),
             Triple(R.string.car_cat_pharmacies, "pharmacy", R.drawable.ic_pharmacy),
             Triple(R.string.car_cat_parking, "parking", R.drawable.ic_parking),
-            Triple(R.string.car_cat_hospitals, "hospital", R.drawable.ic_warning)
+            Triple(R.string.car_cat_hospitals, "hospital", R.drawable.ic_hospital)
         )
     }
 }
