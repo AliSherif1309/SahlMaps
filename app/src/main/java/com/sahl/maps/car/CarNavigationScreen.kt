@@ -343,6 +343,7 @@ class CarNavigationScreen(
                 builder.addAction(
                     Action.Builder()
                         .setIcon(CarIconCache.get(carContext, R.drawable.ic_close))
+                        .setBackgroundColor(CarIconCache.RED_ACCENT)
                         .setOnClickListener { app.navEngine.stopNavigation() }
                         .build()
                 )
@@ -378,6 +379,7 @@ class CarNavigationScreen(
                 builder.addAction(
                     Action.Builder()
                         .setTitle(carContext.getString(R.string.start_navigation))
+                        .setBackgroundColor(CarIconCache.EMERALD_ACCENT)
                         .setOnClickListener { app.navEngine.startNavigation() }
                         .build()
                 )
@@ -501,6 +503,7 @@ class CarNavigationScreen(
                 .addAction(
                     Action.Builder()
                         .setTitle(carContext.getString(R.string.faster_route_switch))
+                        .setBackgroundColor(CarIconCache.EMERALD_ACCENT)
                         .setOnClickListener { app.navEngine.acceptFasterRoute() }
                         .build()
                 )

@@ -16,6 +16,12 @@ object HorizonHazePolicy {
     const val DARK_RGB: Int = 0x071813
     const val DAY_RGB: Int = 0xE9F0EE
 
+    /** Android Auto Night haze matches the raised-contrast charcoal-slate car land (`#172220`). */
+    const val CAR_NIGHT_RGB: Int = 0x172220
+
+    /** Android Auto Night keeps only a subtle, clean horizon haze (peak alpha). */
+    const val CAR_NIGHT_MAX_ALPHA: Float = 0.55f
+
     const val TILT_START_DEG: Double = 20.0
     const val TILT_FULL_DEG: Double = 58.0
 
@@ -35,11 +41,28 @@ object HorizonHazePolicy {
     }
 
     /**
-     * Exact sky/background-matched vertical gradient stops (`TOP_BOTTOM`) with eased atmospheric falloff.
-     * Every stop shares the exact RGB `#071813` (dark) or `#E9F0EE` (day).
+     * Surface-aware haze alpha:
+     * - Android Auto Day: always `0f` (no milky fog band at the top of sunlit head units).
+     * - Android Auto Night: subtle haze capped at [CAR_NIGHT_MAX_ALPHA].
+     * - Phone: unchanged [alphaForTilt].
      */
-    fun gradientColors(isDark: Boolean): IntArray {
-        val rgb = if (isDark) DARK_RGB else DAY_RGB
+    fun alphaFor(tiltDegrees: Double, isDark: Boolean, isCarSurface: Boolean): Float {
+        if (!isCarSurface) return alphaForTilt(tiltDegrees)
+        if (!isDark) return 0f
+        return alphaForTilt(tiltDegrees) * CAR_NIGHT_MAX_ALPHA
+    }
+
+    /**
+     * Exact sky/background-matched vertical gradient stops (`TOP_BOTTOM`) with eased atmospheric falloff.
+     * Every stop shares the exact RGB `#071813` (dark) or `#E9F0EE` (day); Android Auto Night uses
+     * [CAR_NIGHT_RGB] so the haze blends into the raised-contrast car land colour.
+     */
+    fun gradientColors(isDark: Boolean, isCarSurface: Boolean = false): IntArray {
+        val rgb = when {
+            isDark && isCarSurface -> CAR_NIGHT_RGB
+            isDark -> DARK_RGB
+            else -> DAY_RGB
+        }
         return intArrayOf(
             (0xEB shl 24) or rgb,
             (0x96 shl 24) or rgb,
@@ -48,8 +71,8 @@ object HorizonHazePolicy {
         )
     }
 
-    fun createDrawable(isDark: Boolean): GradientDrawable =
-        GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, gradientColors(isDark))
+    fun createDrawable(isDark: Boolean, isCarSurface: Boolean = false): GradientDrawable =
+        GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, gradientColors(isDark, isCarSurface))
 
     /**
      * Computes a proportional horizon haze band height for Android Auto head-unit surfaces of varying aspect ratios.
@@ -66,7 +89,15 @@ object HorizonHazePolicy {
      * Uses [View.INVISIBLE] when alpha reaches 0 so 2D views incur zero overdraw.
      */
     fun applyTilt(view: View, tiltDegrees: Double) {
-        val target = alphaForTilt(tiltDegrees)
+        applyAlpha(view, alphaForTilt(tiltDegrees))
+    }
+
+    /** Surface-aware variant of [applyTilt]; see [alphaFor]. */
+    fun applyTilt(view: View, tiltDegrees: Double, isDark: Boolean, isCarSurface: Boolean) {
+        applyAlpha(view, alphaFor(tiltDegrees, isDark, isCarSurface))
+    }
+
+    private fun applyAlpha(view: View, target: Float) {
         if (target <= ALPHA_EPSILON) {
             if (view.alpha != 0f) view.alpha = 0f
             if (view.visibility != View.INVISIBLE) view.visibility = View.INVISIBLE

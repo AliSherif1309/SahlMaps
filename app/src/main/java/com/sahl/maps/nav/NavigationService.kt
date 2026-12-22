@@ -53,6 +53,7 @@ class NavigationService : Service(), LocationListener {
     private var networkBootstrapActive = false
     private var pocketStationarySinceElapsedMs: Long = -1L
     private var pocketAnchorPoint: GeoPoint? = null
+    private var heldWakeLock: WakeLockHandle? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -191,6 +192,14 @@ class NavigationService : Service(), LocationListener {
             }
             ACTION_CAR_DISCONNECTED -> {
                 activeMainCarSessions.set(0)
+                if (releaseWakeLockOnDisconnectIfNeeded(
+                        wakeLock = heldWakeLock,
+                        isCarSessionActive = carSessionActive,
+                        isPhoneUiForeground = phoneUiForeground
+                    )
+                ) {
+                    heldWakeLock = null
+                }
                 if (!shouldStayRunning(carSessionActive, engine?.state?.value?.mode)) {
                     stopForegroundAndSelf()
                     return START_NOT_STICKY
@@ -241,6 +250,8 @@ class NavigationService : Service(), LocationListener {
     private fun stopForegroundAndSelf() {
         isForegroundStarted = false
         serviceRunning = false
+        releaseWakeLockSafely(heldWakeLock)
+        heldWakeLock = null
         runCatching { locationManager?.removeUpdates(this) }
         runCatching { ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE) }
         scope.cancel()
@@ -250,6 +261,8 @@ class NavigationService : Service(), LocationListener {
     override fun onDestroy() {
         isForegroundStarted = false
         serviceRunning = false
+        releaseWakeLockSafely(heldWakeLock)
+        heldWakeLock = null
         runCatching { locationManager?.removeUpdates(this) }
         runCatching { ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE) }
         scope.cancel()
@@ -555,6 +568,37 @@ class NavigationService : Service(), LocationListener {
         var serviceRunning: Boolean = false
             private set
 
+        /** Minimal wrapper around [android.os.PowerManager.WakeLock] for clean, testable release. */
+        internal interface WakeLockHandle {
+            val isHeld: Boolean
+            fun release()
+        }
+
+        internal fun shouldReleaseWakeLockOnDisconnect(
+            isCarSessionActive: Boolean,
+            isPhoneUiForeground: Boolean
+        ): Boolean = !isCarSessionActive && !isPhoneUiForeground
+
+        internal fun releaseWakeLockSafely(wakeLock: WakeLockHandle?): Boolean {
+            if (wakeLock == null || !wakeLock.isHeld) return false
+            return runCatching {
+                wakeLock.release()
+                true
+            }.getOrDefault(false)
+        }
+
+        internal fun releaseWakeLockOnDisconnectIfNeeded(
+            wakeLock: WakeLockHandle?,
+            isCarSessionActive: Boolean,
+            isPhoneUiForeground: Boolean
+        ): Boolean {
+            if (!shouldReleaseWakeLockOnDisconnect(isCarSessionActive, isPhoneUiForeground)) return false
+            return releaseWakeLockSafely(wakeLock)
+        }
+
+        @Volatile
+        internal var activeWakeLockHandle: WakeLockHandle? = null
+
         /**
          * Watchdog re-registration policy:
          * - During active turn-by-turn navigation (`minDistanceM = 0f`), 1Hz fixes are expected so
@@ -652,6 +696,14 @@ class NavigationService : Service(), LocationListener {
 
         fun onCarSessionDisconnected(context: Context, currentMode: com.sahl.maps.data.NavMode? = null) {
             val remaining = activeMainCarSessions.updateAndGet { if (it > 0) it - 1 else 0 }
+            if (releaseWakeLockOnDisconnectIfNeeded(
+                    wakeLock = activeWakeLockHandle,
+                    isCarSessionActive = remaining > 0,
+                    isPhoneUiForeground = phoneUiForeground
+                )
+            ) {
+                activeWakeLockHandle = null
+            }
             if (!shouldStayRunning(remaining > 0, currentMode)) {
                 _backgroundLocationBlocked.value = false
                 stop(context)

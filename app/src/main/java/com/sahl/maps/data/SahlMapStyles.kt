@@ -23,16 +23,42 @@ object SahlMapStyles {
 
     // Calm, low-saturation Night slate-emerald base road palette (zero bright cyan/turquoise on base roads)
     internal const val NIGHT_MOTORWAY_FILL = "#2E423E"
-    internal const val NIGHT_MOTORWAY_FILL_CAR = "#334945"
+    internal const val NIGHT_MOTORWAY_FILL_CAR = "#3E5651"
     internal const val NIGHT_MOTORWAY_CASING = "#131F1D"
     internal const val NIGHT_PRIMARY_FILL = "#243431"
-    internal const val NIGHT_PRIMARY_FILL_CAR = "#293B37"
+    internal const val NIGHT_PRIMARY_FILL_CAR = "#344A45"
     internal const val NIGHT_SECONDARY_FILL = "#1D2B28"
-    internal const val NIGHT_SECONDARY_FILL_CAR = "#21312E"
+    internal const val NIGHT_SECONDARY_FILL_CAR = "#30443F"
     internal const val NIGHT_MINOR_FILL = "#1B2825"
-    internal const val NIGHT_MINOR_FILL_CAR = "#1E2D2A"
+    internal const val NIGHT_MINOR_FILL_CAR = "#2B3D39"
     internal const val NIGHT_SERVICE_FILL = "#172321"
+    internal const val NIGHT_SERVICE_FILL_CAR = "#25342F"
     internal const val NIGHT_ROAD_CASING = "#101917"
+
+    // Android Auto raised-contrast Night (never pitch-black on glossy head units in daytime shade)
+    internal const val CAR_NIGHT_LAND = "#172220"
+    internal const val CAR_NIGHT_LAND_COMMERCIAL = "#1A2624"
+    internal const val CAR_NIGHT_LAND_CIVIC = "#192724"
+    internal const val CAR_NIGHT_BUILDING = "#233330"
+    internal const val CAR_NIGHT_BUILDING_MID = "#293B37"
+    internal const val CAR_NIGHT_BUILDING_HIGH = "#30443F"
+    internal const val CAR_NIGHT_ROAD = NIGHT_PRIMARY_FILL_CAR
+    internal const val CAR_NIGHT_WATER = "#0E2C2E"
+    internal const val CAR_NIGHT_PARK = "#183A2E"
+
+    // Android Auto warm low-glare Daylight (no bleached white under direct sunlight)
+    internal const val CAR_DAY_LAND = "#ECE8DF"
+    internal const val CAR_DAY_LAND_COMMERCIAL = "#E6E1D6"
+    internal const val CAR_DAY_LAND_CIVIC = "#E3DFD2"
+    internal const val CAR_DAY_BUILDING = "#DBD6CB"
+    internal const val CAR_DAY_BUILDING_MID = "#D1CBBE"
+    internal const val CAR_DAY_BUILDING_HIGH = "#C6BFB1"
+    internal const val CAR_DAY_WATER = "#A8CEDB"
+    internal const val CAR_DAY_PARK = "#D2E2CC"
+    internal const val CAR_DAY_ROAD_FILL = "#FDFBF6"
+    internal const val CAR_DAY_SERVICE_FILL = "#F6F3EC"
+    internal const val CAR_DAY_ROAD_CASING = "#6A6152"
+    internal const val CAR_DAY_ROAD_CASING_MINOR = "#9C9384"
 
     // TomTom Vector Night runtime polish tokens
     internal const val TOMTOM_NIGHT_TEXT_COLOR = "#E2ECE8"
@@ -345,6 +371,28 @@ object SahlMapStyles {
     }
 
     /**
+     * Auto (Sunrise–Sunset) resolution:
+     * - [MapsPrefs.MapThemeMode.DAY] / [MapsPrefs.MapThemeMode.NIGHT] are always honoured.
+     * - AUTO follows the real sun at [location] via [com.sahl.maps.nav.SolarDayNight]. On Android Auto
+     *   pass [followSystemDark] = `false` so a permanently dark AA system chrome never forces Night
+     *   in broad daylight; on Phone pass `true` so a dark system theme still keeps the map dark.
+     */
+    fun resolveIsDarkSolar(
+        mode: MapsPrefs.MapThemeMode,
+        systemDarkMode: Boolean,
+        location: GeoPoint?,
+        followSystemDark: Boolean,
+        nowMillis: Long = System.currentTimeMillis(),
+        timeZone: java.util.TimeZone = java.util.TimeZone.getDefault()
+    ): Boolean = when (mode) {
+        MapsPrefs.MapThemeMode.NIGHT -> true
+        MapsPrefs.MapThemeMode.DAY -> false
+        MapsPrefs.MapThemeMode.AUTO ->
+            (followSystemDark && systemDarkMode) ||
+                com.sahl.maps.nav.SolarDayNight.isNight(location, nowMillis, timeZone)
+    }
+
+    /**
      * Resolves [MapTheme.AUTO] to Doha Dusk or Daylight Cream using system dark mode
      * or local evening/night hours (18:00..05:59).
      */
@@ -400,75 +448,87 @@ object SahlMapStyles {
         // with clear figure-ground separation: Gulf blue-teal water, warm champagne-bronze motorways,
         // and genuine high-contrast luminance boosts when highContrastCar = true for car dashboards.
         val bg = when {
-            vividCar -> "#071813"
+            vividCar -> CAR_NIGHT_LAND
             isDark -> "#071813"
+            brightCar -> CAR_DAY_LAND
             else -> "#F2F5F3"
         }
         val water = when {
-            vividCar -> "#062422"
+            vividCar -> CAR_NIGHT_WATER
             isDark -> "#07282A"
+            brightCar -> CAR_DAY_WATER
             else -> "#B7DCE8"
         }
         val park = when {
-            vividCar -> "#0F382B"
+            vividCar -> CAR_NIGHT_PARK
             isDark -> "#0B2C22"
+            brightCar -> CAR_DAY_PARK
             else -> "#DCEBE1"
         }
         val building = when {
-            vividCar -> "#113329"
+            vividCar -> CAR_NIGHT_BUILDING
             isDark -> "#0B241D"
+            brightCar -> CAR_DAY_BUILDING
             else -> "#E1E7E4"
         }
         val bldLow = when {
-            vividCar -> "#103228"
+            vividCar -> CAR_NIGHT_BUILDING
             isDark -> "#0B241D"
+            brightCar -> CAR_DAY_BUILDING
             else -> "#E1E7E4"
         }
         val bldMid = when {
-            vividCar -> "#143E32"
+            vividCar -> CAR_NIGHT_BUILDING_MID
             isDark -> "#0F2F25"
+            brightCar -> CAR_DAY_BUILDING_MID
             else -> "#D3DDD8"
         }
         val bldHigh = when {
-            vividCar -> "#1A4D3E"
+            vividCar -> CAR_NIGHT_BUILDING_HIGH
             isDark -> "#143D31"
+            brightCar -> CAR_DAY_BUILDING_HIGH
             else -> "#C4D1CC"
         }
         val landResidential = when {
-            vividCar -> "#091E18"
+            vividCar -> CAR_NIGHT_LAND
             isDark -> "#091E18"
+            brightCar -> CAR_DAY_LAND
             else -> "#ECF0EE"
         }
         val landCommercial = when {
-            vividCar -> "#0E2B22"
+            vividCar -> CAR_NIGHT_LAND_COMMERCIAL
             isDark -> "#0C251E"
+            brightCar -> CAR_DAY_LAND_COMMERCIAL
             else -> "#E5ECE8"
         }
         val landCivic = when {
-            vividCar -> "#0C2E24"
+            vividCar -> CAR_NIGHT_LAND_CIVIC
             isDark -> "#0A271E"
+            brightCar -> CAR_DAY_LAND_CIVIC
             else -> "#E0EAE4"
         }
         val roadService = when {
+            vividCar -> NIGHT_SERVICE_FILL_CAR
             isDark -> NIGHT_SERVICE_FILL
+            brightCar -> CAR_DAY_SERVICE_FILL
             else -> "#FFFFFF"
         }
         val roadResidential = when {
             vividCar -> NIGHT_MINOR_FILL_CAR
             isDark -> NIGHT_MINOR_FILL
-            brightCar -> "#FFFFFF"
+            brightCar -> CAR_DAY_ROAD_FILL
             else -> "#FFFFFF"
         }
         val roadSecondary = when {
             vividCar -> NIGHT_SECONDARY_FILL_CAR
             isDark -> NIGHT_SECONDARY_FILL
-            brightCar -> "#FFFFFF"
+            brightCar -> CAR_DAY_ROAD_FILL
             else -> "#FFFFFF"
         }
         val roadPrimary = when {
             vividCar -> NIGHT_PRIMARY_FILL_CAR
             isDark -> NIGHT_PRIMARY_FILL
-            brightCar -> "#FFFFFF"
+            brightCar -> CAR_DAY_ROAD_FILL
             else -> "#FFFFFF"
         }
         val roadMotorway = when {
@@ -482,10 +542,12 @@ object SahlMapStyles {
         }
         val roadOutline = when {
             isDark -> NIGHT_ROAD_CASING
+            brightCar -> CAR_DAY_ROAD_CASING
             else -> "#3A524C"
         }
         val roadOutlineMinor = when {
             isDark -> NIGHT_ROAD_CASING
+            brightCar -> CAR_DAY_ROAD_CASING_MINOR
             else -> "#6E827C"
         }
         val textColor = when {

@@ -206,8 +206,8 @@ class SahlMapStylesTest {
             systemDarkMode = true,
             highContrastCar = true
         )
-        for (hex in listOf("#091E18", "#334945", "#293B37", "#21312E", "#1E2D2A", "#131F1D", "#101917", "#FFFFFF")) {
-            assertTrue("Missing calm car slate-emerald color $hex", json.contains(hex))
+        for (hex in listOf("#172220", "#233330", "#3E5651", "#344A45", "#30443F", "#2B3D39", "#131F1D", "#101917", "#FFFFFF")) {
+            assertTrue("Missing raised-contrast car Night color $hex", json.contains(hex))
         }
         for (neon in listOf("#4EA68B", "#3C8C74", "#2E6E5B")) {
             assertFalse("Neon cyan hex $neon must not appear in Night car style", json.contains(neon, ignoreCase = true))

@@ -137,7 +137,7 @@ class CarSpeedHudTrafficTest {
         view.measure(unspec, unspec)
         val wNoLimit = view.measuredWidth
         val hNoLimit = view.measuredHeight
-        assertTrue("HUD width should stay compact (<= 64dp), was ${wNoLimit / density}dp", wNoLimit <= (64f * density).toInt())
+        assertTrue("HUD width should stay readable and constant (76..84dp), was ${wNoLimit / density}dp", wNoLimit in (76f * density).toInt()..(84f * density).toInt())
 
         // Free drive, speed limit badge visible (e.g. 80)
         view.update(speedKmh = 50, speedLimitKmh = 80, route = null, traversedPointIndex = 0, isNavigating = false)
