@@ -59,8 +59,8 @@ class Step3CarGuidanceAndEmeraldTest {
         listOf("#0A3642", "#165066", "#222E3E", "#304157", "#B9CAE2", "#9EB2CC", "#B9C9DC", "#A8BEE0").forEach { hex ->
             assertFalse("Legacy blue-slate hex $hex should not appear in dark car style", json.contains(hex, ignoreCase = true))
         }
-        listOf("#062422", "#0F3D36", "#112621", "#1B3830", "#D8E6DF", "#C4D9CF", "#E5BC54", "#D6D2C4").forEach { hex ->
-            assertTrue("Expected Dark Emerald hex $hex in dark car style", json.contains(hex, ignoreCase = true))
+        listOf("#172220", "#233330", "#344A45", "#0E2C2E", "#183A2E", "#0F3D36", "#112621", "#1B3830", "#D8E6DF", "#C4D9CF", "#E5BC54", "#D6D2C4").forEach { hex ->
+            assertTrue("Expected raised-contrast Dark Emerald hex $hex in dark car style", json.contains(hex, ignoreCase = true))
         }
     }
 

@@ -78,9 +78,13 @@ class CarMapSurfaceRenderer(
     private var activeStyleChainIndex: Int = 0
     private var activeStyleChainIsDark: Boolean = true
     private var activeStyleLoadGen: Int = 0
+    private var hazeIsDark: Boolean = true
+    private var lastThemeCheckElapsedMs: Long = 0L
+    private val maneuverZoom = com.sahl.maps.nav.ManeuverZoomPolicy.Controller()
 
     private val navFrameLoop = ChoreographerNavLoop(
-        minFrameIntervalMs = com.sahl.maps.ui.NavFrameThrottlePolicy.CAR_MIN_FRAME_INTERVAL_MS
+        minFrameIntervalMs = com.sahl.maps.ui.NavFrameThrottlePolicy.CAR_MIN_FRAME_INTERVAL_MS,
+        cameraTargetProvider = maneuverZoom
     ) { frame ->
         val mlMap = map ?: return@ChoreographerNavLoop
         if (!hostVisible) return@ChoreographerNavLoop
@@ -206,7 +210,8 @@ class CarMapSurfaceRenderer(
 
         val curState = app.navEngine.state.value
         val useDark = useDarkEmeraldOnCar()
-        haze.background = HorizonHazePolicy.createDrawable(useDark)
+        hazeIsDark = useDark
+        haze.background = HorizonHazePolicy.createDrawable(useDark, isCarSurface = true)
         hud.setDarkTheme(useDark)
         hud.update(
             speedKmh = curState.speedKmh,
@@ -456,8 +461,31 @@ class CarMapSurfaceRenderer(
         releaseSurface()
     }
 
-    private fun useDarkEmeraldOnCar(): Boolean =
-        SahlMapStyles.resolveIsDark(app.prefs.mapThemeMode, carContext.isDarkMode)
+    /**
+     * Auto (Sunrise–Sunset) on Android Auto follows the real sun at the car's position and
+     * deliberately ignores `carContext.isDarkMode`, because many head units keep AA's system
+     * chrome permanently dark, which used to force the Night map in broad daylight.
+     */
+    private fun useDarkEmeraldOnCar(): Boolean {
+        val st = app.navEngine.state.value
+        return SahlMapStyles.resolveIsDarkSolar(
+            mode = app.prefs.mapThemeMode,
+            systemDarkMode = carContext.isDarkMode,
+            location = if (st.hasLocationFix) st.displayLocation else null,
+            followSystemDark = false
+        )
+    }
+
+    /** Re-evaluates the Auto theme at most once per [THEME_RECHECK_INTERVAL_MS] (sunrise/sunset crossing). */
+    private fun maybeRefreshAutoTheme() {
+        if (app.prefs.mapThemeMode != MapsPrefs.MapThemeMode.AUTO) return
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (now - lastThemeCheckElapsedMs < THEME_RECHECK_INTERVAL_MS) return
+        lastThemeCheckElapsedMs = now
+        if (map != null && useDarkEmeraldOnCar() != activeStyleChainIsDark) {
+            refreshStyle()
+        }
+    }
 
     private fun effectiveShowTraffic(st: NavState): Boolean =
         st.showTraffic || (
@@ -489,7 +517,8 @@ class CarMapSurfaceRenderer(
         activeStyleChainIndex = 0
         activeStyleChainIsDark = useDark
         activeStyleLoadGen++
-        horizonHazeView?.background = HorizonHazePolicy.createDrawable(useDark)
+        hazeIsDark = useDark
+        horizonHazeView?.background = HorizonHazePolicy.createDrawable(useDark, isCarSurface = true)
         updateCarHorizonHaze(mlMap.cameraPosition.tilt)
         speedHudView?.setDarkTheme(useDark)
         loadCarStyleCandidate(mlMap, mv, activeStyleLoadGen)
@@ -514,9 +543,10 @@ class CarMapSurfaceRenderer(
             mlMap.setStyle(builder) { style ->
                 if (generation != activeStyleLoadGen || mapView !== mv || !style.isFullyLoaded) return@setStyle
                 if (candidate is SahlMapStyles.ResolvedStyleSource.VectorUri) {
-                    MapRouteRenderer.polishTomTomVectorStyle(style, isDark = useDark)
+                    MapRouteRenderer.polishTomTomVectorStyle(style, isDark = useDark, isCarSurface = true)
                 }
-                horizonHazeView?.background = HorizonHazePolicy.createDrawable(useDark)
+                hazeIsDark = useDark
+                horizonHazeView?.background = HorizonHazePolicy.createDrawable(useDark, isCarSurface = true)
                 updateCarHorizonHaze(mlMap.cameraPosition.tilt)
                 val st = app.navEngine.state.value
                 val showAlts = st.mode == NavMode.PREVIEW || st.mode == NavMode.NAVIGATING
@@ -596,6 +626,7 @@ class CarMapSurfaceRenderer(
             isNavigating = st.mode == NavMode.NAVIGATING
         )
         if (modeChanged) {
+            if (st.mode == NavMode.NAVIGATING) maneuverZoom.reset()
             positionSpeedHudInsideSafeArea(rootFrame?.width ?: 0, rootFrame?.height ?: 0)
             val mv = mapView
             val ml = map
@@ -606,6 +637,7 @@ class CarMapSurfaceRenderer(
         val isPreview = st.mode == NavMode.PREVIEW
         val showAlts = isPreview || isNav
         val activeAlts = if (showAlts) st.alternatives else emptyList()
+        maybeRefreshAutoTheme()
         val useDark = useDarkEmeraldOnCar()
         val upcomingManeuverPoint = if (isNav) {
             st.currentStep?.takeIf {
@@ -748,7 +780,7 @@ class CarMapSurfaceRenderer(
             if (mlMap != null && triggerCarCameraSwoop(mlMap, durationMs = 680L)) {
                 return
             }
-            val (zoom, tilt) = MapRouteRenderer.navAdaptiveCamera(
+            val target = maneuverZoom.target(
                 speedKmh = st.speedKmh.toFloat(),
                 distanceToNextStepMeters = st.distanceToNextStepMeters,
                 upcomingManeuver = st.currentStep?.maneuver
@@ -756,8 +788,8 @@ class CarMapSurfaceRenderer(
             navFrameLoop.snapCameraTo(
                 point = st.displayLocation,
                 bearing = st.bearingDegrees,
-                zoom = zoom,
-                pitch = tilt
+                zoom = target.zoom,
+                pitch = target.pitch
             )
             return
         }
@@ -774,7 +806,7 @@ class CarMapSurfaceRenderer(
 
     private fun updateCarHorizonHaze(tiltDegrees: Double) {
         val haze = horizonHazeView ?: return
-        HorizonHazePolicy.applyTilt(haze, tiltDegrees)
+        HorizonHazePolicy.applyTilt(haze, tiltDegrees, isDark = hazeIsDark, isCarSurface = true)
     }
 
     private fun updateCarHorizonHazeSize(surfaceHeight: Int) {
@@ -819,6 +851,7 @@ class CarMapSurfaceRenderer(
 
     internal companion object {
         const val HUD_EDGE_MARGIN_DP = 8f
+        const val THEME_RECHECK_INTERVAL_MS = 60_000L
 
         /**
          * Returns the safe inner rect constrained strictly inside both [visibleArea] and

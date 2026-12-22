@@ -1383,8 +1383,44 @@ object MapRouteRenderer {
      * - Adds subtle 3D building extrusions if the loaded TomTom vector style contains a building
      *   footprint layer (never crashing if layer IDs or schemas differ).
      */
-    fun polishTomTomVectorStyle(style: Style, isDark: Boolean) {
+    fun polishTomTomVectorStyle(style: Style, isDark: Boolean, isCarSurface: Boolean = false) {
         if (!style.isFullyLoaded) return
+        val bgOverride: String? = when {
+            isCarSurface && isDark -> SahlMapStyles.CAR_NIGHT_LAND
+            isCarSurface -> SahlMapStyles.CAR_DAY_LAND
+            isDark -> SahlMapStyles.TOMTOM_NIGHT_BG_COLOR
+            else -> null
+        }
+        val landOverride: String? = when {
+            isCarSurface && isDark -> SahlMapStyles.CAR_NIGHT_LAND
+            isCarSurface -> SahlMapStyles.CAR_DAY_LAND
+            isDark -> SahlMapStyles.TOMTOM_NIGHT_LAND_COLOR
+            else -> null
+        }
+        val waterOverride: String? = when {
+            isCarSurface && isDark -> SahlMapStyles.CAR_NIGHT_WATER
+            isCarSurface -> SahlMapStyles.CAR_DAY_WATER
+            isDark -> SahlMapStyles.TOMTOM_NIGHT_WATER_COLOR
+            else -> null
+        }
+        val parkOverride: String? = when {
+            isCarSurface && isDark -> SahlMapStyles.CAR_NIGHT_PARK
+            isCarSurface -> SahlMapStyles.CAR_DAY_PARK
+            isDark -> SahlMapStyles.TOMTOM_NIGHT_PARK_COLOR
+            else -> null
+        }
+        val buildingFillOverride: String? = when {
+            isCarSurface && isDark -> SahlMapStyles.CAR_NIGHT_BUILDING
+            isCarSurface -> SahlMapStyles.CAR_DAY_BUILDING
+            isDark -> SahlMapStyles.TOMTOM_NIGHT_BUILDING_3D_COLOR
+            else -> null
+        }
+        val building3dColor = when {
+            isCarSurface && isDark -> SahlMapStyles.CAR_NIGHT_BUILDING_MID
+            isCarSurface -> SahlMapStyles.CAR_DAY_BUILDING_MID
+            isDark -> SahlMapStyles.TOMTOM_NIGHT_BUILDING_3D_COLOR
+            else -> SahlMapStyles.TOMTOM_DAY_BUILDING_3D_COLOR
+        }
         runOnMainIfLoaded(style) {
             val layersSnapshot = runCatching { style.layers.toList() }.getOrElse { return@runOnMainIfLoaded }
             var hasExisting3dBuildings = false
@@ -1396,8 +1432,8 @@ object MapRouteRenderer {
                     when (layer) {
                         is BackgroundLayer -> {
                             val role = SahlMapStyles.classifyTomTomLayer(layer.id, "background")
-                            if (isDark && role == SahlMapStyles.TomTomLayerRole.BACKGROUND) {
-                                layer.setProperties(backgroundColor(SahlMapStyles.TOMTOM_NIGHT_BG_COLOR))
+                            if (bgOverride != null && role == SahlMapStyles.TomTomLayerRole.BACKGROUND) {
+                                layer.setProperties(backgroundColor(bgOverride))
                             }
                         }
                         is SymbolLayer -> {
@@ -1429,10 +1465,7 @@ object MapRouteRenderer {
                             if (role == SahlMapStyles.TomTomLayerRole.BUILDING_FOOTPRINT) {
                                 hasExisting3dBuildings = true
                                 layer.setProperties(
-                                    fillExtrusionColor(
-                                        if (isDark) SahlMapStyles.TOMTOM_NIGHT_BUILDING_3D_COLOR
-                                        else SahlMapStyles.TOMTOM_DAY_BUILDING_3D_COLOR
-                                    ),
+                                    fillExtrusionColor(building3dColor),
                                     fillExtrusionOpacity(if (isDark) 0.50f else 0.45f),
                                     fillExtrusionVerticalGradient(true)
                                 )
@@ -1447,13 +1480,13 @@ object MapRouteRenderer {
                             )
                             when (role) {
                                 SahlMapStyles.TomTomLayerRole.WATER_FILL -> {
-                                    if (isDark) layer.setProperties(fillColor(SahlMapStyles.TOMTOM_NIGHT_WATER_COLOR))
+                                    if (waterOverride != null) layer.setProperties(fillColor(waterOverride))
                                 }
                                 SahlMapStyles.TomTomLayerRole.PARK_FILL -> {
-                                    if (isDark) layer.setProperties(fillColor(SahlMapStyles.TOMTOM_NIGHT_PARK_COLOR))
+                                    if (parkOverride != null) layer.setProperties(fillColor(parkOverride))
                                 }
                                 SahlMapStyles.TomTomLayerRole.LAND_FILL -> {
-                                    if (isDark) layer.setProperties(fillColor(SahlMapStyles.TOMTOM_NIGHT_LAND_COLOR))
+                                    if (landOverride != null) layer.setProperties(fillColor(landOverride))
                                 }
                                 SahlMapStyles.TomTomLayerRole.BUILDING_FOOTPRINT -> {
                                     if (buildingSourceId == null && !srcLayer.isNullOrBlank()) {
@@ -1463,8 +1496,8 @@ object MapRouteRenderer {
                                             buildingSourceLayer = srcLayer
                                         }
                                     }
-                                    if (isDark) {
-                                        layer.setProperties(fillColor(SahlMapStyles.TOMTOM_NIGHT_BUILDING_3D_COLOR))
+                                    if (buildingFillOverride != null) {
+                                        layer.setProperties(fillColor(buildingFillOverride))
                                     }
                                 }
                                 else -> Unit
@@ -1488,10 +1521,7 @@ object MapRouteRenderer {
                         sourceLayer = buildingSourceLayer!!
                         minZoom = 14f
                         setProperties(
-                            fillExtrusionColor(
-                                if (isDark) SahlMapStyles.TOMTOM_NIGHT_BUILDING_3D_COLOR
-                                else SahlMapStyles.TOMTOM_DAY_BUILDING_3D_COLOR
-                            ),
+                            fillExtrusionColor(building3dColor),
                             fillExtrusionHeight(
                                 Expression.min(
                                     Expression.literal(125.0),
@@ -3041,6 +3071,7 @@ object NavFrameThrottlePolicy {
  */
 class ChoreographerNavLoop(
     private val minFrameIntervalMs: Long = NavFrameThrottlePolicy.PHONE_MIN_FRAME_INTERVAL_MS,
+    private val cameraTargetProvider: com.sahl.maps.nav.NavCameraTargetProvider? = null,
     private val onFrame: (FrameState) -> Unit
 ) : Choreographer.FrameCallback {
 
@@ -3546,16 +3577,26 @@ class ChoreographerNavLoop(
                 turnBoostUntilElapsedMs = nowElapsedMs + NavFrameThrottlePolicy.TURN_BOOST_HOLDOVER_MS
             }
 
-            val (targetZ, targetP) = MapRouteRenderer.navAdaptiveCamera(
+            val providedTarget = cameraTargetProvider?.target(
                 speedKmh = speedKmh,
                 distanceToNextStepMeters = distanceToNextStepMeters,
                 upcomingManeuver = upcomingManeuver
             )
+            val (targetZ, targetP) = if (providedTarget != null) {
+                providedTarget.zoom to providedTarget.pitch
+            } else {
+                MapRouteRenderer.navAdaptiveCamera(
+                    speedKmh = speedKmh,
+                    distanceToNextStepMeters = distanceToNextStepMeters,
+                    upcomingManeuver = upcomingManeuver
+                )
+            }
             val camAlpha = 1.0 - kotlin.math.exp(-dtSec.toDouble() / 0.55)
             cameraZoom = MapRouteRenderer.smoothZoomWithHysteresis(
                 currentZoom = cameraZoom,
                 targetZoom = targetZ,
-                dtSec = dtSec
+                dtSec = dtSec,
+                tauSec = providedTarget?.zoomTauSec ?: 0.65
             )
             cameraPitch += (targetP - cameraPitch) * camAlpha
 
@@ -3566,7 +3607,8 @@ class ChoreographerNavLoop(
             val turnTighten = if (isTurnApproach) {
                 (1.0 - distanceToNextStepMeters / 260.0).coerceIn(0.0, 1.0) * 0.35
             } else 0.0
-            val targetLookAheadM = ((18.0 + speedKmh * 0.35).coerceIn(18.0, 56.0)) * (1.0 - turnTighten)
+            val targetLookAheadM = providedTarget?.lookAheadMeters
+                ?: (((18.0 + speedKmh * 0.35).coerceIn(18.0, 56.0)) * (1.0 - turnTighten))
             smoothedLookAheadM = if (smoothedLookAheadM > 0.0) {
                 MapRouteRenderer.smoothScalar(smoothedLookAheadM, targetLookAheadM, dtSec, tauSec = 0.45f)
             } else targetLookAheadM

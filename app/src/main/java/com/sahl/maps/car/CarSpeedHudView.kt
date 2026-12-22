@@ -138,14 +138,14 @@ internal class CarSpeedHudView(context: Context) : View(context) {
         color = COLOR_TEXT_PRIMARY
         textAlign = Paint.Align.CENTER
         typeface = boldTypeface
-        textSize = dp(25f)
+        textSize = dp(32f)
         fontFeatureSettings = HudCraftAnimator.TABULAR_NUMERALS_FEATURE
     }
     private val unitTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = COLOR_GOLD
         textAlign = Paint.Align.CENTER
         typeface = mediumTypeface
-        textSize = dp(9.5f)
+        textSize = dp(11f)
     }
     private val limitFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.WHITE
@@ -154,13 +154,13 @@ internal class CarSpeedHudView(context: Context) : View(context) {
     private val limitRingPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = COLOR_LIMIT_RING
         style = Paint.Style.STROKE
-        strokeWidth = dp(4f)
+        strokeWidth = dp(4.5f)
     }
     private val limitTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = COLOR_LIMIT_TEXT
         textAlign = Paint.Align.CENTER
         typeface = boldTypeface
-        textSize = dp(16f)
+        textSize = dp(19f)
         fontFeatureSettings = HudCraftAnimator.TABULAR_NUMERALS_FEATURE
     }
     private val delayDotHaloPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -175,7 +175,7 @@ internal class CarSpeedHudView(context: Context) : View(context) {
         color = COLOR_TRAFFIC_MOD
         textAlign = Paint.Align.LEFT
         typeface = boldTypeface
-        textSize = sp(9.5f)
+        textSize = sp(11f)
         fontFeatureSettings = HudCraftAnimator.TABULAR_NUMERALS_FEATURE
     }
     private val trackBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -210,17 +210,17 @@ internal class CarSpeedHudView(context: Context) : View(context) {
 
     private val shadowPadPx = dp(2f)
     private val fixedWidthPx = dp(FIXED_WIDTH_DP)
-    private val topPadPx = dp(6f)
-    private val bottomPadPx = dp(6f)
-    private val signDiameterPx = dp(44f)
-    private val signGapBottomPx = dp(4f)
-    private val speedRowHeightPx = dp(44f)
-    private val delayTopMarginPx = dp(4f)
-    private val delayRowHeightPx = dp(14f)
-    private val trackTopMarginPx = dp(5f)
-    private val trackHeightPx = dp(5f)
-    private val trackBottomPadPx = dp(7f)
-    private val trackInsetHPx = dp(7f)
+    private val topPadPx = dp(8f)
+    private val bottomPadPx = dp(8f)
+    private val signDiameterPx = dp(54f)
+    private val signGapBottomPx = dp(6f)
+    private val speedRowHeightPx = dp(54f)
+    private val delayTopMarginPx = dp(5f)
+    private val delayRowHeightPx = dp(16f)
+    private val trackTopMarginPx = dp(6f)
+    private val trackHeightPx = dp(6f)
+    private val trackBottomPadPx = dp(8f)
+    private val trackInsetHPx = dp(9f)
 
     fun update(
         speedKmh: Int,
@@ -514,8 +514,8 @@ internal class CarSpeedHudView(context: Context) : View(context) {
         }
 
         // Middle (always): current speed + compact km/h label below
-        val speedBaselineY = cursorY + dp(27f)
-        val unitBaselineY = cursorY + dp(40f)
+        val speedBaselineY = cursorY + dp(34f)
+        val unitBaselineY = cursorY + dp(49f)
         canvas.drawText(speedKmh.toString(), centerX, speedBaselineY, speedTextPaint)
         canvas.drawText(unitLabel, centerX, unitBaselineY, unitTextPaint)
         cursorY += speedRowHeightPx
@@ -600,7 +600,7 @@ internal class CarSpeedHudView(context: Context) : View(context) {
         }
         canvas.drawCircle(cx, cy, radius, limitFillPaint)
         canvas.drawCircle(cx, cy, radius - limitRingPaint.strokeWidth / 2f, limitRingPaint)
-        limitTextPaint.textSize = if (limit >= 100) dp(14f) else dp(16f)
+        limitTextPaint.textSize = if (limit >= 100) dp(16.5f) else dp(19f)
         val fm = limitTextPaint.fontMetrics
         val textY = cy - (fm.ascent + fm.descent) / 2f
         canvas.drawText(limit.toString(), cx, textY, limitTextPaint)
@@ -610,17 +610,17 @@ internal class CarSpeedHudView(context: Context) : View(context) {
     }
 
     internal companion object {
-        const val FIXED_WIDTH_DP = 62f
+        const val FIXED_WIDTH_DP = 80f
 
-        const val COLOR_SHADOW = 0x55000000
-        const val COLOR_BG_GLASS = 0xEB0A211B.toInt()
-        const val COLOR_GOLD = 0xFFE5BC54.toInt()
-        const val COLOR_TEXT_PRIMARY = 0xFFF7FBF9.toInt()
+        const val COLOR_SHADOW = 0x66000000
+        const val COLOR_BG_GLASS = 0xF00B221C.toInt()
+        const val COLOR_GOLD = 0xFFF2C95A.toInt()
+        const val COLOR_TEXT_PRIMARY = 0xFFFFFFFF.toInt()
 
-        const val COLOR_LIGHT_BG = 0xF7FFFFFF.toInt()
-        const val COLOR_LIGHT_BORDER = 0xFF053328.toInt()
-        const val COLOR_LIGHT_TEXT = 0xFF0A1F19.toInt()
-        const val COLOR_LIGHT_UNIT = 0xFF007A5E.toInt()
+        const val COLOR_LIGHT_BG = 0xFCFAF7F1.toInt()
+        const val COLOR_LIGHT_BORDER = 0xFF0A3D30.toInt()
+        const val COLOR_LIGHT_TEXT = 0xFF081914.toInt()
+        const val COLOR_LIGHT_UNIT = 0xFF006B52.toInt()
 
         const val COLOR_AMBER_TEXT = 0xFFFEF3C7.toInt()
         const val COLOR_AMBER_TEXT_LIGHT = 0xFF92400E.toInt()

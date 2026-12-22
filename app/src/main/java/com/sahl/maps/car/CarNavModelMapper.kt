@@ -110,6 +110,7 @@ internal object CarNavModelMapper {
         return TravelEstimate.Builder(toCarDistance(st.remainingDistanceMeters), arrival)
             .setRemainingTimeSeconds(st.remainingTimeSeconds.toLong().coerceAtLeast(0L))
             .setRemainingTimeColor(trafficColor)
+            .setRemainingDistanceColor(CarColor.PRIMARY)
             .apply {
                 if (!tripText.isNullOrBlank()) {
                     setTripText(androidx.car.app.model.CarText.create(tripText))

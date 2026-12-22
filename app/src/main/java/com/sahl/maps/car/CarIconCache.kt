@@ -18,17 +18,27 @@ internal object CarIconCache {
 
     val EMERALD_BG: CarColor = CarColor.createCustom(
         Color.parseColor("#0A4D3C"),
-        Color.parseColor("#091E18")
+        Color.parseColor("#112621")
     )
 
     val GOLD_ACCENT: CarColor = CarColor.createCustom(
-        Color.parseColor("#B8891F"),
-        Color.parseColor("#E5BC54")
+        Color.parseColor("#A67514"),
+        Color.parseColor("#F5CA5C")
     )
 
     val EMERALD_ACCENT: CarColor = CarColor.createCustom(
-        Color.parseColor("#059669"),
-        Color.parseColor("#10B981")
+        Color.parseColor("#047857"),
+        Color.parseColor("#2EE6AA")
+    )
+
+    val AMBER_ACCENT: CarColor = CarColor.createCustom(
+        Color.parseColor("#B45309"),
+        Color.parseColor("#FFB82E")
+    )
+
+    val RED_ACCENT: CarColor = CarColor.createCustom(
+        Color.parseColor("#B91C1C"),
+        Color.parseColor("#FF5247")
     )
 
     /**
