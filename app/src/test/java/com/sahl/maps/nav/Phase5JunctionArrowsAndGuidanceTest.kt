@@ -98,8 +98,8 @@ class Phase5JunctionArrowsAndGuidanceTest {
             instruction = "At the roundabout",
             roundaboutExitNumber = 2
         )
-        assertTrue(NavigationEngine.formatSpokenStep(rb, isArabic = false).contains("Take exit 2"))
-        assertTrue(NavigationEngine.formatSpokenStep(rb, isArabic = true).contains("خذ المخرج 2"))
+        assertTrue(NavigationEngine.formatSpokenStep(rb, isArabic = false).contains("2nd exit"))
+        assertTrue(NavigationEngine.formatSpokenStep(rb, isArabic = true).contains("المخرج الثاني"))
 
         val forkRight = NavStep(
             point = GeoPoint(25.2854, 51.5310),
