@@ -459,4 +459,18 @@
     <string name="setup_tts_sub_needed">Configure Android text-to-speech engine</string>
     <string name="setup_tts_test_spoken">Sahl Maps voice guidance is ready.</string>
     <string name="setup_tts_testing_toast">Playing voice guidance test…</string>
+
+    <!-- v2.29 Search Provider Selector -->
+    <string name="settings_search_provider_label">Search Provider</string>
+    <string name="search_provider_google_title">Google Places (Auto Fallback)</string>
+    <string name="search_provider_google_sub">Default — clean Google Places results only; auto-falls back to TomTom or OSM on error or empty</string>
+    <string name="search_provider_tomtom_title">TomTom Search</string>
+    <string name="search_provider_tomtom_sub">Uses TomTom first; falls back to free OSM providers on error or empty</string>
+    <string name="search_provider_osm_title">Free / Open (OSM)</string>
+    <string name="search_provider_osm_sub">Photon &amp; Nominatim only; zero Google or TomTom API quota used</string>
+    <string name="search_provider_all_title">All Combined</string>
+    <string name="search_provider_all_sub">Merges TomTom, OSM, and Google Places together (power users)</string>
+    <string name="search_provider_applied">Search provider updated</string>
+    <string name="search_provider_google_missing_note">Google key missing; search will auto-fallback to TomTom or OSM until a key is saved</string>
+    <string name="search_provider_tomtom_missing_note">TomTom key missing; search will auto-fallback to OSM until a key is saved</string>
 </resources>

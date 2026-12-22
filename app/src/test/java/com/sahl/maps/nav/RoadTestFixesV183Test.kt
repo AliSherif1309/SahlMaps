@@ -95,7 +95,8 @@ class RoadTestFixesV183Test {
                 userLocation = GeoPoint(25.2900, 51.5000),
                 tomtomApiKey = "dummy",
                 isOnline = true,
-                countryCode = "QA"
+                countryCode = "QA",
+                searchProvider = com.sahl.maps.data.MapsPrefs.SearchProvider.ALL_COMBINED
             )
         )
         assertTrue(nominatimCalled)

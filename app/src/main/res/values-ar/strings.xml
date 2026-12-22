@@ -459,4 +459,18 @@
     <string name="setup_tts_sub_needed">اضبط محرك تحويل النص إلى كلام في النظام</string>
     <string name="setup_tts_test_spoken">التوجيه الصوتي في خرائط سهل جاهز.</string>
     <string name="setup_tts_testing_toast">جارٍ تشغيل اختبار التوجيه الصوتي…</string>
+
+    <!-- v2.29 Search Provider Selector -->
+    <string name="settings_search_provider_label">مصدر البحث</string>
+    <string name="search_provider_google_title">Google Places (بديل تلقائي)</string>
+    <string name="search_provider_google_sub">افتراضي — نتائج Google Places فقط؛ ينتقل تلقائيًا إلى TomTom أو OSM عند التعذّر أو خلو النتائج</string>
+    <string name="search_provider_tomtom_title">بحث TomTom</string>
+    <string name="search_provider_tomtom_sub">يستخدم TomTom أولًا؛ ويعود إلى مزوّدي OSM المجانيين عند التعذّر أو خلو النتائج</string>
+    <string name="search_provider_osm_title">مجاني / مفتوح (OSM)</string>
+    <string name="search_provider_osm_sub">يستخدم Photon وNominatim فقط دون استهلاك حصة Google أو TomTom</string>
+    <string name="search_provider_all_title">الكل معًا</string>
+    <string name="search_provider_all_sub">يدمج نتائج TomTom وOSM وGoogle Places معًا للمستخدمين المتقدمين</string>
+    <string name="search_provider_applied">تم تحديث مصدر البحث</string>
+    <string name="search_provider_google_missing_note">مفتاح Google غير موجود؛ سيعود البحث تلقائيًا إلى TomTom أو OSM حتى حفظ المفتاح</string>
+    <string name="search_provider_tomtom_missing_note">مفتاح TomTom غير موجود؛ سيعود البحث تلقائيًا إلى OSM حتى حفظ المفتاح</string>
 </resources>

@@ -42,7 +42,12 @@ class FederatedSearchEngineTest {
 
         val update = engine.search(
             "جَامِعَةُ قَطَر",
-            SearchContext(userLocation = dohaCenter, tomtomApiKey = "test-key", isOnline = true)
+            SearchContext(
+                userLocation = dohaCenter,
+                tomtomApiKey = "test-key",
+                isOnline = true,
+                searchProvider = MapsPrefs.SearchProvider.ALL_COMBINED
+            )
         )
 
         // Script-aware language must be "ar"
@@ -77,7 +82,12 @@ class FederatedSearchEngineTest {
 
         val update = engine.search(
             "Al Bidda",
-            SearchContext(userLocation = dohaCenter, tomtomApiKey = "key", isOnline = true)
+            SearchContext(
+                userLocation = dohaCenter,
+                tomtomApiKey = "key",
+                isOnline = true,
+                searchProvider = MapsPrefs.SearchProvider.ALL_COMBINED
+            )
         )
 
         assertEquals(2, update.results.size)
@@ -158,18 +168,30 @@ class FederatedSearchEngineTest {
             reverseGeocodeProvider = { _, _, _, _ -> null }
         )
 
-        // Parallel Nominatim always runs alongside TomTom+Photon; blank Google key => 0 Google calls
+        // Parallel Nominatim always runs alongside TomTom+Photon in ALL_COMBINED; blank Google key => 0 Google calls
         engine.search(
             "City Center",
-            SearchContext(userLocation = dohaCenter, tomtomApiKey = "tt", googlePlacesApiKey = "", isOnline = true)
+            SearchContext(
+                userLocation = dohaCenter,
+                tomtomApiKey = "tt",
+                googlePlacesApiKey = "",
+                isOnline = true,
+                searchProvider = MapsPrefs.SearchProvider.ALL_COMBINED
+            )
         )
         assertEquals(1, nominatimCalls)
         assertEquals(0, googleCalls)
 
-        // Address-like query + non-blank Google key => Nominatim + Google both called
+        // Address-like query + non-blank Google key in ALL_COMBINED => Nominatim + Google both called
         engine.search(
             "Corniche Street 12",
-            SearchContext(userLocation = dohaCenter, tomtomApiKey = "tt", googlePlacesApiKey = "gp-key", isOnline = true)
+            SearchContext(
+                userLocation = dohaCenter,
+                tomtomApiKey = "tt",
+                googlePlacesApiKey = "gp-key",
+                isOnline = true,
+                searchProvider = MapsPrefs.SearchProvider.ALL_COMBINED
+            )
         )
         assertEquals(2, nominatimCalls)
         assertEquals(1, googleCalls)

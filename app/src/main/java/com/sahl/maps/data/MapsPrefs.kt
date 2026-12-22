@@ -20,6 +20,13 @@ class MapsPrefs(context: Context) {
         GOOGLE_ROUTES
     }
 
+    enum class SearchProvider {
+        GOOGLE_AUTO_FALLBACK,
+        TOMTOM_SEARCH,
+        FREE_OSM,
+        ALL_COMBINED
+    }
+
     private val prefs: SharedPreferences =
         context.getSharedPreferences("sahl_maps_prefs", Context.MODE_PRIVATE)
 
@@ -222,9 +229,20 @@ class MapsPrefs(context: Context) {
             prefs.edit().putString(KEY_ROUTING_ENGINE, value.name).apply()
         }
 
+    var searchProvider: SearchProvider
+        get() {
+            val raw = prefs.getString(KEY_SEARCH_PROVIDER, SearchProvider.GOOGLE_AUTO_FALLBACK.name)
+            return runCatching { SearchProvider.valueOf(raw ?: "") }
+                .getOrDefault(SearchProvider.GOOGLE_AUTO_FALLBACK)
+        }
+        set(value) {
+            prefs.edit().putString(KEY_SEARCH_PROVIDER, value.name).apply()
+        }
+
     companion object {
         const val KEY_MAP_BASE_ENGINE = "map_base_engine"
         const val KEY_ROUTING_ENGINE = "routing_engine"
+        const val KEY_SEARCH_PROVIDER = "search_provider"
         const val KEY_MAP_THEME_MODE = "map_theme_mode"
         const val KEY_THEME = "map_theme"
         const val KEY_LABEL_LANG = "label_language"
