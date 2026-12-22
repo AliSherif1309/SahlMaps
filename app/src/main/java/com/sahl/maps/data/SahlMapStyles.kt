@@ -21,8 +21,58 @@ object SahlMapStyles {
 
     enum class MapTheme { AUTO, DOHA_DUSK, DAYLIGHT_CREAM }
 
+    // Calm, low-saturation Night slate-emerald base road palette (zero bright cyan/turquoise on base roads)
+    internal const val NIGHT_MOTORWAY_FILL = "#2E423E"
+    internal const val NIGHT_MOTORWAY_FILL_CAR = "#334945"
+    internal const val NIGHT_MOTORWAY_CASING = "#131F1D"
+    internal const val NIGHT_PRIMARY_FILL = "#243431"
+    internal const val NIGHT_PRIMARY_FILL_CAR = "#293B37"
+    internal const val NIGHT_SECONDARY_FILL = "#1D2B28"
+    internal const val NIGHT_SECONDARY_FILL_CAR = "#21312E"
+    internal const val NIGHT_MINOR_FILL = "#1B2825"
+    internal const val NIGHT_MINOR_FILL_CAR = "#1E2D2A"
+    internal const val NIGHT_SERVICE_FILL = "#172321"
+    internal const val NIGHT_ROAD_CASING = "#101917"
+
+    // TomTom Vector Night runtime polish tokens
+    internal const val TOMTOM_NIGHT_TEXT_COLOR = "#E2ECE8"
+    internal const val TOMTOM_NIGHT_TEXT_HALO_COLOR = "#0A1613"
+    internal const val TOMTOM_NIGHT_TEXT_HALO_WIDTH = 1.4f
+    internal const val TOMTOM_NIGHT_BG_COLOR = "#081613"
+    internal const val TOMTOM_NIGHT_LAND_COLOR = "#0B1B17"
+    internal const val TOMTOM_NIGHT_PARK_COLOR = "#0B241C"
+    internal const val TOMTOM_NIGHT_WATER_COLOR = "#072224"
+    internal const val TOMTOM_NIGHT_BUILDING_3D_COLOR = "#112B24"
+    internal const val TOMTOM_DAY_BUILDING_3D_COLOR = "#D5DFDA"
+    internal const val TOMTOM_BUILDING_3D_LAYER_ID = "sahl-tomtom-buildings-3d"
+
     private const val OPENFREEMAP_TILES = "https://tiles.openfreemap.org/planet"
     private const val OPENFREEMAP_GLYPHS = "https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf"
+    private const val TOMTOM_STYLE_V2_VERSION = "22.2.1-9"
+    private const val TOMTOM_STYLE_V1_VERSION = "20.3.4-6"
+
+    enum class TomTomVectorVariant { DRIVING, CLASSIC }
+
+    enum class TomTomLayerRole {
+        BACKGROUND,
+        WATER_FILL,
+        PARK_FILL,
+        LAND_FILL,
+        BUILDING_FOOTPRINT,
+        TEXT_SYMBOL,
+        PRESERVE
+    }
+
+    sealed class ResolvedStyleSource {
+        data class VectorUri(
+            val uri: String,
+            val variant: TomTomVectorVariant
+        ) : ResolvedStyleSource()
+
+        data class InlineJson(
+            val json: String
+        ) : ResolvedStyleSource()
+    }
 
     fun trafficTileUrl(apiKey: String): String =
         "https://api.tomtom.com/traffic/map/4/tile/flow/relative0/{z}/{x}/{y}.png?tileSize=256&thickness=6&key=$apiKey"
@@ -36,6 +86,182 @@ object SahlMapStyles {
         } else {
             MapsPrefs.MapBaseEngine.OPEN_FREE_MAP
         }
+
+    /**
+     * Builds TomTom Map Display API Merged Vector Style URL.
+     * - [TomTomVectorVariant.DRIVING]: v22+ driving-focused vector style (`2/basic_street-dark-driving` / `2/basic_street-light-driving`)
+     * - [TomTomVectorVariant.CLASSIC]: v20 classic vector style (`basic_night` / `basic_main`) as fallback
+     */
+    fun tomtomVectorStyleUrl(
+        apiKey: String,
+        isDark: Boolean,
+        showTraffic: Boolean = false,
+        variant: TomTomVectorVariant = TomTomVectorVariant.DRIVING
+    ): String {
+        val cleanKey = apiKey.trim()
+        return when (variant) {
+            TomTomVectorVariant.DRIVING -> {
+                val mapStyle = if (isDark) "2/basic_street-dark-driving" else "2/basic_street-light-driving"
+                val poiStyle = if (isDark) "2/poi_dark" else "2/poi_light"
+                val flowParam = if (showTraffic) {
+                    val flowStyle = if (isDark) "2/flow_relative-dark" else "2/flow_relative-light"
+                    "&traffic_flow=$flowStyle"
+                } else ""
+                "https://api.tomtom.com/style/1/style/$TOMTOM_STYLE_V2_VERSION?key=$cleanKey&map=$mapStyle&poi=$poiStyle$flowParam"
+            }
+            TomTomVectorVariant.CLASSIC -> {
+                val mapStyle = if (isDark) "basic_night" else "basic_main"
+                val flowParam = if (showTraffic) {
+                    val flowStyle = if (isDark) "flow_relative0-dark" else "flow_relative0"
+                    "&traffic_flow=$flowStyle"
+                } else ""
+                "https://api.tomtom.com/style/1/style/$TOMTOM_STYLE_V1_VERSION?key=$cleanKey&map=$mapStyle&poi=poi_main$flowParam"
+            }
+        }
+    }
+
+    /**
+     * Resolves the ordered style fallback chain for MapLibre loading:
+     * - When TomTom Maps is selected and an API key is present:
+     *   1. TomTom Vector Driving style (`2/basic_street-dark-driving` / `2/basic_street-light-driving`)
+     *   2. TomTom Classic Vector style (`basic_night` / `basic_main`)
+     *   3. Safe automatic fallback to OpenFreeMap custom style JSON
+     * - Otherwise: OpenFreeMap custom style JSON directly.
+     */
+    fun buildStyleFallbackChain(
+        theme: MapTheme,
+        showTraffic: Boolean,
+        tomtomApiKey: String,
+        labelLanguage: MapsPrefs.LabelLanguage = MapsPrefs.LabelLanguage.AUTO,
+        systemDarkMode: Boolean = true,
+        highContrastCar: Boolean = false,
+        mapBaseEngine: MapsPrefs.MapBaseEngine = MapsPrefs.MapBaseEngine.OPEN_FREE_MAP
+    ): List<ResolvedStyleSource> {
+        val resolved = resolveTheme(theme, systemDarkMode)
+        val isDark = resolved == MapTheme.DOHA_DUSK
+        val openFreeMapJson = buildStyleJson(
+            theme = theme,
+            showTraffic = showTraffic,
+            tomtomApiKey = tomtomApiKey,
+            labelLanguage = labelLanguage,
+            systemDarkMode = systemDarkMode,
+            highContrastCar = highContrastCar,
+            mapBaseEngine = MapsPrefs.MapBaseEngine.OPEN_FREE_MAP
+        )
+        if (resolveMapBaseEngine(mapBaseEngine, tomtomApiKey) != MapsPrefs.MapBaseEngine.TOMTOM_MAPS) {
+            return listOf(ResolvedStyleSource.InlineJson(openFreeMapJson))
+        }
+        return listOf(
+            ResolvedStyleSource.VectorUri(
+                uri = tomtomVectorStyleUrl(tomtomApiKey, isDark, showTraffic, TomTomVectorVariant.DRIVING),
+                variant = TomTomVectorVariant.DRIVING
+            ),
+            ResolvedStyleSource.VectorUri(
+                uri = tomtomVectorStyleUrl(tomtomApiKey, isDark, showTraffic, TomTomVectorVariant.CLASSIC),
+                variant = TomTomVectorVariant.CLASSIC
+            ),
+            ResolvedStyleSource.InlineJson(openFreeMapJson)
+        )
+    }
+
+    /**
+     * Pure, defensive classifier for TomTom vector style layers so the runtime polish pass
+     * updates dark-on-dark labels and subtly deepens Night background/land/water contrast
+     * while preserving TomTom's road geometry, directional arrows, and Sahl's own overlay layers.
+     */
+    fun classifyTomTomLayer(
+        layerId: String,
+        layerType: String,
+        sourceLayer: String? = null,
+        hasTextField: Boolean = false
+    ): TomTomLayerRole {
+        val id = layerId.lowercase(Locale.ROOT)
+        val srcLayer = sourceLayer.orEmpty().lowercase(Locale.ROOT)
+        val type = layerType.lowercase(Locale.ROOT)
+        if (id.startsWith("sahl-")) return TomTomLayerRole.PRESERVE
+        return when (type) {
+            "background" -> TomTomLayerRole.BACKGROUND
+            "symbol" -> {
+                val isArrowOrShieldOnly = id.contains("oneway") ||
+                    id.contains("arrow") ||
+                    id.contains("chevron") ||
+                    id.contains("direction")
+                if (isArrowOrShieldOnly) {
+                    TomTomLayerRole.PRESERVE
+                } else if (hasTextField ||
+                    id.contains("label") ||
+                    id.contains("poi") ||
+                    id.contains("text") ||
+                    id.contains("name") ||
+                    id.contains("place") ||
+                    id.contains("road") ||
+                    id.contains("street") ||
+                    id.contains("city") ||
+                    id.contains("town") ||
+                    id.contains("hospital") ||
+                    id.contains("ministry") ||
+                    id.contains("shield") ||
+                    id.contains("highway") ||
+                    srcLayer.contains("poi") ||
+                    srcLayer.contains("label") ||
+                    srcLayer.contains("place")
+                ) {
+                    TomTomLayerRole.TEXT_SYMBOL
+                } else {
+                    TomTomLayerRole.PRESERVE
+                }
+            }
+            "fill", "fill-extrusion" -> {
+                val combined = "$id $srcLayer"
+                when {
+                    combined.contains("building") || combined.contains("structure") ->
+                        TomTomLayerRole.BUILDING_FOOTPRINT
+                    combined.contains("water") ||
+                        combined.contains("ocean") ||
+                        combined.contains("sea") ||
+                        combined.contains("lake") ||
+                        combined.contains("river") ||
+                        combined.contains("bay") ||
+                        combined.contains("reservoir") ->
+                        TomTomLayerRole.WATER_FILL
+                    combined.contains("park") ||
+                        combined.contains("forest") ||
+                        combined.contains("wood") ||
+                        combined.contains("grass") ||
+                        combined.contains("green") ||
+                        combined.contains("garden") ||
+                        combined.contains("cemetery") ||
+                        combined.contains("recreation") ||
+                        combined.contains("golf") ||
+                        combined.contains("vegetation") ->
+                        TomTomLayerRole.PARK_FILL
+                    combined.contains("road") ||
+                        combined.contains("motorway") ||
+                        combined.contains("highway") ||
+                        combined.contains("bridge") ||
+                        combined.contains("tunnel") ||
+                        combined.contains("traffic") ->
+                        TomTomLayerRole.PRESERVE
+                    combined.contains("land") ||
+                        combined.contains("earth") ||
+                        combined.contains("built") ||
+                        combined.contains("urban") ||
+                        combined.contains("residential") ||
+                        combined.contains("commercial") ||
+                        combined.contains("industrial") ||
+                        combined.contains("hospital") ||
+                        combined.contains("school") ||
+                        combined.contains("campus") ||
+                        combined.contains("ground") ||
+                        combined.contains("airport") ||
+                        combined.contains("aerodrome") ->
+                        TomTomLayerRole.LAND_FILL
+                    else -> TomTomLayerRole.PRESERVE
+                }
+            }
+            else -> TomTomLayerRole.PRESERVE
+        }
+    }
 
     fun tomtomBaseTileUrl(
         apiKey: String,
@@ -223,42 +449,43 @@ object SahlMapStyles {
             isDark -> "#0A271E"
             else -> "#E0EAE4"
         }
+        val roadService = when {
+            isDark -> NIGHT_SERVICE_FILL
+            else -> "#FFFFFF"
+        }
         val roadResidential = when {
-            vividCar -> "#2E6E5B"
-            isDark -> "#225848"
+            vividCar -> NIGHT_MINOR_FILL_CAR
+            isDark -> NIGHT_MINOR_FILL
             brightCar -> "#FFFFFF"
             else -> "#FFFFFF"
         }
         val roadSecondary = when {
-            vividCar -> "#3C8C74"
-            isDark -> "#1B4B3E"
+            vividCar -> NIGHT_SECONDARY_FILL_CAR
+            isDark -> NIGHT_SECONDARY_FILL
             brightCar -> "#FFFFFF"
             else -> "#FFFFFF"
         }
         val roadPrimary = when {
-            vividCar -> "#4EA68B"
-            isDark -> "#235F4F"
+            vividCar -> NIGHT_PRIMARY_FILL_CAR
+            isDark -> NIGHT_PRIMARY_FILL
             brightCar -> "#FFFFFF"
             else -> "#FFFFFF"
         }
         val roadMotorway = when {
-            vividCar -> "#8A764A"
-            isDark -> "#4F462E"
+            vividCar -> NIGHT_MOTORWAY_FILL_CAR
+            isDark -> NIGHT_MOTORWAY_FILL
             else -> "#FFF4D6"
         }
         val roadMotorwayCasing = when {
-            vividCar -> "#04110D"
-            isDark -> "#061510"
+            isDark -> NIGHT_MOTORWAY_CASING
             else -> "#B8913F"
         }
         val roadOutline = when {
-            vividCar -> "#04110D"
-            isDark -> "#061510"
+            isDark -> NIGHT_ROAD_CASING
             else -> "#3A524C"
         }
         val roadOutlineMinor = when {
-            vividCar -> "#04110D"
-            isDark -> "#061510"
+            isDark -> NIGHT_ROAD_CASING
             else -> "#6E827C"
         }
         val textColor = when {
@@ -586,6 +813,42 @@ object SahlMapStyles {
                 })
             })
 
+            // Service / link roads (quiet low-opacity tier so parallel service roads never compete with active route)
+            put(JSONObject().apply {
+                put("id", "road-service-casing")
+                put("type", "line")
+                put("source", "openmaptiles")
+                put("source-layer", "transportation")
+                put("minzoom", 13)
+                put("filter", surfaceFilter(JSONArray().put("==").put("class").put("service")))
+                put("layout", JSONObject().put("line-cap", "round").put("line-join", "round"))
+                put("paint", JSONObject().apply {
+                    put("line-color", roadOutlineMinor)
+                    put("line-opacity", if (isDark) 0.42 else 0.72)
+                    put("line-width", expZoomWidth(1.5, 13 to 1.8, 15 to 3.6, 18 to 8.6))
+                })
+            })
+            put(JSONObject().apply {
+                put("id", "road-service")
+                put("type", "line")
+                put("source", "openmaptiles")
+                put("source-layer", "transportation")
+                put("minzoom", 13)
+                put("filter", surfaceFilter(JSONArray().put("==").put("class").put("service")))
+                put("layout", JSONObject().put("line-cap", "round").put("line-join", "round"))
+                put("paint", JSONObject().apply {
+                    put("line-color", roadService)
+                    put("line-opacity", if (isDark) {
+                        JSONArray()
+                            .put("interpolate").put(JSONArray().put("linear"))
+                            .put(JSONArray().put("zoom"))
+                            .put(13.0).put(0.30)
+                            .put(15.5).put(0.48)
+                            .put(17.5).put(0.58)
+                    } else 0.85)
+                    put("line-width", expZoomWidth(1.5, 13 to 1.0, 15 to 2.2, 18 to 6.4))
+                })
+            })
             // Minor road casing for crisp residential street geometry
             put(JSONObject().apply {
                 put("id", "road-minor-casing")
@@ -593,11 +856,12 @@ object SahlMapStyles {
                 put("source", "openmaptiles")
                 put("source-layer", "transportation")
                 put("minzoom", 12)
-                put("filter", surfaceFilter(JSONArray().put("in").put("class").put("minor").put("service").put("tertiary")))
+                put("filter", surfaceFilter(JSONArray().put("in").put("class").put("minor").put("tertiary")))
                 put("layout", JSONObject().put("line-cap", "round").put("line-join", "round"))
                 put("paint", JSONObject().apply {
                     put("line-color", roadOutlineMinor)
-                    put("line-width", carExpZoomWidth(1.5, 12 to 2.6, 15 to 6.5, 18 to 14.5))
+                    put("line-opacity", if (isDark) 0.85 else 1.0)
+                    put("line-width", carExpZoomWidth(1.5, 12 to 2.4, 15 to 6.0, 18 to 13.5))
                 })
             })
             // Minor / residential roads
@@ -607,11 +871,12 @@ object SahlMapStyles {
                 put("source", "openmaptiles")
                 put("source-layer", "transportation")
                 put("minzoom", 11)
-                put("filter", surfaceFilter(JSONArray().put("in").put("class").put("minor").put("service").put("tertiary")))
+                put("filter", surfaceFilter(JSONArray().put("in").put("class").put("minor").put("tertiary")))
                 put("layout", JSONObject().put("line-cap", "round").put("line-join", "round"))
                 put("paint", JSONObject().apply {
                     put("line-color", roadResidential)
-                    put("line-width", carExpZoomWidth(1.5, 11 to 1.0, 14 to 3.2, 18 to 11.6))
+                    put("line-opacity", if (isDark) 0.88 else 1.0)
+                    put("line-width", carExpZoomWidth(1.5, 11 to 1.0, 14 to 3.0, 18 to 10.8))
                 })
             })
             // Secondary roads
@@ -715,7 +980,8 @@ object SahlMapStyles {
                 put("layout", JSONObject().put("line-cap", "round").put("line-join", "round"))
                 put("paint", JSONObject().apply {
                     put("line-color", roadResidential)
-                    put("line-width", expZoomWidth(1.5, 11 to 0.8, 14 to 2.8, 18 to 11.0))
+                    put("line-opacity", if (isDark) 0.85 else 1.0)
+                    put("line-width", expZoomWidth(1.5, 11 to 0.8, 14 to 2.8, 18 to 10.4))
                 })
             })
             put(JSONObject().apply {
@@ -766,7 +1032,7 @@ object SahlMapStyles {
                     .put(JSONArray().put("!=").put("brunnel").put("tunnel")))
                 put("paint", JSONObject().apply {
                     put("line-color", if (isDark) "#D8E6DF" else "#B8A98A")
-                    put("line-opacity", 0.32)
+                    put("line-opacity", if (isDark) 0.18 else 0.32)
                     put("line-dasharray", JSONArray().put(2.5).put(3.5))
                     put("line-width", expZoomWidth(1.4, 16 to 0.9, 18 to 1.6))
                 })

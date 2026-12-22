@@ -74,6 +74,10 @@ class CarMapSurfaceRenderer(
     private var hostVisible: Boolean = true
     private val followController = FreeDriveCameraPolicy.FollowController()
     private var lastFramedPreviewRouteId: Long = -1L
+    private var activeStyleChain: List<SahlMapStyles.ResolvedStyleSource> = emptyList()
+    private var activeStyleChainIndex: Int = 0
+    private var activeStyleChainIsDark: Boolean = true
+    private var activeStyleLoadGen: Int = 0
 
     private val navFrameLoop = ChoreographerNavLoop(
         minFrameIntervalMs = com.sahl.maps.ui.NavFrameThrottlePolicy.CAR_MIN_FRAME_INTERVAL_MS
@@ -213,6 +217,11 @@ class CarMapSurfaceRenderer(
         )
         positionSpeedHudInsideSafeArea(width, height)
 
+        mv.addOnDidFailLoadingMapListener { _ ->
+            if (mapView === mv) {
+                advanceCarStyleFallback(mv)
+            }
+        }
         mv.getMapAsync { mlMap ->
             if (mapView !== mv) return@getMapAsync
             map = mlMap
@@ -461,13 +470,14 @@ class CarMapSurfaceRenderer(
 
     fun refreshStyle() {
         val mlMap = map ?: return
+        val mv = mapView ?: return
         val useDark = useDarkEmeraldOnCar()
         val theme = if (useDark) SahlMapStyles.MapTheme.DOHA_DUSK
             else SahlMapStyles.MapTheme.DAYLIGHT_CREAM
         val st = app.navEngine.state.value
         val showTrafficNow = effectiveShowTraffic(st)
         lastEffectiveTraffic = showTrafficNow
-        val styleJson = SahlMapStyles.buildStyleJson(
+        activeStyleChain = SahlMapStyles.buildStyleFallbackChain(
             theme = theme,
             showTraffic = showTrafficNow,
             tomtomApiKey = app.prefs.tomtomApiKey,
@@ -476,55 +486,83 @@ class CarMapSurfaceRenderer(
             highContrastCar = true,
             mapBaseEngine = app.prefs.mapBaseEngine
         )
-        val showAlts = st.mode == NavMode.PREVIEW || st.mode == NavMode.NAVIGATING
-        val activeAlts = if (showAlts) st.alternatives else emptyList()
-        val mv = mapView
+        activeStyleChainIndex = 0
+        activeStyleChainIsDark = useDark
+        activeStyleLoadGen++
         horizonHazeView?.background = HorizonHazePolicy.createDrawable(useDark)
         updateCarHorizonHaze(mlMap.cameraPosition.tilt)
         speedHudView?.setDarkTheme(useDark)
-        mlMap.setStyle(Style.Builder().fromJson(styleJson)) { style ->
-            if (mapView !== mv) return@setStyle
-            // Render full-resolution 256x256 studio 3D puck sprite on Android Auto
-            MapRouteRenderer.updateVehiclePuck(
-                style = style,
-                puckStyle = app.prefs.vehiclePuckStyle,
-                isCarSurface = true,
-                isNavigating = st.mode == NavMode.NAVIGATING,
-                sizeScale = app.prefs.puckSizeScale
-            )
-            MapRouteRenderer.updateIncidents(style, st.incidents)
-            MapRouteRenderer.updateRoadReports(style, st.roadReports)
-            MapRouteRenderer.updateCameras(style, app.cameraStore.getAllCameras())
-            MapRouteRenderer.updateSavedPins(
-                style,
-                app.savedPlaces.home,
-                app.savedPlaces.work,
-                app.savedPlaces.parkedCar
-            )
-            MapRouteRenderer.updateUserLocation(style, st.displayLocation, st.bearingDegrees, st.accuracyMeters)
-            MapRouteRenderer.updateRoute(
-                style = style,
-                route = st.route,
-                alternatives = activeAlts,
-                selectedIndex = st.selectedRouteIndex,
-                traversedPointIndex = st.traversedPointIndex,
-                snappedPoint = if (st.mode == NavMode.NAVIGATING) st.displayLocation else null,
-                isDark = useDark
-            )
-            MapRouteRenderer.updateAlternativeEtaPills(
-                style = style,
-                alternatives = activeAlts,
-                selectedIndex = st.selectedRouteIndex,
-                isDark = useDark,
-                activeTraversedIndex = st.traversedPointIndex,
-                isNavigating = st.mode == NavMode.NAVIGATING
-            ) { alt, _, isSelected ->
-                formatCarEtaPill(st.alternatives, st.selectedRouteIndex, alt, isSelected)
+        loadCarStyleCandidate(mlMap, mv, activeStyleLoadGen)
+    }
+
+    private fun advanceCarStyleFallback(mv: MapView) {
+        val mlMap = map ?: return
+        if (mapView !== mv) return
+        if (activeStyleChainIndex + 1 >= activeStyleChain.size) return
+        activeStyleChainIndex++
+        loadCarStyleCandidate(mlMap, mv, activeStyleLoadGen)
+    }
+
+    private fun loadCarStyleCandidate(mlMap: MapLibreMap, mv: MapView, generation: Int) {
+        val candidate = activeStyleChain.getOrNull(activeStyleChainIndex) ?: return
+        val useDark = activeStyleChainIsDark
+        val builder = when (candidate) {
+            is SahlMapStyles.ResolvedStyleSource.VectorUri -> Style.Builder().fromUri(candidate.uri)
+            is SahlMapStyles.ResolvedStyleSource.InlineJson -> Style.Builder().fromJson(candidate.json)
+        }
+        runCatching {
+            mlMap.setStyle(builder) { style ->
+                if (generation != activeStyleLoadGen || mapView !== mv || !style.isFullyLoaded) return@setStyle
+                if (candidate is SahlMapStyles.ResolvedStyleSource.VectorUri) {
+                    MapRouteRenderer.polishTomTomVectorStyle(style, isDark = useDark)
+                }
+                horizonHazeView?.background = HorizonHazePolicy.createDrawable(useDark)
+                updateCarHorizonHaze(mlMap.cameraPosition.tilt)
+                val st = app.navEngine.state.value
+                val showAlts = st.mode == NavMode.PREVIEW || st.mode == NavMode.NAVIGATING
+                val activeAlts = if (showAlts) st.alternatives else emptyList()
+                // Render full-resolution 256x256 studio 3D puck sprite on Android Auto
+                MapRouteRenderer.updateVehiclePuck(
+                    style = style,
+                    puckStyle = app.prefs.vehiclePuckStyle,
+                    isCarSurface = true,
+                    isNavigating = st.mode == NavMode.NAVIGATING,
+                    sizeScale = app.prefs.puckSizeScale
+                )
+                MapRouteRenderer.updateIncidents(style, st.incidents)
+                MapRouteRenderer.updateRoadReports(style, st.roadReports)
+                MapRouteRenderer.updateCameras(style, app.cameraStore.getAllCameras())
+                MapRouteRenderer.updateSavedPins(
+                    style,
+                    app.savedPlaces.home,
+                    app.savedPlaces.work,
+                    app.savedPlaces.parkedCar
+                )
+                MapRouteRenderer.updateUserLocation(style, st.displayLocation, st.bearingDegrees, st.accuracyMeters)
+                MapRouteRenderer.updateRoute(
+                    style = style,
+                    route = st.route,
+                    alternatives = activeAlts,
+                    selectedIndex = st.selectedRouteIndex,
+                    traversedPointIndex = st.traversedPointIndex,
+                    snappedPoint = if (st.mode == NavMode.NAVIGATING) st.displayLocation else null,
+                    isDark = useDark
+                )
+                MapRouteRenderer.updateAlternativeEtaPills(
+                    style = style,
+                    alternatives = activeAlts,
+                    selectedIndex = st.selectedRouteIndex,
+                    isDark = useDark,
+                    activeTraversedIndex = st.traversedPointIndex,
+                    isNavigating = st.mode == NavMode.NAVIGATING
+                ) { alt, _, isSelected ->
+                    formatCarEtaPill(st.alternatives, st.selectedRouteIndex, alt, isSelected)
+                }
+                val turnPt = if (st.mode == NavMode.NAVIGATING) {
+                    st.currentStep?.takeIf { it.maneuver != ManeuverKind.ARRIVE && it.maneuver != ManeuverKind.DEPART }?.point
+                } else null
+                MapRouteRenderer.updateTurnArrow(style, turnPt, st.distanceToNextStepMeters, st.traversedPointIndex)
             }
-            val turnPt = if (st.mode == NavMode.NAVIGATING) {
-                st.currentStep?.takeIf { it.maneuver != ManeuverKind.ARRIVE && it.maneuver != ManeuverKind.DEPART }?.point
-            } else null
-            MapRouteRenderer.updateTurnArrow(style, turnPt, st.distanceToNextStepMeters, st.traversedPointIndex)
         }
     }
 

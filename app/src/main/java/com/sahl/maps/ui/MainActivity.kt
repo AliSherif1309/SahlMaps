@@ -155,6 +155,10 @@ class MainActivity : AppCompatActivity(), LocationListener {
     private var pendingJumpBounds: LatLngBounds? = null
     internal var activeOfflineDownload: OfflineRegionManager.DownloadHandle? = null
     private var crashDialogChecked = false
+    private var activeStyleChain: List<SahlMapStyles.ResolvedStyleSource> = emptyList()
+    private var activeStyleChainIndex: Int = 0
+    private var activeStyleChainIsDark: Boolean = true
+    private var activeStyleLoadGen: Int = 0
 
     internal fun palette(): SahlUiPalette =
         currentPalette ?: SahlUiPalette.of(this, isSystemDarkMode()).also { currentPalette = it }
@@ -423,6 +427,11 @@ class MainActivity : AppCompatActivity(), LocationListener {
             }
         }
         mapView.onCreate(savedInstanceState)
+        mapView.addOnDidFailLoadingMapListener { _ ->
+            if (!isFinishing && !isDestroyed) {
+                advanceMapStyleFallback()
+            }
+        }
         mapView.getMapAsync { mlMap ->
             if (isFinishing || isDestroyed) return@getMapAsync
             runCatching {
@@ -765,11 +774,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
         btnSettings.imageTintList = ColorStateList.valueOf(if (pal.isDark) pal.gold else pal.emerald)
 
         val quickChips = listOf(chipHome, chipWork, chipMyCar, chipMosque, chipFuel, chipCoffee, chipPharmacy, chipParking)
-        quickChips.forEach { chip ->
-            chip.chipBackgroundColor = ColorStateList.valueOf(pal.chipBg)
-            chip.chipStrokeColor = ColorStateList.valueOf(pal.hairline)
-            chip.setTextColor(pal.textPrimary)
-        }
+        quickChips.forEach { chip -> styleQuickChip(chip, pal) }
         listOf(chipModeCar, chipModeWalk, chipModeBike, chipPreviewAvoidTolls, chipPreviewAvoidHighways).forEach { chip ->
             chip.chipBackgroundColor = ColorStateList.valueOf(pal.innerBg)
             chip.chipStrokeColor = ColorStateList.valueOf(
@@ -3301,11 +3306,29 @@ class MainActivity : AppCompatActivity(), LocationListener {
         loadCategory(initialCategory ?: "mosque")
     }
 
+    private fun styleQuickChip(chip: Chip, pal: SahlUiPalette) {
+        chip.setEnsureMinTouchTargetSize(false)
+        chip.shapeAppearanceModel = chip.shapeAppearanceModel
+            .toBuilder()
+            .setAllCornerSizes(com.google.android.material.shape.RelativeCornerSize(0.5f))
+            .build()
+        chip.chipBackgroundColor = ColorStateList.valueOf(pal.chipBg)
+        chip.chipStrokeColor = ColorStateList.valueOf(pal.hairline)
+        chip.chipStrokeWidth = dp(this, 1f).toFloat()
+        chip.setTextColor(pal.textPrimary)
+        chip.chipIconTint = ColorStateList.valueOf(if (pal.isDark) pal.gold else pal.emerald)
+    }
+
     internal fun refreshParkingChip() {
         val hasParked = app.savedPlaces.parkedCar != null
         chipMyCar.visibility = if (hasParked) View.VISIBLE else View.GONE
         chipParking.visibility = if (hasParked) View.GONE else View.VISIBLE
         chipParking.text = getString(if (hasParked) R.string.chip_parking else R.string.chip_save_parking)
+        if (hasParked) {
+            styleQuickChip(chipMyCar, palette())
+            chipMyCar.requestLayout()
+            chipMyCar.invalidate()
+        }
     }
 
     private fun shareActiveEta() {
@@ -4050,7 +4073,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
         } else {
             SahlMapStyles.MapTheme.DAYLIGHT_CREAM
         }
-        val styleJson = SahlMapStyles.buildStyleJson(
+        activeStyleChain = SahlMapStyles.buildStyleFallbackChain(
             theme = effectiveStyleTheme,
             showTraffic = showTraffic,
             tomtomApiKey = key,
@@ -4058,10 +4081,35 @@ class MainActivity : AppCompatActivity(), LocationListener {
             systemDarkMode = resolvedDark,
             mapBaseEngine = mapBaseEngine
         )
+        activeStyleChainIndex = 0
+        activeStyleChainIsDark = resolvedDark
+        activeStyleLoadGen++
+        loadActiveStyleCandidate(mlMap, activeStyleLoadGen)
+    }
+
+    private fun advanceMapStyleFallback() {
+        val mlMap = map ?: return
+        if (activeStyleChainIndex + 1 >= activeStyleChain.size) return
+        activeStyleChainIndex++
+        loadActiveStyleCandidate(mlMap, activeStyleLoadGen)
+    }
+
+    private fun loadActiveStyleCandidate(mlMap: MapLibreMap, generation: Int) {
+        val candidate = activeStyleChain.getOrNull(activeStyleChainIndex) ?: return
+        val resolvedDark = activeStyleChainIsDark
+        val builder = when (candidate) {
+            is SahlMapStyles.ResolvedStyleSource.VectorUri -> Style.Builder().fromUri(candidate.uri)
+            is SahlMapStyles.ResolvedStyleSource.InlineJson -> Style.Builder().fromJson(candidate.json)
+        }
         runCatching {
-            mlMap.setStyle(Style.Builder().fromJson(styleJson)) { style ->
-                if (isFinishing || isDestroyed || !style.isFullyLoaded) return@setStyle
+            mlMap.setStyle(builder) { style ->
+                if (generation != activeStyleLoadGen || isFinishing || isDestroyed || !style.isFullyLoaded) return@setStyle
                 runCatching {
+                    if (candidate is SahlMapStyles.ResolvedStyleSource.VectorUri) {
+                        MapRouteRenderer.polishTomTomVectorStyle(style, isDark = resolvedDark)
+                    }
+                    horizonHazeView.background = HorizonHazePolicy.createDrawable(resolvedDark)
+                    HorizonHazePolicy.applyTilt(horizonHazeView, mlMap.cameraPosition.tilt)
                     val st = app.navEngine.state.value
                     val puckStyle = app.prefs.vehiclePuckStyle
                     val avStyle = puckStyle.toNavAvatarStyle()

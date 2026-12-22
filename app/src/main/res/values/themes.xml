@@ -17,4 +17,30 @@
         <item name="android:background">@android:color/transparent</item>
         <item name="backgroundTint">@android:color/transparent</item>
     </style>
+
+    <style name="ShapeAppearanceOverlay.SahlMaps.QuickChip" parent="">
+        <item name="cornerFamily">rounded</item>
+        <item name="cornerSize">50%</item>
+    </style>
+
+    <style name="Widget.SahlMaps.QuickChip" parent="Widget.Material3.Chip.Assist">
+        <item name="shapeAppearanceOverlay">@style/ShapeAppearanceOverlay.SahlMaps.QuickChip</item>
+        <item name="chipSurfaceColor">@android:color/transparent</item>
+        <item name="chipBackgroundColor">#EB0E2A22</item>
+        <item name="chipStrokeColor">#40E5BC54</item>
+        <item name="chipStrokeWidth">1dp</item>
+        <item name="chipMinHeight">38dp</item>
+        <item name="chipCornerRadius">19dp</item>
+        <item name="chipStartPadding">10dp</item>
+        <item name="chipEndPadding">12dp</item>
+        <item name="iconStartPadding">2dp</item>
+        <item name="iconEndPadding">2dp</item>
+        <item name="textStartPadding">6dp</item>
+        <item name="textEndPadding">2dp</item>
+        <item name="chipIconSize">16dp</item>
+        <item name="chipIconTint">@color/sahl_warm_gold</item>
+        <item name="ensureMinTouchTargetSize">false</item>
+        <item name="android:textColor">@color/sahl_text_dark</item>
+        <item name="elevation">2dp</item>
+    </style>
 </resources>
