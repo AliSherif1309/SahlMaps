@@ -156,6 +156,10 @@ class VoiceGuidance : TextToSpeech.OnInitListener {
         }
     }
 
+    fun isReady(): Boolean = synchronized(stateLock) {
+        ready && !shutdownCalled && tts != null
+    }
+
     private fun handleAudioFocusLoss() {
         synchronized(stateLock) {
             cancelWatchdogLocked()

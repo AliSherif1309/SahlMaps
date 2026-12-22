@@ -431,4 +431,32 @@
     <string name="car_camera_seatbelt">Seatbelt &amp; Phone Camera</string>
     <string name="car_camera_speed">Speed Camera</string>
     <string name="car_camera_red_light">Red-Light Camera</string>
+
+    <!-- v2.28 UX & Settings Polish -->
+    <string name="sim_stop_desc">Stop route simulation</string>
+    <string name="settings_camera_icon_size_label">Camera Icon Size</string>
+    <string name="settings_camera_icon_size_sub">Compact default (75%) keeps multi-camera junctions clean</string>
+    <string name="settings_reset_default">Reset</string>
+    <string name="settings_setup_title">Setup &amp; Permissions</string>
+    <string name="settings_setup_summary_ready_fmt">%1$d/%2$d Ready</string>
+    <string name="settings_setup_status_ready">Ready</string>
+    <string name="settings_setup_status_enable">Enable</string>
+    <string name="setup_gps_title">GPS &amp; Location Services</string>
+    <string name="setup_gps_sub_ready">Device location is turned on</string>
+    <string name="setup_gps_sub_needed">Turn on GPS to track your position and navigate</string>
+    <string name="setup_loc_perm_title">Location Permission</string>
+    <string name="setup_loc_perm_sub_ready">Precise &amp; background location granted</string>
+    <string name="setup_loc_perm_sub_bg_needed">Set to \"Allow all the time\" for Android Auto</string>
+    <string name="setup_loc_perm_sub_needed">Allow precise location for live navigation</string>
+    <string name="setup_notif_title">Notifications</string>
+    <string name="setup_notif_sub_ready">Turn-by-turn &amp; background alerts active</string>
+    <string name="setup_notif_sub_needed">Required for active navigation alerts</string>
+    <string name="setup_battery_title">Battery Optimization</string>
+    <string name="setup_battery_sub_ready">Unrestricted for reliable background GPS</string>
+    <string name="setup_battery_sub_needed">Exclude Sahl Maps for smooth background &amp; Auto nav</string>
+    <string name="setup_tts_title">Voice Guidance (TTS)</string>
+    <string name="setup_tts_sub_ready">Voice engine ready · Tap to play test prompt</string>
+    <string name="setup_tts_sub_needed">Configure Android text-to-speech engine</string>
+    <string name="setup_tts_test_spoken">Sahl Maps voice guidance is ready.</string>
+    <string name="setup_tts_testing_toast">Playing voice guidance test…</string>
 </resources>

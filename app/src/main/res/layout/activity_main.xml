@@ -796,6 +796,68 @@
             </com.google.android.material.card.MaterialCardView>
         </LinearLayout>
 
+        <!-- Non-occluded GPS / Location Disabled Floating Banner (above bottom sheet & speed card) -->
+        <com.google.android.material.card.MaterialCardView
+            android:id="@+id/gpsOffBannerCard"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:visibility="gone"
+            app:cardBackgroundColor="#F20E2A22"
+            app:cardCornerRadius="16dp"
+            app:cardElevation="8dp"
+            app:strokeColor="#99E5BC54"
+            app:strokeWidth="1.2dp">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingStart="12dp"
+                android:paddingTop="10dp"
+                android:paddingEnd="10dp"
+                android:paddingBottom="10dp">
+
+                <ImageView
+                    android:id="@+id/ivGpsOffIcon"
+                    android:layout_width="20dp"
+                    android:layout_height="20dp"
+                    android:layout_marginEnd="10dp"
+                    android:contentDescription="@string/setup_gps_title"
+                    android:src="@drawable/ic_gps_signal"
+                    app:tint="@color/sahl_warm_gold" />
+
+                <TextView
+                    android:id="@+id/tvGpsOffBanner"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="@string/gps_off_banner"
+                    android:textAlignment="viewStart"
+                    android:textColor="@color/sahl_text_dark"
+                    android:textSize="12.5sp"
+                    android:textStyle="bold" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnEnableGps"
+                    android:layout_width="wrap_content"
+                    android:layout_height="36dp"
+                    android:layout_marginStart="8dp"
+                    android:insetTop="0dp"
+                    android:insetBottom="0dp"
+                    android:minWidth="0dp"
+                    android:paddingStart="12dp"
+                    android:paddingEnd="12dp"
+                    android:text="@string/gps_off_action"
+                    android:textColor="@color/sahl_deep_emerald_dark"
+                    android:textSize="12sp"
+                    android:textStyle="bold"
+                    app:backgroundTint="@color/sahl_warm_gold"
+                    app:cornerRadius="12dp" />
+            </LinearLayout>
+        </com.google.android.material.card.MaterialCardView>
+
         <!-- Non-intrusive Offline Mode Indicator Banner -->
         <com.google.android.material.card.MaterialCardView
             android:id="@+id/offlineBannerCard"
@@ -1022,20 +1084,21 @@
         android:gravity="start|bottom"
         android:orientation="vertical">
 
-        <!-- Simulation Active Pill -->
-        <com.google.android.material.button.MaterialButton
+        <!-- Compact Simulation Stop Icon Button -->
+        <ImageButton
             android:id="@+id/btnSimPill"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginBottom="6dp"
-            android:text="@string/sim_stop_pill"
-            android:textColor="@color/sahl_deep_emerald_dark"
-            android:textStyle="bold"
+            android:layout_width="46dp"
+            android:layout_height="46dp"
+            android:layout_gravity="start"
+            android:layout_marginBottom="8dp"
+            android:background="@drawable/bg_sim_stop_btn"
+            android:contentDescription="@string/sim_stop_desc"
+            android:elevation="6dp"
+            android:padding="13dp"
+            android:scaleType="fitCenter"
+            android:src="@drawable/ic_stop"
             android:visibility="gone"
-            app:backgroundTint="@color/sahl_warm_gold"
-            app:cornerRadius="20dp"
-            app:icon="@drawable/ic_close"
-            app:iconTint="@color/sahl_deep_emerald_dark" />
+            app:tint="@color/sahl_deep_emerald_dark" />
 
         <!-- Single Recenter Pill during Active Navigation -->
         <com.google.android.material.button.MaterialButton

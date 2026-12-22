@@ -379,14 +379,33 @@ object MapRouteRenderer {
     internal const val PUCK_ICON_SIZE_PHONE_NAV = 0.62f
     internal const val PUCK_ICON_SIZE_CAR_EXPLORE = 0.58f
     internal const val PUCK_ICON_SIZE_CAR_NAV = 0.70f
+    internal val CAMERA_BASE_ZOOM_STOPS: List<Pair<Int, Float>> = listOf(
+        9 to 0.36f,
+        12 to 0.54f,
+        14 to 0.70f,
+        17 to 0.86f
+    )
     private var currentVehiclePuckStyle: com.sahl.maps.data.VehiclePuckStyle = com.sahl.maps.data.VehiclePuckStyle.OEM_WHITE_ARROW
     private var currentPuckIsCarSurface: Boolean = false
     private var currentPuckIsNavigating: Boolean = false
     private var currentPuckSizeScale: Float = 1.0f
+    private var currentCameraIconScale: Float = com.sahl.maps.data.MapsPrefs.DEFAULT_CAMERA_ICON_SCALE
     private var useStudioVehiclePuck: Boolean = true
     private var currentAvatarStyle: NavAvatarStyle = NavAvatarStyle.FLOATING_ARROW_3D
     private var currentAvatarColor: NavAvatarColor = NavAvatarColor.PEARL_WHITE
     private var droppedPinAnimator: ValueAnimator? = null
+
+    internal fun cameraIconZoomStops(scale: Float): List<Pair<Int, Float>> {
+        val clamped = com.sahl.maps.data.MapsPrefs.clampCameraIconScale(scale)
+        return CAMERA_BASE_ZOOM_STOPS.map { (zoom, baseSize) ->
+            zoom to (baseSize * clamped)
+        }
+    }
+
+    private fun buildCameraIconSizeExpression(scale: Float): Expression {
+        val stops = cameraIconZoomStops(scale)
+        return zoomWidthExpr(1.2f, *stops.toTypedArray())
+    }
 
     internal fun studioPuckIconSize(
         isCarSurface: Boolean,
@@ -508,6 +527,7 @@ object MapRouteRenderer {
         var lastReportsSig: Int = 0
         var lastCamerasSig: Long = Long.MIN_VALUE
         var camerasVisible: Boolean = true
+        var cameraIconScale: Float = currentCameraIconScale
         val registeredCameraIcons: MutableSet<String> = HashSet()
         var lastSavedPinsSig: Int = 0
         var lastRouteThemeIsDark: Boolean? = null
@@ -1693,16 +1713,35 @@ object MapRouteRenderer {
         st.registeredCameraIcons.add(iconId)
     }
 
-    private fun buildCameraSymbolLayer(visible: Boolean): SymbolLayer =
+    private fun buildCameraSymbolLayer(
+        visible: Boolean,
+        scale: Float = currentCameraIconScale
+    ): SymbolLayer =
         SymbolLayer(LYR_CAMERAS, SRC_CAMERAS).withProperties(
             iconImage(Expression.coalesce(Expression.get("icon"), Expression.literal(IMG_CAM_SPEED))),
-            iconSize(zoomWidthExpr(1.2f, 9 to 0.36f, 12 to 0.54f, 14 to 0.70f, 17 to 0.86f)),
+            iconSize(buildCameraIconSizeExpression(scale)),
             iconAllowOverlap(CAMERA_ICON_ALLOW_OVERLAP),
             iconIgnorePlacement(CAMERA_ICON_IGNORE_PLACEMENT),
             iconPitchAlignment(Property.ICON_PITCH_ALIGNMENT_VIEWPORT),
             iconRotationAlignment(Property.ICON_ROTATION_ALIGNMENT_VIEWPORT),
             visibility(if (visible) Property.VISIBLE else Property.NONE)
         )
+
+    /**
+     * Dynamically updates the symbol scale of all speed camera icons (`sahl-cam-*` including
+     * speed-limit mini-badges) on both Phone and Android Auto without reloading the style.
+     */
+    fun updateCameraIconScale(style: Style, scale: Float) {
+        val clamped = com.sahl.maps.data.MapsPrefs.clampCameraIconScale(scale)
+        currentCameraIconScale = clamped
+        runOnMainIfLoaded(style) {
+            val st = stateFor(style)
+            st.cameraIconScale = clamped
+            style.getLayer(LYR_CAMERAS)?.setProperties(
+                iconSize(buildCameraIconSizeExpression(clamped))
+            )
+        }
+    }
 
     /**
      * Guarantees [LYR_CAMERAS] is always present and stacked at the top of the MapLibre style
@@ -1720,7 +1759,7 @@ object MapRouteRenderer {
                 if (style.getLayer(LYR_CAMERAS) != null) {
                     style.removeLayer(LYR_CAMERAS)
                 }
-                val layer = buildCameraSymbolLayer(st.camerasVisible)
+                val layer = buildCameraSymbolLayer(st.camerasVisible, st.cameraIconScale)
                 val below = plan.belowLayerId
                 if (below != null && style.getLayer(below) != null) {
                     style.addLayerBelow(layer, below)
