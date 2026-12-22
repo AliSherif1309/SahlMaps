@@ -196,6 +196,12 @@ class MapsPrefs(context: Context) {
             prefs.edit().putFloat(KEY_PUCK_SIZE_SCALE, clampPuckSizeScale(value)).apply()
         }
 
+    var cameraIconScale: Float
+        get() = clampCameraIconScale(prefs.getFloat(KEY_CAMERA_ICON_SCALE, DEFAULT_CAMERA_ICON_SCALE))
+        set(value) {
+            prefs.edit().putFloat(KEY_CAMERA_ICON_SCALE, clampCameraIconScale(value)).apply()
+        }
+
     var mapBaseEngine: MapBaseEngine
         get() {
             val raw = prefs.getString(KEY_MAP_BASE_ENGINE, MapBaseEngine.OPEN_FREE_MAP.name)
@@ -240,14 +246,32 @@ class MapsPrefs(context: Context) {
         private const val KEY_AVATAR_COLOR = "nav_avatar_color"
         private const val KEY_VEHICLE_PUCK_STYLE = "vehicle_puck_style"
         private const val KEY_PUCK_SIZE_SCALE = "puck_size_scale"
+        const val KEY_CAMERA_ICON_SCALE = "camera_icon_scale"
 
         const val DEFAULT_PUCK_SIZE_SCALE = 1.0f
         const val MIN_PUCK_SIZE_SCALE = 0.7f
         const val MAX_PUCK_SIZE_SCALE = 1.6f
 
+        const val DEFAULT_CAMERA_ICON_SCALE = 0.75f
+        const val MIN_CAMERA_ICON_SCALE = 0.60f
+        const val MAX_CAMERA_ICON_SCALE = 1.30f
+        const val STEP_CAMERA_ICON_SCALE = 0.05f
+
         fun clampPuckSizeScale(value: Float): Float {
             if (!value.isFinite()) return DEFAULT_PUCK_SIZE_SCALE
             return value.coerceIn(MIN_PUCK_SIZE_SCALE, MAX_PUCK_SIZE_SCALE)
         }
+
+        fun clampCameraIconScale(value: Float): Float {
+            if (!value.isFinite()) return DEFAULT_CAMERA_ICON_SCALE
+            val clamped = value.coerceIn(MIN_CAMERA_ICON_SCALE, MAX_CAMERA_ICON_SCALE)
+            val steps = kotlin.math.round((clamped - MIN_CAMERA_ICON_SCALE) / STEP_CAMERA_ICON_SCALE).toInt()
+            val snapped = MIN_CAMERA_ICON_SCALE + steps * STEP_CAMERA_ICON_SCALE
+            return (kotlin.math.round(snapped * 100f) / 100f)
+                .coerceIn(MIN_CAMERA_ICON_SCALE, MAX_CAMERA_ICON_SCALE)
+        }
+
+        fun cameraIconScaleToPercent(scale: Float): Int =
+            kotlin.math.round(clampCameraIconScale(scale) * 100f).toInt()
     }
 }

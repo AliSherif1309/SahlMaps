@@ -97,7 +97,18 @@ class MainActivity : AppCompatActivity(), LocationListener {
     internal var map: MapLibreMap? = null
     private var locationManager: LocationManager? = null
     private var isPassiveLocationRunning = false
-    private var gpsOffSnackbar: Snackbar? = null
+    private var isLocationProviderReceiverRegistered = false
+    private val locationProviderReceiver = object : android.content.BroadcastReceiver() {
+        override fun onReceive(context: android.content.Context?, intent: Intent?) {
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                refreshGpsOffBannerState()
+                if (com.sahl.maps.data.DeviceSetupEvaluator.isLocationServicesEnabled(this@MainActivity)) {
+                    restartPassiveLocation()
+                }
+            }
+        }
+    }
 
     private var followUser = true
     private var isOverviewMode = false
@@ -132,6 +143,25 @@ class MainActivity : AppCompatActivity(), LocationListener {
             MapsPrefs.KEY_MAP_BASE_ENGINE,
             MapsPrefs.KEY_LABEL_LANG -> runOnUiThread {
                 if (!isFinishing && !isDestroyed) applyMapStyle(force = true)
+            }
+            MapsPrefs.KEY_CAMERA_ICON_SCALE -> runOnUiThread {
+                if (!isFinishing && !isDestroyed) {
+                    map?.getStyle { style ->
+                        MapRouteRenderer.updateCameraIconScale(style, app.prefs.cameraIconScale)
+                    }
+                }
+            }
+            MapsPrefs.KEY_SPEED_CAMERAS,
+            MapsPrefs.KEY_TRAFFIC_INCIDENTS -> runOnUiThread {
+                if (!isFinishing && !isDestroyed) {
+                    map?.getStyle { style ->
+                        MapRouteRenderer.setOverlayVisibility(
+                            style = style,
+                            showIncidents = app.prefs.showTrafficIncidents,
+                            showCameras = app.prefs.showSpeedCameras
+                        )
+                    }
+                }
             }
         }
     }
@@ -303,7 +333,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
     private lateinit var btnStartOrEnd: MaterialButton
     private lateinit var btnCancelPreview: MaterialButton
     private lateinit var bottomStartHudGroup: LinearLayout
-    private lateinit var btnSimPill: MaterialButton
+    private lateinit var btnSimPill: ImageButton
     private lateinit var btnRecenterPill: MaterialButton
     private lateinit var fabCompass: FloatingActionButton
     private lateinit var mapControlDockCard: MaterialCardView
@@ -328,6 +358,10 @@ class MainActivity : AppCompatActivity(), LocationListener {
     private lateinit var cameraAlertCard: MaterialCardView
     private lateinit var tvCameraAlertTitle: TextView
     private lateinit var tvCameraAlertDist: TextView
+    private lateinit var gpsOffBannerCard: MaterialCardView
+    private lateinit var ivGpsOffIcon: ImageView
+    private lateinit var tvGpsOffBanner: TextView
+    private lateinit var btnEnableGps: MaterialButton
     private lateinit var offlineBannerCard: MaterialCardView
     private lateinit var tvOfflineBanner: TextView
     private lateinit var searchOverlay: LinearLayout
@@ -622,6 +656,13 @@ class MainActivity : AppCompatActivity(), LocationListener {
             pulseMaxStrokeWidthPx = dp(this, 2.5f).coerceAtLeast(2)
         )
         cameraAlertPulseController = CameraAlertPulseController(cameraAlertCard)
+        gpsOffBannerCard = findViewById(R.id.gpsOffBannerCard)
+        ivGpsOffIcon = findViewById(R.id.ivGpsOffIcon)
+        tvGpsOffBanner = findViewById(R.id.tvGpsOffBanner)
+        btnEnableGps = findViewById(R.id.btnEnableGps)
+        btnEnableGps.setOnClickListener {
+            runCatching { startActivity(Intent(android.provider.Settings.ACTION_LOCATION_SOURCE_SETTINGS)) }
+        }
         offlineBannerCard = findViewById(R.id.offlineBannerCard)
         tvOfflineBanner = findViewById(R.id.tvOfflineBanner)
         searchOverlay = findViewById(R.id.searchOverlay)
@@ -861,6 +902,10 @@ class MainActivity : AppCompatActivity(), LocationListener {
         prayerEtaPillCard.setCardBackgroundColor(pal.glassSurface)
         prayerEtaPillCard.strokeColor = pal.stroke
         incidentBannerCard.setCardBackgroundColor(pal.glassSurface)
+        gpsOffBannerCard.setCardBackgroundColor(if (isDark) 0xF20E2A22.toInt() else pal.cardSurface)
+        gpsOffBannerCard.strokeColor = if (isDark) 0x99E5BC54.toInt() else pal.gold
+        ivGpsOffIcon.imageTintList = ColorStateList.valueOf(if (isDark) pal.gold else pal.emerald)
+        tvGpsOffBanner.setTextColor(pal.textPrimary)
         offlineBannerCard.setCardBackgroundColor(pal.glassSurface)
         reportAlertCard.setCardBackgroundColor(pal.glassSurface)
         tvReportAlertTitle.setTextColor(pal.textPrimary)
@@ -3469,6 +3514,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
                 map?.getStyle { style ->
                     if (isFinishing || isDestroyed) return@getStyle
                     MapRouteRenderer.updateCameras(style, app.cameraStore.getAllCameras())
+                    MapRouteRenderer.updateCameraIconScale(style, app.prefs.cameraIconScale)
                     MapRouteRenderer.setOverlayVisibility(
                         style = style,
                         showIncidents = app.prefs.showTrafficIncidents,
@@ -4183,6 +4229,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
                     MapRouteRenderer.updateIncidents(style, st.incidents)
                     MapRouteRenderer.updateRoadReports(style, st.roadReports)
                     MapRouteRenderer.updateCameras(style, app.cameraStore.getAllCameras())
+                    MapRouteRenderer.updateCameraIconScale(style, app.prefs.cameraIconScale)
                     MapRouteRenderer.setOverlayVisibility(
                         style = style,
                         showIncidents = app.prefs.showTrafficIncidents,
@@ -4501,26 +4548,60 @@ class MainActivity : AppCompatActivity(), LocationListener {
 
     private fun showGpsOffBanner() {
         if (isFinishing || isDestroyed) return
-        if (gpsOffSnackbar?.isShownOrQueued == true) return
-        runCatching {
-            gpsOffSnackbar = Snackbar.make(
-                rootContainer, R.string.gps_off_banner, Snackbar.LENGTH_INDEFINITE
-            ).setAction(R.string.gps_off_action) {
-                runCatching { startActivity(Intent(android.provider.Settings.ACTION_LOCATION_SOURCE_SETTINGS)) }
-            }.also { it.show() }
+        if (!::gpsOffBannerCard.isInitialized) return
+        if (gpsOffBannerCard.visibility != View.VISIBLE) {
+            gpsOffBannerCard.visibility = View.VISIBLE
+            updateCompassTopMargin()
         }
     }
 
     private fun dismissGpsOffBanner() {
-        gpsOffSnackbar?.dismiss()
-        gpsOffSnackbar = null
+        if (!::gpsOffBannerCard.isInitialized) return
+        if (gpsOffBannerCard.visibility != View.GONE) {
+            gpsOffBannerCard.visibility = View.GONE
+            updateCompassTopMargin()
+        }
+    }
+
+    private fun refreshGpsOffBannerState() {
+        if (com.sahl.maps.data.DeviceSetupEvaluator.isLocationServicesEnabled(this)) {
+            dismissGpsOffBanner()
+        } else {
+            showGpsOffBanner()
+        }
+    }
+
+    private fun registerLocationProviderReceiver() {
+        if (isLocationProviderReceiverRegistered) return
+        val filter = android.content.IntentFilter(LocationManager.PROVIDERS_CHANGED_ACTION).apply {
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+                addAction(LocationManager.MODE_CHANGED_ACTION)
+            }
+        }
+        runCatching {
+            ContextCompat.registerReceiver(
+                this,
+                locationProviderReceiver,
+                filter,
+                ContextCompat.RECEIVER_NOT_EXPORTED
+            )
+            isLocationProviderReceiverRegistered = true
+        }
+    }
+
+    private fun unregisterLocationProviderReceiver() {
+        if (!isLocationProviderReceiverRegistered) return
+        runCatching { unregisterReceiver(locationProviderReceiver) }
+        isLocationProviderReceiverRegistered = false
     }
 
     override fun onProviderEnabled(provider: String) {
+        refreshGpsOffBannerState()
         restartPassiveLocation()
     }
 
     override fun onProviderDisabled(provider: String) {
+        refreshGpsOffBannerState()
         restartPassiveLocation()
     }
 
@@ -4612,8 +4693,10 @@ class MainActivity : AppCompatActivity(), LocationListener {
     override fun onStart() {
         super.onStart()
         NavigationService.setPhoneUiForeground(true)
+        app.prefs.registerOnChangeListener(prefsChangeListener)
         mapView.onStart()
         registerNetworkCallback()
+        registerLocationProviderReceiver()
     }
 
     override fun onResume() {
@@ -4638,6 +4721,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
                 sizeScale = app.prefs.puckSizeScale
             )
             MapRouteRenderer.updateCameras(style, app.cameraStore.getAllCameras())
+            MapRouteRenderer.updateCameraIconScale(style, app.prefs.cameraIconScale)
             MapRouteRenderer.setOverlayVisibility(
                 style = style,
                 showIncidents = app.prefs.showTrafficIncidents,
@@ -4659,6 +4743,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
         if (app.navEngine.state.value.mode != NavMode.NAVIGATING) {
             startPassiveLocation()
         }
+        refreshGpsOffBannerState()
         NavigationService.clearBackgroundLocationBlockedIfGranted(this)
         NavigationService.resumeIfCarSessionPending(this)
         val shouldShowBgBanner = android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q &&
@@ -4698,6 +4783,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
         navFrameLoop.cancel()
         app.prefs.unregisterOnChangeListener(prefsChangeListener)
         unregisterNetworkCallback()
+        unregisterLocationProviderReceiver()
         stopPassiveLocation()
         mapView.onStop()
     }
@@ -4726,6 +4812,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
         activeOfflineDownload = null
         app.prefs.unregisterOnChangeListener(prefsChangeListener)
         unregisterNetworkCallback()
+        unregisterLocationProviderReceiver()
         stopPassiveLocation()
         dismissGpsOffBanner()
         super.onDestroy()

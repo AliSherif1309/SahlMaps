@@ -1,5 +1,6 @@
 package com.sahl.maps.ui
 
+import android.Manifest
 import android.content.Context
 import android.content.Intent
 import android.content.res.ColorStateList
@@ -10,7 +11,12 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
 import android.graphics.Typeface
+import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.provider.Settings
+import android.speech.tts.TextToSpeech
 import android.text.InputType
 import android.text.method.PasswordTransformationMethod
 import android.view.Gravity
@@ -22,6 +28,7 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.ScrollView
+import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
@@ -42,6 +49,7 @@ import com.sahl.maps.SahlMapsApp
 import com.sahl.maps.data.CameraPin
 import com.sahl.maps.data.CameraType
 import com.sahl.maps.data.CrashLogStore
+import com.sahl.maps.data.DeviceSetupEvaluator
 import com.sahl.maps.data.MapsPrefs
 import com.sahl.maps.data.OfflineRegionManager
 import com.sahl.maps.data.SahlMapStyles
@@ -52,8 +60,15 @@ import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.abs
+import kotlin.math.round
 
 class SettingsActivity : AppCompatActivity() {
+
+    private data class SetupRowViews(
+        val subtitle: TextView,
+        val statusPill: TextView
+    )
 
     private lateinit var offlineListContainer: LinearLayout
     private lateinit var tvOfflineStatus: TextView
@@ -62,10 +77,31 @@ class SettingsActivity : AppCompatActivity() {
     private lateinit var btnDownloadOffline: MaterialButton
     private lateinit var tvCameraTotal: TextView
     private lateinit var tvCameraStatus: TextView
-    private var tvBgLocStatus: TextView? = null
-    private var btnBgLocSettings: MaterialButton? = null
+    private var tvSetupSummary: TextView? = null
+    private var setupGpsRow: SetupRowViews? = null
+    private var setupLocPermRow: SetupRowViews? = null
+    private var setupNotifRow: SetupRowViews? = null
+    private var setupBatteryRow: SetupRowViews? = null
+    private var setupTtsRow: SetupRowViews? = null
+    private var lastSetupSnapshot: DeviceSetupEvaluator.Snapshot? = null
+    private var fineLocationRequestedOnce = false
+    private var notificationRequestedOnce = false
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val ttsRecheckRunnable = Runnable {
+        if (!isFinishing && !isDestroyed) refreshDeviceSetupCard()
+    }
     private lateinit var uiPalette: SahlUiPalette
     private var activeDownloadHandle: OfflineRegionManager.DownloadHandle? = null
+
+    private val fineLocationPermLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+            refreshDeviceSetupCard()
+        }
+
+    private val notificationPermLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) {
+            refreshDeviceSetupCard()
+        }
 
     private val exportCamerasLauncher =
         registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
@@ -337,6 +373,165 @@ class SettingsActivity : AppCompatActivity() {
             }
             headerRow.addView(titleCol, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
             addView(headerRow)
+        })
+
+        // Dedicated Device Setup & Permissions Card (auto-refreshes live in onResume)
+        addCard(card(null, strokeColor = if (pal.isDark) 0x66E5BC54 else pal.hairline) {
+            val headerRow = LinearLayout(this@SettingsActivity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(0, 0, 0, dp(this@SettingsActivity, 8f))
+            }
+            headerRow.addView(TextView(this@SettingsActivity).apply {
+                text = getString(R.string.settings_setup_title)
+                setTextColor(accentTitle)
+                textSize = 15f
+                setTypeface(typeface, Typeface.BOLD)
+                textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+            }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+
+            val summaryPill = TextView(this@SettingsActivity).apply {
+                textSize = 11.5f
+                setTypeface(typeface, Typeface.BOLD)
+                fontFeatureSettings = "tnum"
+                setPadding(
+                    dp(this@SettingsActivity, 9f),
+                    dp(this@SettingsActivity, 3f),
+                    dp(this@SettingsActivity, 9f),
+                    dp(this@SettingsActivity, 3f)
+                )
+            }
+            tvSetupSummary = summaryPill
+            headerRow.addView(summaryPill)
+            addView(headerRow)
+
+            fun buildSetupRow(
+                iconRes: Int,
+                titleRes: Int,
+                onClick: () -> Unit,
+                onLongClick: (() -> Boolean)? = null
+            ): Pair<View, SetupRowViews> {
+                val row = LinearLayout(this@SettingsActivity).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    minimumHeight = dp(this@SettingsActivity, 54f)
+                    setPadding(0, dp(this@SettingsActivity, 7f), 0, dp(this@SettingsActivity, 7f))
+                    attachSahlPressSpring()
+                    setOnClickListener {
+                        it.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+                        onClick()
+                    }
+                    if (onLongClick != null) {
+                        setOnLongClickListener {
+                            it.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                            onLongClick()
+                        }
+                    }
+                }
+                val badge = ImageView(this@SettingsActivity).apply {
+                    setImageResource(iconRes)
+                    imageTintList = ColorStateList.valueOf(if (pal.isDark) pal.gold else pal.emerald)
+                    scaleType = ImageView.ScaleType.CENTER_INSIDE
+                    background = roundedDrawable(
+                        fillColor = if (pal.isDark) 0x22E5BC54 else 0x140E4D3B,
+                        radiusDp = 16f,
+                        context = this@SettingsActivity,
+                        strokeColor = pal.hairline,
+                        strokeDp = 0.8f
+                    )
+                    val p = dp(this@SettingsActivity, 7f)
+                    setPadding(p, p, p, p)
+                }
+                row.addView(badge, LinearLayout.LayoutParams(dp(this@SettingsActivity, 34f), dp(this@SettingsActivity, 34f)).apply {
+                    marginEnd = dp(this@SettingsActivity, 12f)
+                })
+
+                val subtitleTv = TextView(this@SettingsActivity).apply {
+                    setTextColor(pal.textSecondary)
+                    textSize = 11.5f
+                    textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+                    setPadding(0, dp(this@SettingsActivity, 1f), 0, 0)
+                }
+                val textCol = LinearLayout(this@SettingsActivity).apply {
+                    orientation = LinearLayout.VERTICAL
+                    addView(TextView(this@SettingsActivity).apply {
+                        text = getString(titleRes)
+                        setTextColor(pal.textPrimary)
+                        textSize = 13.5f
+                        setTypeface(typeface, Typeface.BOLD)
+                        textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+                    })
+                    addView(subtitleTv)
+                }
+                row.addView(textCol, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    marginEnd = dp(this@SettingsActivity, 10f)
+                })
+
+                val statusPill = TextView(this@SettingsActivity).apply {
+                    textSize = 11.5f
+                    setTypeface(typeface, Typeface.BOLD)
+                    gravity = Gravity.CENTER
+                    minWidth = dp(this@SettingsActivity, 68f)
+                    setPadding(
+                        dp(this@SettingsActivity, 10f),
+                        dp(this@SettingsActivity, 5f),
+                        dp(this@SettingsActivity, 10f),
+                        dp(this@SettingsActivity, 5f)
+                    )
+                }
+                row.addView(statusPill)
+                return row to SetupRowViews(subtitle = subtitleTv, statusPill = statusPill)
+            }
+
+            val (gpsRowView, gpsViews) = buildSetupRow(
+                iconRes = R.drawable.ic_gps_signal,
+                titleRes = R.string.setup_gps_title,
+                onClick = {
+                    runCatching { startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)) }
+                }
+            )
+            setupGpsRow = gpsViews
+
+            val (locPermRowView, locPermViews) = buildSetupRow(
+                iconRes = R.drawable.ic_pin,
+                titleRes = R.string.setup_loc_perm_title,
+                onClick = { handleLocationPermissionTap() }
+            )
+            setupLocPermRow = locPermViews
+
+            val (notifRowView, notifViews) = buildSetupRow(
+                iconRes = R.drawable.ic_notifications,
+                titleRes = R.string.setup_notif_title,
+                onClick = { handleNotificationsTap() }
+            )
+            setupNotifRow = notifViews
+
+            val (batteryRowView, batteryViews) = buildSetupRow(
+                iconRes = R.drawable.ic_battery_shield,
+                titleRes = R.string.setup_battery_title,
+                onClick = { openBatteryOptimizationSettings() }
+            )
+            setupBatteryRow = batteryViews
+
+            val (ttsRowView, ttsViews) = buildSetupRow(
+                iconRes = R.drawable.ic_voice,
+                titleRes = R.string.setup_tts_title,
+                onClick = { handleVoiceTtsTap(app) },
+                onLongClick = {
+                    openAndroidTtsSettings()
+                    true
+                }
+            )
+            setupTtsRow = ttsViews
+
+            val setupRows = listOf(gpsRowView, locPermRowView, notifRowView, batteryRowView, ttsRowView)
+            setupRows.forEachIndexed { idx, rowView ->
+                addView(rowView)
+                if (idx < setupRows.lastIndex) {
+                    addView(buildHairlineDivider(this@SettingsActivity, pal, startMarginDp = 46f))
+                }
+            }
+            refreshDeviceSetupCard()
         })
 
         // Visual Map Theme Swatch Cards with Stylized Mini-Map Previews
@@ -648,6 +843,126 @@ class SettingsActivity : AppCompatActivity() {
                 LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply { bottomMargin = dp(this@SettingsActivity, 10f) })
 
+            // Customizable Speed Camera Icon Size Slider (60%..130% in 5% steps, default 75%)
+            val camScaleBox = LinearLayout(this@SettingsActivity).apply {
+                orientation = LinearLayout.VERTICAL
+                background = roundedDrawable(pal.innerBg, 12f, this@SettingsActivity, pal.hairline, 1f)
+                setPadding(
+                    dp(this@SettingsActivity, 12f),
+                    dp(this@SettingsActivity, 10f),
+                    dp(this@SettingsActivity, 12f),
+                    dp(this@SettingsActivity, 8f)
+                )
+            }
+            var activeCamScale = prefs.cameraIconScale
+            val camScaleHeader = LinearLayout(this@SettingsActivity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            camScaleHeader.addView(TextView(this@SettingsActivity).apply {
+                text = getString(R.string.settings_camera_icon_size_label)
+                setTextColor(pal.textPrimary)
+                textSize = 13.5f
+                setTypeface(typeface, Typeface.BOLD)
+                textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+            }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+
+            val tvCamScalePct = TextView(this@SettingsActivity).apply {
+                text = "${MapsPrefs.cameraIconScaleToPercent(activeCamScale)}%"
+                setTextColor(accentTitle)
+                textSize = 13.5f
+                setTypeface(typeface, Typeface.BOLD)
+                fontFeatureSettings = "tnum"
+            }
+            camScaleHeader.addView(tvCamScalePct, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { marginEnd = dp(this@SettingsActivity, 8f) })
+
+            lateinit var camScaleSeekBar: SeekBar
+            val btnResetCamScale = TextView(this@SettingsActivity).apply {
+                text = getString(R.string.settings_reset_default)
+                setTextColor(accentTitle)
+                textSize = 11.5f
+                setTypeface(typeface, Typeface.BOLD)
+                background = roundedDrawable(
+                    fillColor = if (pal.isDark) 0x22E5BC54 else 0x140E4D3B,
+                    radiusDp = 10f,
+                    context = this@SettingsActivity,
+                    strokeColor = if (pal.isDark) 0x66E5BC54 else pal.hairline,
+                    strokeDp = 0.8f
+                )
+                setPadding(
+                    dp(this@SettingsActivity, 8f),
+                    dp(this@SettingsActivity, 3f),
+                    dp(this@SettingsActivity, 8f),
+                    dp(this@SettingsActivity, 3f)
+                )
+            }
+            fun syncResetBtnState(scale: Float) {
+                val isDefault = abs(scale - MapsPrefs.DEFAULT_CAMERA_ICON_SCALE) < 0.005f
+                btnResetCamScale.alpha = if (isDefault) 0.45f else 1.0f
+                btnResetCamScale.isEnabled = !isDefault
+            }
+            camScaleHeader.addView(btnResetCamScale)
+            camScaleBox.addView(camScaleHeader)
+
+            camScaleBox.addView(TextView(this@SettingsActivity).apply {
+                text = getString(R.string.settings_camera_icon_size_sub)
+                setTextColor(pal.textSecondary)
+                textSize = 11.5f
+                textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+                setPadding(0, dp(this@SettingsActivity, 3f), 0, dp(this@SettingsActivity, 4f))
+            })
+
+            val maxSteps = round((MapsPrefs.MAX_CAMERA_ICON_SCALE - MapsPrefs.MIN_CAMERA_ICON_SCALE) / MapsPrefs.STEP_CAMERA_ICON_SCALE).toInt()
+            val defaultStep = round((MapsPrefs.DEFAULT_CAMERA_ICON_SCALE - MapsPrefs.MIN_CAMERA_ICON_SCALE) / MapsPrefs.STEP_CAMERA_ICON_SCALE).toInt()
+            camScaleSeekBar = SeekBar(this@SettingsActivity).apply {
+                max = maxSteps
+                progress = round((activeCamScale - MapsPrefs.MIN_CAMERA_ICON_SCALE) / MapsPrefs.STEP_CAMERA_ICON_SCALE)
+                    .toInt()
+                    .coerceIn(0, maxSteps)
+                progressTintList = ColorStateList.valueOf(pal.gold)
+                thumbTintList = ColorStateList.valueOf(pal.gold)
+                progressBackgroundTintList = ColorStateList.valueOf(pal.hairline)
+                setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                    override fun onProgressChanged(sb: SeekBar?, p: Int, fromUser: Boolean) {
+                        val nextScale = MapsPrefs.clampCameraIconScale(
+                            MapsPrefs.MIN_CAMERA_ICON_SCALE + p * MapsPrefs.STEP_CAMERA_ICON_SCALE
+                        )
+                        activeCamScale = nextScale
+                        tvCamScalePct.text = "${MapsPrefs.cameraIconScaleToPercent(nextScale)}%"
+                        syncResetBtnState(nextScale)
+                        if (fromUser) {
+                            prefs.cameraIconScale = nextScale
+                        }
+                    }
+
+                    override fun onStartTrackingTouch(sb: SeekBar?) = Unit
+
+                    override fun onStopTrackingTouch(sb: SeekBar?) {
+                        performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                    }
+                })
+            }
+            btnResetCamScale.setOnClickListener {
+                it.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+                prefs.cameraIconScale = MapsPrefs.DEFAULT_CAMERA_ICON_SCALE
+                activeCamScale = MapsPrefs.DEFAULT_CAMERA_ICON_SCALE
+                camScaleSeekBar.progress = defaultStep
+                tvCamScalePct.text = "${MapsPrefs.cameraIconScaleToPercent(MapsPrefs.DEFAULT_CAMERA_ICON_SCALE)}%"
+                syncResetBtnState(MapsPrefs.DEFAULT_CAMERA_ICON_SCALE)
+            }
+            syncResetBtnState(activeCamScale)
+            camScaleBox.addView(camScaleSeekBar, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ))
+            addView(camScaleBox, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(this@SettingsActivity, 10f) })
+
             val btnTestVisibility = MaterialButton(this@SettingsActivity).apply {
                 text = getString(R.string.settings_cameras_test_visibility)
                 setIconResource(R.drawable.ic_speed_camera)
@@ -826,43 +1141,6 @@ class SettingsActivity : AppCompatActivity() {
         SahlUnionSection.buildCard(this)?.let { unionView ->
             addCard(unionView)
         }
-
-        // Android Auto Background Location Card
-        addCard(card(getString(R.string.bg_loc_settings_title)) {
-            tvBgLocStatus = TextView(this@SettingsActivity).apply {
-                setTextColor(pal.textSecondary)
-                textSize = 13f
-                textAlignment = View.TEXT_ALIGNMENT_VIEW_START
-            }
-            addView(tvBgLocStatus)
-            btnBgLocSettings = MaterialButton(
-                this@SettingsActivity,
-                null,
-                com.google.android.material.R.attr.materialButtonOutlinedStyle
-            ).apply {
-                text = getString(R.string.bg_loc_settings_open_btn)
-                setTextColor(accentTitle)
-                strokeColor = ColorStateList.valueOf(pal.gold)
-                cornerRadius = dp(this@SettingsActivity, 14f)
-                setOnClickListener {
-                    runCatching {
-                        val intent = Intent(
-                            android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                            android.net.Uri.fromParts("package", packageName, null)
-                        )
-                        startActivity(intent)
-                    }
-                }
-            }
-            addView(
-                btnBgLocSettings,
-                LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT
-                ).apply { topMargin = dp(this@SettingsActivity, 10f) }
-            )
-            refreshBackgroundLocationCard()
-        })
 
         // Navigation & Map Engines Card
         addCard(card(getString(R.string.settings_engines_title)) {
@@ -1520,24 +1798,202 @@ class SettingsActivity : AppCompatActivity() {
         }
     }
 
-    private fun refreshBackgroundLocationCard() {
-        val granted = com.sahl.maps.nav.NavigationService.hasBackgroundLocationPermission(this)
-        tvBgLocStatus?.text = getString(
-            if (granted) R.string.bg_loc_settings_granted else R.string.bg_loc_settings_missing
+    private fun applySetupStatusPill(pill: TextView, state: DeviceSetupEvaluator.ItemState) {
+        val isReady = state == DeviceSetupEvaluator.ItemState.READY
+        val readyAccent = if (uiPalette.isDark) 0xFF1FD199.toInt() else 0xFF05664D.toInt()
+        val readyFill = if (uiPalette.isDark) 0x241FD199 else 0x1F05664D
+        val readyStroke = if (uiPalette.isDark) 0x801FD199.toInt() else 0x6605664D
+        val enableBg = 0xFFE5BC54.toInt()
+        val enableText = 0xFF091E18.toInt()
+        if (isReady) {
+            pill.text = getString(R.string.settings_setup_status_ready)
+            pill.setTextColor(readyAccent)
+            pill.background = roundedDrawable(
+                fillColor = readyFill,
+                radiusDp = 999f,
+                context = this,
+                strokeColor = readyStroke,
+                strokeDp = 1f
+            )
+        } else {
+            pill.text = getString(R.string.settings_setup_status_enable)
+            pill.setTextColor(enableText)
+            pill.background = roundedDrawable(
+                fillColor = enableBg,
+                radiusDp = 999f,
+                context = this,
+                strokeColor = 0x40091E18,
+                strokeDp = 0.8f
+            )
+        }
+    }
+
+    private fun refreshDeviceSetupCard() {
+        val app = application as? SahlMapsApp ?: return
+        val snap = DeviceSetupEvaluator.inspectSystem(
+            context = this,
+            ttsReady = app.navEngine.isVoiceGuidanceReady()
         )
-        btnBgLocSettings?.visibility = if (granted) View.GONE else View.VISIBLE
-        if (granted) {
+        lastSetupSnapshot = snap
+
+        tvSetupSummary?.let { summary ->
+            summary.text = getString(R.string.settings_setup_summary_ready_fmt, snap.readyCount, snap.totalCount)
+            val readyColor = if (uiPalette.isDark) 0xFF1FD199.toInt() else 0xFF05664D.toInt()
+            val warnColor = if (uiPalette.isDark) 0xFFE5BC54.toInt() else 0xFFB45309.toInt()
+            val color = if (snap.allReady) readyColor else warnColor
+            val bg = if (snap.allReady) {
+                if (uiPalette.isDark) 0x241FD199 else 0x1F05664D
+            } else {
+                if (uiPalette.isDark) 0x24E5BC54 else 0x1FB45309
+            }
+            summary.setTextColor(color)
+            summary.background = roundedDrawable(bg, 999f, this, color, 0.8f)
+        }
+
+        setupGpsRow?.let { row ->
+            row.subtitle.text = getString(
+                if (snap.gpsServicesEnabled) R.string.setup_gps_sub_ready else R.string.setup_gps_sub_needed
+            )
+            applySetupStatusPill(row.statusPill, snap.gpsState)
+        }
+
+        setupLocPermRow?.let { row ->
+            row.subtitle.text = getString(
+                when {
+                    snap.locationPermissionState == DeviceSetupEvaluator.ItemState.READY -> R.string.setup_loc_perm_sub_ready
+                    snap.needsBackgroundLocationOnly -> R.string.setup_loc_perm_sub_bg_needed
+                    else -> R.string.setup_loc_perm_sub_needed
+                }
+            )
+            applySetupStatusPill(row.statusPill, snap.locationPermissionState)
+        }
+
+        setupNotifRow?.let { row ->
+            row.subtitle.text = getString(
+                if (snap.notificationsState == DeviceSetupEvaluator.ItemState.READY) {
+                    R.string.setup_notif_sub_ready
+                } else {
+                    R.string.setup_notif_sub_needed
+                }
+            )
+            applySetupStatusPill(row.statusPill, snap.notificationsState)
+        }
+
+        setupBatteryRow?.let { row ->
+            row.subtitle.text = getString(
+                if (snap.batteryOptimizationIgnored) R.string.setup_battery_sub_ready else R.string.setup_battery_sub_needed
+            )
+            applySetupStatusPill(row.statusPill, snap.batteryOptimizationState)
+        }
+
+        setupTtsRow?.let { row ->
+            row.subtitle.text = getString(
+                if (snap.ttsReady) R.string.setup_tts_sub_ready else R.string.setup_tts_sub_needed
+            )
+            applySetupStatusPill(row.statusPill, snap.ttsState)
+        }
+
+        if (snap.locationPermissionState == DeviceSetupEvaluator.ItemState.READY) {
             com.sahl.maps.nav.NavigationService.clearBackgroundLocationBlockedIfGranted(this)
             com.sahl.maps.nav.NavigationService.resumeIfCarSessionPending(this)
         }
     }
 
+    private fun openAppDetailsSettings() {
+        runCatching {
+            startActivity(
+                Intent(
+                    Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    android.net.Uri.fromParts("package", packageName, null)
+                )
+            )
+        }
+    }
+
+    private fun handleLocationPermissionTap() {
+        val snap = lastSetupSnapshot ?: return
+        if (!snap.fineLocationGranted) {
+            val canRequest = !fineLocationRequestedOnce ||
+                shouldShowRequestPermissionRationale(Manifest.permission.ACCESS_FINE_LOCATION)
+            if (canRequest) {
+                fineLocationRequestedOnce = true
+                fineLocationPermLauncher.launch(
+                    arrayOf(
+                        Manifest.permission.ACCESS_FINE_LOCATION,
+                        Manifest.permission.ACCESS_COARSE_LOCATION
+                    )
+                )
+            } else {
+                openAppDetailsSettings()
+            }
+        } else {
+            openAppDetailsSettings()
+        }
+    }
+
+    private fun handleNotificationsTap() {
+        val snap = lastSetupSnapshot ?: return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !snap.postNotificationsGranted) {
+            val canRequest = !notificationRequestedOnce ||
+                shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS)
+            if (canRequest) {
+                notificationRequestedOnce = true
+                notificationPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                return
+            }
+        }
+        val opened = runCatching {
+            startActivity(
+                Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                    putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+                }
+            )
+        }.isSuccess
+        if (!opened) openAppDetailsSettings()
+    }
+
+    private fun openBatteryOptimizationSettings() {
+        val opened = runCatching {
+            startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+        }.isSuccess
+        if (!opened) openAppDetailsSettings()
+    }
+
+    private fun openAndroidTtsSettings() {
+        val openedTts = runCatching {
+            startActivity(Intent("com.android.settings.TTS_SETTINGS"))
+        }.isSuccess
+        if (openedTts) return
+        val openedInstall = runCatching {
+            startActivity(Intent(TextToSpeech.Engine.ACTION_INSTALL_TTS_DATA))
+        }.isSuccess
+        if (openedInstall) return
+        runCatching { startActivity(Intent(Settings.ACTION_SETTINGS)) }
+    }
+
+    private fun handleVoiceTtsTap(app: SahlMapsApp) {
+        if (app.navEngine.isVoiceGuidanceReady()) {
+            app.navEngine.speakTestPrompt(getString(R.string.setup_tts_test_spoken))
+            Toast.makeText(this, R.string.setup_tts_testing_toast, Toast.LENGTH_SHORT).show()
+        } else {
+            openAndroidTtsSettings()
+        }
+    }
+
     override fun onResume() {
         super.onResume()
-        refreshBackgroundLocationCard()
+        refreshDeviceSetupCard()
+        mainHandler.removeCallbacks(ttsRecheckRunnable)
+        mainHandler.postDelayed(ttsRecheckRunnable, 800L)
+    }
+
+    override fun onPause() {
+        mainHandler.removeCallbacks(ttsRecheckRunnable)
+        super.onPause()
     }
 
     override fun onDestroy() {
+        mainHandler.removeCallbacks(ttsRecheckRunnable)
         activeDownloadHandle?.cancel()
         activeDownloadHandle = null
         super.onDestroy()

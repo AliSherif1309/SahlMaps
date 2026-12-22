@@ -494,6 +494,11 @@ class CarMapSurfaceRenderer(
                     )
                 }
             }
+            MapsPrefs.KEY_CAMERA_ICON_SCALE -> {
+                map?.getStyle { style ->
+                    MapRouteRenderer.updateCameraIconScale(style, app.prefs.cameraIconScale)
+                }
+            }
         }
     }
 
@@ -603,6 +608,7 @@ class CarMapSurfaceRenderer(
                 MapRouteRenderer.updateIncidents(style, st.incidents)
                 MapRouteRenderer.updateRoadReports(style, st.roadReports)
                 MapRouteRenderer.updateCameras(style, app.cameraStore.getAllCameras())
+                MapRouteRenderer.updateCameraIconScale(style, app.prefs.cameraIconScale)
                 MapRouteRenderer.setOverlayVisibility(
                     style = style,
                     showIncidents = app.prefs.showTrafficIncidents,

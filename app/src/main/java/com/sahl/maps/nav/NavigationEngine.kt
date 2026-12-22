@@ -75,6 +75,12 @@ class NavigationEngine(
         runCatching { voice?.speak(text, isArabic = isAr, priority = priority) }
     }
 
+    fun isVoiceGuidanceReady(): Boolean = voice?.isReady() == true
+
+    fun speakTestPrompt(text: String) {
+        speakSafely(text, VoiceGuidance.Priority.HIGH)
+    }
+
     private val _state = MutableStateFlow(
         NavState(
             voiceMuted = !prefs.voiceEnabled,

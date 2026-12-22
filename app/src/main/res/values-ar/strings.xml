@@ -431,4 +431,32 @@
     <string name="car_camera_seatbelt">كاميرا حزام وجوال</string>
     <string name="car_camera_speed">كاميرا سرعة</string>
     <string name="car_camera_red_light">كاميرا إشارة</string>
+
+    <!-- v2.28 UX & Settings Polish -->
+    <string name="sim_stop_desc">إيقاف محاكاة المسار</string>
+    <string name="settings_camera_icon_size_label">حجم أيقونات الكاميرات</string>
+    <string name="settings_camera_icon_size_sub">الحجم الافتراضي المدمج (75%) يحافظ على وضوح التقاطعات متعددة الكاميرات</string>
+    <string name="settings_reset_default">افتراضي</string>
+    <string name="settings_setup_title">الإعدادات الأساسية والأذونات</string>
+    <string name="settings_setup_summary_ready_fmt">%1$d/%2$d جاهز</string>
+    <string name="settings_setup_status_ready">جاهز</string>
+    <string name="settings_setup_status_enable">تفعيل</string>
+    <string name="setup_gps_title">خدمات الموقع و GPS</string>
+    <string name="setup_gps_sub_ready">تحديد الموقع مفعّل على الجهاز</string>
+    <string name="setup_gps_sub_needed">فعّل GPS لتتبّع موقعك وبدء الملاحة</string>
+    <string name="setup_loc_perm_title">إذن الموقع</string>
+    <string name="setup_loc_perm_sub_ready">تم منح الموقع الدقيق والخلفية</string>
+    <string name="setup_loc_perm_sub_bg_needed">اضبط الإذن على \"السماح طوال الوقت\" لـ Android Auto</string>
+    <string name="setup_loc_perm_sub_needed">اسمح بالموقع الدقيق للملاحة المباشرة</string>
+    <string name="setup_notif_title">الإشعارات</string>
+    <string name="setup_notif_sub_ready">تنبيهات الملاحة والخلفية مفعّلة</string>
+    <string name="setup_notif_sub_needed">مطلوبة لإشعارات الملاحة النشطة</string>
+    <string name="setup_battery_title">تحسين البطارية</string>
+    <string name="setup_battery_sub_ready">بدون قيود لاستقرار GPS في الخلفية</string>
+    <string name="setup_battery_sub_needed">استثنِ خرائط سهل لاستقرار الملاحة و Android Auto</string>
+    <string name="setup_tts_title">التوجيه الصوتي (TTS)</string>
+    <string name="setup_tts_sub_ready">محرك الصوت جاهز · اضغط لتجربة الصوت</string>
+    <string name="setup_tts_sub_needed">اضبط محرك تحويل النص إلى كلام في النظام</string>
+    <string name="setup_tts_test_spoken">التوجيه الصوتي في خرائط سهل جاهز.</string>
+    <string name="setup_tts_testing_toast">جارٍ تشغيل اختبار التوجيه الصوتي…</string>
 </resources>
