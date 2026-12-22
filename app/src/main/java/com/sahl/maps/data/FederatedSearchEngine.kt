@@ -19,6 +19,12 @@ import java.net.URLEncoder
 import java.security.MessageDigest
 import java.util.Locale
 
+class GooglePlacesApiException(
+    val httpCode: Int,
+    val apiStatus: String?,
+    message: String
+) : RuntimeException(message)
+
 data class SearchContext(
     val userLocation: GeoPoint? = null,
     val mapCenter: GeoPoint? = null,
@@ -28,7 +34,8 @@ data class SearchContext(
     val isOnline: Boolean = true,
     val isArabicUi: Boolean = false,
     val countryCode: String? = null,
-    val isTypeahead: Boolean = false
+    val isTypeahead: Boolean = false,
+    val searchProvider: MapsPrefs.SearchProvider? = null
 ) {
     val biasPoint: GeoPoint?
         get() = if (
@@ -74,7 +81,8 @@ class FederatedSearchEngine(
         QatarInwaniClient.lookup(q)?.let { QatarInwaniClient.formatBluePlatePlace(it, isAr) }
     },
     private val tomTomLocalProvider: (suspend (query: String, near: GeoPoint?, language: String, apiKey: String, countrySet: String?) -> List<PlaceResult>)? = null,
-    private val nominatimLocalProvider: (suspend (query: String, near: GeoPoint?, countryCode: String?) -> List<PlaceResult>)? = null
+    private val nominatimLocalProvider: (suspend (query: String, near: GeoPoint?, countryCode: String?) -> List<PlaceResult>)? = null,
+    private val defaultSearchProvider: () -> MapsPrefs.SearchProvider = { MapsPrefs.SearchProvider.GOOGLE_AUTO_FALLBACK }
 ) {
 
     suspend fun search(
@@ -215,6 +223,195 @@ class FederatedSearchEngine(
         localMatches: List<PlaceResult>,
         onPartialUpdate: (suspend (FederatedSearchUpdate) -> Unit)?
     ): FederatedSearchUpdate = coroutineScope {
+        val provider = context.searchProvider ?: defaultSearchProvider()
+        val biasPoint = context.biasPoint
+        val lang = scriptLanguage(query)
+
+        when (provider) {
+            MapsPrefs.SearchProvider.GOOGLE_AUTO_FALLBACK -> {
+                if (context.googlePlacesApiKey.isNotBlank()) {
+                    val googleHits = queryGooglePlaces(query, biasPoint, lang, context)
+                    if (googleHits.isNotEmpty()) {
+                        val finalList = buildFinalList(
+                            exactPlace = null,
+                            localMatches = localMatches,
+                            remoteResults = googleHits,
+                            query = query,
+                            biasPoint = biasPoint,
+                            preserveRemoteOrder = true
+                        )
+                        return@coroutineScope FederatedSearchUpdate(
+                            results = finalList,
+                            isLoading = false,
+                            exactPlace = null
+                        )
+                    }
+                }
+                // Automatic fallback: TomTom -> Free/Open OSM
+                val tomTomHits = queryTomTom(query, biasPoint, lang, context)
+                if (tomTomHits.isNotEmpty()) {
+                    val finalList = buildFinalList(
+                        exactPlace = null,
+                        localMatches = localMatches,
+                        remoteResults = tomTomHits,
+                        query = query,
+                        biasPoint = biasPoint
+                    )
+                    return@coroutineScope FederatedSearchUpdate(
+                        results = finalList,
+                        isLoading = false,
+                        exactPlace = null
+                    )
+                }
+                val freeHits = queryFreeOsm(query, biasPoint, context)
+                val finalList = buildFinalList(
+                    exactPlace = null,
+                    localMatches = localMatches,
+                    remoteResults = freeHits,
+                    query = query,
+                    biasPoint = biasPoint
+                )
+                FederatedSearchUpdate(results = finalList, isLoading = false, exactPlace = null)
+            }
+
+            MapsPrefs.SearchProvider.TOMTOM_SEARCH -> {
+                val tomTomHits = queryTomTom(query, biasPoint, lang, context)
+                if (tomTomHits.isNotEmpty()) {
+                    val finalList = buildFinalList(
+                        exactPlace = null,
+                        localMatches = localMatches,
+                        remoteResults = tomTomHits,
+                        query = query,
+                        biasPoint = biasPoint
+                    )
+                    return@coroutineScope FederatedSearchUpdate(
+                        results = finalList,
+                        isLoading = false,
+                        exactPlace = null
+                    )
+                }
+                // Fallback to free OSM providers when TomTom fails, is missing a key, or returns empty
+                val freeHits = queryFreeOsm(query, biasPoint, context)
+                val finalList = buildFinalList(
+                    exactPlace = null,
+                    localMatches = localMatches,
+                    remoteResults = freeHits,
+                    query = query,
+                    biasPoint = biasPoint
+                )
+                FederatedSearchUpdate(results = finalList, isLoading = false, exactPlace = null)
+            }
+
+            MapsPrefs.SearchProvider.FREE_OSM -> {
+                val freeHits = queryFreeOsm(query, biasPoint, context)
+                val finalList = buildFinalList(
+                    exactPlace = null,
+                    localMatches = localMatches,
+                    remoteResults = freeHits,
+                    query = query,
+                    biasPoint = biasPoint
+                )
+                FederatedSearchUpdate(results = finalList, isLoading = false, exactPlace = null)
+            }
+
+            MapsPrefs.SearchProvider.ALL_COMBINED -> {
+                executeAllCombinedNetworkSearch(query, context, localMatches, onPartialUpdate)
+            }
+        }
+    }
+
+    private suspend fun queryGooglePlaces(
+        query: String,
+        biasPoint: GeoPoint?,
+        lang: String,
+        context: SearchContext
+    ): List<PlaceResult> = withContext(Dispatchers.IO) {
+        if (context.googlePlacesApiKey.isBlank()) return@withContext emptyList()
+        runCatching {
+            googlePlacesProvider(query, biasPoint, lang, context.googlePlacesApiKey)
+        }.getOrDefault(emptyList())
+    }
+
+    private suspend fun queryTomTom(
+        query: String,
+        biasPoint: GeoPoint?,
+        lang: String,
+        context: SearchContext
+    ): List<PlaceResult> = withContext(Dispatchers.IO) {
+        if (context.tomtomApiKey.isBlank()) return@withContext emptyList()
+        val primary = runCatching {
+            tomTomLocalProvider?.invoke(query, biasPoint, lang, context.tomtomApiKey, context.countryCode)
+                ?: tomTomProvider(query, biasPoint, lang, context.tomtomApiKey)
+        }.getOrDefault(emptyList())
+        if (primary.isNotEmpty() || !SearchCoordinateHelper.containsArabic(query)) {
+            return@withContext primary
+        }
+        val normalizedQuery = SearchCoordinateHelper.normalizeArabic(query).trim()
+        if (normalizedQuery.isEmpty() || normalizedQuery == query) {
+            return@withContext primary
+        }
+        runCatching {
+            tomTomLocalProvider?.invoke(normalizedQuery, biasPoint, lang, context.tomtomApiKey, context.countryCode)
+                ?: tomTomProvider(normalizedQuery, biasPoint, lang, context.tomtomApiKey)
+        }.getOrDefault(emptyList())
+    }
+
+    private suspend fun queryFreeOsm(
+        query: String,
+        biasPoint: GeoPoint?,
+        context: SearchContext
+    ): List<PlaceResult> = coroutineScope {
+        val photonDeferred = async(Dispatchers.IO) {
+            runCatching { photonProvider(query, biasPoint) }.getOrDefault(emptyList())
+        }
+        val nominatimDeferred = async(Dispatchers.IO) {
+            if (context.isTypeahead) emptyList()
+            else runCatching {
+                nominatimLocalProvider?.invoke(query, biasPoint, context.countryCode)
+                    ?: nominatimProvider(query, biasPoint)
+            }.getOrDefault(emptyList())
+        }
+
+        val photonHits = photonDeferred.await()
+        val nominatimHits = if (context.isTypeahead && photonHits.isEmpty()) {
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    nominatimLocalProvider?.invoke(query, biasPoint, context.countryCode)
+                        ?: nominatimProvider(query, biasPoint)
+                }.getOrDefault(emptyList())
+            }
+        } else {
+            nominatimDeferred.await()
+        }
+
+        val combined = ArrayList<PlaceResult>(photonHits.size + nominatimHits.size).apply {
+            addAll(photonHits)
+            addAll(nominatimHits)
+        }
+
+        val dedupedCount = SearchCoordinateHelper.deduplicatePlaces(combined).size
+        val extraNormalized = if (dedupedCount < 3 && SearchCoordinateHelper.containsArabic(query)) {
+            val normalizedQuery = SearchCoordinateHelper.normalizeArabic(query).trim()
+            if (normalizedQuery.isNotEmpty() && normalizedQuery != query) {
+                withContext(Dispatchers.IO) {
+                    runCatching { photonProvider(normalizedQuery, biasPoint) }.getOrDefault(emptyList())
+                }
+            } else {
+                emptyList()
+            }
+        } else {
+            emptyList()
+        }
+
+        combined + extraNormalized
+    }
+
+    private suspend fun executeAllCombinedNetworkSearch(
+        query: String,
+        context: SearchContext,
+        localMatches: List<PlaceResult>,
+        onPartialUpdate: (suspend (FederatedSearchUpdate) -> Unit)?
+    ): FederatedSearchUpdate = coroutineScope {
         val biasPoint = context.biasPoint
         val lang = scriptLanguage(query)
 
@@ -303,10 +500,15 @@ class FederatedSearchEngine(
         localMatches: List<PlaceResult>,
         remoteResults: List<PlaceResult>,
         query: String,
-        biasPoint: GeoPoint?
+        biasPoint: GeoPoint?,
+        preserveRemoteOrder: Boolean = false
     ): List<PlaceResult> {
         val dedupedRemote = SearchCoordinateHelper.deduplicatePlaces(remoteResults)
-        val rankedRemote = rankRemoteResults(dedupedRemote, query, biasPoint)
+        val rankedRemote = if (preserveRemoteOrder) {
+            dedupedRemote
+        } else {
+            rankRemoteResults(dedupedRemote, query, biasPoint)
+        }
 
         val merged = ArrayList<PlaceResult>(
             (if (exactPlace != null) 1 else 0) + localMatches.size + rankedRemote.size
@@ -449,6 +651,7 @@ class FederatedSearchEngine(
             val appContext = context.applicationContext
             val packageName = appContext.packageName
             val certSha1 = readSigningCertSha1(appContext, packageName)
+            val prefs = MapsPrefs(appContext)
 
             return FederatedSearchEngine(
                 localPlacesProvider = {
@@ -479,7 +682,8 @@ class FederatedSearchEngine(
                 },
                 nominatimLocalProvider = { query, near, countryCode ->
                     fetchNominatim(query, near, countryCode)
-                }
+                },
+                defaultSearchProvider = { prefs.searchProvider }
             )
         }
 
@@ -583,6 +787,43 @@ class FederatedSearchEngine(
             }
         }
 
+        internal fun parseGooglePlacesHttpResponse(httpCode: Int, body: String): List<PlaceResult> {
+            val parsedRoot = runCatching { JSONObject(body) }.getOrNull()
+            val errorObj = parsedRoot?.optJSONObject("error")
+            val errorStatus = errorObj?.optString("status")?.takeIf { it.isNotBlank() }
+                ?: parsedRoot?.optString("status")?.takeIf { it.isNotBlank() }
+            val errorMsg = errorObj?.optString("message")?.takeIf { it.isNotBlank() }
+                ?: parsedRoot?.optString("error_message")?.takeIf { it.isNotBlank() }
+
+            if (httpCode !in 200..299) {
+                throw GooglePlacesApiException(
+                    httpCode = httpCode,
+                    apiStatus = errorStatus,
+                    message = errorMsg ?: "Google Places HTTP $httpCode"
+                )
+            }
+            if (errorObj != null) {
+                val errCode = errorObj.optInt("code", httpCode)
+                throw GooglePlacesApiException(
+                    httpCode = errCode,
+                    apiStatus = errorStatus,
+                    message = errorMsg ?: "Google Places error: ${errorStatus ?: errCode}"
+                )
+            }
+            val topStatus = parsedRoot?.optString("status")?.trim().orEmpty()
+            if (topStatus.isNotEmpty() &&
+                !topStatus.equals("OK", ignoreCase = true) &&
+                !topStatus.equals("ZERO_RESULTS", ignoreCase = true)
+            ) {
+                throw GooglePlacesApiException(
+                    httpCode = httpCode,
+                    apiStatus = topStatus,
+                    message = errorMsg ?: "Google Places status: $topStatus"
+                )
+            }
+            return parseGooglePlacesResponse(body)
+        }
+
         internal fun parseGooglePlacesResponse(json: String): List<PlaceResult> {
             val root = JSONObject(json)
             val places = root.optJSONArray("places") ?: return emptyList()
@@ -598,11 +839,18 @@ class FederatedSearchEngine(
                     val name = displayNameObj?.optString("text")?.trim().orEmpty()
                         .ifBlank { "${"%.4f".format(Locale.US, lat)}, ${"%.4f".format(Locale.US, lon)}" }
                     val address = item.optString("formattedAddress").trim()
+                        .ifBlank { item.optString("shortFormattedAddress").trim() }
+                    val googlePlaceId = item.optString("id").trim()
+                    val resultId = if (googlePlaceId.isNotBlank()) {
+                        "gplaces:$googlePlaceId"
+                    } else {
+                        "gplaces:${"%.5f".format(Locale.US, lat)},${"%.5f".format(Locale.US, lon)}:$i"
+                    }
 
                     add(
                         SearchCoordinateHelper.sanitizeSubtitle(
                             PlaceResult(
-                                id = "gplaces:${"%.5f".format(Locale.US, lat)},${"%.5f".format(Locale.US, lon)}:$i",
+                                id = resultId,
                                 name = name,
                                 address = address,
                                 point = GeoPoint(lat, lon)
@@ -681,8 +929,7 @@ class FederatedSearchEngine(
                 val code = conn.responseCode
                 val stream = if (code in 200..299) conn.inputStream else conn.errorStream
                 val text = stream?.use { BufferedReader(InputStreamReader(it, Charsets.UTF_8)).readText() }.orEmpty()
-                if (code !in 200..299) return@withContext emptyList()
-                parseGooglePlacesResponse(text)
+                parseGooglePlacesHttpResponse(code, text)
             } finally {
                 conn.disconnect()
             }

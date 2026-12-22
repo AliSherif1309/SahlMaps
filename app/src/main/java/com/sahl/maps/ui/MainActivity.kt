@@ -1898,7 +1898,8 @@ class MainActivity : AppCompatActivity(), LocationListener {
             isOnline = isNetworkOnline,
             isArabicUi = Locale.getDefault().language == "ar",
             countryCode = app.navEngine.currentCountryCode,
-            isTypeahead = isTypeahead
+            isTypeahead = isTypeahead,
+            searchProvider = app.prefs.searchProvider
         )
     }
 

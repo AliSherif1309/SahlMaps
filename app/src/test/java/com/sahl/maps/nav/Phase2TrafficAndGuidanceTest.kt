@@ -81,7 +81,13 @@ class Phase2TrafficAndGuidanceTest {
         )
         val res = engine.search(
             rawQuery = "Al Noor",
-            context = SearchContext(userLocation = user, tomtomApiKey = "k", isOnline = true, countryCode = "QA")
+            context = SearchContext(
+                userLocation = user,
+                tomtomApiKey = "k",
+                isOnline = true,
+                countryCode = "QA",
+                searchProvider = com.sahl.maps.data.MapsPrefs.SearchProvider.ALL_COMBINED
+            )
         )
         assertEquals(2, res.results.size)
         val ids = res.results.map { it.id }

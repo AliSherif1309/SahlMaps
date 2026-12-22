@@ -1215,18 +1215,23 @@ class SettingsActivity : AppCompatActivity() {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER_VERTICAL
                 }
-                titleRow.addView(TextView(this@SettingsActivity).apply {
+                val titleTv = TextView(this@SettingsActivity).apply {
                     text = title
                     setTextColor(pal.textPrimary)
                     textSize = 14f
                     setTypeface(typeface, Typeface.BOLD)
                     textAlignment = View.TEXT_ALIGNMENT_VIEW_START
-                })
+                }
                 if (recommended) {
+                    titleRow.addView(
+                        titleTv,
+                        LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                    )
                     titleRow.addView(TextView(this@SettingsActivity).apply {
                         text = getString(R.string.engine_recommended_badge)
                         setTextColor(badgeTextColor)
                         textSize = 10.5f
+                        maxLines = 1
                         setTypeface(typeface, Typeface.BOLD)
                         setPadding(
                             dp(this@SettingsActivity, 7f),
@@ -1245,6 +1250,8 @@ class SettingsActivity : AppCompatActivity() {
                         LinearLayout.LayoutParams.WRAP_CONTENT,
                         LinearLayout.LayoutParams.WRAP_CONTENT
                     ).apply { marginStart = dp(this@SettingsActivity, 8f) })
+                } else {
+                    titleRow.addView(titleTv)
                 }
                 textCol.addView(titleRow)
                 textCol.addView(TextView(this@SettingsActivity).apply {
@@ -1385,6 +1392,79 @@ class SettingsActivity : AppCompatActivity() {
                 textAlignment = View.TEXT_ALIGNMENT_VIEW_START
                 setPadding(0, dp(this@SettingsActivity, 10f), 0, 0)
             })
+
+            addView(buildHairlineDivider(this@SettingsActivity, pal).apply {
+                (layoutParams as? LinearLayout.LayoutParams)?.apply {
+                    topMargin = dp(this@SettingsActivity, 14f)
+                    bottomMargin = dp(this@SettingsActivity, 12f)
+                }
+            })
+
+            // Group C: Search Provider (Phone & Android Auto)
+            addView(TextView(this@SettingsActivity).apply {
+                text = getString(R.string.settings_search_provider_label)
+                setTextColor(pal.textPrimary)
+                textSize = 13f
+                setTypeface(typeface, Typeface.BOLD)
+                textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+                setPadding(0, 0, 0, dp(this@SettingsActivity, 8f))
+            })
+
+            val searchProviderRows = mutableListOf<Pair<MapsPrefs.SearchProvider, Triple<LinearLayout, View, View>>>()
+            fun selectSearchProvider(selected: MapsPrefs.SearchProvider) {
+                prefs.searchProvider = selected
+                searchProviderRows.forEach { (providerOption, rowTriple) ->
+                    updateRowSelected(rowTriple, providerOption == selected)
+                }
+                val toastRes = when {
+                    selected == MapsPrefs.SearchProvider.GOOGLE_AUTO_FALLBACK && prefs.googlePlacesApiKey.isBlank() ->
+                        R.string.search_provider_google_missing_note
+                    selected == MapsPrefs.SearchProvider.TOMTOM_SEARCH && prefs.tomtomApiKey.isBlank() ->
+                        R.string.search_provider_tomtom_missing_note
+                    else -> R.string.search_provider_applied
+                }
+                Toast.makeText(this@SettingsActivity, toastRes, Toast.LENGTH_SHORT).show()
+            }
+
+            val currentSearchProvider = prefs.searchProvider
+            val searchOptions = listOf(
+                Triple(
+                    MapsPrefs.SearchProvider.GOOGLE_AUTO_FALLBACK,
+                    R.string.search_provider_google_title to R.string.search_provider_google_sub,
+                    true
+                ),
+                Triple(
+                    MapsPrefs.SearchProvider.TOMTOM_SEARCH,
+                    R.string.search_provider_tomtom_title to R.string.search_provider_tomtom_sub,
+                    false
+                ),
+                Triple(
+                    MapsPrefs.SearchProvider.FREE_OSM,
+                    R.string.search_provider_osm_title to R.string.search_provider_osm_sub,
+                    false
+                ),
+                Triple(
+                    MapsPrefs.SearchProvider.ALL_COMBINED,
+                    R.string.search_provider_all_title to R.string.search_provider_all_sub,
+                    false
+                )
+            )
+            searchOptions.forEachIndexed { idx, (providerOption, stringsPair, isRecommended) ->
+                val rowTriple = makeEngineRow(
+                    title = getString(stringsPair.first),
+                    subtitle = getString(stringsPair.second),
+                    recommended = isRecommended,
+                    selected = currentSearchProvider == providerOption
+                ) {
+                    selectSearchProvider(providerOption)
+                }
+                searchProviderRows.add(providerOption to rowTriple)
+                addView(rowTriple.first, LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    if (idx < searchOptions.lastIndex) bottomMargin = dp(this@SettingsActivity, 8f)
+                })
+            }
         })
 
         // Android Auto Sideloading Guide Card
