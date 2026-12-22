@@ -453,6 +453,16 @@ class CarMapSurfaceRenderer(
             MapsPrefs.KEY_THEME,
             MapsPrefs.KEY_LABEL_LANG,
             MapsPrefs.KEY_ALWAYS_DARK_ON_CAR -> refreshStyle()
+            MapsPrefs.KEY_SPEED_CAMERAS,
+            MapsPrefs.KEY_TRAFFIC_INCIDENTS -> {
+                map?.getStyle { style ->
+                    MapRouteRenderer.setOverlayVisibility(
+                        style = style,
+                        showIncidents = app.prefs.showTrafficIncidents,
+                        showCameras = app.prefs.showSpeedCameras
+                    )
+                }
+            }
         }
     }
 
@@ -562,6 +572,11 @@ class CarMapSurfaceRenderer(
                 MapRouteRenderer.updateIncidents(style, st.incidents)
                 MapRouteRenderer.updateRoadReports(style, st.roadReports)
                 MapRouteRenderer.updateCameras(style, app.cameraStore.getAllCameras())
+                MapRouteRenderer.setOverlayVisibility(
+                    style = style,
+                    showIncidents = app.prefs.showTrafficIncidents,
+                    showCameras = app.prefs.showSpeedCameras
+                )
                 MapRouteRenderer.updateSavedPins(
                     style,
                     app.savedPlaces.home,
@@ -592,6 +607,7 @@ class CarMapSurfaceRenderer(
                     st.currentStep?.takeIf { it.maneuver != ManeuverKind.ARRIVE && it.maneuver != ManeuverKind.DEPART }?.point
                 } else null
                 MapRouteRenderer.updateTurnArrow(style, turnPt, st.distanceToNextStepMeters, st.traversedPointIndex)
+                MapRouteRenderer.ensureCameraLayerOnTop(style)
             }
         }
     }

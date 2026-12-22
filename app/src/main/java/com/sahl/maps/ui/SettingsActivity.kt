@@ -60,6 +60,7 @@ class SettingsActivity : AppCompatActivity() {
     private lateinit var offlineProgressBar: ProgressBar
     private lateinit var btnCancelOffline: MaterialButton
     private lateinit var btnDownloadOffline: MaterialButton
+    private lateinit var tvCameraTotal: TextView
     private lateinit var tvCameraStatus: TextView
     private var tvBgLocStatus: TextView? = null
     private var btnBgLocSettings: MaterialButton? = null
@@ -84,23 +85,49 @@ class SettingsActivity : AppCompatActivity() {
         registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
             if (uri == null) return@registerForActivityResult
             val app = application as SahlMapsApp
+            val fileName = resolveDocumentDisplayName(uri)
             runCatching {
-                contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
-            }.onSuccess { json ->
-                app.cameraStore.importCustomFile(json)
-                    .onSuccess { count ->
+                contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+                    ?: throw IllegalStateException("Unable to read selected file.")
+            }.onSuccess { content ->
+                app.cameraStore.importCustomFileDetailed(content, fileNameHint = fileName)
+                    .onSuccess { report ->
                         refreshCameraStatus(app)
                         Toast.makeText(
                             this,
-                            getString(R.string.settings_cameras_imported_fmt, count),
-                            Toast.LENGTH_SHORT
+                            getString(
+                                R.string.settings_cameras_import_report_fmt,
+                                report.format,
+                                report.addedCount,
+                                report.parsedCount,
+                                report.duplicateCount
+                            ),
+                            Toast.LENGTH_LONG
                         ).show()
                     }
-                    .onFailure {
-                        Toast.makeText(this, R.string.settings_cameras_refresh_failed, Toast.LENGTH_SHORT).show()
+                    .onFailure { err ->
+                        val reason = err.message?.take(140).orEmpty().ifBlank { "Unsupported format" }
+                        Toast.makeText(
+                            this,
+                            getString(R.string.settings_cameras_import_failed_fmt, reason),
+                            Toast.LENGTH_LONG
+                        ).show()
                     }
+            }.onFailure { err ->
+                val reason = err.message?.take(140).orEmpty().ifBlank { "Read error" }
+                Toast.makeText(
+                    this,
+                    getString(R.string.settings_cameras_import_failed_fmt, reason),
+                    Toast.LENGTH_LONG
+                ).show()
             }
         }
+
+    private fun resolveDocumentDisplayName(uri: android.net.Uri): String? = runCatching {
+        contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+            if (c.moveToFirst()) c.getString(0) else null
+        }
+    }.getOrNull() ?: uri.lastPathSegment
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -588,24 +615,76 @@ class SettingsActivity : AppCompatActivity() {
         }
         addCard(offlineCard)
 
-        // Speed & Enforcement Cameras Card (Offline Overpass DB + Personal Pins + CSV/JSON Export/Import)
+        // Speed & Enforcement Cameras Card (Bundled Regional DB + Live OSM + Multi-Format Import + Diagnostics)
         val camerasCard = card(getString(R.string.settings_cameras_section)) {
+            val statusBox = LinearLayout(this@SettingsActivity).apply {
+                orientation = LinearLayout.VERTICAL
+                background = roundedDrawable(pal.innerBg, 12f, this@SettingsActivity, pal.hairline, 1f)
+                setPadding(
+                    dp(this@SettingsActivity, 12f),
+                    dp(this@SettingsActivity, 10f),
+                    dp(this@SettingsActivity, 12f),
+                    dp(this@SettingsActivity, 10f)
+                )
+            }
+            tvCameraTotal = TextView(this@SettingsActivity).apply {
+                text = ""
+                setTextColor(accentTitle)
+                textSize = 14f
+                setTypeface(typeface, Typeface.BOLD)
+                textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+            }
             tvCameraStatus = TextView(this@SettingsActivity).apply {
                 text = ""
                 setTextColor(pal.textSecondary)
                 textSize = 12f
                 textAlignment = View.TEXT_ALIGNMENT_VIEW_START
-                setPadding(0, 0, 0, dp(this@SettingsActivity, 10f))
+                setPadding(0, dp(this@SettingsActivity, 4f), 0, 0)
             }
-            addView(tvCameraStatus)
+            statusBox.addView(tvCameraTotal)
+            statusBox.addView(tvCameraStatus)
+            addView(statusBox, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(this@SettingsActivity, 10f) })
 
-            val btnRefreshCameras = MaterialButton(this@SettingsActivity).apply {
-                text = getString(R.string.settings_cameras_refresh)
+            val btnTestVisibility = MaterialButton(this@SettingsActivity).apply {
+                text = getString(R.string.settings_cameras_test_visibility)
                 setIconResource(R.drawable.ic_speed_camera)
                 iconTint = ColorStateList.valueOf(pal.gold)
                 backgroundTintList = null
                 background = emeraldGradientDrawable(14f, this@SettingsActivity, 0x55D8B46A, 1f)
                 setTextColor(textDark)
+                cornerRadius = dp(this@SettingsActivity, 14f)
+                setOnClickListener {
+                    prefs.showSpeedCameras = true
+                    val stats = app.cameraStore.reload()
+                    refreshCameraStatus(app)
+                    val nf = java.text.NumberFormat.getIntegerInstance(Locale.getDefault())
+                    val importedTotal = stats.importedCount + stats.personalCount
+                    Toast.makeText(
+                        this@SettingsActivity,
+                        getString(
+                            R.string.settings_cameras_reloaded_fmt,
+                            nf.format(stats.totalActive),
+                            nf.format(stats.builtInCount),
+                            nf.format(importedTotal)
+                        ),
+                        Toast.LENGTH_LONG
+                    ).show()
+                    startActivity(Intent(this@SettingsActivity, MainActivity::class.java).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                        putExtra(MainActivity.EXTRA_TEST_CAMERA_VISIBILITY, true)
+                    })
+                    finish()
+                }
+            }
+            addView(btnTestVisibility)
+
+            val btnRefreshCameras = MaterialButton(this@SettingsActivity, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply {
+                text = getString(R.string.settings_cameras_refresh)
+                setTextColor(accentTitle)
+                strokeColor = ColorStateList.valueOf(pal.stroke)
                 cornerRadius = dp(this@SettingsActivity, 14f)
             }
             btnRefreshCameras.setOnClickListener {
@@ -635,7 +714,10 @@ class SettingsActivity : AppCompatActivity() {
                     btnRefreshCameras.isEnabled = true
                 }
             }
-            addView(btnRefreshCameras)
+            addView(btnRefreshCameras, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(this@SettingsActivity, 8f) })
 
             val btnManageCameras = MaterialButton(this@SettingsActivity, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply {
                 text = getString(R.string.settings_cameras_manage)
@@ -647,7 +729,7 @@ class SettingsActivity : AppCompatActivity() {
             addView(btnManageCameras, LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = dp(this@SettingsActivity, 8f) })
+            ).apply { topMargin = dp(this@SettingsActivity, 6f) })
 
             val ioRow = LinearLayout(this@SettingsActivity).apply {
                 orientation = LinearLayout.HORIZONTAL
@@ -669,7 +751,7 @@ class SettingsActivity : AppCompatActivity() {
                 cornerRadius = dp(this@SettingsActivity, 14f)
                 textSize = 12f
                 setOnClickListener {
-                    importCamerasLauncher.launch(arrayOf("application/json", "text/csv", "text/plain", "*/*"))
+                    importCamerasLauncher.launch(arrayOf("*/*"))
                 }
             }
             ioRow.addView(btnExport, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
@@ -682,6 +764,14 @@ class SettingsActivity : AppCompatActivity() {
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply { topMargin = dp(this@SettingsActivity, 6f) })
+
+            addView(TextView(this@SettingsActivity).apply {
+                text = getString(R.string.settings_cameras_formats_hint)
+                setTextColor(pal.textSecondary)
+                textSize = 11f
+                textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+                setPadding(0, dp(this@SettingsActivity, 6f), 0, 0)
+            })
         }
         addCard(camerasCard)
         refreshCameraStatus(app)
@@ -1029,6 +1119,17 @@ class SettingsActivity : AppCompatActivity() {
             })
         })
 
+        // About & Data Licenses Card (MapAtlas CC BY 4.0, SpeedCams.world / OSM ODbL 1.0, OpenFreeMap, TomTom)
+        addCard(card(getString(R.string.settings_licenses_title)) {
+            addView(TextView(this@SettingsActivity).apply {
+                text = getString(R.string.settings_licenses_body)
+                setTextColor(pal.textSecondary)
+                textSize = 12f
+                lineHeight = dp(this@SettingsActivity, 18f)
+                textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+            })
+        })
+
         // Advanced / TomTom API Key (never exposes bundled default key)
         val apiKeyEdit = EditText(this).apply {
             setText(prefs.customTomtomApiKey)
@@ -1209,21 +1310,35 @@ class SettingsActivity : AppCompatActivity() {
     }
 
     private fun refreshCameraStatus(app: SahlMapsApp) {
-        if (!::tvCameraStatus.isInitialized) return
-        val osmCount = app.cameraStore.getOsmCameras().size
-        val customCount = app.cameraStore.getCustomCameras().size
+        if (!::tvCameraStatus.isInitialized || !::tvCameraTotal.isInitialized) return
+        val stats = app.cameraStore.getStats()
+        val nf = java.text.NumberFormat.getIntegerInstance(Locale.getDefault())
+        val importedTotal = stats.importedCount + stats.personalCount
         val lastMs = app.cameraStore.lastOsmRefreshMs()
         val updatedLabel = if (lastMs > 0L) {
             SimpleDateFormat("dd MMM yyyy", Locale.getDefault()).format(Date(lastMs))
         } else {
             getString(R.string.settings_cameras_never)
         }
-        tvCameraStatus.text = getString(
-            R.string.settings_cameras_last_updated_fmt,
-            osmCount,
-            customCount,
-            updatedLabel
+        val layerState = getString(
+            if (app.prefs.showSpeedCameras) R.string.settings_cameras_layer_on
+            else R.string.settings_cameras_layer_off
         )
+        tvCameraTotal.text = getString(
+            R.string.settings_cameras_summary_total_fmt,
+            nf.format(stats.totalActive)
+        )
+        tvCameraStatus.text = buildString {
+            append(
+                getString(
+                    R.string.settings_cameras_summary_breakdown_fmt,
+                    nf.format(stats.builtInCount),
+                    nf.format(importedTotal)
+                )
+            )
+            append("\n")
+            append(getString(R.string.settings_cameras_summary_meta_fmt, layerState, updatedLabel))
+        }
     }
 
     private fun showManageCamerasDialog(app: SahlMapsApp, pal: SahlUiPalette) {
