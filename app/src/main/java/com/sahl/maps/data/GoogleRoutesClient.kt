@@ -138,6 +138,7 @@ class GoogleRoutesClient {
                 put("travelMode", modeStr)
                 if (travelMode == TravelMode.CAR) {
                     put("routingPreference", "TRAFFIC_AWARE")
+                    put("extraComputations", JSONArray().put("TRAFFIC_ON_POLYLINE"))
                     put("routeModifiers", JSONObject().apply {
                         put("avoidTolls", avoidTolls)
                         put("avoidHighways", avoidHighways)
@@ -315,11 +316,11 @@ class GoogleRoutesClient {
                     }
                 }
 
-                // Traffic speed reading intervals
+                // Traffic speed reading intervals (route-level travelAdvisory preferred; leg-level fallback)
                 val trafficSections = mutableListOf<TrafficSection>()
-                val intervals = r.optJSONObject("travelAdvisory")?.optJSONArray("speedReadingIntervals")
-                if (intervals != null) {
-                    val lastIdx = points.lastIndex
+                val lastIdx = points.lastIndex
+                fun appendSpeedIntervals(intervals: JSONArray?) {
+                    if (intervals == null) return
                     for (ti in 0 until intervals.length()) {
                         val iv = intervals.optJSONObject(ti) ?: continue
                         val startIdx = iv.optInt("startPolylinePointIndex", 0).coerceIn(0, lastIdx)
@@ -335,6 +336,20 @@ class GoogleRoutesClient {
                                     delaySeconds = (trafficDelaySec * ratio).toInt()
                                 )
                             )
+                        }
+                    }
+                }
+                val routeIntervals = r.optJSONObject("travelAdvisory")?.optJSONArray("speedReadingIntervals")
+                if (routeIntervals != null && routeIntervals.length() > 0) {
+                    appendSpeedIntervals(routeIntervals)
+                } else {
+                    val advisoryLegs = r.optJSONArray("legs")
+                    if (advisoryLegs != null) {
+                        for (li in 0 until advisoryLegs.length()) {
+                            val legIntervals = advisoryLegs.optJSONObject(li)
+                                ?.optJSONObject("travelAdvisory")
+                                ?.optJSONArray("speedReadingIntervals")
+                            appendSpeedIntervals(legIntervals)
                         }
                     }
                 }

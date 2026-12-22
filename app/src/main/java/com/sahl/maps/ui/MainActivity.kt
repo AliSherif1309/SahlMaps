@@ -4216,6 +4216,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
                         formatEtaPillLabel(st.alternatives, alt, isSelected)
                     }
                     MapRouteRenderer.ensureAltRouteLayersOrdered(style)
+                    MapRouteRenderer.ensureRouteTrafficLayersOrdered(style)
                     MapRouteRenderer.ensureCameraLayerOnTop(style)
                     refreshIncidentsForVisibleBounds(force = false)
                 }

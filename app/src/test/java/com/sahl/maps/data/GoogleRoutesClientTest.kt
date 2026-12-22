@@ -50,6 +50,9 @@ class GoogleRoutesClientTest {
         val obj = JSONObject(raw)
         assertEquals("DRIVE", obj.getString("travelMode"))
         assertEquals("TRAFFIC_AWARE", obj.getString("routingPreference"))
+        val extra = obj.getJSONArray("extraComputations")
+        assertEquals(1, extra.length())
+        assertEquals("TRAFFIC_ON_POLYLINE", extra.getString(0))
         assertTrue(obj.getBoolean("computeAlternativeRoutes"))
         assertEquals("ar", obj.getString("languageCode"))
         assertEquals("METRIC", obj.getString("units"))
@@ -71,6 +74,7 @@ class GoogleRoutesClientTest {
         val obj = JSONObject(raw)
         assertEquals("WALK", obj.getString("travelMode"))
         assertFalse(obj.has("routingPreference"))
+        assertFalse(obj.has("extraComputations"))
         assertFalse(obj.has("routeModifiers"))
         assertEquals("en", obj.getString("languageCode"))
     }

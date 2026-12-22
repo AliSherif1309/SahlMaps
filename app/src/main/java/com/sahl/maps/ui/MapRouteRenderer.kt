@@ -32,6 +32,7 @@ import com.sahl.maps.data.PlaceResult
 import com.sahl.maps.data.RoadReport
 import com.sahl.maps.data.RoutePlan
 import com.sahl.maps.data.SahlMapStyles
+import com.sahl.maps.data.TrafficSection
 import com.sahl.maps.nav.AlternativeRoutePolicy
 import com.sahl.maps.nav.GeoMath
 import org.maplibre.android.maps.Style
@@ -122,15 +123,15 @@ object MapRouteRenderer {
     private const val LYR_ROUTE_SHADOW = "sahl-route-shadow"
     private const val LYR_ROUTE_GLOW = "sahl-route-glow"
     internal const val LYR_ROUTE_CASING = "sahl-route-casing"
-    private const val LYR_ROUTE_CLEAR = "sahl-route-clear"
-    private const val LYR_ROUTE_MOD = "sahl-route-mod"
-    private const val LYR_ROUTE_SLOW = "sahl-route-slow"
-    private const val LYR_ROUTE_HEAVY = "sahl-route-heavy"
-    private const val LYR_ROUTE_SHEEN = "sahl-route-sheen"
-    private const val LYR_ROUTE_CHEVRONS = "sahl-route-chevrons"
-    private const val LYR_TURN_ARROW_SHADOW = "sahl-turn-arrow-shadow"
-    private const val LYR_TURN_ARROW_LINE = "sahl-turn-arrow-line"
-    private const val LYR_TURN_ARROW_HEAD = "sahl-turn-arrow-head"
+    internal const val LYR_ROUTE_CLEAR = "sahl-route-clear"
+    internal const val LYR_ROUTE_MOD = "sahl-route-mod"
+    internal const val LYR_ROUTE_SLOW = "sahl-route-slow"
+    internal const val LYR_ROUTE_HEAVY = "sahl-route-heavy"
+    internal const val LYR_ROUTE_SHEEN = "sahl-route-sheen"
+    internal const val LYR_ROUTE_CHEVRONS = "sahl-route-chevrons"
+    internal const val LYR_TURN_ARROW_SHADOW = "sahl-turn-arrow-shadow"
+    internal const val LYR_TURN_ARROW_LINE = "sahl-turn-arrow-line"
+    internal const val LYR_TURN_ARROW_HEAD = "sahl-turn-arrow-head"
     const val LYR_ALT_ETA_PILLS = "sahl-alt-eta-pills"
     const val LYR_INCIDENTS = "sahl-incidents"
     const val LYR_REPORTS = "sahl-reports"
@@ -156,7 +157,30 @@ object MapRouteRenderer {
         LYR_ALT_FORK_DOT,
         LYR_ALT_ETA_PILLS
     )
-    private val ACTIVE_ROUTE_CORE_LAYER_IDS: List<String> = listOf(
+    internal val ROUTE_TRAFFIC_LAYER_IDS: List<String> = listOf(
+        LYR_ROUTE_MOD,
+        LYR_ROUTE_SLOW,
+        LYR_ROUTE_HEAVY
+    )
+    private val ROUTE_ABOVE_TRAFFIC_ANCHOR_IDS: List<String> = listOf(
+        LYR_ROUTE_SHEEN,
+        LYR_ROUTE_CHEVRONS,
+        LYR_TURN_ARROW_SHADOW,
+        LYR_TURN_ARROW_LINE,
+        LYR_TURN_ARROW_HEAD,
+        LYR_USER_HALO,
+        LYR_USER_CONE,
+        LYR_USER_CHEVRON
+    )
+    private val TURN_AND_PUCK_LAYER_IDS: List<String> = listOf(
+        LYR_TURN_ARROW_SHADOW,
+        LYR_TURN_ARROW_LINE,
+        LYR_TURN_ARROW_HEAD,
+        LYR_USER_HALO,
+        LYR_USER_CONE,
+        LYR_USER_CHEVRON
+    )
+    internal val ACTIVE_ROUTE_CORE_LAYER_IDS: List<String> = listOf(
         LYR_ROUTE_CASING,
         LYR_ROUTE_CLEAR,
         LYR_ROUTE_MOD,
@@ -262,6 +286,65 @@ object MapRouteRenderer {
         )
     }
 
+    internal data class RouteTrafficLayerPlacement(
+        val alreadyOptimal: Boolean,
+        val belowLayerId: String?,
+        val aboveLayerId: String?,
+        val activeRouteNeedsReorder: Boolean
+    )
+
+    /**
+     * Pure z-order planner ensuring active route traffic bands ([LYR_ROUTE_MOD],
+     * [LYR_ROUTE_SLOW], [LYR_ROUTE_HEAVY]) are ALWAYS ordered strictly ABOVE
+     * [LYR_ROUTE_CLEAR] (emerald active route line) in ascending severity order
+     * (`MOD < SLOW < HEAVY`) and strictly BELOW turn arrows & the navigation puck.
+     */
+    internal fun resolveRouteTrafficLayerPlacement(layerIds: List<String>): RouteTrafficLayerPlacement {
+        val clearIdx = layerIds.indexOf(LYR_ROUTE_CLEAR)
+        val modIdx = layerIds.indexOf(LYR_ROUTE_MOD)
+        val slowIdx = layerIds.indexOf(LYR_ROUTE_SLOW)
+        val heavyIdx = layerIds.indexOf(LYR_ROUTE_HEAVY)
+        val firstTurnOrPuckIdx = TURN_AND_PUCK_LAYER_IDS
+            .map { layerIds.indexOf(it) }
+            .filter { it >= 0 }
+            .minOrNull() ?: Int.MAX_VALUE
+        val firstTurnOrPuckId = if (firstTurnOrPuckIdx < layerIds.size) layerIds[firstTurnOrPuckIdx] else null
+
+        if (clearIdx >= 0 && clearIdx > firstTurnOrPuckIdx) {
+            return RouteTrafficLayerPlacement(
+                alreadyOptimal = false,
+                belowLayerId = firstTurnOrPuckId,
+                aboveLayerId = null,
+                activeRouteNeedsReorder = true
+            )
+        }
+
+        val allPresent = modIdx >= 0 && slowIdx >= 0 && heavyIdx >= 0
+        val strictlyAboveClear = clearIdx >= 0 && modIdx > clearIdx
+        val ascendingSeverity = allPresent && modIdx < slowIdx && slowIdx < heavyIdx
+        val strictlyBelowTurnAndPuck = allPresent && heavyIdx < firstTurnOrPuckIdx
+
+        val anchorAboveClear = if (clearIdx >= 0) {
+            ROUTE_ABOVE_TRAFFIC_ANCHOR_IDS
+                .map { id -> id to layerIds.indexOf(id) }
+                .filter { (_, idx) -> idx > clearIdx }
+                .minByOrNull { (_, idx) -> idx }
+                ?.first
+        } else {
+            firstTurnOrPuckId
+        }
+        val anchorIdx = anchorAboveClear?.let { layerIds.indexOf(it) } ?: Int.MAX_VALUE
+        val belowAnchor = allPresent && heavyIdx < anchorIdx
+
+        val optimal = allPresent && strictlyAboveClear && ascendingSeverity && strictlyBelowTurnAndPuck && belowAnchor
+        return RouteTrafficLayerPlacement(
+            alreadyOptimal = optimal,
+            belowLayerId = anchorAboveClear,
+            aboveLayerId = if (clearIdx >= 0) LYR_ROUTE_CLEAR else null,
+            activeRouteNeedsReorder = false
+        )
+    }
+
     internal data class CameraLayerPlacement(
         val alreadyOptimal: Boolean,
         val belowLayerId: String?
@@ -319,25 +402,97 @@ object MapRouteRenderer {
         return base * com.sahl.maps.data.MapsPrefs.clampPuckSizeScale(userScale)
     }
 
-    private data class CachedTrafficSection(
+    internal data class RouteTrafficSpan(
         val startIdx: Int,
         val endIdx: Int,
         val level: CongestionLevel
     )
 
+    internal data class TrimmedTrafficBands(
+        val moderate: List<List<GeoPoint>>,
+        val slow: List<List<GeoPoint>>,
+        val heavy: List<List<GeoPoint>>,
+        val signature: String
+    )
+
+    internal fun mapTrafficSectionsToSmoothed(
+        rawSections: List<TrafficSection>,
+        origToSmoothed: IntArray,
+        smoothedSize: Int
+    ): List<RouteTrafficSpan> {
+        if (rawSections.isEmpty() || origToSmoothed.isEmpty() || smoothedSize < 2) return emptyList()
+        val maxOrigIdx = origToSmoothed.lastIndex
+        val maxSmoothIdx = smoothedSize - 1
+        return rawSections.mapNotNull { sec ->
+            if (sec.level == CongestionLevel.CLEAR) return@mapNotNull null
+            val sRaw = sec.startPointIndex.coerceIn(0, maxOrigIdx)
+            val eRaw = sec.endPointIndex.coerceIn(sRaw, maxOrigIdx)
+            val sSmooth = origToSmoothed[sRaw].coerceIn(0, maxSmoothIdx)
+            val eSmooth = origToSmoothed[eRaw].coerceIn(sSmooth, maxSmoothIdx)
+            if (eSmooth - sSmooth < 1) null else RouteTrafficSpan(sSmooth, eSmooth, sec.level)
+        }
+    }
+
+    internal fun buildTrimmedTrafficBands(
+        smoothedPoints: List<GeoPoint>,
+        trafficSections: List<RouteTrafficSpan>,
+        splitSegmentIndex: Int,
+        splitPoint: GeoPoint?
+    ): TrimmedTrafficBands {
+        if (smoothedPoints.size < 2 || trafficSections.isEmpty()) {
+            return TrimmedTrafficBands(emptyList(), emptyList(), emptyList(), "")
+        }
+        val maxIdx = smoothedPoints.lastIndex
+        val clampedSplit = splitSegmentIndex.coerceIn(0, maxIdx)
+        val modList = ArrayList<List<GeoPoint>>(trafficSections.size)
+        val slowList = ArrayList<List<GeoPoint>>(trafficSections.size)
+        val heavyList = ArrayList<List<GeoPoint>>(trafficSections.size)
+        val sigBuilder = StringBuilder()
+
+        for (sec in trafficSections) {
+            val segGeo = if (splitPoint != null) {
+                sliceTrafficSegment(smoothedPoints, sec.startIdx, sec.endIdx, clampedSplit, splitPoint)
+            } else {
+                val start = sec.startIdx.coerceIn(clampedSplit, maxIdx)
+                val end = sec.endIdx.coerceIn(start, maxIdx)
+                if (end - start >= 1) smoothedPoints.subList(start, end + 1) else null
+            }
+            if (segGeo != null && segGeo.size >= 2) {
+                val activeStart = if (sec.startIdx <= clampedSplit) clampedSplit else sec.startIdx
+                sigBuilder.append(sec.level.ordinal).append(':').append(activeStart).append('-').append(sec.endIdx).append(';')
+                when (sec.level) {
+                    CongestionLevel.MODERATE -> modList.add(segGeo)
+                    CongestionLevel.SLOW -> slowList.add(segGeo)
+                    CongestionLevel.HEAVY -> heavyList.add(segGeo)
+                    CongestionLevel.CLEAR -> Unit
+                }
+            }
+        }
+        return TrimmedTrafficBands(
+            moderate = modList,
+            slow = slowList,
+            heavy = heavyList,
+            signature = sigBuilder.toString()
+        )
+    }
+
     private data class RouteGeometryCache(
         val key: String,
+        val geomKey: String,
+        val trafficKey: String,
         val rawPoints: List<GeoPoint>,
         val smoothedPoints: List<GeoPoint>,
         val smoothedMapLibrePts: List<Point>,
         val smoothedCumulativeDistances: DoubleArray,
         val origToSmoothed: IntArray,
-        val trafficSections: List<CachedTrafficSection>
+        val trafficSections: List<RouteTrafficSpan>
     )
 
     private class StyleRenderState {
         var routeCache: RouteGeometryCache? = null
         var lastRouteKey: String = ""
+        var lastGeomKey: String = ""
+        var lastTrafficKey: String = ""
         var lastAltsSig: String = ""
         var lastAltClipBucket: Int = -1
         var lastAltClippedSig: String = ""
@@ -390,31 +545,68 @@ object MapRouteRenderer {
         return cum
     }
 
-    private fun buildRouteKey(route: RoutePlan, validRoutePts: List<GeoPoint>): String {
+    private fun buildGeomKey(validRoutePts: List<GeoPoint>): String {
         val firstPt = validRoutePts.first()
         val lastPt = validRoutePts.last()
-        val trafficHash = route.trafficSections.hashCode()
-        return "${validRoutePts.size}:${firstPt.lat}:${firstPt.lon}:${lastPt.lat}:${lastPt.lon}:$trafficHash"
+        return "${validRoutePts.size}:${firstPt.lat}:${firstPt.lon}:${lastPt.lat}:${lastPt.lon}"
+    }
+
+    private fun buildTrafficKey(trafficSections: List<TrafficSection>): String {
+        if (trafficSections.isEmpty()) return ""
+        val sb = StringBuilder(trafficSections.size * 12)
+        for (sec in trafficSections) {
+            if (sec.level == CongestionLevel.CLEAR) continue
+            sb.append(sec.level.ordinal).append(':').append(sec.startPointIndex).append('-').append(sec.endPointIndex).append(';')
+        }
+        return sb.toString()
+    }
+
+    private fun buildRouteKey(route: RoutePlan, validRoutePts: List<GeoPoint>): String {
+        val geomKey = buildGeomKey(validRoutePts)
+        val trafficKey = buildTrafficKey(route.trafficSections)
+        return "$geomKey|$trafficKey"
     }
 
     private fun getOrBuildRouteCache(st: StyleRenderState, route: RoutePlan, validRoutePts: List<GeoPoint>): RouteGeometryCache {
-        val routeKey = buildRouteKey(route, validRoutePts)
+        val geomKey = buildGeomKey(validRoutePts)
+        val trafficKey = buildTrafficKey(route.trafficSections)
+        val routeKey = "$geomKey|$trafficKey"
         val existing = st.routeCache
         if (existing != null && existing.key == routeKey) return existing
+        if (existing != null && existing.geomKey == geomKey) {
+            val updatedTraffic = mapTrafficSectionsToSmoothed(
+                rawSections = route.trafficSections,
+                origToSmoothed = existing.origToSmoothed,
+                smoothedSize = existing.smoothedPoints.size
+            )
+            val refreshed = existing.copy(
+                key = routeKey,
+                trafficKey = trafficKey,
+                trafficSections = updatedTraffic
+            )
+            st.routeCache = refreshed
+            return refreshed
+        }
         val smoothed = smoothRouteCorners(validRoutePts)
         val mlPts = smoothed.points.map { Point.fromLngLat(it.lon, it.lat) }
         val cumDist = computeCumulativeDistances(smoothed.points)
         val origToSmoothed = smoothed.originalToSmoothedIndex
-        val maxSmoothIdx = smoothed.points.lastIndex
-        val traffic = route.trafficSections.mapNotNull { sec ->
-            if (sec.level == CongestionLevel.CLEAR) return@mapNotNull null
-            val sRaw = sec.startPointIndex.coerceIn(0, origToSmoothed.lastIndex)
-            val eRaw = sec.endPointIndex.coerceIn(sRaw, origToSmoothed.lastIndex)
-            val sSmooth = origToSmoothed[sRaw].coerceIn(0, maxSmoothIdx)
-            val eSmooth = origToSmoothed[eRaw].coerceIn(sSmooth, maxSmoothIdx)
-            if (eSmooth - sSmooth < 1) null else CachedTrafficSection(sSmooth, eSmooth, sec.level)
-        }
-        val built = RouteGeometryCache(routeKey, validRoutePts, smoothed.points, mlPts, cumDist, origToSmoothed, traffic)
+        val traffic = mapTrafficSectionsToSmoothed(
+            rawSections = route.trafficSections,
+            origToSmoothed = origToSmoothed,
+            smoothedSize = smoothed.points.size
+        )
+        val built = RouteGeometryCache(
+            key = routeKey,
+            geomKey = geomKey,
+            trafficKey = trafficKey,
+            rawPoints = validRoutePts,
+            smoothedPoints = smoothed.points,
+            smoothedMapLibrePts = mlPts,
+            smoothedCumulativeDistances = cumDist,
+            origToSmoothed = origToSmoothed,
+            trafficSections = traffic
+        )
         st.routeCache = built
         return built
     }
@@ -462,9 +654,9 @@ object MapRouteRenderer {
             val e = span.endFrac.coerceIn(s, 1.0)
             if (e - s < 0.0002) continue
             val hex = when (span.level) {
-                CongestionLevel.MODERATE -> "#F59E0B"
-                CongestionLevel.SLOW -> "#F97316"
-                CongestionLevel.HEAVY -> "#EF4444"
+                CongestionLevel.MODERATE -> NIGHT_ROUTE_MOD_COLOR
+                CongestionLevel.SLOW -> NIGHT_ROUTE_SLOW_COLOR
+                CongestionLevel.HEAVY -> NIGHT_ROUTE_HEAVY_COLOR
                 CongestionLevel.CLEAR -> continue
             }
             val cExpr = colorExpr(hex)
@@ -1826,6 +2018,190 @@ object MapRouteRenderer {
             iconRotationAlignment(Property.ICON_ROTATION_ALIGNMENT_VIEWPORT)
         )
 
+    private fun buildRouteCasingLayer(isDark: Boolean): LineLayer =
+        LineLayer(LYR_ROUTE_CASING, SRC_ROUTE_BASE).withProperties(
+            lineColor(if (isDark) NIGHT_ROUTE_CASING_COLOR else DAY_ROUTE_CASING_COLOR),
+            lineWidth(zoomWidthExpr(1.5f, 8 to 8.2f, 13 to 14.4f, 17 to 21.4f)),
+            lineCap(Property.LINE_CAP_ROUND),
+            lineJoin(Property.LINE_JOIN_ROUND)
+        )
+
+    private fun buildRouteClearLayer(isDark: Boolean): LineLayer =
+        LineLayer(LYR_ROUTE_CLEAR, SRC_ROUTE_BASE).withProperties(
+            lineColor(if (isDark) NIGHT_ROUTE_CLEAR_COLOR else DAY_ROUTE_CLEAR_COLOR),
+            lineWidth(zoomWidthExpr(1.5f, 8 to 5.2f, 13 to 10.2f, 17 to 15.6f)),
+            lineCap(Property.LINE_CAP_ROUND),
+            lineJoin(Property.LINE_JOIN_ROUND)
+        )
+
+    private fun buildRouteModLayer(isDark: Boolean): LineLayer {
+        val (modColor, _, _) = routeTrafficColors(isDark)
+        return LineLayer(LYR_ROUTE_MOD, SRC_ROUTE_TRAFFIC_MOD).withProperties(
+            lineColor(modColor),
+            lineWidth(zoomWidthExpr(1.5f, 8 to 5.2f, 13 to 10.2f, 17 to 15.6f)),
+            lineCap(Property.LINE_CAP_ROUND),
+            lineJoin(Property.LINE_JOIN_ROUND)
+        )
+    }
+
+    private fun buildRouteSlowLayer(isDark: Boolean): LineLayer {
+        val (_, slowColor, _) = routeTrafficColors(isDark)
+        return LineLayer(LYR_ROUTE_SLOW, SRC_ROUTE_TRAFFIC_SLOW).withProperties(
+            lineColor(slowColor),
+            lineWidth(zoomWidthExpr(1.5f, 8 to 5.2f, 13 to 10.2f, 17 to 15.6f)),
+            lineCap(Property.LINE_CAP_ROUND),
+            lineJoin(Property.LINE_JOIN_ROUND)
+        )
+    }
+
+    private fun buildRouteHeavyLayer(isDark: Boolean): LineLayer {
+        val (_, _, heavyColor) = routeTrafficColors(isDark)
+        return LineLayer(LYR_ROUTE_HEAVY, SRC_ROUTE_TRAFFIC_HEAVY).withProperties(
+            lineColor(heavyColor),
+            lineWidth(zoomWidthExpr(1.5f, 8 to 5.2f, 13 to 10.2f, 17 to 15.6f)),
+            lineCap(Property.LINE_CAP_ROUND),
+            lineJoin(Property.LINE_JOIN_ROUND)
+        )
+    }
+
+    private fun buildRouteSheenLayer(isDark: Boolean): LineLayer =
+        LineLayer(LYR_ROUTE_SHEEN, SRC_ROUTE_BASE).withProperties(
+            lineColor("#FFFFFF"),
+            lineOpacity(if (isDark) 0.28f else 0.42f),
+            lineWidth(zoomWidthExpr(1.5f, 8 to 1.4f, 13 to 2.8f, 17 to 4.4f)),
+            lineBlur(1.2f),
+            lineCap(Property.LINE_CAP_ROUND),
+            lineJoin(Property.LINE_JOIN_ROUND)
+        )
+
+    private fun buildRouteChevronsLayer(): SymbolLayer =
+        SymbolLayer(LYR_ROUTE_CHEVRONS, SRC_ROUTE_BASE).withProperties(
+            symbolPlacement(Property.SYMBOL_PLACEMENT_LINE),
+            symbolSpacing(80f),
+            iconImage(IMG_ROUTE_CHEVRON),
+            iconSize(zoomWidthExpr(1.5f, 13 to 0.26f, 15 to 0.34f, 17 to 0.42f, 19 to 0.50f)),
+            iconOpacity(0.72f),
+            iconRotationAlignment(Property.ICON_ROTATION_ALIGNMENT_MAP),
+            iconPitchAlignment(Property.ICON_PITCH_ALIGNMENT_MAP),
+            iconAllowOverlap(false),
+            iconIgnorePlacement(true)
+        ).apply { minZoom = 13.5f }
+
+    private fun buildTurnArrowShadowLayer(): LineLayer =
+        LineLayer(LYR_TURN_ARROW_SHADOW, SRC_TURN_ARROW_LINE).withProperties(
+            lineColor("#05241C"),
+            lineOpacity(0f),
+            lineWidth(zoomWidthExpr(1.5f, 13 to 10.0f, 16 to 14.5f, 18 to 19.5f)),
+            lineBlur(0.6f),
+            lineCap(Property.LINE_CAP_ROUND),
+            lineJoin(Property.LINE_JOIN_ROUND)
+        ).apply {
+            lineOpacityTransition = TransitionOptions(TURN_ARROW_OPACITY_TRANSITION_MS, 0)
+        }
+
+    private fun buildTurnArrowLineLayer(): LineLayer =
+        LineLayer(LYR_TURN_ARROW_LINE, SRC_TURN_ARROW_LINE).withProperties(
+            lineColor("#FFFFFF"),
+            lineOpacity(0f),
+            lineWidth(zoomWidthExpr(1.5f, 13 to 5.4f, 16 to 8.4f, 18 to 11.8f)),
+            lineCap(Property.LINE_CAP_ROUND),
+            lineJoin(Property.LINE_JOIN_ROUND)
+        ).apply {
+            lineOpacityTransition = TransitionOptions(TURN_ARROW_OPACITY_TRANSITION_MS, 0)
+        }
+
+    private fun buildTurnArrowHeadLayer(): SymbolLayer =
+        SymbolLayer(LYR_TURN_ARROW_HEAD, SRC_TURN_ARROW_HEAD).withProperties(
+            iconImage(IMG_TURN_ARROW_HEAD),
+            iconOpacity(0f),
+            iconSize(Expression.coalesce(Expression.get("scale"), Expression.literal(TURN_ARROW_SCALE_MIN))),
+            iconRotate(Expression.coalesce(Expression.get("bearing"), Expression.literal(0.0))),
+            iconRotationAlignment(Property.ICON_ROTATION_ALIGNMENT_MAP),
+            iconPitchAlignment(Property.ICON_PITCH_ALIGNMENT_MAP),
+            iconAllowOverlap(true),
+            iconIgnorePlacement(true)
+        ).apply {
+            iconOpacityTransition = TransitionOptions(TURN_ARROW_OPACITY_TRANSITION_MS, 0)
+        }
+
+    private fun buildFreshActiveRouteCoreLayers(isDark: Boolean): List<Layer> = listOf(
+        buildRouteCasingLayer(isDark),
+        buildRouteClearLayer(isDark),
+        buildRouteModLayer(isDark),
+        buildRouteSlowLayer(isDark),
+        buildRouteHeavyLayer(isDark),
+        buildRouteSheenLayer(isDark),
+        buildRouteChevronsLayer(),
+        buildTurnArrowShadowLayer(),
+        buildTurnArrowLineLayer(),
+        buildTurnArrowHeadLayer()
+    )
+
+    /**
+     * Guarantees active route traffic-overlay layers ([LYR_ROUTE_MOD], [LYR_ROUTE_SLOW],
+     * [LYR_ROUTE_HEAVY]) are ALWAYS ordered strictly ABOVE [LYR_ROUTE_CLEAR] (emerald active
+     * route line) and strictly BELOW the turn arrow & navigation puck — on both Phone and
+     * Android Auto, after every style load/switch.
+     */
+    fun ensureRouteTrafficLayersOrdered(style: Style) {
+        runOnMainIfLoaded(style) {
+            addSourceIfMissing(style, GeoJsonSource(SRC_ROUTE_BASE))
+            addSourceIfMissing(style, GeoJsonSource(SRC_ROUTE_TRAFFIC_MOD))
+            addSourceIfMissing(style, GeoJsonSource(SRC_ROUTE_TRAFFIC_SLOW))
+            addSourceIfMissing(style, GeoJsonSource(SRC_ROUTE_TRAFFIC_HEAVY))
+
+            val layerIds = runCatching { style.layers.map { it.id } }.getOrDefault(emptyList())
+            val plan = resolveRouteTrafficLayerPlacement(layerIds)
+            if (plan.alreadyOptimal) return@runOnMainIfLoaded
+
+            val st = stateFor(style)
+            val isDark = st.lastRouteThemeIsDark ?: true
+            runCatching {
+                if (plan.activeRouteNeedsReorder || style.getLayer(LYR_ROUTE_CLEAR) == null) {
+                    val anchor = plan.belowLayerId
+                        ?: listOf(LYR_INCIDENTS, LYR_REPORTS, LYR_CAMERAS, LYR_USER_HALO, LYR_USER_CHEVRON)
+                            .firstOrNull { style.getLayer(it) != null }
+                    for (id in ACTIVE_ROUTE_CORE_LAYER_IDS) {
+                        if (style.getLayer(id) != null) style.removeLayer(id)
+                    }
+                    for (layer in buildFreshActiveRouteCoreLayers(isDark)) {
+                        if (anchor != null && style.getLayer(anchor) != null) {
+                            style.addLayerBelow(layer, anchor)
+                        } else {
+                            style.addLayer(layer)
+                        }
+                    }
+                    return@runCatching
+                }
+
+                for (id in ROUTE_TRAFFIC_LAYER_IDS) {
+                    if (style.getLayer(id) != null) style.removeLayer(id)
+                }
+                val freshTrafficLayers: List<Layer> = listOf(
+                    buildRouteModLayer(isDark),
+                    buildRouteSlowLayer(isDark),
+                    buildRouteHeavyLayer(isDark)
+                )
+                val below = plan.belowLayerId?.takeIf { style.getLayer(it) != null }
+                if (below != null) {
+                    for (layer in freshTrafficLayers) {
+                        style.addLayerBelow(layer, below)
+                    }
+                } else {
+                    var prevId = LYR_ROUTE_CLEAR
+                    for (layer in freshTrafficLayers) {
+                        if (style.getLayer(prevId) != null) {
+                            style.addLayerAbove(layer, prevId)
+                        } else {
+                            style.addLayer(layer)
+                        }
+                        prevId = layer.id
+                    }
+                }
+            }
+        }
+    }
+
     /**
      * Guarantees all Sahl alternative-route layers ([LYR_ALT_ROUTES_CASING], [LYR_ALT_ROUTES],
      * [LYR_ALT_FORK_DOT], [LYR_ALT_ETA_PILLS]) sit strictly ABOVE all TomTom Vector & OpenFreeMap
@@ -1842,23 +2218,25 @@ object MapRouteRenderer {
                 style.layers.map { StyleLayerDescriptor(id = it.id, isSymbol = it is SymbolLayer) }
             }.getOrDefault(emptyList())
             val plan = resolveAltRouteLayerPlacement(descriptors)
-            if (plan.alreadyOptimal) return@runOnMainIfLoaded
+            if (plan.alreadyOptimal) {
+                ensureRouteTrafficLayersOrdered(style)
+                return@runOnMainIfLoaded
+            }
 
             val st = stateFor(style)
             val isDark = st.lastRouteThemeIsDark ?: true
             runCatching {
-                // If active route core itself was buried under TomTom traffic/buildings, lift it above them first.
+                // If active route core itself was buried under TomTom traffic/buildings, rebuild & lift it above them first.
                 if (plan.activeRouteNeedsRelift) {
                     val liftAnchor = plan.belowLayerId
                         ?: listOf(LYR_INCIDENTS, LYR_REPORTS, LYR_CAMERAS, LYR_USER_HALO, LYR_USER_CHEVRON)
                             .firstOrNull { style.getLayer(it) != null }
-                    val lifted = ArrayList<Layer>(ACTIVE_ROUTE_CORE_LAYER_IDS.size)
                     for (id in ACTIVE_ROUTE_CORE_LAYER_IDS) {
-                        val existing = style.getLayer(id) ?: continue
-                        style.removeLayer(id)
-                        lifted.add(existing)
+                        if (style.getLayer(id) != null) {
+                            style.removeLayer(id)
+                        }
                     }
-                    for (layer in lifted) {
+                    for (layer in buildFreshActiveRouteCoreLayers(isDark)) {
                         if (liftAnchor != null && style.getLayer(liftAnchor) != null) {
                             style.addLayerBelow(layer, liftAnchor)
                         } else {
@@ -1891,6 +2269,7 @@ object MapRouteRenderer {
                     }
                 }
             }
+            ensureRouteTrafficLayersOrdered(style)
         }
     }
 
@@ -2089,6 +2468,7 @@ object MapRouteRenderer {
             }
             if (style.getLayer(LYR_ROUTE_CASING) != null || style.getLayer(LYR_ALT_ROUTES) != null) {
                 ensureAltRouteLayersOrdered(style)
+                ensureRouteTrafficLayersOrdered(style)
             }
             if (style.getLayer(LYR_CAMERAS) != null) {
                 ensureCameraLayerOnTop(style)
@@ -2100,6 +2480,7 @@ object MapRouteRenderer {
         runOnMainIfLoaded(style) {
             if (style.getSource(SRC_ROUTE_BASE) != null && style.getLayer(LYR_USER_CHEVRON) != null) {
                 ensureAltRouteLayersOrdered(style)
+                ensureRouteTrafficLayersOrdered(style)
                 ensureCameraLayerOnTop(style)
                 return@runOnMainIfLoaded
             }
@@ -2214,110 +2595,10 @@ object MapRouteRenderer {
             addRouteLayer(buildAltForkDotLayer())
             addRouteLayer(buildAltEtaPillsLayer())
 
-            // High-contrast Active Route ribbon: wide dark casing (#071A15) -> vivid emerald/cyan core
-            addRouteLayer(
-                LineLayer(LYR_ROUTE_CASING, SRC_ROUTE_BASE).withProperties(
-                    lineColor(NIGHT_ROUTE_CASING_COLOR),
-                    lineWidth(zoomWidthExpr(1.5f, 8 to 8.2f, 13 to 14.4f, 17 to 21.4f)),
-                    lineCap(Property.LINE_CAP_ROUND),
-                    lineJoin(Property.LINE_JOIN_ROUND)
-                )
-            )
-            addRouteLayer(
-                LineLayer(LYR_ROUTE_CLEAR, SRC_ROUTE_BASE).withProperties(
-                    lineColor(NIGHT_ROUTE_CLEAR_COLOR),
-                    lineWidth(zoomWidthExpr(1.5f, 8 to 5.2f, 13 to 10.2f, 17 to 15.6f)),
-                    lineCap(Property.LINE_CAP_ROUND),
-                    lineJoin(Property.LINE_JOIN_ROUND)
-                )
-            )
-            addRouteLayer(
-                LineLayer(LYR_ROUTE_MOD, SRC_ROUTE_TRAFFIC_MOD).withProperties(
-                    lineColor(NIGHT_ROUTE_MOD_COLOR),
-                    lineWidth(zoomWidthExpr(1.5f, 8 to 5.2f, 13 to 10.2f, 17 to 15.6f)),
-                    lineCap(Property.LINE_CAP_ROUND),
-                    lineJoin(Property.LINE_JOIN_ROUND)
-                )
-            )
-            addRouteLayer(
-                LineLayer(LYR_ROUTE_SLOW, SRC_ROUTE_TRAFFIC_SLOW).withProperties(
-                    lineColor(NIGHT_ROUTE_SLOW_COLOR),
-                    lineWidth(zoomWidthExpr(1.5f, 8 to 5.2f, 13 to 10.2f, 17 to 15.6f)),
-                    lineCap(Property.LINE_CAP_ROUND),
-                    lineJoin(Property.LINE_JOIN_ROUND)
-                )
-            )
-            addRouteLayer(
-                LineLayer(LYR_ROUTE_HEAVY, SRC_ROUTE_TRAFFIC_HEAVY).withProperties(
-                    lineColor(NIGHT_ROUTE_HEAVY_COLOR),
-                    lineWidth(zoomWidthExpr(1.5f, 8 to 5.2f, 13 to 10.2f, 17 to 15.6f)),
-                    lineCap(Property.LINE_CAP_ROUND),
-                    lineJoin(Property.LINE_JOIN_ROUND)
-                )
-            )
-            // Soft centered specular highlight along the ribbon so the route reads as a glossy tube
-            addRouteLayer(
-                LineLayer(LYR_ROUTE_SHEEN, SRC_ROUTE_BASE).withProperties(
-                    lineColor("#FFFFFF"),
-                    lineOpacity(0.28f),
-                    lineWidth(zoomWidthExpr(1.5f, 8 to 1.4f, 13 to 2.8f, 17 to 4.4f)),
-                    lineBlur(1.2f),
-                    lineCap(Property.LINE_CAP_ROUND),
-                    lineJoin(Property.LINE_JOIN_ROUND)
-                )
-            )
-            addRouteLayer(
-                SymbolLayer(LYR_ROUTE_CHEVRONS, SRC_ROUTE_BASE).withProperties(
-                    symbolPlacement(Property.SYMBOL_PLACEMENT_LINE),
-                    symbolSpacing(80f),
-                    iconImage(IMG_ROUTE_CHEVRON),
-                    iconSize(zoomWidthExpr(1.5f, 13 to 0.26f, 15 to 0.34f, 17 to 0.42f, 19 to 0.50f)),
-                    iconOpacity(0.72f),
-                    iconRotationAlignment(Property.ICON_ROTATION_ALIGNMENT_MAP),
-                    iconPitchAlignment(Property.ICON_PITCH_ALIGNMENT_MAP),
-                    iconAllowOverlap(false),
-                    iconIgnorePlacement(true)
-                ).apply { minZoom = 13.5f }
-            )
-
-            // Precision curved junction turn arrow above route/traffic/chevrons, below user puck
-            addRouteLayer(
-                LineLayer(LYR_TURN_ARROW_SHADOW, SRC_TURN_ARROW_LINE).withProperties(
-                    lineColor("#05241C"),
-                    lineOpacity(0f),
-                    lineWidth(zoomWidthExpr(1.5f, 13 to 10.0f, 16 to 14.5f, 18 to 19.5f)),
-                    lineBlur(0.6f),
-                    lineCap(Property.LINE_CAP_ROUND),
-                    lineJoin(Property.LINE_JOIN_ROUND)
-                ).apply {
-                    lineOpacityTransition = TransitionOptions(TURN_ARROW_OPACITY_TRANSITION_MS, 0)
-                }
-            )
-            addRouteLayer(
-                LineLayer(LYR_TURN_ARROW_LINE, SRC_TURN_ARROW_LINE).withProperties(
-                    lineColor("#FFFFFF"),
-                    lineOpacity(0f),
-                    lineWidth(zoomWidthExpr(1.5f, 13 to 5.4f, 16 to 8.4f, 18 to 11.8f)),
-                    lineCap(Property.LINE_CAP_ROUND),
-                    lineJoin(Property.LINE_JOIN_ROUND)
-                ).apply {
-                    lineOpacityTransition = TransitionOptions(TURN_ARROW_OPACITY_TRANSITION_MS, 0)
-                }
-            )
-            addRouteLayer(
-                SymbolLayer(LYR_TURN_ARROW_HEAD, SRC_TURN_ARROW_HEAD).withProperties(
-                    iconImage(IMG_TURN_ARROW_HEAD),
-                    iconOpacity(0f),
-                    iconSize(Expression.coalesce(Expression.get("scale"), Expression.literal(TURN_ARROW_SCALE_MIN))),
-                    iconRotate(Expression.coalesce(Expression.get("bearing"), Expression.literal(0.0))),
-                    iconRotationAlignment(Property.ICON_ROTATION_ALIGNMENT_MAP),
-                    iconPitchAlignment(Property.ICON_PITCH_ALIGNMENT_MAP),
-                    iconAllowOverlap(true),
-                    iconIgnorePlacement(true)
-                ).apply {
-                    iconOpacityTransition = TransitionOptions(TURN_ARROW_OPACITY_TRANSITION_MS, 0)
-                }
-            )
+            // High-contrast Active Route ribbon: wide dark casing (#071A15) -> vivid emerald core -> traffic bands strictly above
+            for (layer in buildFreshActiveRouteCoreLayers(initialDark)) {
+                addRouteLayer(layer)
+            }
 
             // Live TomTom Traffic Incidents markers
             addLayerIfMissing(
@@ -2744,8 +3025,11 @@ object MapRouteRenderer {
         return forwardM >= fastMoveM || elapsedMs >= minIntervalMs
     }
 
-    internal const val NIGHT_ROUTE_CASING_COLOR = "#071A15"
+    internal const val ROUTE_CASING_COLOR = "#071A15"
+    internal const val NIGHT_ROUTE_CASING_COLOR = ROUTE_CASING_COLOR
+    internal const val DAY_ROUTE_CASING_COLOR = ROUTE_CASING_COLOR
     internal const val NIGHT_ROUTE_CLEAR_COLOR = "#1FD199"
+    internal const val DAY_ROUTE_CLEAR_COLOR = "#007A5E"
     internal const val NIGHT_ALT_ROUTE_CASING_COLOR = "#0B1F1A"
     internal const val DAY_ALT_ROUTE_CASING_COLOR = "#6E5A28"
     internal const val ALT_ROUTE_CASING_COLOR = NIGHT_ALT_ROUTE_CASING_COLOR
@@ -2760,11 +3044,11 @@ object MapRouteRenderer {
     internal const val ALT_LINE_WIDTH_Z13 = 7.1f
     internal const val ALT_LINE_WIDTH_Z17 = 10.9f
     internal const val NIGHT_ROUTE_MOD_COLOR = "#FFB300"
-    internal const val NIGHT_ROUTE_SLOW_COLOR = "#FF6D00"
+    internal const val NIGHT_ROUTE_SLOW_COLOR = "#FF9100"
     internal const val NIGHT_ROUTE_HEAVY_COLOR = "#FF3B30"
-    internal const val DAY_ROUTE_MOD_COLOR = "#E67E00"
-    internal const val DAY_ROUTE_SLOW_COLOR = "#D96200"
-    internal const val DAY_ROUTE_HEAVY_COLOR = "#D91E18"
+    internal const val DAY_ROUTE_MOD_COLOR = "#FFA726"
+    internal const val DAY_ROUTE_SLOW_COLOR = "#FF8F00"
+    internal const val DAY_ROUTE_HEAVY_COLOR = "#E53935"
 
     internal const val TURN_ARROW_FADE_FULL_M = 240
     internal const val TURN_ARROW_SCALE_START_M = 260
@@ -2941,16 +3225,16 @@ object MapRouteRenderer {
                 style.getLayerAs<LineLayer>(LYR_ROUTE_HEAVY)?.setProperties(lineColor(heavyColor))
                 style.getLayerAs<LineLayer>(LYR_ROUTE_SHEEN)?.setProperties(lineColor("#FFFFFF"), lineOpacity(0.28f))
             } else {
-                // High-Contrast Daylight: vivid emerald/teal core + crisp white highlight + dark casing
+                // High-Contrast Daylight: vivid emerald core + same dark #071A15 casing so traffic bands pop unmistakably
                 style.getLayerAs<LineLayer>(LYR_ROUTE_TRAVERSED)?.setProperties(lineColor("#8A9E98"), lineOpacity(0.35f))
                 style.getLayerAs<LineLayer>(LYR_ROUTE_SHADOW)?.setProperties(lineColor("#053328"), lineOpacity(0.28f))
-                style.getLayerAs<LineLayer>(LYR_ROUTE_GLOW)?.setProperties(lineColor("#007A5E"), lineOpacity(0.18f))
-                style.getLayerAs<LineLayer>(LYR_ROUTE_CASING)?.setProperties(lineColor("#053328"))
-                style.getLayerAs<LineLayer>(LYR_ROUTE_CLEAR)?.setProperties(lineColor("#007A5E"))
+                style.getLayerAs<LineLayer>(LYR_ROUTE_GLOW)?.setProperties(lineColor(DAY_ROUTE_CLEAR_COLOR), lineOpacity(0.18f))
+                style.getLayerAs<LineLayer>(LYR_ROUTE_CASING)?.setProperties(lineColor(DAY_ROUTE_CASING_COLOR))
+                style.getLayerAs<LineLayer>(LYR_ROUTE_CLEAR)?.setProperties(lineColor(DAY_ROUTE_CLEAR_COLOR))
                 style.getLayerAs<LineLayer>(LYR_ROUTE_MOD)?.setProperties(lineColor(modColor))
                 style.getLayerAs<LineLayer>(LYR_ROUTE_SLOW)?.setProperties(lineColor(slowColor))
                 style.getLayerAs<LineLayer>(LYR_ROUTE_HEAVY)?.setProperties(lineColor(heavyColor))
-                style.getLayerAs<LineLayer>(LYR_ROUTE_SHEEN)?.setProperties(lineColor("#FFFFFF"), lineOpacity(0.48f))
+                style.getLayerAs<LineLayer>(LYR_ROUTE_SHEEN)?.setProperties(lineColor("#FFFFFF"), lineOpacity(0.42f))
             }
         }
     }
@@ -2976,6 +3260,8 @@ object MapRouteRenderer {
             st.routeJob?.cancel()
             st.trimJob?.cancel()
             st.lastRouteKey = ""
+            st.lastGeomKey = ""
+            st.lastTrafficKey = ""
             st.lastAltsSig = ""
             st.lastAltClipBucket = -1
             st.lastAltClippedSig = ""
@@ -3016,9 +3302,13 @@ object MapRouteRenderer {
             return
         }
 
-        val routeKey = buildRouteKey(route, validRoutePts)
+        val geomKey = buildGeomKey(validRoutePts)
+        val trafficKey = buildTrafficKey(route.trafficSections)
+        val routeKey = "$geomKey|$trafficKey"
         val altsSig = buildAlternativesSig(alternatives, selectedIndex)
         val isNav = snappedPoint != null
+        val geomChanged = geomKey != st.lastGeomKey
+        val trafficChanged = trafficKey != st.lastTrafficKey
         val routeChanged = routeKey != st.lastRouteKey
         val altsChanged = altsSig != st.lastAltsSig
         val modeChanged = isNav != st.lastRouteIsNav
@@ -3028,6 +3318,86 @@ object MapRouteRenderer {
                 ensureLayers(style)
                 applyRouteTheme(style, isDark)
             }
+        }
+
+        // Fast flicker-free traffic-band refresh during active navigation: when periodic live-traffic
+        // polling updates trafficSections on the same active polyline, refresh ONLY the traffic overlay
+        // sources anchored at the current trim point without disturbing SRC_ROUTE_BASE or trim state.
+        val existingCache = st.routeCache
+        if (isNav && !modeChanged && !geomChanged && trafficChanged && existingCache != null && existingCache.geomKey == geomKey) {
+            st.lastRouteKey = routeKey
+            st.lastTrafficKey = trafficKey
+            val altClipBucketNav = traversedPointIndex / 2
+            val shouldRefreshAlts = altsChanged || (alternatives.size > 1 && altClipBucketNav != st.lastAltClipBucket)
+            if (shouldRefreshAlts) {
+                st.lastAltsSig = altsSig
+                st.lastAltClipBucket = altClipBucketNav
+            }
+            val currentSplitSeg = st.lastTrimmedSegIdx
+            val currentSplitPt = if (st.lastTrimmedLat.isFinite() && st.lastTrimmedLon.isFinite()) {
+                GeoPoint(st.lastTrimmedLat, st.lastTrimmedLon)
+            } else {
+                null
+            }
+            computeScope.launch {
+                val updatedCache = getOrBuildRouteCache(st, route, validRoutePts)
+                val mappedIdx = if (updatedCache.origToSmoothed.isNotEmpty()) {
+                    val rawIdx = traversedPointIndex.coerceIn(0, updatedCache.origToSmoothed.lastIndex)
+                    updatedCache.origToSmoothed[rawIdx].coerceIn(0, (updatedCache.smoothedPoints.lastIndex - 1).coerceAtLeast(0))
+                } else {
+                    traversedPointIndex.coerceIn(0, (updatedCache.smoothedPoints.lastIndex - 1).coerceAtLeast(0))
+                }
+                val splitSeg: Int
+                val splitGeo: GeoPoint?
+                if (currentSplitSeg >= 0 && currentSplitPt != null) {
+                    splitSeg = currentSplitSeg.coerceIn(0, updatedCache.smoothedPoints.lastIndex)
+                    splitGeo = currentSplitPt
+                } else {
+                    val proj = snappedPoint?.takeIf { it.lat.isFinite() && it.lon.isFinite() }?.let {
+                        projectOntoPolyline(updatedCache.smoothedPoints, it, mappedIdx)
+                    }
+                    splitSeg = proj?.segmentIndex ?: mappedIdx
+                    splitGeo = proj?.projected
+                }
+                val bands = buildTrimmedTrafficBands(
+                    smoothedPoints = updatedCache.smoothedPoints,
+                    trafficSections = updatedCache.trafficSections,
+                    splitSegmentIndex = splitSeg,
+                    splitPoint = splitGeo
+                )
+                val modCollection = FeatureCollection.fromFeatures(
+                    bands.moderate.map { pts -> Feature.fromGeometry(LineString.fromLngLats(pts.map { Point.fromLngLat(it.lon, it.lat) })) }
+                )
+                val slowCollection = FeatureCollection.fromFeatures(
+                    bands.slow.map { pts -> Feature.fromGeometry(LineString.fromLngLats(pts.map { Point.fromLngLat(it.lon, it.lat) })) }
+                )
+                val heavyCollection = FeatureCollection.fromFeatures(
+                    bands.heavy.map { pts -> Feature.fromGeometry(LineString.fromLngLats(pts.map { Point.fromLngLat(it.lon, it.lat) })) }
+                )
+                val altPair = if (shouldRefreshAlts) {
+                    buildAltRouteFeatureCollection(
+                        alternatives = alternatives,
+                        selectedIndex = selectedIndex,
+                        activePoints = validRoutePts,
+                        activeTraversedIndex = traversedPointIndex,
+                        snappedPoint = snappedPoint
+                    )
+                } else null
+                runOnMainIfLoaded(style) {
+                    if (st.lastRouteKey != routeKey) return@runOnMainIfLoaded
+                    ensureLayers(style)
+                    applyRouteTheme(style, isDark)
+                    if (altPair != null) {
+                        st.lastAltClippedSig = altPair.second
+                        style.getSourceAs<GeoJsonSource>(SRC_ALT_ROUTES)?.setGeoJson(altPair.first)
+                    }
+                    st.lastTrafficSig = bands.signature
+                    style.getSourceAs<GeoJsonSource>(SRC_ROUTE_TRAFFIC_MOD)?.setGeoJson(modCollection)
+                    style.getSourceAs<GeoJsonSource>(SRC_ROUTE_TRAFFIC_SLOW)?.setGeoJson(slowCollection)
+                    style.getSourceAs<GeoJsonSource>(SRC_ROUTE_TRAFFIC_HEAVY)?.setGeoJson(heavyCollection)
+                }
+            }
+            return
         }
 
         // During active navigation, ChoreographerNavLoop.trimActiveRouteToPoint() is the single
@@ -3062,6 +3432,8 @@ object MapRouteRenderer {
         }
 
         st.lastRouteKey = routeKey
+        st.lastGeomKey = geomKey
+        st.lastTrafficKey = trafficKey
         st.lastAltsSig = altsSig
         st.lastAltClipBucket = altClipBucket
         st.lastRouteIsNav = isNav
@@ -3114,37 +3486,24 @@ object MapRouteRenderer {
                 Feature.fromGeometry(LineString.fromLngLats(aheadMlPts))
             } else null
 
-            val modFeatures = ArrayList<Feature>(cache.trafficSections.size)
-            val slowFeatures = ArrayList<Feature>(cache.trafficSections.size)
-            val heavyFeatures = ArrayList<Feature>(cache.trafficSections.size)
             val splitSeg = proj?.segmentIndex ?: mappedIdx
             val splitGeo = proj?.projected
-            val trafficSigBuilder = StringBuilder()
-            for (sec in cache.trafficSections) {
-                val segGeo = if (splitGeo != null) {
-                    sliceTrafficSegment(cache.smoothedPoints, sec.startIdx, sec.endIdx, splitSeg, splitGeo)
-                } else {
-                    val start = sec.startIdx.coerceIn(mappedIdx, cache.smoothedPoints.lastIndex)
-                    val end = sec.endIdx.coerceIn(start, cache.smoothedPoints.lastIndex)
-                    if (end - start >= 1) cache.smoothedPoints.subList(start, end + 1) else null
-                }
-                if (segGeo != null && segGeo.size >= 2) {
-                    val activeStart = if (sec.startIdx <= splitSeg) splitSeg else sec.startIdx
-                    trafficSigBuilder.append(sec.level.ordinal).append(':').append(activeStart).append('-').append(sec.endIdx).append(';')
-                    val feat = Feature.fromGeometry(LineString.fromLngLats(segGeo.map { Point.fromLngLat(it.lon, it.lat) }))
-                    when (sec.level) {
-                        CongestionLevel.MODERATE -> modFeatures.add(feat)
-                        CongestionLevel.SLOW -> slowFeatures.add(feat)
-                        CongestionLevel.HEAVY -> heavyFeatures.add(feat)
-                        CongestionLevel.CLEAR -> Unit
-                    }
-                }
-            }
-            val nextTrafficSig = trafficSigBuilder.toString()
-
-            val modCollection = FeatureCollection.fromFeatures(modFeatures)
-            val slowCollection = FeatureCollection.fromFeatures(slowFeatures)
-            val heavyCollection = FeatureCollection.fromFeatures(heavyFeatures)
+            val bands = buildTrimmedTrafficBands(
+                smoothedPoints = cache.smoothedPoints,
+                trafficSections = cache.trafficSections,
+                splitSegmentIndex = splitSeg,
+                splitPoint = splitGeo
+            )
+            val nextTrafficSig = bands.signature
+            val modCollection = FeatureCollection.fromFeatures(
+                bands.moderate.map { pts -> Feature.fromGeometry(LineString.fromLngLats(pts.map { Point.fromLngLat(it.lon, it.lat) })) }
+            )
+            val slowCollection = FeatureCollection.fromFeatures(
+                bands.slow.map { pts -> Feature.fromGeometry(LineString.fromLngLats(pts.map { Point.fromLngLat(it.lon, it.lat) })) }
+            )
+            val heavyCollection = FeatureCollection.fromFeatures(
+                bands.heavy.map { pts -> Feature.fromGeometry(LineString.fromLngLats(pts.map { Point.fromLngLat(it.lon, it.lat) })) }
+            )
             val destFeature = Feature.fromGeometry(Point.fromLngLat(destPt!!.lon, destPt.lat))
             val initialAlongM = if (proj != null) {
                 computeAlongDistance(cache.smoothedPoints, cache.smoothedCumulativeDistances, proj.segmentIndex, proj.projected)
@@ -3238,7 +3597,7 @@ object MapRouteRenderer {
             )
 
             // Only rebuild/resubmit traffic overlays when the split point actually intersects a
-            // traffic section or the set of active sections ahead changes.
+            // traffic section, the set of active sections ahead changes, or stale traffic needs clearing.
             var modCollection: FeatureCollection? = null
             var slowCollection: FeatureCollection? = null
             var heavyCollection: FeatureCollection? = null
@@ -3254,25 +3613,28 @@ object MapRouteRenderer {
                 }
                 nextTrafficSig = sigBuilder.toString()
                 if (splitInsideTraffic || nextTrafficSig != st.lastTrafficSig) {
-                    val modFeatures = ArrayList<Feature>(cache.trafficSections.size)
-                    val slowFeatures = ArrayList<Feature>(cache.trafficSections.size)
-                    val heavyFeatures = ArrayList<Feature>(cache.trafficSections.size)
-                    for (sec in cache.trafficSections) {
-                        val segGeo = sliceTrafficSegment(cache.smoothedPoints, sec.startIdx, sec.endIdx, segIdx, splitGeo)
-                        if (segGeo != null && segGeo.size >= 2) {
-                            val feat = Feature.fromGeometry(LineString.fromLngLats(segGeo.map { Point.fromLngLat(it.lon, it.lat) }))
-                            when (sec.level) {
-                                CongestionLevel.MODERATE -> modFeatures.add(feat)
-                                CongestionLevel.SLOW -> slowFeatures.add(feat)
-                                CongestionLevel.HEAVY -> heavyFeatures.add(feat)
-                                CongestionLevel.CLEAR -> Unit
-                            }
-                        }
-                    }
-                    modCollection = FeatureCollection.fromFeatures(modFeatures)
-                    slowCollection = FeatureCollection.fromFeatures(slowFeatures)
-                    heavyCollection = FeatureCollection.fromFeatures(heavyFeatures)
+                    val bands = buildTrimmedTrafficBands(
+                        smoothedPoints = cache.smoothedPoints,
+                        trafficSections = cache.trafficSections,
+                        splitSegmentIndex = segIdx,
+                        splitPoint = splitGeo
+                    )
+                    nextTrafficSig = bands.signature
+                    modCollection = FeatureCollection.fromFeatures(
+                        bands.moderate.map { pts -> Feature.fromGeometry(LineString.fromLngLats(pts.map { Point.fromLngLat(it.lon, it.lat) })) }
+                    )
+                    slowCollection = FeatureCollection.fromFeatures(
+                        bands.slow.map { pts -> Feature.fromGeometry(LineString.fromLngLats(pts.map { Point.fromLngLat(it.lon, it.lat) })) }
+                    )
+                    heavyCollection = FeatureCollection.fromFeatures(
+                        bands.heavy.map { pts -> Feature.fromGeometry(LineString.fromLngLats(pts.map { Point.fromLngLat(it.lon, it.lat) })) }
+                    )
                 }
+            } else if (st.lastTrafficSig.isNotEmpty()) {
+                nextTrafficSig = ""
+                modCollection = emptyFeatureCollection
+                slowCollection = emptyFeatureCollection
+                heavyCollection = emptyFeatureCollection
             }
 
             runOnMainIfLoaded(style) {
