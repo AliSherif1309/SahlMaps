@@ -189,10 +189,12 @@ class MapClarityAndForkCalloutTest {
         assertEquals("interpolate", serviceOpacity.getString(0))
         assertTrue("Service road Night opacity should stay quiet (<= 0.65)", serviceOpacity.getDouble(serviceOpacity.length() - 1) <= 0.65)
 
-        // Route ribbon tokens: wide dark casing #071A15 + vivid emerald #1FD199 vs calmer muted slate-blue #4E6B7A alt
+        // Route ribbon tokens: wide dark casing #071A15 + vivid emerald #1FD199 vs Sahl signature Gold Dashed #E5BC54 alt
         assertEquals("#071A15", MapRouteRenderer.NIGHT_ROUTE_CASING_COLOR)
         assertEquals("#1FD199", MapRouteRenderer.NIGHT_ROUTE_CLEAR_COLOR)
-        assertEquals("#4E6B7A", MapRouteRenderer.NIGHT_ALT_ROUTE_COLOR)
+        assertEquals("#E5BC54", MapRouteRenderer.NIGHT_ALT_ROUTE_COLOR)
+        assertEquals("#D4A11E", MapRouteRenderer.DAY_ALT_ROUTE_COLOR)
+        assertEquals("#2E2204", MapRouteRenderer.ALT_ROUTE_CASING_COLOR)
     }
 
     // -------------------------------------------------------------------------

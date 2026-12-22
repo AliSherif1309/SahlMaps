@@ -16,6 +16,91 @@ object AlternativeRoutePolicy {
     const val AUTO_ADOPT_MIN_PROGRESS_M = 35.0
     const val ACTIVE_ROUTE_CLEAR_MARGIN_M = 16.0
 
+    /** Alternatives strictly slower than 8 minutes (480s) are visually de-emphasized. */
+    const val INFERIOR_ALT_THRESHOLD_SEC = 8 * 60
+    const val COMPETITIVE_ALT_OPACITY = 1.0f
+    const val COMPETITIVE_ALT_CASING_OPACITY = 1.0f
+    const val COMPETITIVE_ALT_WIDTH_SCALE = 1.0f
+    const val INFERIOR_ALT_OPACITY = 0.62f
+    const val INFERIOR_ALT_CASING_OPACITY = 0.68f
+    const val INFERIOR_ALT_WIDTH_SCALE = 0.78f
+    const val INFERIOR_PILL_OPACITY = 0.82f
+
+    enum class ForkBranchSide { LEFT, RIGHT, AHEAD }
+
+    data class ForkGateGeometry(
+        val forkPoint: GeoPoint,
+        val pillAnchor: GeoPoint,
+        val branchBearingDeg: Float,
+        val activeBearingDeg: Float,
+        val branchSide: ForkBranchSide
+    )
+
+    data class AltRouteEmphasis(
+        val isInferior: Boolean,
+        val isFaster: Boolean,
+        val lineOpacity: Float,
+        val casingOpacity: Float,
+        val widthScale: Float,
+        val pillOpacity: Float
+    )
+
+    /**
+     * Classifies an alternative route relative to the active route:
+     * - Competitive (`<= 8 min` slower, equal, or faster): full boldness (`opacity = 1.0f`, `widthScale = 1.0f`).
+     * - Inferior (`> 8 min` slower): slightly thinner and softer opacity so clearly worse detours recede.
+     */
+    fun classifyAltRouteEmphasis(
+        altTravelSeconds: Int,
+        activeTravelSeconds: Int
+    ): AltRouteEmphasis {
+        val deltaSec = altTravelSeconds - activeTravelSeconds
+        val deltaMin = (deltaSec / 60.0).roundToInt()
+        val isFaster = deltaMin < 0
+        val isInferior = deltaSec > INFERIOR_ALT_THRESHOLD_SEC
+        return if (isInferior) {
+            AltRouteEmphasis(
+                isInferior = true,
+                isFaster = false,
+                lineOpacity = INFERIOR_ALT_OPACITY,
+                casingOpacity = INFERIOR_ALT_CASING_OPACITY,
+                widthScale = INFERIOR_ALT_WIDTH_SCALE,
+                pillOpacity = INFERIOR_PILL_OPACITY
+            )
+        } else {
+            AltRouteEmphasis(
+                isInferior = false,
+                isFaster = isFaster,
+                lineOpacity = COMPETITIVE_ALT_OPACITY,
+                casingOpacity = COMPETITIVE_ALT_CASING_OPACITY,
+                widthScale = COMPETITIVE_ALT_WIDTH_SCALE,
+                pillOpacity = 1.0f
+            )
+        }
+    }
+
+    /**
+     * Compact Fork Gate Badge delta label (`+4m`, `-2m`, `≈` in EN; `+4د`, `-2د`, `≈` in AR)
+     * designed for crisp single-glance legibility on both Phone and Android Auto.
+     */
+    fun formatForkGateDeltaLabel(
+        altTravelSeconds: Int,
+        activeTravelSeconds: Int,
+        isArabic: Boolean
+    ): String {
+        val deltaMin = ((altTravelSeconds - activeTravelSeconds) / 60.0).roundToInt()
+        return when {
+            deltaMin == 0 -> "≈"
+            deltaMin < 0 -> {
+                val save = abs(deltaMin)
+                if (isArabic) "-${save}د" else "-${save}m"
+            }
+            else -> {
+                if (isArabic) "+${deltaMin}د" else "+${deltaMin}m"
+            }
+        }
+    }
+
     fun formatDeltaLabel(
         altTravelSeconds: Int,
         activeTravelSeconds: Int,
@@ -194,17 +279,14 @@ object AlternativeRoutePolicy {
     }
 
     /**
-     * Computes the near-fork callout anchor for an alternative route's `+X min` pill (shared by
-     * Phone and Android Auto):
-     * 1. Anchors at the user's current progress along [activePoints] (`activeTraversedIndex`),
-     *    projecting onto [altPoints] so already-traversed segments behind the driver are skipped.
-     * 2. Scans forward to locate the first divergence point where [altPoints] separates from the
-     *    remaining active route by at least [divergenceThresholdMeters] (default 28m).
-     * 3. Anchors the callout along the diverged branch ~150m–350m past divergence (or at the
-     *    midpoint of the diverged branch if shorter than 300m, clamped close to the upcoming fork).
-     * 4. Falls back safely to an early-route point if routes overlap or no fork is found.
+     * Computes full Fork Gate geometry for an alternative route (shared by Phone and Android Auto):
+     * - `forkPoint`: the exact divergence point where [altPoints] separates from the remaining active route.
+     * - `pillAnchor`: ~150m–350m past divergence along the alternative branch (or midpoint if < 300m).
+     * - `branchSide`: whether the alternative branches `LEFT`, `RIGHT`, or `AHEAD` relative to the
+     *   active route's travel direction at the fork, used to render a clean directional vector arrow
+     *   inside the Fork Gate Badge.
      */
-    fun computeAltRouteCalloutPoint(
+    fun computeForkGateGeometry(
         altPoints: List<GeoPoint>,
         activePoints: List<GeoPoint>,
         activeTraversedIndex: Int = 0,
@@ -212,14 +294,30 @@ object AlternativeRoutePolicy {
         minOffsetPastForkMeters: Double = FORK_PILL_MIN_OFFSET_M,
         targetOffsetPastForkMeters: Double = FORK_PILL_TARGET_OFFSET_M,
         maxOffsetPastForkMeters: Double = FORK_PILL_MAX_OFFSET_M
-    ): GeoPoint? {
+    ): ForkGateGeometry? {
         if (altPoints.isEmpty()) return null
-        if (altPoints.size == 1) return altPoints.first()
+        if (altPoints.size == 1) {
+            return ForkGateGeometry(
+                forkPoint = altPoints.first(),
+                pillAnchor = altPoints.first(),
+                branchBearingDeg = 0f,
+                activeBearingDeg = 0f,
+                branchSide = ForkBranchSide.AHEAD
+            )
+        }
 
         if (activePoints.size < 2) {
             val totalLen = polylineLengthMeters(altPoints)
             val earlyOffset = minOf(FORK_EARLY_FALLBACK_OFFSET_M, totalLen * 0.25)
-            return walkAlongPoints(altPoints, earlyOffset, startIdx = 0)
+            val pill = walkAlongPoints(altPoints, earlyOffset, startIdx = 0)
+            val brng = GeoMath.bearingDegrees(altPoints.first(), pill)
+            return ForkGateGeometry(
+                forkPoint = altPoints.first(),
+                pillAnchor = pill,
+                branchBearingDeg = brng,
+                activeBearingDeg = brng,
+                branchSide = ForkBranchSide.AHEAD
+            )
         }
 
         val clampedActiveIdx = activeTraversedIndex.coerceIn(0, activePoints.lastIndex)
@@ -261,7 +359,16 @@ object AlternativeRoutePolicy {
             // Safe early-route fallback when routes overlap or no fork exists ahead.
             val remLen = polylineLengthMeters(altPoints, startIdx = altStartIdx)
             val earlyOffset = minOf(FORK_EARLY_FALLBACK_OFFSET_M, remLen * 0.25)
-            return walkAlongPoints(altPoints, earlyOffset, startIdx = altStartIdx)
+            val forkPt = altPoints[altStartIdx]
+            val pillPt = walkAlongPoints(altPoints, earlyOffset, startIdx = altStartIdx)
+            val brng = GeoMath.bearingDegrees(forkPt, pillPt)
+            return ForkGateGeometry(
+                forkPoint = forkPt,
+                pillAnchor = pillPt,
+                branchBearingDeg = brng,
+                activeBearingDeg = brng,
+                branchSide = ForkBranchSide.AHEAD
+            )
         }
 
         // Measure the contiguous diverged branch starting at firstDivIdx.
@@ -308,19 +415,77 @@ object AlternativeRoutePolicy {
             )
         }
 
+        val forkPoint = branchPoints.firstOrNull() ?: altPoints[firstDivIdx]
         val branchLenMeters = polylineLengthMeters(branchPoints)
-        if (branchLenMeters <= 1e-4) {
-            return altPoints[firstDivIdx]
+        val pillAnchor = if (branchLenMeters <= 1e-4) {
+            altPoints[firstDivIdx]
+        } else {
+            val anchorOffsetMeters = if (branchLenMeters < FORK_SHORT_BRANCH_THRESHOLD_M) {
+                branchLenMeters * 0.5
+            } else {
+                val desired = targetOffsetPastForkMeters.coerceIn(minOffsetPastForkMeters, maxOffsetPastForkMeters)
+                minOf(desired, (branchLenMeters - 50.0).coerceAtLeast(branchLenMeters * 0.5))
+            }
+            walkAlongPoints(branchPoints, anchorOffsetMeters, startIdx = 0)
         }
 
-        val anchorOffsetMeters = if (branchLenMeters < FORK_SHORT_BRANCH_THRESHOLD_M) {
-            branchLenMeters * 0.5
+        val activeSnap = GeoMath.snapToPolyline(forkPoint, remainingActive, hintSegmentIndex = 0)
+        val activeSegIdx = activeSnap.segmentIndex.coerceIn(0, (remainingActive.lastIndex - 1).coerceAtLeast(0))
+        val activeAhead = walkAlongPoints(remainingActive, targetMeters = 80.0, startIdx = activeSegIdx)
+        val activeBearing = if (GeoMath.distanceMeters(remainingActive[activeSegIdx], activeAhead) >= 4.0) {
+            GeoMath.bearingDegrees(remainingActive[activeSegIdx], activeAhead)
         } else {
-            val desired = targetOffsetPastForkMeters.coerceIn(minOffsetPastForkMeters, maxOffsetPastForkMeters)
-            minOf(desired, (branchLenMeters - 50.0).coerceAtLeast(branchLenMeters * 0.5))
+            GeoMath.segmentBearingDegrees(remainingActive, activeSegIdx) ?: 0f
         }
-        return walkAlongPoints(branchPoints, anchorOffsetMeters, startIdx = 0)
+        val branchBearing = if (GeoMath.distanceMeters(forkPoint, pillAnchor) >= 4.0) {
+            GeoMath.bearingDegrees(forkPoint, pillAnchor)
+        } else {
+            activeBearing
+        }
+        val signedTurnDeg = GeoMath.shortestAngleDelta(activeBearing, branchBearing)
+        val side = when {
+            signedTurnDeg <= -12f -> ForkBranchSide.LEFT
+            signedTurnDeg >= 12f -> ForkBranchSide.RIGHT
+            else -> ForkBranchSide.AHEAD
+        }
+
+        return ForkGateGeometry(
+            forkPoint = forkPoint,
+            pillAnchor = pillAnchor,
+            branchBearingDeg = branchBearing,
+            activeBearingDeg = activeBearing,
+            branchSide = side
+        )
     }
+
+    /**
+     * Computes the near-fork callout anchor for an alternative route's delta pill (shared by
+     * Phone and Android Auto):
+     * 1. Anchors at the user's current progress along [activePoints] (`activeTraversedIndex`),
+     *    projecting onto [altPoints] so already-traversed segments behind the driver are skipped.
+     * 2. Scans forward to locate the first divergence point where [altPoints] separates from the
+     *    remaining active route by at least [divergenceThresholdMeters] (default 28m).
+     * 3. Anchors the callout along the diverged branch ~150m–350m past divergence (or at the
+     *    midpoint of the diverged branch if shorter than 300m, clamped close to the upcoming fork).
+     * 4. Falls back safely to an early-route point if routes overlap or no fork is found.
+     */
+    fun computeAltRouteCalloutPoint(
+        altPoints: List<GeoPoint>,
+        activePoints: List<GeoPoint>,
+        activeTraversedIndex: Int = 0,
+        divergenceThresholdMeters: Double = FORK_DIVERGENCE_THRESHOLD_M,
+        minOffsetPastForkMeters: Double = FORK_PILL_MIN_OFFSET_M,
+        targetOffsetPastForkMeters: Double = FORK_PILL_TARGET_OFFSET_M,
+        maxOffsetPastForkMeters: Double = FORK_PILL_MAX_OFFSET_M
+    ): GeoPoint? = computeForkGateGeometry(
+        altPoints = altPoints,
+        activePoints = activePoints,
+        activeTraversedIndex = activeTraversedIndex,
+        divergenceThresholdMeters = divergenceThresholdMeters,
+        minOffsetPastForkMeters = minOffsetPastForkMeters,
+        targetOffsetPastForkMeters = targetOffsetPastForkMeters,
+        maxOffsetPastForkMeters = maxOffsetPastForkMeters
+    )?.pillAnchor
 
     /**
      * Places an alternative route's time-delta pill ~150–350m past the first divergence (fork)

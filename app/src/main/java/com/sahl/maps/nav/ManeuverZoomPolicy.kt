@@ -14,7 +14,9 @@ data class NavCameraTarget(
     val zoom: Double,
     val pitch: Double,
     val lookAheadMeters: Double? = null,
-    val zoomTauSec: Double = 0.65
+    val zoomTauSec: Double = 0.65,
+    val pitchTauSec: Double = 0.55,
+    val zoomDeadband: Double = MapRouteRenderer.AUTO_ZOOM_DEADBAND
 )
 
 fun interface NavCameraTargetProvider {
@@ -61,7 +63,65 @@ object ManeuverZoomPolicy {
     const val MAX_PITCH = 60.0
 
     const val CRUISE_ZOOM_TAU_SEC = 1.2
-    const val NEAR_ZOOM_TAU_SEC = 0.7
+    const val NEAR_ZOOM_TAU_SEC = 1.05
+    const val CRUISE_PITCH_TAU_SEC = 1.0
+    const val NEAR_PITCH_TAU_SEC = 0.9
+
+    /** Smooth ~1.2s ease duration when transitioning between FAR / CRUISE / NEAR bands. */
+    const val BAND_TRANSITION_DURATION_MS = 1_200L
+    const val BAND_TRANSITION_TRACK_TAU_SEC = 0.25
+
+    /** Minimum fraction of safe viewport height the puck must stay above the AA media/dock bar. */
+    const val MIN_PUCK_BOTTOM_FRACTION = 0.30
+    const val PERSPECTIVE_LOWER_HALF_FACTOR = 1.25
+    private const val EARTH_METERS_PER_512DP_AT_ZOOM0 = 78_271.516964
+
+    data class ViewportSafeBottomSpec(
+        val maxPuckOffsetPx: Double,
+        val density: Float,
+        val latitudeDeg: Double = 25.0
+    )
+
+    /**
+     * Conservative vertical pixels-per-meter behind the camera center (lower half of a tilted
+     * 512dp-tile MapLibre viewport), used to keep the puck strictly inside the safe bottom margin.
+     */
+    fun verticalPixelsPerMeterBehindCenter(
+        zoom: Double,
+        pitchDeg: Double,
+        latitudeDeg: Double,
+        density: Float
+    ): Double {
+        if (!zoom.isFinite() || !pitchDeg.isFinite() || !density.isFinite() || density <= 0f) return 0.0
+        val safeLat = (latitudeDeg.takeIf { it.isFinite() } ?: 25.0).coerceIn(-85.0, 85.0)
+        val cosLat = kotlin.math.cos(Math.toRadians(safeLat)).coerceAtLeast(0.1)
+        val metersPerDp = (EARTH_METERS_PER_512DP_AT_ZOOM0 * cosLat) / Math.pow(2.0, zoom)
+        if (!metersPerDp.isFinite() || metersPerDp <= 1e-6) return 0.0
+        val safePitch = pitchDeg.coerceIn(0.0, 75.0)
+        val cosPitch = kotlin.math.cos(Math.toRadians(safePitch)).coerceAtLeast(0.35)
+        return (density.toDouble() / metersPerDp) * cosPitch * PERSPECTIVE_LOWER_HALF_FACTOR
+    }
+
+    /**
+     * Clamps forward camera look-ahead so the projected navigation puck NEVER drops below
+     * [maxPuckOffsetPx] beneath the camera center (preserving >= 30% safe viewport height
+     * above the Android Auto media/dock bar even during tight NEAR maneuver zoom-in).
+     */
+    fun clampLookAheadForSafeBottom(
+        desiredLookAheadMeters: Double,
+        zoom: Double,
+        pitchDeg: Double,
+        latitudeDeg: Double,
+        maxPuckOffsetPx: Double,
+        density: Float
+    ): Double {
+        val safeDesired = desiredLookAheadMeters.takeIf { it.isFinite() }?.coerceAtLeast(0.0) ?: 0.0
+        if (!maxPuckOffsetPx.isFinite() || maxPuckOffsetPx <= 0.0) return 0.0
+        val pxPerMeter = verticalPixelsPerMeterBehindCenter(zoom, pitchDeg, latitudeDeg, density)
+        if (pxPerMeter <= 1e-6) return safeDesired
+        val maxSafeMeters = (maxPuckOffsetPx / pxPerMeter).coerceAtLeast(0.0)
+        return minOf(safeDesired, maxSafeMeters)
+    }
 
     /** Fraction of the remaining junction distance the camera anchor slides forward by at full NEAR focus. */
     const val NEAR_ANCHOR_FRACTION = 0.42
@@ -150,14 +210,16 @@ object ManeuverZoomPolicy {
                     zoom = (baseZoom - FAR_ZOOM_OUT * w).coerceIn(MIN_ZOOM, MAX_ZOOM),
                     pitch = (basePitch + FAR_PITCH_BOOST * w).coerceAtMost(MAX_PITCH),
                     lookAheadMeters = null,
-                    zoomTauSec = CRUISE_ZOOM_TAU_SEC
+                    zoomTauSec = CRUISE_ZOOM_TAU_SEC,
+                    pitchTauSec = CRUISE_PITCH_TAU_SEC
                 )
             }
             Band.CRUISE -> NavCameraTarget(
                 zoom = baseZoom.coerceIn(MIN_ZOOM, MAX_ZOOM),
                 pitch = basePitch.coerceAtMost(MAX_PITCH),
                 lookAheadMeters = null,
-                zoomTauSec = CRUISE_ZOOM_TAU_SEC
+                zoomTauSec = CRUISE_ZOOM_TAU_SEC,
+                pitchTauSec = CRUISE_PITCH_TAU_SEC
             )
             Band.NEAR -> {
                 val isRoundabout = upcomingManeuver == ManeuverKind.ROUNDABOUT
@@ -172,31 +234,151 @@ object ManeuverZoomPolicy {
                     zoom = (baseZoom + zoomIn * focus).coerceIn(MIN_ZOOM, MAX_ZOOM),
                     pitch = pitch,
                     lookAheadMeters = defaultLook + (anchor - defaultLook) * focus,
-                    zoomTauSec = NEAR_ZOOM_TAU_SEC
+                    zoomTauSec = NEAR_ZOOM_TAU_SEC,
+                    pitchTauSec = NEAR_PITCH_TAU_SEC
                 )
             }
         }
     }
 
+    private fun defaultClockMs(): Long = runCatching {
+        android.os.SystemClock.elapsedRealtime()
+    }.getOrElse {
+        System.nanoTime() / 1_000_000L
+    }
+
     /**
-     * Stateful per-surface controller that keeps the hysteresis band between frames.
+     * Stateful per-surface controller that:
+     * - Maintains hysteresis band classification between frames
+     * - Smoothly eases zoom & tilt transitions across FAR / CRUISE / NEAR band changes over ~1.2s
+     * - Enforces the Android Auto safe-bottom look-ahead clamp so the puck never sinks below 30%
      */
-    class Controller : NavCameraTargetProvider {
+    class Controller(
+        private val clockMs: () -> Long = { defaultClockMs() }
+    ) : NavCameraTargetProvider {
         var band: Band? = null
             private set
 
+        @Volatile
+        private var viewportSpec: ViewportSafeBottomSpec? = null
+        private var lastEmittedZoom: Double? = null
+        private var lastEmittedPitch: Double? = null
+        private var transitionStartMs: Long = 0L
+        private var transitionFromZoom: Double = 0.0
+        private var transitionFromPitch: Double = 0.0
+        private var transitionActive: Boolean = false
+
+        fun updateViewport(maxPuckOffsetPx: Double, density: Float, latitudeDeg: Double? = null) {
+            if (!maxPuckOffsetPx.isFinite() || !density.isFinite() || density <= 0f) return
+            val lat = latitudeDeg?.takeIf { it.isFinite() } ?: viewportSpec?.latitudeDeg ?: 25.0
+            viewportSpec = ViewportSafeBottomSpec(
+                maxPuckOffsetPx = maxPuckOffsetPx.coerceAtLeast(0.0),
+                density = density,
+                latitudeDeg = lat
+            )
+        }
+
+        fun updateLatitude(latitudeDeg: Double) {
+            if (!latitudeDeg.isFinite()) return
+            val cur = viewportSpec ?: return
+            viewportSpec = cur.copy(latitudeDeg = latitudeDeg)
+        }
+
         fun reset() {
             band = null
+            lastEmittedZoom = null
+            lastEmittedPitch = null
+            transitionStartMs = 0L
+            transitionActive = false
+        }
+
+        fun targetAt(
+            speedKmh: Float,
+            distanceToNextStepMeters: Int,
+            upcomingManeuver: ManeuverKind?,
+            nowMs: Long
+        ): NavCameraTarget {
+            val prev = band
+            val next = classifyBand(prev, distanceToNextStepMeters, upcomingManeuver)
+            band = next
+            val raw = target(next, speedKmh, distanceToNextStepMeters, upcomingManeuver)
+
+            if (prev != null && next != prev) {
+                transitionFromZoom = lastEmittedZoom ?: raw.zoom
+                transitionFromPitch = lastEmittedPitch ?: raw.pitch
+                transitionStartMs = nowMs
+                transitionActive = true
+            }
+
+            val outZoom: Double
+            val outPitch: Double
+            val outZoomTau: Double
+            val outPitchTau: Double
+            val outDeadband: Double
+            if (transitionActive) {
+                val elapsed = (nowMs - transitionStartMs).coerceAtLeast(0L)
+                if (elapsed < BAND_TRANSITION_DURATION_MS) {
+                    val ease = smoothstep(elapsed.toDouble() / BAND_TRANSITION_DURATION_MS.toDouble())
+                    outZoom = (transitionFromZoom + (raw.zoom - transitionFromZoom) * ease)
+                        .coerceIn(MIN_ZOOM, MAX_ZOOM)
+                    outPitch = (transitionFromPitch + (raw.pitch - transitionFromPitch) * ease)
+                        .coerceAtMost(MAX_PITCH)
+                    outZoomTau = BAND_TRANSITION_TRACK_TAU_SEC
+                    outPitchTau = BAND_TRANSITION_TRACK_TAU_SEC
+                    outDeadband = 0.0
+                } else {
+                    transitionActive = false
+                    outZoom = raw.zoom
+                    outPitch = raw.pitch
+                    outZoomTau = raw.zoomTauSec
+                    outPitchTau = raw.pitchTauSec
+                    outDeadband = raw.zoomDeadband
+                }
+            } else {
+                outZoom = raw.zoom
+                outPitch = raw.pitch
+                outZoomTau = raw.zoomTauSec
+                outPitchTau = raw.pitchTauSec
+                outDeadband = raw.zoomDeadband
+            }
+
+            lastEmittedZoom = outZoom
+            lastEmittedPitch = outPitch
+
+            val spec = viewportSpec
+            val finalLookAhead = if (spec != null) {
+                val desiredLook = raw.lookAheadMeters ?: defaultLookAheadMeters(speedKmh)
+                clampLookAheadForSafeBottom(
+                    desiredLookAheadMeters = desiredLook,
+                    zoom = outZoom,
+                    pitchDeg = outPitch,
+                    latitudeDeg = spec.latitudeDeg,
+                    maxPuckOffsetPx = spec.maxPuckOffsetPx,
+                    density = spec.density
+                )
+            } else {
+                raw.lookAheadMeters
+            }
+
+            return NavCameraTarget(
+                zoom = outZoom,
+                pitch = outPitch,
+                lookAheadMeters = finalLookAhead,
+                zoomTauSec = outZoomTau,
+                pitchTauSec = outPitchTau,
+                zoomDeadband = outDeadband
+            )
         }
 
         override fun target(
             speedKmh: Float,
             distanceToNextStepMeters: Int,
             upcomingManeuver: ManeuverKind?
-        ): NavCameraTarget {
-            val next = classifyBand(band, distanceToNextStepMeters, upcomingManeuver)
-            band = next
-            return target(next, speedKmh, distanceToNextStepMeters, upcomingManeuver)
-        }
+        ): NavCameraTarget = targetAt(
+            speedKmh = speedKmh,
+            distanceToNextStepMeters = distanceToNextStepMeters,
+            upcomingManeuver = upcomingManeuver,
+            nowMs = clockMs()
+        )
     }
 }

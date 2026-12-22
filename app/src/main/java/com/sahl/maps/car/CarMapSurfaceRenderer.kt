@@ -297,15 +297,23 @@ class CarMapSurfaceRenderer(
     }
 
     private fun applyVisibleAreaPadding(mlMap: MapLibreMap, mv: MapView) {
-        val va = lastVisibleArea ?: return
-        val left = va.left
-        val baseTop = va.top
-        val right = (mv.width - va.right).coerceAtLeast(0)
-        val bottom = (mv.height - va.bottom).coerceAtLeast(0)
+        if (mv.width <= 0 || mv.height <= 0) return
         val isNav = lastMode == NavMode.NAVIGATING && !isOverviewMode
-        val visibleH = (va.bottom - va.top).coerceAtLeast(0)
-        val navBias = if (isNav) (visibleH * 0.14).toInt() else 0
-        mlMap.setPadding(left, baseTop + navBias, right, bottom)
+        val plan = computeSafeCarPadding(
+            visibleArea = lastVisibleArea,
+            stableArea = lastStableArea,
+            surfaceWidth = mv.width,
+            surfaceHeight = mv.height,
+            isNavigating = isNav
+        ) ?: return
+        mlMap.setPadding(plan.left, plan.top, plan.right, plan.bottom)
+        val density = (presentation?.context ?: carContext).resources.displayMetrics.density
+        val lat = app.navEngine.state.value.displayLocation.lat
+        maneuverZoom.updateViewport(
+            maxPuckOffsetPx = plan.maxPuckOffsetPx,
+            density = density,
+            latitudeDeg = lat
+        )
     }
 
     override fun onVisibleAreaChanged(visibleArea: Rect) {
@@ -318,6 +326,11 @@ class CarMapSurfaceRenderer(
 
     override fun onStableAreaChanged(stableArea: Rect) {
         lastStableArea = Rect(stableArea)
+        val mv = mapView
+        val mlMap = map
+        if (mv != null && mlMap != null) {
+            applyVisibleAreaPadding(mlMap, mv)
+        }
         val container = rootFrame
         positionSpeedHudInsideSafeArea(container?.width ?: 0, container?.height ?: 0)
     }
@@ -388,7 +401,11 @@ class CarMapSurfaceRenderer(
             val st = app.navEngine.state.value
 
             if ((st.mode == NavMode.PREVIEW || st.mode == NavMode.NAVIGATING) && st.alternatives.size > 1) {
-                val pillHits = mlMap.queryRenderedFeatures(tapBox, MapRouteRenderer.LYR_ALT_ETA_PILLS)
+                val pillHits = mlMap.queryRenderedFeatures(
+                    tapBox,
+                    MapRouteRenderer.LYR_ALT_ETA_PILLS,
+                    MapRouteRenderer.LYR_ALT_FORK_DOT
+                )
                 val pillIdx = pillHits.firstOrNull()?.getNumberProperty("routeIndex")?.toInt()
                 if (pillIdx != null && pillIdx in st.alternatives.indices && pillIdx != st.selectedRouteIndex) {
                     app.navEngine.selectAlternativeRoute(pillIdx)
@@ -607,6 +624,7 @@ class CarMapSurfaceRenderer(
                     st.currentStep?.takeIf { it.maneuver != ManeuverKind.ARRIVE && it.maneuver != ManeuverKind.DEPART }?.point
                 } else null
                 MapRouteRenderer.updateTurnArrow(style, turnPt, st.distanceToNextStepMeters, st.traversedPointIndex)
+                MapRouteRenderer.ensureAltRouteLayersOrdered(style)
                 MapRouteRenderer.ensureCameraLayerOnTop(style)
             }
         }
@@ -677,6 +695,9 @@ class CarMapSurfaceRenderer(
                 mlMap,
                 durationMs = if (modeChanged) MapRouteRenderer.DEFAULT_SWOOP_DURATION_MS else 680L
             )
+        }
+        if (st.displayLocation.lat.isFinite()) {
+            maneuverZoom.updateLatitude(st.displayLocation.lat)
         }
         navFrameLoop.onLocationFix(
             target = st.displayLocation,
@@ -756,7 +777,7 @@ class CarMapSurfaceRenderer(
             ?: alternatives.firstOrNull()?.travelTimeSeconds
             ?: alt.travelTimeSeconds
         val isArabic = Locale.getDefault().language.equals("ar", ignoreCase = true)
-        return AlternativeRoutePolicy.formatDeltaLabel(
+        return AlternativeRoutePolicy.formatForkGateDeltaLabel(
             altTravelSeconds = alt.travelTimeSeconds,
             activeTravelSeconds = activeSec,
             isArabic = isArabic
@@ -868,6 +889,78 @@ class CarMapSurfaceRenderer(
     internal companion object {
         const val HUD_EDGE_MARGIN_DP = 8f
         const val THEME_RECHECK_INTERVAL_MS = 60_000L
+        const val MIN_CAMERA_CENTER_BOTTOM_FRACTION = 0.42
+
+        internal data class CarPaddingPlan(
+            val left: Int,
+            val top: Int,
+            val right: Int,
+            val bottom: Int,
+            val safeTop: Int,
+            val safeBottom: Int,
+            val camCenterY: Double,
+            val maxPuckY: Double,
+            val maxPuckOffsetPx: Double
+        )
+
+        /**
+         * Computes Android Auto MapLibre camera padding and strict safe-bottom puck headroom:
+         * - Clears both `visibleArea` and `stableArea` bottom edges (media/dock bar).
+         * - Clamps top navigation bias so the camera center never pushes the puck floor below
+         *   30% of the safe viewport height (`ManeuverZoomPolicy.MIN_PUCK_BOTTOM_FRACTION`).
+         */
+        fun computeSafeCarPadding(
+            visibleArea: Rect?,
+            stableArea: Rect?,
+            surfaceWidth: Int,
+            surfaceHeight: Int,
+            isNavigating: Boolean
+        ): CarPaddingPlan? {
+            if (surfaceWidth <= 0 || surfaceHeight <= 0) return null
+            val va = visibleArea?.let { clampRect(it, surfaceWidth, surfaceHeight) }
+            val sa = stableArea?.let { clampRect(it, surfaceWidth, surfaceHeight) }
+            if (va == null && sa == null) return null
+
+            val left = (va?.left ?: sa?.left ?: 0).coerceIn(0, surfaceWidth)
+            val rightEdge = (va?.right ?: sa?.right ?: surfaceWidth).coerceIn(left, surfaceWidth)
+            val right = (surfaceWidth - rightEdge).coerceAtLeast(0)
+
+            val safeTop = (va?.top ?: sa?.top ?: 0).coerceIn(0, surfaceHeight)
+            val safeBottom = when {
+                va != null && sa != null -> minOf(va.bottom, sa.bottom)
+                va != null -> va.bottom
+                else -> sa!!.bottom
+            }.coerceIn(safeTop, surfaceHeight)
+
+            val bottom = (surfaceHeight - safeBottom).coerceAtLeast(0)
+            val safeHeight = (safeBottom - safeTop).coerceAtLeast(0)
+            val maxPuckY = safeBottom - safeHeight * com.sahl.maps.nav.ManeuverZoomPolicy.MIN_PUCK_BOTTOM_FRACTION
+
+            val baseCamCenterY = (safeTop + safeBottom) / 2.0
+            val clampedNavBias = if (isNavigating && safeHeight > 0) {
+                val desiredNavBias = (safeHeight * 0.14).toInt()
+                val maxAllowedCamCenterY = safeBottom - safeHeight * MIN_CAMERA_CENTER_BOTTOM_FRACTION
+                val maxNavBias = ((maxAllowedCamCenterY - baseCamCenterY) * 2.0).toInt().coerceAtLeast(0)
+                desiredNavBias.coerceIn(0, maxNavBias)
+            } else {
+                0
+            }
+            val top = (safeTop + clampedNavBias).coerceIn(0, (surfaceHeight - bottom).coerceAtLeast(0))
+            val camCenterY = (surfaceHeight + top - bottom) / 2.0
+            val maxPuckOffsetPx = (maxPuckY - camCenterY).coerceAtLeast(0.0)
+
+            return CarPaddingPlan(
+                left = left,
+                top = top,
+                right = right,
+                bottom = bottom,
+                safeTop = safeTop,
+                safeBottom = safeBottom,
+                camCenterY = camCenterY,
+                maxPuckY = maxPuckY,
+                maxPuckOffsetPx = maxPuckOffsetPx
+            )
+        }
 
         /**
          * Returns the safe inner rect constrained strictly inside both [visibleArea] and
