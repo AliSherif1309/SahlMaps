@@ -73,15 +73,18 @@ class MapDepthPackTest {
     fun nightRouteTrafficColors_distinguishSlowFromModerate() {
         val (nightMod, nightSlow, nightHeavy) = MapRouteRenderer.routeTrafficColors(isDark = true)
         assertEquals("#FFB300", nightMod)
-        assertEquals("#FF6D00", nightSlow)
+        assertEquals("#FF9100", nightSlow)
         assertEquals("#FF3B30", nightHeavy)
         assertNotEquals("Night SLOW must be distinct from MOD", nightMod, nightSlow)
 
         val (dayMod, daySlow, dayHeavy) = MapRouteRenderer.routeTrafficColors(isDark = false)
-        assertEquals("#E67E00", dayMod)
-        assertEquals("#D96200", daySlow)
-        assertEquals("#D91E18", dayHeavy)
+        assertEquals("#FFA726", dayMod)
+        assertEquals("#FF8F00", daySlow)
+        assertEquals("#E53935", dayHeavy)
         assertNotEquals("Day SLOW must be distinct from MOD", dayMod, daySlow)
+
+        assertEquals("#071A15", MapRouteRenderer.NIGHT_ROUTE_CASING_COLOR)
+        assertEquals("#071A15", MapRouteRenderer.DAY_ROUTE_CASING_COLOR)
     }
 
     @Test

@@ -574,7 +574,15 @@ class TomTomClient {
             val summary = route.getJSONObject("summary")
             val lengthMeters = summary.optInt("lengthInMeters", 0)
             val travelTimeSeconds = summary.optInt("travelTimeInSeconds", 0)
-            val trafficDelaySeconds = summary.optInt("trafficDelayInSeconds", 0)
+            val rawTrafficDelay = summary.optInt("trafficDelayInSeconds", 0).coerceAtLeast(0)
+            val noTrafficSec = summary.optInt("noTrafficTravelTimeInSeconds", 0).coerceAtLeast(0)
+            val trafficDelaySeconds = if (rawTrafficDelay > 0) {
+                rawTrafficDelay
+            } else if (noTrafficSec > 0 && travelTimeSeconds > noTrafficSec) {
+                travelTimeSeconds - noTrafficSec
+            } else {
+                0
+            }
 
             val points = mutableListOf<GeoPoint>()
             val indexRemap = ArrayList<Int>()
@@ -655,19 +663,33 @@ class TomTomClient {
                 for (s in 0 until sections.length()) {
                     val sec = sections.getJSONObject(s)
                     val type = sec.optString("sectionType")
-                    val sIdx = remapIdx(sec.optInt("startPointIndex", 0))
-                    val eIdx = remapIdx(sec.optInt("endPointIndex", 0))
+                    val rawStart = sec.optInt("startPointIndex", 0)
+                    val rawEnd = sec.optInt("endPointIndex", 0)
+                    val sIdx = remapIdx(rawStart)
+                    var eIdx = remapIdx(rawEnd)
+                    if (eIdx <= sIdx && rawEnd > rawStart && points.size >= 2 && sIdx < points.lastIndex) {
+                        eIdx = sIdx + 1
+                    }
                     if (type.equals("TRAFFIC", ignoreCase = true)) {
                         val mag = sec.optInt("magnitudeOfDelay", 0)
-                        val level = mapTrafficLevel(mag)
-                        trafficSections.add(
-                            TrafficSection(
-                                startPointIndex = sIdx,
-                                endPointIndex = eIdx,
-                                level = level,
-                                delaySeconds = sec.optInt("delayInSeconds", 0)
-                            )
+                        val secDelay = sec.optInt("delayInSeconds", 0).coerceAtLeast(0)
+                        val simpleCat = sec.optString("simpleCategory", "")
+                        val level = mapTrafficLevel(
+                            magnitudeOfDelay = mag,
+                            delaySeconds = secDelay,
+                            simpleCategory = simpleCat,
+                            routeTrafficDelaySeconds = trafficDelaySeconds
                         )
+                        if (level != CongestionLevel.CLEAR && eIdx > sIdx) {
+                            trafficSections.add(
+                                TrafficSection(
+                                    startPointIndex = sIdx,
+                                    endPointIndex = eIdx,
+                                    level = level,
+                                    delaySeconds = if (secDelay > 0) secDelay else 0
+                                )
+                            )
+                        }
                     } else if (type.equals("SPEED_LIMIT", ignoreCase = true)) {
                         val maxSpeed = sec.optInt("maxSpeedLimitInKmh", 0)
                         if (maxSpeed > 0) {
@@ -712,10 +734,26 @@ class TomTomClient {
             )
         }
 
-        fun mapTrafficLevel(magnitudeOfDelay: Int): CongestionLevel = when {
+        fun mapTrafficLevel(
+            magnitudeOfDelay: Int,
+            delaySeconds: Int = 0,
+            simpleCategory: String = "",
+            routeTrafficDelaySeconds: Int = 0
+        ): CongestionLevel = when {
             magnitudeOfDelay >= 3 -> CongestionLevel.HEAVY
-            magnitudeOfDelay == 2 -> CongestionLevel.SLOW
-            magnitudeOfDelay == 1 -> CongestionLevel.MODERATE
+            simpleCategory.equals("ROAD_CLOSED", ignoreCase = true) -> CongestionLevel.HEAVY
+            magnitudeOfDelay == 2 -> if (delaySeconds >= 240) CongestionLevel.HEAVY else CongestionLevel.SLOW
+            magnitudeOfDelay == 1 -> when {
+                delaySeconds >= 240 -> CongestionLevel.HEAVY
+                delaySeconds >= 90 -> CongestionLevel.SLOW
+                else -> CongestionLevel.MODERATE
+            }
+            delaySeconds >= 180 -> CongestionLevel.HEAVY
+            delaySeconds >= 45 -> CongestionLevel.SLOW
+            delaySeconds > 0 -> CongestionLevel.MODERATE
+            simpleCategory.equals("JAM", ignoreCase = true) -> CongestionLevel.SLOW
+            routeTrafficDelaySeconds >= 180 -> CongestionLevel.SLOW
+            routeTrafficDelaySeconds > 0 -> CongestionLevel.MODERATE
             else -> CongestionLevel.CLEAR
         }
 

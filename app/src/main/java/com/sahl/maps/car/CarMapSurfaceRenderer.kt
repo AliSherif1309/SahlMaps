@@ -639,6 +639,7 @@ class CarMapSurfaceRenderer(
                 } else null
                 MapRouteRenderer.updateTurnArrow(style, turnPt, st.distanceToNextStepMeters, st.traversedPointIndex)
                 MapRouteRenderer.ensureAltRouteLayersOrdered(style)
+                MapRouteRenderer.ensureRouteTrafficLayersOrdered(style)
                 MapRouteRenderer.ensureCameraLayerOnTop(style)
             }
         }

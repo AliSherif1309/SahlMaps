@@ -1549,12 +1549,19 @@ class NavigationEngine(
                 if (live.mode != NavMode.NAVIGATING || live.routeId != checkRouteId) return@onSuccess
                 val activeRoute = live.route ?: return@onSuccess
 
+                // Refresh active route's live traffic bands from the matching corridor plan if traffic changed.
+                val refreshedActive = refreshActiveRouteTraffic(
+                    activeRoute = activeRoute,
+                    polledPlans = plans,
+                    traversedPointIndex = live.traversedPointIndex
+                )
+
                 // Keep active route intact while smoothly updating live upcoming alternative forks.
                 val diverging = plans.filter { candidate ->
-                    routeDivergesFrom(candidate.points, activeRoute.points, live.traversedPointIndex)
+                    routeDivergesFrom(candidate.points, refreshedActive.points, live.traversedPointIndex)
                 }
                 val (mergedAlts, keptIdx) = mergeLiveAlternatives(
-                    activeRoute = activeRoute,
+                    activeRoute = refreshedActive,
                     divergingCandidates = diverging,
                     maxAlternatives = 2,
                     existingAlternatives = live.alternatives,
@@ -1573,6 +1580,8 @@ class NavigationEngine(
                     _state.update {
                         if (it.mode != NavMode.NAVIGATING || it.routeId != checkRouteId) return@update it
                         it.copy(
+                            route = refreshedActive,
+                            trafficDelaySeconds = refreshedActive.trafficDelaySeconds,
                             alternatives = mergedAlts,
                             selectedRouteIndex = keptIdx,
                             fasterRoute = FasterRouteSuggestion(candidate, savedSec, label)
@@ -1589,6 +1598,8 @@ class NavigationEngine(
                     _state.update {
                         if (it.mode != NavMode.NAVIGATING || it.routeId != checkRouteId) return@update it
                         it.copy(
+                            route = refreshedActive,
+                            trafficDelaySeconds = refreshedActive.trafficDelaySeconds,
                             alternatives = mergedAlts,
                             selectedRouteIndex = keptIdx
                         )
@@ -2361,6 +2372,78 @@ class NavigationEngine(
 
         const val FASTER_ROUTE_MIN_SAVINGS_SEC = 180
         const val FASTER_ROUTE_MIN_REMAINING_SEC = 480
+
+        /**
+         * Refreshes the active route's live traffic bands and traffic delay from a periodic
+         * mid-trip route poll by projecting the matching (non-diverging) polled plan's traffic
+         * sections onto [activeRoute.points] ahead of [traversedPointIndex].
+         *
+         * Returns [activeRoute] unchanged if no matching corridor plan was returned or traffic
+         * conditions have not changed.
+         */
+        internal fun refreshActiveRouteTraffic(
+            activeRoute: RoutePlan,
+            polledPlans: List<RoutePlan>,
+            traversedPointIndex: Int,
+            corridorToleranceMeters: Double = 85.0
+        ): RoutePlan {
+            val activePts = activeRoute.points
+            if (activePts.size < 2 || polledPlans.isEmpty()) return activeRoute
+            val safeTraversed = traversedPointIndex.coerceIn(0, activePts.lastIndex)
+            val matching = polledPlans.firstOrNull { cand ->
+                cand.points.size >= 2 && !routeDivergesFrom(cand.points, activePts, safeTraversed)
+            } ?: return activeRoute
+
+            val remainingActive = activePts.subList(safeTraversed, activePts.size)
+            if (remainingActive.size < 2) return activeRoute
+
+            val projected = ArrayList<TrafficSection>(matching.trafficSections.size)
+            var searchHint = 0
+            for (sec in matching.trafficSections) {
+                if (sec.level == CongestionLevel.CLEAR) continue
+                val sRaw = sec.startPointIndex.coerceIn(0, matching.points.lastIndex)
+                val eRaw = sec.endPointIndex.coerceIn(sRaw, matching.points.lastIndex)
+                if (eRaw <= sRaw) continue
+
+                val startGeo = matching.points[sRaw]
+                val endGeo = matching.points[eRaw]
+                val startSnap = GeoMath.snapToPolyline(startGeo, remainingActive, searchHint)
+                if (startSnap.distanceOffRouteMeters > corridorToleranceMeters) continue
+                val endSnap = GeoMath.snapToPolyline(endGeo, remainingActive, startSnap.segmentIndex)
+                if (endSnap.distanceOffRouteMeters > corridorToleranceMeters) continue
+
+                val localStart = startSnap.segmentIndex.coerceIn(0, remainingActive.lastIndex - 1)
+                val endVertexOffset = if (endSnap.segmentIndex < remainingActive.lastIndex) {
+                    val distToA = GeoMath.distanceMeters(endSnap.snappedPoint, remainingActive[endSnap.segmentIndex])
+                    val distToB = GeoMath.distanceMeters(endSnap.snappedPoint, remainingActive[endSnap.segmentIndex + 1])
+                    if (distToB <= distToA) endSnap.segmentIndex + 1 else endSnap.segmentIndex
+                } else {
+                    remainingActive.lastIndex
+                }
+                val localEnd = max(localStart + 1, endVertexOffset).coerceAtMost(remainingActive.lastIndex)
+                if (localEnd <= localStart) continue
+                searchHint = localStart
+
+                projected.add(
+                    TrafficSection(
+                        startPointIndex = safeTraversed + localStart,
+                        endPointIndex = safeTraversed + localEnd,
+                        level = sec.level,
+                        delaySeconds = sec.delaySeconds
+                    )
+                )
+            }
+            projected.sortBy { it.startPointIndex }
+
+            val delayChanged = matching.trafficDelaySeconds != activeRoute.trafficDelaySeconds
+            val sectionsChanged = projected != activeRoute.trafficSections
+            if (!delayChanged && !sectionsChanged) return activeRoute
+
+            return activeRoute.copy(
+                trafficSections = projected,
+                trafficDelaySeconds = matching.trafficDelaySeconds
+            )
+        }
 
         /**
          * Merges newly polled diverging alternative routes behind [activeRoute] while retaining
