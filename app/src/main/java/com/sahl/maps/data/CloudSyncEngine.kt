@@ -28,7 +28,7 @@ object CloudSyncEngine {
     const val DOC_WORK = "work"
     const val DOC_MAP_PREFERENCES = "map"
 
-    private const val MAX_FAVORITES = 48
+    private const val MAX_FAVORITES = 500
     private const val MAX_RECENTS = 20
 
     private val SAFE_DOC_ID_RE = Regex("""^[A-Za-z0-9._:@,\-]{1,120}$""")
@@ -80,6 +80,7 @@ object CloudSyncEngine {
         // Optional Android-preserving fields
         val customName: String? = null,
         val savedCategory: PlaceCategory = PlaceCategory.FAVORITES,
+        val favoriteCategory: String = "",
         val note: String? = null,
         val category: String? = null,
         val phone: String? = null,
@@ -102,6 +103,7 @@ object CloudSyncEngine {
         // Optional Android-preserving fields
         val customName: String? = null,
         val savedCategory: PlaceCategory = PlaceCategory.FAVORITES,
+        val favoriteCategory: String = "",
         val note: String? = null,
         val category: String? = null,
     )
@@ -301,8 +303,10 @@ object CloudSyncEngine {
             // Optional Android-preserving fields
             "customName" to place.customName,
             "savedCategory" to place.savedCategory.name,
+            "favoriteCategory" to place.effectiveFavoriteCategory,
             "note" to place.note,
-            "category" to place.category,
+            "category" to place.effectiveFavoriteCategory.ifBlank { place.category.orEmpty() },
+            "poiCategory" to place.category,
             "phone" to place.phone,
             "website" to place.website,
             "brand" to place.brand,
@@ -335,6 +339,7 @@ object CloudSyncEngine {
             // Optional Android-preserving fields
             "customName" to place.customName,
             "savedCategory" to place.savedCategory.name,
+            "favoriteCategory" to place.effectiveFavoriteCategory,
             "note" to place.note,
             "category" to place.category,
         )
@@ -438,6 +443,14 @@ object CloudSyncEngine {
         val rawSavedCat = (data["savedCategory"] as? String)?.trim().orEmpty()
         val savedCategory = PlaceCategory.entries.firstOrNull { it.name == rawSavedCat }
             ?: if (type == PlaceType.WORK) PlaceCategory.WORK else PlaceCategory.FAVORITES
+        val hasExplicitFavCat = data.containsKey("favoriteCategory")
+        val favoriteCategory = (data["favoriteCategory"] as? String)?.trim().orEmpty()
+        val poiCategory = (data["poiCategory"] as? String)?.trim()?.takeIf { it.isNotEmpty() }
+            ?: if (hasExplicitFavCat) {
+                (data["category"] as? String)?.trim()?.takeIf { it.isNotEmpty() && it != favoriteCategory }
+            } else {
+                (data["category"] as? String)?.trim()?.takeIf { it.isNotEmpty() }
+            }
         val placeId = (data["placeId"] as? String)?.trim()?.takeIf { it.isNotEmpty() } ?: canonicalId
         return RemotePlace(
             id = canonicalId,
@@ -453,8 +466,9 @@ object CloudSyncEngine {
             deleted = false,
             customName = customName,
             savedCategory = savedCategory,
+            favoriteCategory = favoriteCategory,
             note = (data["note"] as? String)?.trim()?.takeIf { it.isNotEmpty() },
-            category = (data["category"] as? String)?.trim()?.takeIf { it.isNotEmpty() },
+            category = poiCategory,
             phone = (data["phone"] as? String)?.trim()?.takeIf { it.isNotEmpty() },
             website = (data["website"] as? String)?.trim()?.takeIf { it.isNotEmpty() },
             brand = (data["brand"] as? String)?.trim()?.takeIf { it.isNotEmpty() },
@@ -498,6 +512,7 @@ object CloudSyncEngine {
             deleted = false,
             customName = (data["customName"] as? String)?.trim()?.takeIf { it.isNotEmpty() },
             savedCategory = savedCategory,
+            favoriteCategory = (data["favoriteCategory"] as? String)?.trim().orEmpty(),
             note = (data["note"] as? String)?.trim()?.takeIf { it.isNotEmpty() },
             category = (data["category"] as? String)?.trim()?.takeIf { it.isNotEmpty() },
         )
@@ -640,6 +655,7 @@ object CloudSyncEngine {
             brand = remote.brand ?: existing?.brand,
             customName = resolvedCustomName,
             savedCategory = remote.savedCategory,
+            favoriteCategory = remote.favoriteCategory,
             note = remote.note,
             visitCount = maxOf(remote.visitCount, existing?.visitCount ?: 0),
             lastVisitedAt = maxOf(remote.lastVisitedAt, existing?.lastVisitedAt ?: 0L),
@@ -658,6 +674,7 @@ object CloudSyncEngine {
         brand = existing?.brand,
         customName = remote.customName ?: existing?.customName,
         savedCategory = remote.savedCategory,
+        favoriteCategory = remote.favoriteCategory.ifBlank { existing?.favoriteCategory.orEmpty() },
         note = remote.note ?: existing?.note,
         visitCount = maxOf(remote.visitCount, existing?.visitCount ?: 0),
         lastVisitedAt = maxOf(remote.lastUsedAt, existing?.lastVisitedAt ?: 0L),

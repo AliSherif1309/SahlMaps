@@ -298,9 +298,11 @@ internal object CarPlaceRowFormatter {
     fun favoriteBadgeLabel(context: Context, place: PlaceResult, role: PlaceRole): String = when (role) {
         PlaceRole.HOME -> context.getString(R.string.chip_home)
         PlaceRole.WORK -> context.getString(R.string.chip_work)
-        else -> when (place.savedCategory) {
-            PlaceCategory.FAVORITES -> context.getString(R.string.car_badge_saved)
-            else -> context.getString(com.sahl.maps.ui.placeCategoryLabelRes(place.savedCategory))
+        else -> place.effectiveFavoriteCategory.ifBlank {
+            when (place.savedCategory) {
+                PlaceCategory.FAVORITES -> context.getString(R.string.car_badge_saved)
+                else -> context.getString(com.sahl.maps.ui.placeCategoryLabelRes(place.savedCategory))
+            }
         }
     }
 

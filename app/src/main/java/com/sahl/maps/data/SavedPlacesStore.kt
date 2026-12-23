@@ -63,6 +63,45 @@ class SavedPlacesStore(context: Context) {
         return all.filter { it.savedCategory == category }
     }
 
+    fun getCustomCategories(): List<String> {
+        val seen = LinkedHashMap<String, String>()
+        for (fav in getFavorites()) {
+            val clean = fav.effectiveFavoriteCategory
+            if (clean.isNotEmpty()) {
+                val key = clean.lowercase(java.util.Locale.ROOT)
+                seen.putIfAbsent(key, clean)
+            }
+        }
+        return seen.values.sortedWith(String.CASE_INSENSITIVE_ORDER)
+    }
+
+    fun getCustomCategoryCounts(): Map<String, Int> {
+        val canonicalNames = LinkedHashMap<String, String>()
+        val countsByLower = LinkedHashMap<String, Int>()
+        for (fav in getFavorites()) {
+            val clean = fav.effectiveFavoriteCategory
+            if (clean.isNotEmpty()) {
+                val key = clean.lowercase(java.util.Locale.ROOT)
+                canonicalNames.putIfAbsent(key, clean)
+                countsByLower[key] = (countsByLower[key] ?: 0) + 1
+            }
+        }
+        val ordered = LinkedHashMap<String, Int>()
+        canonicalNames.entries
+            .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.value })
+            .forEach { (key, display) ->
+                ordered[display] = countsByLower[key] ?: 0
+            }
+        return ordered
+    }
+
+    fun getFavoritesByCustomCategory(category: String?): List<PlaceResult> {
+        val all = getFavorites()
+        val target = category?.trim().orEmpty()
+        if (target.isEmpty()) return all
+        return all.filter { it.effectiveFavoriteCategory.equals(target, ignoreCase = true) }
+    }
+
     fun countByCategory(): Map<PlaceCategory, Int> {
         val counts = mutableMapOf<PlaceCategory, Int>()
         PlaceCategory.entries.forEach { counts[it] = 0 }
@@ -82,15 +121,18 @@ class SavedPlacesStore(context: Context) {
         place: PlaceResult,
         customName: String? = place.customName,
         category: PlaceCategory = place.savedCategory,
-        note: String? = place.note
+        note: String? = place.note,
+        favoriteCategory: String = place.favoriteCategory
     ): PlaceResult {
         val cleanedCustomName = customName?.trim()?.takeIf { it.isNotEmpty() }
         val cleanedNote = note?.trim()?.takeIf { it.isNotEmpty() }
+        val cleanedFavCategory = favoriteCategory.trim()
         val existing = findFavorite(place)
         val now = System.currentTimeMillis()
         val enriched = place.copy(
             customName = cleanedCustomName,
             savedCategory = category,
+            favoriteCategory = cleanedFavCategory,
             note = cleanedNote,
             visitCount = maxOf(place.visitCount, existing?.visitCount ?: 0),
             lastVisitedAt = maxOf(place.lastVisitedAt, existing?.lastVisitedAt ?: 0L),
@@ -107,6 +149,90 @@ class SavedPlacesStore(context: Context) {
         writeList(KEY_FAVORITES, updated)
         bumpRevisionAndNotify()
         return enriched
+    }
+
+    data class ImportMergeResult(
+        val importedCount: Int,
+        val skippedDuplicates: Int,
+        val categoriesImported: Set<String>
+    )
+
+    /**
+     * Non-destructively merges imported favorites into local storage.
+     * Existing Favorites, Home, and Work always win on duplicates (matching placeId/CID,
+     * same normalized name within ~100 m, or identical pin coordinates).
+     */
+    fun addImportedFavorites(candidates: List<PlaceResult>): ImportMergeResult {
+        if (candidates.isEmpty()) return ImportMergeResult(0, 0, emptySet())
+        val existingHome = home
+        val existingWork = work
+        val existingFavorites = getFavorites()
+        val accepted = ArrayList<PlaceResult>()
+        val categoriesImported = LinkedHashSet<String>()
+        var skipped = 0
+        val baseNow = System.currentTimeMillis()
+
+        val allExisting = ArrayList<PlaceResult>(existingFavorites.size + 2).apply {
+            existingHome?.let { add(it) }
+            existingWork?.let { add(it) }
+            addAll(existingFavorites)
+        }
+
+        for ((idx, raw) in candidates.withIndex()) {
+            if (!isValidCoordinate(raw.point) || raw.displayTitle.isBlank()) continue
+            val isDupOfPinned = (existingHome != null && isImportDuplicate(existingHome, raw, pinnedSlot = true)) ||
+                (existingWork != null && isImportDuplicate(existingWork, raw, pinnedSlot = true))
+            val isDupOfSaved = !isDupOfPinned && (
+                existingFavorites.any { isImportDuplicate(it, raw, pinnedSlot = false) } ||
+                    accepted.any { isImportDuplicate(it, raw, pinnedSlot = false) }
+                )
+            if (isDupOfPinned || isDupOfSaved) {
+                skipped++
+                continue
+            }
+            val cleanedCategory = raw.favoriteCategory.trim()
+            val cleanedNote = raw.note?.trim()?.takeIf { it.isNotEmpty() }
+            val cleanedCustom = raw.customName?.trim()?.takeIf { it.isNotEmpty() }
+            val stamped = raw.copy(
+                customName = cleanedCustom,
+                favoriteCategory = cleanedCategory,
+                note = cleanedNote,
+                updatedAt = if (raw.updatedAt > 0L) raw.updatedAt else (baseNow + idx)
+            )
+            accepted.add(stamped)
+            if (cleanedCategory.isNotEmpty()) categoriesImported.add(cleanedCategory)
+        }
+
+        if (accepted.isEmpty()) {
+            return ImportMergeResult(0, skipped, emptySet())
+        }
+
+        // Preserve all existing favorites first, then append newly imported ones up to MAX_FAVORITES.
+        val updated = buildList {
+            addAll(existingFavorites)
+            addAll(accepted)
+        }.take(MAX_FAVORITES)
+        val actuallyAdded = (updated.size - existingFavorites.size).coerceAtLeast(0)
+
+        val tombstoneMap = readTombstones(KEY_PLACE_TOMBSTONES).toMutableMap()
+        var tombstonesChanged = false
+        for (item in accepted) {
+            if (tombstoneMap.remove(CloudSyncEngine.favoriteDocId(item)) != null) {
+                tombstonesChanged = true
+            }
+        }
+        if (tombstonesChanged) {
+            writeTombstones(KEY_PLACE_TOMBSTONES, tombstoneMap)
+        }
+
+        cachedFavorites = updated
+        writeList(KEY_FAVORITES, updated)
+        bumpRevisionAndNotify()
+        return ImportMergeResult(
+            importedCount = actuallyAdded,
+            skippedDuplicates = skipped,
+            categoriesImported = categoriesImported
+        )
     }
 
     fun removeFavorite(place: PlaceResult) {
@@ -333,6 +459,7 @@ class SavedPlacesStore(context: Context) {
         if (p.brand != null) put("brand", p.brand)
         if (!p.customName.isNullOrBlank()) put("customName", p.customName)
         put("savedCategory", p.savedCategory.name)
+        if (p.favoriteCategory.isNotBlank()) put("favoriteCategory", p.favoriteCategory.trim())
         if (!p.note.isNullOrBlank()) put("note", p.note)
         if (p.visitCount > 0) put("visitCount", p.visitCount)
         if (p.lastVisitedAt > 0L) put("lastVisitedAt", p.lastVisitedAt)
@@ -358,6 +485,7 @@ class SavedPlacesStore(context: Context) {
             brand = obj.optString("brand").ifBlank { null },
             customName = obj.optString("customName").ifBlank { null },
             savedCategory = savedCategory,
+            favoriteCategory = obj.optString("favoriteCategory", "").trim(),
             note = obj.optString("note").ifBlank { null },
             visitCount = obj.optInt("visitCount", 0).coerceAtLeast(0),
             lastVisitedAt = obj.optLong("lastVisitedAt", 0L).coerceAtLeast(0L),
@@ -406,8 +534,15 @@ class SavedPlacesStore(context: Context) {
         private const val KEY_RECENT_TOMBSTONES = "recent_tombstones"
         private const val KEY_PARKED_CAR = "parked_car"
         private const val MAX_RECENTS = 20
-        private const val MAX_FAVORITES = 48
+        private const val MAX_FAVORITES = 500
         private const val MAX_TOMBSTONES = 200
+        private const val IMPORT_DEDUP_NAME_RADIUS_M = 100.0
+        private const val IMPORT_DEDUP_EXACT_PIN_RADIUS_M = 30.0
+
+        private fun isValidCoordinate(p: GeoPoint): Boolean =
+            p.lat.isFinite() && p.lon.isFinite() &&
+                p.lat in -90.0..90.0 && p.lon in -180.0..180.0 &&
+                !(p.lat == 0.0 && p.lon == 0.0)
 
         internal fun samePlace(a: PlaceResult, b: PlaceResult): Boolean {
             if (a.id == b.id && a.id.isNotBlank()) return true
@@ -416,6 +551,46 @@ class SavedPlacesStore(context: Context) {
             val distM = com.sahl.maps.nav.GeoMath.distanceMeters(a.point, b.point)
             // Only treat same-named places as identical when they are actually at the same location (~35m)
             return normA.isNotEmpty() && normA == normB && distM <= 35.0
+        }
+
+        internal fun isImportDuplicate(
+            existing: PlaceResult,
+            candidate: PlaceResult,
+            pinnedSlot: Boolean
+        ): Boolean {
+            if (existing.id.isNotBlank() && candidate.id.isNotBlank() &&
+                existing.id.equals(candidate.id, ignoreCase = true)
+            ) {
+                return true
+            }
+            val distM = com.sahl.maps.nav.GeoMath.distanceMeters(existing.point, candidate.point)
+            if (!distM.isFinite()) return false
+            if (pinnedSlot && distM <= IMPORT_DEDUP_NAME_RADIUS_M) return true
+            if (distM <= IMPORT_DEDUP_EXACT_PIN_RADIUS_M) return true
+            if (distM <= IMPORT_DEDUP_NAME_RADIUS_M) {
+                val existingNames = listOf(existing.name, existing.displayTitle)
+                    .map { SearchCoordinateHelper.normalizePlaceName(it) }
+                    .filter { it.isNotEmpty() }
+                val candidateNames = listOf(candidate.name, candidate.displayTitle)
+                    .map { SearchCoordinateHelper.normalizePlaceName(it) }
+                    .filter { it.isNotEmpty() }
+                if (existingNames.any { en -> candidateNames.any { cn -> en == cn } }) {
+                    return true
+                }
+            }
+            return false
+        }
+
+        internal fun filterExcludingHomeAndWork(
+            places: List<PlaceResult>,
+            home: PlaceResult?,
+            work: PlaceResult?
+        ): List<PlaceResult> {
+            if (home == null && work == null) return places
+            return places.filterNot { place ->
+                (home != null && samePlace(place, home)) ||
+                    (work != null && samePlace(place, work))
+            }
         }
     }
 }

@@ -516,4 +516,25 @@
     <string name="cloud_sync_done_ok">Synced. Already up to date.</string>
     <string name="cloud_sync_failed">Sync failed. Check connection and try again.</string>
     <string name="cloud_sync_ok">OK</string>
+
+    <!-- v2.35 Custom Favorite Categories & Google Maps Takeout Import -->
+    <string name="fav_category_general">General</string>
+    <string name="fav_category_new">New Category</string>
+    <string name="fav_category_new_hint">Enter category name (e.g. Work, Services)</string>
+    <string name="fav_category_empty_filter">No favorites in this category yet.</string>
+    <string name="car_lists_action">Lists</string>
+    <string name="car_lists_title">Favorite Lists</string>
+    <string name="car_lists_empty">No custom favorite lists yet</string>
+    <string name="car_list_count_one">1 place</string>
+    <string name="car_list_count_many_fmt">%1$d places</string>
+    <string name="takeout_import_title">Import from Google Maps</string>
+    <string name="takeout_import_sub">Import Takeout .zip, Saved Places.json, or list .csv</string>
+    <string name="takeout_import_reading">Reading Google Maps Takeout file…</string>
+    <string name="takeout_import_resolving_fmt">Resolving %1$d / %2$d…</string>
+    <string name="takeout_import_summary_fmt">Imported %1$d · Skipped %2$d duplicates</string>
+    <string name="takeout_import_summary_unresolved_fmt">Imported %1$d · Skipped %2$d duplicates · %3$d unresolved</string>
+    <string name="takeout_import_categories_fmt">Lists added: %1$s</string>
+    <string name="takeout_import_nothing_found">No valid Google Maps places were found in the selected file.</string>
+    <string name="takeout_import_failed_fmt">Import failed: %1$s</string>
+    <string name="takeout_import_cancelled">Import cancelled.</string>
 </resources>

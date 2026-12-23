@@ -55,6 +55,7 @@ import com.sahl.maps.data.CameraType
 import com.sahl.maps.data.CloudSyncManager
 import com.sahl.maps.data.CrashLogStore
 import com.sahl.maps.data.DeviceSetupEvaluator
+import com.sahl.maps.data.GoogleTakeoutImporter
 import com.sahl.maps.data.MapsPrefs
 import com.sahl.maps.data.OfflineRegionManager
 import com.sahl.maps.data.SahlMapStyles
@@ -97,6 +98,7 @@ class SettingsActivity : AppCompatActivity() {
     }
     private lateinit var uiPalette: SahlUiPalette
     private var activeDownloadHandle: OfflineRegionManager.DownloadHandle? = null
+    private var takeoutImportJob: kotlinx.coroutines.Job? = null
     private lateinit var cloudSync: CloudSyncManager
     private lateinit var accountSyncCardContainer: LinearLayout
     private var signingIn = false
@@ -168,6 +170,12 @@ class SettingsActivity : AppCompatActivity() {
                     Toast.LENGTH_LONG
                 ).show()
             }
+        }
+
+    private val importTakeoutLauncher =
+        registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+            if (uri == null) return@registerForActivityResult
+            startGoogleTakeoutImport(uri)
         }
 
     private fun resolveDocumentDisplayName(uri: android.net.Uri): String? = runCatching {
@@ -2420,6 +2428,84 @@ class SettingsActivity : AppCompatActivity() {
             inner.addView(btnRow)
         }
 
+        // Hairline divider + Saved Places Google Maps Takeout Import row
+        inner.addView(View(this).apply {
+            setBackgroundColor(panelBorder)
+        }, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            dp(this, 1f).coerceAtLeast(1)
+        ).apply {
+            topMargin = dp(this@SettingsActivity, 14f)
+            bottomMargin = dp(this@SettingsActivity, 12f)
+        })
+
+        val importRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = roundedDrawable(panelBg, 14f, this@SettingsActivity, panelBorder, 1f)
+            setPadding(
+                dp(this@SettingsActivity, 12f),
+                dp(this@SettingsActivity, 11f),
+                dp(this@SettingsActivity, 12f),
+                dp(this@SettingsActivity, 11f)
+            )
+            attachSahlPressSpring()
+            setOnClickListener {
+                it.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+                importTakeoutLauncher.launch(
+                    arrayOf(
+                        "application/zip",
+                        "application/x-zip-compressed",
+                        "application/json",
+                        "text/csv",
+                        "text/comma-separated-values",
+                        "text/plain",
+                        "application/octet-stream",
+                        "*/*"
+                    )
+                )
+            }
+        }
+        val importIcon = ImageView(this).apply {
+            setImageResource(R.drawable.ic_download)
+            imageTintList = ColorStateList.valueOf(accent)
+            scaleType = ImageView.ScaleType.CENTER_INSIDE
+            background = roundedDrawable(
+                fillColor = if (pal.isDark) 0x22E5BC54 else 0x140E2A22,
+                radiusDp = 16f,
+                context = this@SettingsActivity,
+                strokeColor = panelBorder,
+                strokeDp = 0.8f
+            )
+            val p = dp(this@SettingsActivity, 7f)
+            setPadding(p, p, p, p)
+        }
+        importRow.addView(importIcon, LinearLayout.LayoutParams(dp(this, 34f), dp(this, 34f)).apply {
+            marginEnd = dp(this@SettingsActivity, 10f)
+        })
+        val importTextCol = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(TextView(this@SettingsActivity).apply {
+                text = getString(R.string.takeout_import_title)
+                setTextColor(pal.textPrimary)
+                textSize = 14f
+                setTypeface(typeface, Typeface.BOLD)
+                textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+            })
+            addView(TextView(this@SettingsActivity).apply {
+                text = getString(R.string.takeout_import_sub)
+                setTextColor(pal.textSecondary)
+                textSize = 11.5f
+                textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+                setPadding(0, dp(this@SettingsActivity, 2f), 0, 0)
+            })
+        }
+        importRow.addView(importTextCol, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        inner.addView(importRow, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ))
+
         val syncCard = MaterialCardView(this).apply {
             setCardBackgroundColor(cardBg)
             radius = dp(this@SettingsActivity, 16f).toFloat()
@@ -2536,12 +2622,172 @@ class SettingsActivity : AppCompatActivity() {
         sheet.show()
     }
 
+    private fun startGoogleTakeoutImport(uri: android.net.Uri) {
+        val app = application as SahlMapsApp
+        val pal = uiPalette
+        val accent = if (pal.isDark) 0xFFE5BC54.toInt() else pal.emerald
+        val btnText = if (pal.isDark) 0xFF091E18.toInt() else 0xFFF4F7F5.toInt()
+        val fileName = resolveDocumentDisplayName(uri)
+
+        takeoutImportJob?.cancel()
+
+        val sheet = BottomSheetDialog(this)
+        sheet.setCancelable(false)
+        val root = createSheetRoot(this, pal)
+
+        val titleView = TextView(this).apply {
+            text = getString(R.string.takeout_import_title)
+            setTextColor(accent)
+            textSize = 17f
+            setTypeface(typeface, Typeface.BOLD)
+            textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+            setPadding(0, 0, 0, dp(this@SettingsActivity, 10f))
+        }
+        val progressBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            isIndeterminate = true
+            progressTintList = ColorStateList.valueOf(accent)
+            indeterminateTintList = ColorStateList.valueOf(accent)
+        }
+        val statusText = TextView(this).apply {
+            text = getString(R.string.takeout_import_reading)
+            setTextColor(pal.textPrimary)
+            textSize = 14f
+            textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+            setPadding(0, dp(this@SettingsActivity, 10f), 0, dp(this@SettingsActivity, 6f))
+        }
+        val detailText = TextView(this).apply {
+            setTextColor(pal.textSecondary)
+            textSize = 12.5f
+            textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+            visibility = View.GONE
+            setPadding(0, 0, 0, dp(this@SettingsActivity, 14f))
+        }
+        val actionBtn = MaterialButton(this).apply {
+            text = getString(R.string.cancel)
+            setTextColor(pal.textPrimary)
+            backgroundTintList = ColorStateList.valueOf(if (pal.isDark) 0xFF0E2A22.toInt() else pal.innerBg)
+            strokeColor = ColorStateList.valueOf(pal.hairline)
+            strokeWidth = dp(this@SettingsActivity, 1f)
+            cornerRadius = dp(this@SettingsActivity, 14f)
+            isAllCaps = false
+            setTypeface(typeface, Typeface.BOLD)
+            attachSahlPressSpring()
+            setOnClickListener {
+                takeoutImportJob?.cancel()
+                sheet.dismiss()
+            }
+        }
+
+        root.addView(titleView)
+        root.addView(progressBar, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ))
+        root.addView(statusText)
+        root.addView(detailText)
+        root.addView(actionBtn, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply {
+            topMargin = dp(this@SettingsActivity, 10f)
+        })
+
+        sheet.setContentView(root)
+        sheet.window?.let { ArabicFonts.watch(it) }
+        sheet.show()
+
+        fun showFinalSheetState(summary: String, detail: String? = null) {
+            progressBar.visibility = View.GONE
+            statusText.text = summary
+            if (!detail.isNullOrBlank()) {
+                detailText.text = detail
+                detailText.visibility = View.VISIBLE
+            }
+            sheet.setCancelable(true)
+            actionBtn.text = getString(R.string.cloud_sync_ok)
+            actionBtn.setTextColor(btnText)
+            actionBtn.backgroundTintList = ColorStateList.valueOf(accent)
+            actionBtn.strokeWidth = 0
+            actionBtn.setOnClickListener { sheet.dismiss() }
+        }
+
+        val biasPoint = app.navEngine.state.value.displayLocation
+        takeoutImportJob = lifecycleScope.launch {
+            val result = runCatching {
+                val bytes = withContext(Dispatchers.IO) {
+                    contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                        ?: throw IllegalStateException("Unable to read selected file.")
+                }
+                GoogleTakeoutImporter.importFromBytesWithAndroidResolvers(
+                    context = this@SettingsActivity,
+                    bytes = bytes,
+                    fileName = fileName,
+                    savedPlacesStore = app.savedPlaces,
+                    prefs = app.prefs,
+                    biasPoint = biasPoint,
+                    onProgress = { current, total ->
+                        mainHandler.post {
+                            if (!isFinishing && !isDestroyed && sheet.isShowing) {
+                                progressBar.isIndeterminate = false
+                                progressBar.max = total.coerceAtLeast(1)
+                                progressBar.progress = current.coerceIn(0, total)
+                                statusText.text = getString(R.string.takeout_import_resolving_fmt, current, total)
+                            }
+                        }
+                    }
+                )
+            }
+            if (isFinishing || isDestroyed) return@launch
+            result.onSuccess { report ->
+                if (report.importedCount > 0) {
+                    cloudSync.onLocalWrite()
+                    if (cloudSync.isSignedIn && cloudSync.isOnline()) {
+                        cloudSync.syncNow()
+                    }
+                }
+                val summary = when {
+                    report.importedCount == 0 && report.skippedDuplicates == 0 && report.unresolvedCount == 0 ->
+                        getString(R.string.takeout_import_nothing_found)
+                    report.unresolvedCount > 0 ->
+                        getString(
+                            R.string.takeout_import_summary_unresolved_fmt,
+                            report.importedCount,
+                            report.skippedDuplicates,
+                            report.unresolvedCount
+                        )
+                    else ->
+                        getString(
+                            R.string.takeout_import_summary_fmt,
+                            report.importedCount,
+                            report.skippedDuplicates
+                        )
+                }
+                val detail = report.categoriesImported
+                    .takeIf { it.isNotEmpty() }
+                    ?.sortedWith(String.CASE_INSENSITIVE_ORDER)
+                    ?.joinToString(" · ")
+                    ?.let { getString(R.string.takeout_import_categories_fmt, it) }
+                showFinalSheetState(summary, detail)
+                renderAccountSyncCard()
+            }.onFailure { err ->
+                if (err is kotlinx.coroutines.CancellationException) {
+                    Toast.makeText(this@SettingsActivity, R.string.takeout_import_cancelled, Toast.LENGTH_SHORT).show()
+                } else {
+                    val reason = err.localizedMessage?.take(140).orEmpty().ifBlank { "Read error" }
+                    showFinalSheetState(getString(R.string.takeout_import_failed_fmt, reason))
+                }
+            }
+        }
+    }
+
     override fun onPause() {
         mainHandler.removeCallbacks(ttsRecheckRunnable)
         super.onPause()
     }
 
     override fun onDestroy() {
+        takeoutImportJob?.cancel()
+        takeoutImportJob = null
         mainHandler.removeCallbacks(ttsRecheckRunnable)
         activeDownloadHandle?.cancel()
         activeDownloadHandle = null
