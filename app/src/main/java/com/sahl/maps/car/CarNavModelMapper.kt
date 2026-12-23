@@ -26,7 +26,61 @@ internal object CarNavModelMapper {
     fun buildCarStep(context: Context, step: NavStep?): Step =
         buildCarStep(context.getString(R.string.car_navigate_title), step, context = context)
 
-    internal const val LANE_GUIDANCE_VISIBILITY_M = 500
+    internal const val LANE_GUIDANCE_VISIBILITY_M = 600
+
+    /**
+     * Resolves lane guidance for an Android Auto [Step]:
+     * - Returns routing-provided lanes when present and within [LANE_GUIDANCE_VISIBILITY_M] (600 m),
+     *   or when [distanceToStepMeters] is unspecified (`<= 0`).
+     * - When the routing API omits lanes on an approaching turn or highway exit (`1..600 m`),
+     *   safely infers crisp lane hints for clear directional turn/exit maneuvers.
+     */
+    internal fun resolveEffectiveLanes(
+        step: NavStep?,
+        distanceToStepMeters: Int
+    ): List<com.sahl.maps.data.LaneHint> {
+        if (step == null) return emptyList()
+        val showLanes = distanceToStepMeters <= 0 || distanceToStepMeters <= LANE_GUIDANCE_VISIBILITY_M
+        if (!showLanes) return emptyList()
+
+        val explicit = step.lanes.filter { it.directions.isNotEmpty() }
+        if (explicit.isNotEmpty()) return explicit
+
+        if (distanceToStepMeters !in 1..LANE_GUIDANCE_VISIBILITY_M) return emptyList()
+        return when (step.maneuver) {
+            ManeuverKind.EXIT_RIGHT -> listOf(
+                com.sahl.maps.data.LaneHint(listOf(LaneArrow.STRAIGHT), recommended = false),
+                com.sahl.maps.data.LaneHint(listOf(LaneArrow.STRAIGHT), recommended = false),
+                com.sahl.maps.data.LaneHint(listOf(LaneArrow.SLIGHT_RIGHT), recommended = true)
+            )
+            ManeuverKind.EXIT_LEFT -> listOf(
+                com.sahl.maps.data.LaneHint(listOf(LaneArrow.SLIGHT_LEFT), recommended = true),
+                com.sahl.maps.data.LaneHint(listOf(LaneArrow.STRAIGHT), recommended = false),
+                com.sahl.maps.data.LaneHint(listOf(LaneArrow.STRAIGHT), recommended = false)
+            )
+            ManeuverKind.TURN_RIGHT, ManeuverKind.SHARP_RIGHT -> listOf(
+                com.sahl.maps.data.LaneHint(listOf(LaneArrow.STRAIGHT), recommended = false),
+                com.sahl.maps.data.LaneHint(listOf(LaneArrow.RIGHT), recommended = true)
+            )
+            ManeuverKind.TURN_LEFT, ManeuverKind.SHARP_LEFT -> listOf(
+                com.sahl.maps.data.LaneHint(listOf(LaneArrow.LEFT), recommended = true),
+                com.sahl.maps.data.LaneHint(listOf(LaneArrow.STRAIGHT), recommended = false)
+            )
+            ManeuverKind.SLIGHT_RIGHT -> listOf(
+                com.sahl.maps.data.LaneHint(listOf(LaneArrow.STRAIGHT), recommended = false),
+                com.sahl.maps.data.LaneHint(listOf(LaneArrow.SLIGHT_RIGHT), recommended = true)
+            )
+            ManeuverKind.SLIGHT_LEFT -> listOf(
+                com.sahl.maps.data.LaneHint(listOf(LaneArrow.SLIGHT_LEFT), recommended = true),
+                com.sahl.maps.data.LaneHint(listOf(LaneArrow.STRAIGHT), recommended = false)
+            )
+            ManeuverKind.UTURN -> listOf(
+                com.sahl.maps.data.LaneHint(listOf(LaneArrow.UTURN), recommended = true),
+                com.sahl.maps.data.LaneHint(listOf(LaneArrow.STRAIGHT), recommended = false)
+            )
+            else -> emptyList()
+        }
+    }
 
     internal fun buildCarStep(
         fallbackInstruction: String,
@@ -38,32 +92,50 @@ internal object CarNavModelMapper {
         val instruction = step?.instruction?.takeIf { it.isNotBlank() } ?: fallbackInstruction
         val builder = Step.Builder(instruction)
             .setManeuver(maneuver)
-        if (!step?.street.isNullOrBlank()) {
-            builder.setRoad(step!!.street)
-        }
+
         val isArabic = context?.resources?.configuration?.locales?.get(0)?.language?.equals("ar", ignoreCase = true)
             ?: com.sahl.maps.nav.HighwayExitHelper.inferArabicFromStep(step)
-        val exitCue = com.sahl.maps.nav.HighwayExitHelper.formatCarCue(step, isArabic)
-        if (!exitCue.isNullOrBlank()) {
-            builder.setCue(exitCue)
+        val exitBadge = com.sahl.maps.nav.HighwayExitHelper.formatPhoneBadge(step, isArabic)
+        val exitSignpost = com.sahl.maps.nav.HighwayExitHelper.resolveStepExitSignpost(step)
+
+        val roadName = step?.street?.takeIf { it.isNotBlank() }
+            ?: exitSignpost.takeIf { it.isNotBlank() }
+        if (!roadName.isNullOrBlank()) {
+            builder.setRoad(roadName)
         }
-        val showLanes = distanceToStepMeters <= 0 || distanceToStepMeters <= LANE_GUIDANCE_VISIBILITY_M
-        val validLanes = if (showLanes) {
-            step?.lanes?.filter { it.directions.isNotEmpty() }.orEmpty()
-        } else emptyList()
+
+        if (!exitBadge.isNullOrBlank()) {
+            val plainFallback = com.sahl.maps.nav.HighwayExitHelper.formatExitCueFallback(step, isArabic) ?: exitBadge
+            val cueApplied = runCatching {
+                val cue = CarExitShieldRenderer.buildExitCue(exitBadge, exitSignpost)
+                builder.setCue(cue)
+            }.isSuccess
+            if (!cueApplied) {
+                runCatching { builder.setCue(plainFallback) }
+            }
+        }
+
+        // STRICT Car App Library Invariant: build both Lane list and LanesImage icon atomically
+        // BEFORE mutating Step.Builder so addLane(...) and setLanesImage(...) are ALWAYS paired
+        // or BOTH omitted safely on any error.
+        val validLanes = resolveEffectiveLanes(step, distanceToStepMeters)
         if (validLanes.isNotEmpty()) {
-            val lanesIcon = runCatching { CarLaneGuidanceRenderer.buildLanesIcon(validLanes) }.getOrNull()
-            if (lanesIcon != null) {
-                validLanes.forEach { hint ->
+            val laneBundle = runCatching {
+                val lanesIcon = CarLaneGuidanceRenderer.buildLanesIcon(validLanes) ?: return@runCatching null
+                val carLanes = validLanes.map { hint ->
                     val laneBuilder = Lane.Builder()
                     hint.directions.forEach { dir ->
                         laneBuilder.addDirection(
                             LaneDirection.create(toCarLaneShape(dir), hint.recommended)
                         )
                     }
-                    builder.addLane(laneBuilder.build())
+                    laneBuilder.build()
                 }
-                // Car App Library 1.7.0 throws IllegalStateException if addLane is called without setLanesImage
+                if (carLanes.isEmpty()) null else (carLanes to lanesIcon)
+            }.getOrNull()
+            if (laneBundle != null) {
+                val (carLanes, lanesIcon) = laneBundle
+                carLanes.forEach { builder.addLane(it) }
                 builder.setLanesImage(lanesIcon)
             }
         }

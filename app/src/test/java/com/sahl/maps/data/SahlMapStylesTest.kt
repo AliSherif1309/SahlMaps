@@ -27,8 +27,8 @@ class SahlMapStylesTest {
         assertTrue(json.contains("\"road-secondary\""))
         assertTrue(json.contains("\"road-primary\""))
         assertTrue(json.contains("\"symbol-spacing\""))
-        for (hex in listOf("#071813", "#07282A", "#0B241D", "#2E423E", "#131F1D", "#243431", "#1D2B28", "#101917", "#1B2825", "#172321", "#E5BC54")) {
-            assertTrue("Missing calm slate-emerald color $hex", json.contains(hex))
+        for (hex in listOf("#1A2824", "#0E2936", "#1C3A2C", "#243631", "#4A6960", "#101B18", "#3D5A52", "#344F47", "#2C433C", "#253832", "#E5BC54")) {
+            assertTrue("Missing Balanced Dark Emerald color $hex", json.contains(hex))
         }
         for (neon in listOf("#4EA68B", "#3C8C74", "#2E6E5B", "#235F4F", "#225848")) {
             assertFalse("Neon cyan/teal base road hex $neon must not appear in Night style", json.contains(neon, ignoreCase = true))
@@ -61,8 +61,8 @@ class SahlMapStylesTest {
         )
         val obj = JSONObject(json)
         assertEquals("Sahl Daylight Cream", obj.getString("name"))
-        for (hex in listOf("#F2F5F3", "#DCEBE1", "#B7DCE8", "#E1E7E4", "#FFFFFF", "#3A524C", "#6E827C", "#10241E")) {
-            assertTrue("Missing high-contrast Daylight color $hex", json.contains(hex))
+        for (hex in listOf("#E9DFCB", "#E4D7BE", "#C3DEC0", "#B5D6B2", "#A4D2E8", "#DDD3C0", "#FCF9F2", "#7D7362", "#A89E8B", "#10241E")) {
+            assertTrue("Missing Qatar Desert Day color $hex", json.contains(hex))
         }
         val roadLabels = (0 until obj.getJSONArray("layers").length())
             .map { obj.getJSONArray("layers").getJSONObject(it) }
@@ -184,7 +184,7 @@ class SahlMapStylesTest {
         assertEquals("Sahl TomTom Main", obj.getString("name"))
         val url = obj.getJSONObject("sources").getJSONObject("tomtom-base").getJSONArray("tiles").getString(0)
         assertTrue(url.contains("api.tomtom.com/map/1/tile/basic/main"))
-        assertTrue(dayJson.contains("#F2F5F3"))
+        assertTrue(dayJson.contains("#E9DFCB"))
     }
 
     @Test
@@ -206,8 +206,8 @@ class SahlMapStylesTest {
             systemDarkMode = true,
             highContrastCar = true
         )
-        for (hex in listOf("#172220", "#233330", "#3E5651", "#344A45", "#30443F", "#2B3D39", "#131F1D", "#101917", "#FFFFFF")) {
-            assertTrue("Missing raised-contrast car Night color $hex", json.contains(hex))
+        for (hex in listOf("#1A2824", "#243631", "#4A6960", "#3D5A52", "#344F47", "#2C433C", "#101B18", "#E8F2EE")) {
+            assertTrue("Missing Balanced car Night color $hex", json.contains(hex))
         }
         for (neon in listOf("#4EA68B", "#3C8C74", "#2E6E5B")) {
             assertFalse("Neon cyan hex $neon must not appear in Night car style", json.contains(neon, ignoreCase = true))
@@ -216,8 +216,8 @@ class SahlMapStylesTest {
         val roadLabels = (0 until obj.getJSONArray("layers").length())
             .map { obj.getJSONArray("layers").getJSONObject(it) }
             .first { it.getString("id") == "road-labels" }
-        assertEquals("#FFFFFF", roadLabels.getJSONObject("paint").getString("text-color"))
-        assertEquals(2.4, roadLabels.getJSONObject("paint").getDouble("text-halo-width"), 0.01)
+        assertEquals("#E8F2EE", roadLabels.getJSONObject("paint").getString("text-color"))
+        assertEquals(2.2, roadLabels.getJSONObject("paint").getDouble("text-halo-width"), 0.01)
     }
 
     @Test
@@ -286,8 +286,8 @@ class SahlMapStylesTest {
         assertEquals(0.50, b3dDayOp.getDouble(6), 0.001)
         assertTrue("Day 3D opacity should taper at high zoom", b3dDayOp.getDouble(10) < 0.50)
 
-        // Day motorways: warm champagne-ivory fill (#FFF4D6) + bronze casing (#B8913F)
-        assertEquals("#FFF4D6", layerById(dayObj, "road-highway").getJSONObject("paint").getString("line-color"))
+        // Day motorways: warm champagne-ivory fill (#FFF5D8) + bronze casing (#B8913F)
+        assertEquals("#FFF5D8", layerById(dayObj, "road-highway").getJSONObject("paint").getString("line-color"))
         assertEquals("#B8913F", layerById(dayObj, "road-motorway-casing").getJSONObject("paint").getString("line-color"))
 
         // Bridge casings scale cleanly by road class instead of flat 27px

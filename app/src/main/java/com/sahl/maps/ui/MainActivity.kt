@@ -127,6 +127,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
 
     private var lastAppliedTheme: SahlMapStyles.MapTheme? = null
     private var lastAppliedThemeMode: MapsPrefs.MapThemeMode? = null
+    private var lastAppliedDarkContrast: MapsPrefs.DarkMapContrast? = null
     private var lastAppliedResolvedDark: Boolean? = null
     private var lastAppliedLabelLang: MapsPrefs.LabelLanguage? = null
     private var lastAppliedTraffic: Boolean? = null
@@ -143,6 +144,21 @@ class MainActivity : AppCompatActivity(), LocationListener {
             MapsPrefs.KEY_MAP_BASE_ENGINE,
             MapsPrefs.KEY_LABEL_LANG -> runOnUiThread {
                 if (!isFinishing && !isDestroyed) applyMapStyle(force = true)
+            }
+            MapsPrefs.KEY_DARK_MAP_CONTRAST -> runOnUiThread {
+                if (!isFinishing && !isDestroyed) {
+                    val contrast = app.prefs.darkMapContrast
+                    lastAppliedDarkContrast = contrast
+                    val resolvedDark = SahlMapStyles.resolveIsDark(app.prefs.mapThemeMode, isSystemDarkMode())
+                    map?.getStyle { style ->
+                        MapRouteRenderer.applyLiveMapPalette(
+                            style = style,
+                            isDark = resolvedDark,
+                            darkContrast = contrast,
+                            isCarSurface = false
+                        )
+                    }
+                }
             }
             MapsPrefs.KEY_CAMERA_ICON_SCALE -> runOnUiThread {
                 if (!isFinishing && !isDestroyed) {
@@ -358,7 +374,9 @@ class MainActivity : AppCompatActivity(), LocationListener {
     private lateinit var cameraAlertCard: MaterialCardView
     private lateinit var tvCameraAlertTitle: TextView
     private lateinit var tvCameraAlertDist: TextView
+    private lateinit var highwayExitRow: LinearLayout
     private lateinit var tvHighwayExitBadge: TextView
+    private lateinit var tvHighwayExitSignpost: TextView
     private lateinit var gpsOffBannerCard: MaterialCardView
     private lateinit var ivGpsOffIcon: ImageView
     private lateinit var tvGpsOffBanner: TextView
@@ -572,7 +590,9 @@ class MainActivity : AppCompatActivity(), LocationListener {
         altRoutesContainer = findViewById(R.id.altRoutesContainer)
         ivManeuverIcon = findViewById(R.id.ivManeuverIcon)
         tvTurnDistance = findViewById(R.id.tvTurnDistance)
+        highwayExitRow = findViewById(R.id.highwayExitRow)
         tvHighwayExitBadge = findViewById(R.id.tvHighwayExitBadge)
+        tvHighwayExitSignpost = findViewById(R.id.tvHighwayExitSignpost)
         tvTurnInstruction = findViewById(R.id.tvTurnInstruction)
         laneGuidanceRow = findViewById(R.id.laneGuidanceRow)
         thenRow = findViewById(R.id.thenRow)
@@ -3806,8 +3826,18 @@ class MainActivity : AppCompatActivity(), LocationListener {
             if (!exitBadgeText.isNullOrBlank()) {
                 tvHighwayExitBadge.text = exitBadgeText
                 tvHighwayExitBadge.visibility = View.VISIBLE
+                val signpostText = com.sahl.maps.nav.HighwayExitHelper.resolveStepExitSignpost(displayStep)
+                if (signpostText.isNotBlank()) {
+                    tvHighwayExitSignpost.text = signpostText
+                    tvHighwayExitSignpost.visibility = View.VISIBLE
+                } else {
+                    tvHighwayExitSignpost.visibility = View.GONE
+                }
+                highwayExitRow.visibility = View.VISIBLE
             } else {
+                highwayExitRow.visibility = View.GONE
                 tvHighwayExitBadge.visibility = View.GONE
+                tvHighwayExitSignpost.visibility = View.GONE
             }
             if (stepAdvanced) {
                 HudCraftAnimator.animateManeuverStepAdvance(
@@ -3981,7 +4011,9 @@ class MainActivity : AppCompatActivity(), LocationListener {
             laneGuidanceRow.visibility = View.GONE
             prayerEtaPillCard.visibility = View.GONE
             mosqueOnRouteCard.visibility = View.GONE
+            highwayExitRow.visibility = View.GONE
             tvHighwayExitBadge.visibility = View.GONE
+            tvHighwayExitSignpost.visibility = View.GONE
             HudCraftAnimator.setAlertBannerVisible(reportAlertCard, visible = false, slideOffsetPx = alertSlidePx)
             HudCraftAnimator.setAlertBannerVisible(fasterRouteCard, visible = false, slideOffsetPx = alertSlidePx)
             HudCraftAnimator.setAlertBannerVisible(incidentBannerCard, visible = false, slideOffsetPx = alertSlidePx)
@@ -4176,10 +4208,11 @@ class MainActivity : AppCompatActivity(), LocationListener {
         val showTraffic = navState.showTraffic || freeDriveTraffic
         val key = app.prefs.tomtomApiKey
         val mapBaseEngine = app.prefs.mapBaseEngine
+        val darkContrast = app.prefs.darkMapContrast
         if (!force && themeMode == lastAppliedThemeMode && theme == lastAppliedTheme &&
             resolvedDark == lastAppliedResolvedDark && labelLang == lastAppliedLabelLang &&
             showTraffic == lastAppliedTraffic && key == lastAppliedKey &&
-            mapBaseEngine == lastAppliedMapBaseEngine
+            mapBaseEngine == lastAppliedMapBaseEngine && darkContrast == lastAppliedDarkContrast
         ) return
         lastAppliedThemeMode = themeMode
         lastAppliedTheme = theme
@@ -4188,6 +4221,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
         lastAppliedTraffic = showTraffic
         lastAppliedKey = key
         lastAppliedMapBaseEngine = mapBaseEngine
+        lastAppliedDarkContrast = darkContrast
 
         applyUiPalette(resolvedDark)
 
@@ -4202,7 +4236,8 @@ class MainActivity : AppCompatActivity(), LocationListener {
             tomtomApiKey = key,
             labelLanguage = labelLang,
             systemDarkMode = resolvedDark,
-            mapBaseEngine = mapBaseEngine
+            mapBaseEngine = mapBaseEngine,
+            darkContrast = darkContrast
         )
         activeStyleChainIndex = 0
         activeStyleChainIsDark = resolvedDark
@@ -4229,7 +4264,19 @@ class MainActivity : AppCompatActivity(), LocationListener {
                 if (generation != activeStyleLoadGen || isFinishing || isDestroyed || !style.isFullyLoaded) return@setStyle
                 runCatching {
                     if (candidate is SahlMapStyles.ResolvedStyleSource.VectorUri) {
-                        MapRouteRenderer.polishTomTomVectorStyle(style, isDark = resolvedDark)
+                        MapRouteRenderer.polishTomTomVectorStyle(
+                            style = style,
+                            isDark = resolvedDark,
+                            isCarSurface = false,
+                            darkContrast = app.prefs.darkMapContrast
+                        )
+                    } else {
+                        MapRouteRenderer.applyLiveMapPalette(
+                            style = style,
+                            isDark = resolvedDark,
+                            darkContrast = app.prefs.darkMapContrast,
+                            isCarSurface = false
+                        )
                     }
                     horizonHazeView.background = HorizonHazePolicy.createDrawable(resolvedDark)
                     HorizonHazePolicy.applyTilt(horizonHazeView, mlMap.cameraPosition.tilt)

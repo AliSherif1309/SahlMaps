@@ -10,6 +10,12 @@ class MapsPrefs(context: Context) {
 
     enum class MapThemeMode { AUTO, DAY, NIGHT }
 
+    enum class DarkMapContrast {
+        DEEP_NIGHT,
+        BALANCED,
+        HIGH_CONTRAST
+    }
+
     enum class MapBaseEngine {
         OPEN_FREE_MAP,
         TOMTOM_MAPS
@@ -102,6 +108,16 @@ class MapsPrefs(context: Context) {
                 .putString(KEY_THEME, value.name)
                 .putString(KEY_MAP_THEME_MODE, mode.name)
                 .apply()
+        }
+
+    var darkMapContrast: DarkMapContrast
+        get() {
+            val raw = prefs.getString(KEY_DARK_MAP_CONTRAST, DarkMapContrast.BALANCED.name)
+            return runCatching { DarkMapContrast.valueOf(raw ?: "") }
+                .getOrDefault(DarkMapContrast.BALANCED)
+        }
+        set(value) {
+            prefs.edit().putString(KEY_DARK_MAP_CONTRAST, value.name).apply()
         }
 
     var labelLanguage: LabelLanguage
@@ -244,6 +260,7 @@ class MapsPrefs(context: Context) {
         const val KEY_ROUTING_ENGINE = "routing_engine"
         const val KEY_SEARCH_PROVIDER = "search_provider"
         const val KEY_MAP_THEME_MODE = "map_theme_mode"
+        const val KEY_DARK_MAP_CONTRAST = "dark_map_contrast"
         const val KEY_THEME = "map_theme"
         const val KEY_LABEL_LANG = "label_language"
         const val KEY_ALWAYS_DARK_ON_CAR = "always_dark_on_car"

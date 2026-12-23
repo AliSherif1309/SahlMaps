@@ -28,8 +28,8 @@ class CarPolishAndPolicyTest {
             systemDarkMode = false,
             highContrastCar = true
         )
-        for (hex in listOf("#ECE8DF", "#DBD6CB", "#FDFBF6", "#6A6152")) {
-            assertTrue("Expected warm AA Day hex $hex", json.contains(hex))
+        for (hex in listOf("#E9DFCB", "#E4D7BE", "#C3DEC0", "#A4D2E8", "#DDD3C0", "#FCF9F2", "#7D7362")) {
+            assertTrue("Expected Qatar Desert Day hex $hex", json.contains(hex))
         }
     }
 

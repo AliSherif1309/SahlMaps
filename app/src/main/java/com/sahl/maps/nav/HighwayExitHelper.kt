@@ -31,6 +31,25 @@ object HighwayExitHelper {
 
     private val ARABIC_CHAR_REGEX = Regex("""[\u0600-\u06FF]""")
 
+    private val EN_SIGNPOST_SPLIT_REGEX = Regex(
+        """\b(?:towards?|onto)\s+(.+)$""",
+        RegexOption.IGNORE_CASE
+    )
+
+    private val AR_SIGNPOST_SPLIT_REGEX = Regex(
+        """(?:باتجاه|نحو|إلى|الى|على)\s+(.+)$"""
+    )
+
+    private val TRAILING_CLAUSE_SPLIT_REGEX = Regex(
+        """(?:\s*[,،]\s*(?:destination\b|keep\b|then\b|merge\b|continue\b|stay\b|الوجهة|الزم|ثم|استمر|ابقَ|ابق)\b.*)$""",
+        RegexOption.IGNORE_CASE
+    )
+
+    private val LEADING_SIGNPOST_EXIT_REGEX = Regex(
+        """^(?:(?:take\s+)?exit\s+(?:no\.?\s*|number\s+|#\s*)?\d{1,4}(?:-[A-Za-z]{1,2}|[A-Za-z]{1,2})?|(?:اسلك\s+|خذ\s+)?(?:ال)?مخرج\s*(?:رقم\s*)?\d{1,4}(?:-[A-Za-z]{1,2}|[A-Za-z]{1,2})?)[\s:\-·–—/]+""",
+        RegexOption.IGNORE_CASE
+    )
+
     /**
      * Normalizes an explicit exit token (e.g. `" 14b "`, `"Exit 14A"`, `"١٤"`) into a clean
      * canonical badge token (`"14B"`, `"14A"`, `"14"`), or `""` if invalid.
@@ -108,7 +127,93 @@ object HighwayExitHelper {
     }
 
     /**
-     * High-contrast Phone HUD exit badge text (`EXIT 14` / `مخرج 14`).
+     * Cleans raw signpost text (removing redundant leading `"Exit 14"` / `"مخرج 14"` tokens
+     * and trailing navigation clauses like `"Destination will be on the right"`).
+     */
+    fun cleanSignpostText(raw: String?): String {
+        if (raw.isNullOrBlank()) return ""
+        var text = SearchCoordinateHelper.normalizeDigitsAndSeparators(raw.trim())
+        text = text.replace(LEADING_SIGNPOST_EXIT_REGEX, "").trim()
+        text = text.replace(TRAILING_CLAUSE_SPLIT_REGEX, "").trim()
+        text = text.replace(Regex("""\s+"""), " ")
+            .trimStart(',', '،', '·', '-', ':', '/', ' ')
+            .trimEnd(',', '،', '·', '-', ':', '.', ' ')
+        // Avoid returning a bare exit number as a signpost
+        if (CLEAN_EXIT_TOKEN_REGEX.matches(text)) return ""
+        return text
+    }
+
+    /**
+     * Extracts the road / destination signpost text from a localized instruction string (EN & AR),
+     * matching everything after `toward` / `towards` / `onto` (EN) or `نحو` / `باتجاه` / `إلى` / `على` (AR).
+     */
+    fun extractSignpostFromInstruction(
+        instruction: String?,
+        maneuver: ManeuverKind? = null
+    ): String {
+        if (maneuver == ManeuverKind.ROUNDABOUT) return ""
+        if (instruction.isNullOrBlank()) return ""
+        val trimmed = instruction.trim()
+        if (trimmed.contains("roundabout", ignoreCase = true) || trimmed.contains("الدوار") || trimmed.contains("دوار")) {
+            return ""
+        }
+        EN_SIGNPOST_SPLIT_REGEX.find(trimmed)?.let { m ->
+            val cleaned = cleanSignpostText(m.groupValues[1])
+            if (cleaned.isNotEmpty()) return cleaned
+        }
+        AR_SIGNPOST_SPLIT_REGEX.find(trimmed)?.let { m ->
+            val cleaned = cleanSignpostText(m.groupValues[1])
+            if (cleaned.isNotEmpty()) return cleaned
+        }
+        return ""
+    }
+
+    /**
+     * Resolves the best exit destination / signpost / road label from TomTom structured fields
+     * (`signpostText`, `street`, `roadNumbers`) and Google/TomTom instruction clauses.
+     */
+    fun resolveExitSignpost(
+        explicitSignpostText: String? = null,
+        street: String? = null,
+        roadNumbers: List<String> = emptyList(),
+        instruction: String? = null,
+        maneuver: ManeuverKind? = null
+    ): String {
+        if (maneuver == ManeuverKind.ROUNDABOUT) return ""
+
+        val explicit = cleanSignpostText(explicitSignpostText)
+        if (explicit.isNotEmpty()) return explicit
+
+        val fromInstruction = extractSignpostFromInstruction(instruction, maneuver)
+        if (fromInstruction.isNotEmpty()) return fromInstruction
+
+        val cleanStreet = cleanSignpostText(street)
+        if (cleanStreet.isNotEmpty()) return cleanStreet
+
+        val usableRoads = roadNumbers
+            .map { cleanSignpostText(it) }
+            .filter { it.isNotEmpty() }
+            .distinct()
+        if (usableRoads.isNotEmpty()) {
+            return usableRoads.joinToString(" / ")
+        }
+
+        return ""
+    }
+
+    fun resolveStepExitSignpost(step: NavStep?): String {
+        if (step == null) return ""
+        return resolveExitSignpost(
+            explicitSignpostText = step.signpostText,
+            street = step.street,
+            roadNumbers = step.roadNumbers,
+            instruction = step.instruction,
+            maneuver = step.maneuver
+        )
+    }
+
+    /**
+     * High-contrast Phone HUD & Android Auto shield badge text (`EXIT 14` / `مخرج 14`).
      */
     fun formatPhoneBadge(exitNumber: String?, isArabic: Boolean): String? {
         val token = normalizeExitToken(exitNumber)
@@ -119,6 +224,16 @@ object HighwayExitHelper {
     fun formatPhoneBadge(step: NavStep?, isArabic: Boolean): String? {
         val token = resolveStepExitNumber(step)
         return formatPhoneBadge(token, isArabic)
+    }
+
+    /**
+     * Plain-text fallback for Android Auto `Step.Builder.setCue(...)` combining the exit badge
+     * and road/destination signpost (e.g., `EXIT 14 · Al Wakrah / Mesaimeer`).
+     */
+    fun formatExitCueFallback(step: NavStep?, isArabic: Boolean): String? {
+        val badge = formatPhoneBadge(step, isArabic) ?: return null
+        val signpost = resolveStepExitSignpost(step)
+        return if (signpost.isNotEmpty()) "$badge · $signpost" else badge
     }
 
     /**

@@ -27,6 +27,9 @@ internal object CarLaneGuidanceRenderer {
 
     internal const val COLOR_RECOMMENDED_PILL_FILL = 0x4D10B981
     internal const val COLOR_RECOMMENDED_PILL_STROKE = 0xB3E5BC54.toInt()
+    internal const val COLOR_RECOMMENDED_ARROW_STEM = 0xFFFFFFFF.toInt()
+    internal const val COLOR_RECOMMENDED_ARROW_HEAD = 0xFFE5BC54.toInt()
+    internal const val COLOR_MUTED_LANE = 0xFF6A7F78.toInt()
 
     private val bitmapCache = object : LinkedHashMap<String, Bitmap>(MAX_CACHE_ENTRIES + 1, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Bitmap>?): Boolean =
@@ -100,25 +103,25 @@ internal object CarLaneGuidanceRenderer {
             style = Paint.Style.STROKE
         }
         val activePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#FFFFFF")
+            color = COLOR_RECOMMENDED_ARROW_STEM
             strokeWidth = 5.5f
             style = Paint.Style.STROKE
             strokeCap = Paint.Cap.ROUND
             strokeJoin = Paint.Join.ROUND
         }
         val activeFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#E5BC54")
+            color = COLOR_RECOMMENDED_ARROW_HEAD
             style = Paint.Style.FILL
         }
         val mutedPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(115, 220, 232, 228)
+            color = COLOR_MUTED_LANE
             strokeWidth = 4.5f
             style = Paint.Style.STROKE
             strokeCap = Paint.Cap.ROUND
             strokeJoin = Paint.Join.ROUND
         }
         val mutedFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(115, 220, 232, 228)
+            color = COLOR_MUTED_LANE
             style = Paint.Style.FILL
         }
 

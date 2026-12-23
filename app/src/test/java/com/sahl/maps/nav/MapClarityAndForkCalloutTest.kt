@@ -176,13 +176,13 @@ class MapClarityAndForkCalloutTest {
                 .getJSONObject("paint")
         }
 
-        assertEquals("#2E423E", layerPaint(darkPhone, "road-highway").getString("line-color"))
-        assertEquals("#131F1D", layerPaint(darkPhone, "road-motorway-casing").getString("line-color"))
-        assertEquals("#243431", layerPaint(darkPhone, "road-primary").getString("line-color"))
-        assertEquals("#1D2B28", layerPaint(darkPhone, "road-secondary").getString("line-color"))
-        assertEquals("#101917", layerPaint(darkPhone, "road-casing").getString("line-color"))
-        assertEquals("#1B2825", layerPaint(darkPhone, "road-minor").getString("line-color"))
-        assertEquals("#172321", layerPaint(darkPhone, "road-service").getString("line-color"))
+        assertEquals("#4A6960", layerPaint(darkPhone, "road-highway").getString("line-color"))
+        assertEquals("#101B18", layerPaint(darkPhone, "road-motorway-casing").getString("line-color"))
+        assertEquals("#3D5A52", layerPaint(darkPhone, "road-primary").getString("line-color"))
+        assertEquals("#344F47", layerPaint(darkPhone, "road-secondary").getString("line-color"))
+        assertEquals("#101B18", layerPaint(darkPhone, "road-casing").getString("line-color"))
+        assertEquals("#2C433C", layerPaint(darkPhone, "road-minor").getString("line-color"))
+        assertEquals("#253832", layerPaint(darkPhone, "road-service").getString("line-color"))
 
         // Service roads have reduced opacity at driving zoom in Night mode
         val serviceOpacity = layerPaint(darkPhone, "road-service").getJSONArray("line-opacity")
@@ -281,10 +281,14 @@ class MapClarityAndForkCalloutTest {
             SahlMapStyles.TomTomLayerRole.BUILDING_FOOTPRINT,
             SahlMapStyles.classifyTomTomLayer("Building Footprint", "fill", "Buildings")
         )
-        // Preserve TomTom roads, directional arrows, and Sahl's own layers
+        // Classify TomTom road lines for live dark-contrast presets while preserving traffic, arrows, and Sahl overlays
+        assertEquals(
+            SahlMapStyles.TomTomLayerRole.ROAD_MOTORWAY_LINE,
+            SahlMapStyles.classifyTomTomLayer("Motorway line", "line", "Motorway")
+        )
         assertEquals(
             SahlMapStyles.TomTomLayerRole.PRESERVE,
-            SahlMapStyles.classifyTomTomLayer("Motorway line", "line", "Motorway")
+            SahlMapStyles.classifyTomTomLayer("Traffic flow line", "line", "Traffic flow")
         )
         assertEquals(
             SahlMapStyles.TomTomLayerRole.PRESERVE,
@@ -295,9 +299,9 @@ class MapClarityAndForkCalloutTest {
             SahlMapStyles.classifyTomTomLayer("sahl-alt-eta-pills", "symbol", null, hasTextField = true)
         )
 
-        // Verify exact Night polish tokens
-        assertEquals("#E2ECE8", SahlMapStyles.TOMTOM_NIGHT_TEXT_COLOR)
+        // Verify exact Balanced Night polish tokens
+        assertEquals("#E8F2EE", SahlMapStyles.TOMTOM_NIGHT_TEXT_COLOR)
         assertEquals("#0A1613", SahlMapStyles.TOMTOM_NIGHT_TEXT_HALO_COLOR)
-        assertEquals(1.4f, SahlMapStyles.TOMTOM_NIGHT_TEXT_HALO_WIDTH, 0.001f)
+        assertEquals(1.8f, SahlMapStyles.TOMTOM_NIGHT_TEXT_HALO_WIDTH, 0.001f)
     }
 }

@@ -387,6 +387,10 @@ class GoogleRoutesClient {
                                 instruction = instruction,
                                 maneuver = maneuverKind
                             )
+                            val signpostText = com.sahl.maps.nav.HighwayExitHelper.extractSignpostFromInstruction(
+                                instruction = instruction,
+                                maneuver = maneuverKind
+                            )
                             val parsedLanes = parseStepLanes(s.optJSONArray("lanes") ?: navInstr?.optJSONArray("lanes"))
                             steps.add(
                                 NavStep(
@@ -398,6 +402,7 @@ class GoogleRoutesClient {
                                     roundaboutExitNumber = exitNum,
                                     lanes = parsedLanes,
                                     routeOffsetSeconds = offsetSeconds,
+                                    signpostText = signpostText,
                                     exitNumber = highwayExit
                                 )
                             )

@@ -80,6 +80,8 @@ object SpeedHudPolicy {
     const val SEVERE_OVER_LIMIT_KMH = 15
     const val DEFAULT_SMOOTHING_ALPHA = 0.45f
     const val STATIONARY_SNAP_KMH = 2.0f
+    const val EXPRESSWAY_GUARD_SPEED_KMH = 75
+    const val SIDE_STREET_GUARD_LIMIT_KMH = 60
     const val MOTORWAY_SPEED_KMH = 85
     const val MOTORWAY_LIMIT_FLOOR_KMH = 100
     const val MAX_ROAD_HEADING_DELTA_DEG = 55f
@@ -120,12 +122,20 @@ object SpeedHudPolicy {
         }
         if (headingFiltered.isEmpty()) return null
 
-        val atMotorwaySpeed = vehicleSpeedKmh >= MOTORWAY_SPEED_KMH
-        val pool = if (atMotorwaySpeed) {
+        val atExpresswaySpeed = vehicleSpeedKmh > EXPRESSWAY_GUARD_SPEED_KMH
+        val pool = if (atExpresswaySpeed) {
             val expressways = headingFiltered.filter {
                 it.roadClass.isExpressway && it.distanceMeters <= EXPRESSWAY_MATCH_MAX_DIST_M
             }
-            if (expressways.isNotEmpty()) expressways else headingFiltered
+            if (expressways.isNotEmpty()) {
+                expressways
+            } else {
+                // Reject adjacent <= 60 km/h side streets if a non-service road candidate exists
+                val nonSideStreet = headingFiltered.filter {
+                    !(it.speedLimitKmh <= SIDE_STREET_GUARD_LIMIT_KMH && it.roadClass.isServiceOrLocal)
+                }
+                if (nonSideStreet.isNotEmpty()) nonSideStreet else headingFiltered
+            }
         } else {
             headingFiltered
         }
@@ -137,14 +147,17 @@ object SpeedHudPolicy {
                 val effectiveDelta = if (cand.isBidirectional) min(rawDelta, 180f - rawDelta) else rawDelta
                 score += (effectiveDelta / 10.0) * 6.0
             }
-            if (atMotorwaySpeed) {
+            if (atExpresswaySpeed) {
                 score += when (cand.roadClass) {
                     RoadClass.MOTORWAY -> -40.0
                     RoadClass.TRUNK -> -25.0
                     RoadClass.PRIMARY -> -5.0
-                    RoadClass.SERVICE_OR_RAMP -> 60.0
-                    RoadClass.LOCAL -> 50.0
+                    RoadClass.SERVICE_OR_RAMP -> 65.0
+                    RoadClass.LOCAL -> 55.0
                     else -> 0.0
+                }
+                if (cand.speedLimitKmh <= SIDE_STREET_GUARD_LIMIT_KMH && !cand.roadClass.isExpressway) {
+                    score += 35.0
                 }
             }
             if (cand.isAuthoritativeTomTom) {
@@ -204,30 +217,60 @@ object SpeedHudPolicy {
         val osmLimit = osmMaxSpeedKmh?.takeIf { it in 20..160 }
         val prevLimit = previousLimitKmh?.takeIf { it in 20..160 }
 
+        val aboveExpresswayGuardSpeed = currentSpeedKmh > EXPRESSWAY_GUARD_SPEED_KMH
         val onExpressway = currentSpeedKmh >= MOTORWAY_SPEED_KMH ||
+            (aboveExpresswayGuardSpeed && (
+                (prevLimit != null && prevLimit >= 80) ||
+                    (routeLimit != null && routeLimit >= 80) ||
+                    reverseGeocodeRoadClass.isExpressway ||
+                    osmRoadClass.isExpressway
+                )) ||
             (routeLimit != null && routeLimit >= 80) ||
             (camLimit != null && camLimit >= MOTORWAY_LIMIT_FLOOR_KMH)
 
         if (onExpressway) {
             // Same-heading motorway camera (e.g. 120 km/h on G-Ring) upgrades stale 100 km/h limits
             val activeMotorwayCam = camLimit?.takeIf { it >= MOTORWAY_LIMIT_FLOOR_KMH }
-                ?: carriedCamLimit?.takeIf { it >= MOTORWAY_LIMIT_FLOOR_KMH && currentSpeedKmh >= 75 }
+                ?: carriedCamLimit?.takeIf { it >= MOTORWAY_LIMIT_FLOOR_KMH && currentSpeedKmh >= EXPRESSWAY_GUARD_SPEED_KMH }
             if (activeMotorwayCam != null) {
                 return if (routeLimit != null && routeLimit >= activeMotorwayCam) routeLimit else activeMotorwayCam
             }
-            if (routeLimit != null) return routeLimit
+            if (routeLimit != null) {
+                // Guard against momentary side-street drop on an expressway at > 75 km/h
+                if (aboveExpresswayGuardSpeed &&
+                    routeLimit <= SIDE_STREET_GUARD_LIMIT_KMH &&
+                    prevLimit != null && prevLimit >= 80
+                ) {
+                    return prevLimit
+                }
+                return routeLimit
+            }
 
             if (revLimit != null) {
+                val isSuspectSideStreetDrop = aboveExpresswayGuardSpeed &&
+                    revLimit <= SIDE_STREET_GUARD_LIMIT_KMH &&
+                    !reverseGeocodeRoadClass.isExpressway &&
+                    (reverseGeocodeRoadClass.isServiceOrLocal ||
+                        reverseGeocodeRoadClass == RoadClass.SECONDARY ||
+                        reverseGeocodeRoadClass == RoadClass.UNKNOWN ||
+                        (prevLimit != null && prevLimit >= 80))
                 val isSuspectServiceOverride = reverseGeocodeRoadClass.isServiceOrLocal &&
                     ((prevLimit != null && prevLimit >= MOTORWAY_LIMIT_FLOOR_KMH && revLimit < prevLimit) ||
-                        (currentSpeedKmh >= MOTORWAY_SPEED_KMH && revLimit <= 60))
-                if (!isSuspectServiceOverride) {
+                        (aboveExpresswayGuardSpeed && revLimit <= SIDE_STREET_GUARD_LIMIT_KMH))
+                if (!isSuspectSideStreetDrop && !isSuspectServiceOverride) {
                     return revLimit
                 }
                 if (prevLimit != null && prevLimit >= 80) return prevLimit
             }
 
             if (osmLimit != null && !osmRoadClass.isServiceOrLocal) {
+                val isSuspectOsmSideStreet = aboveExpresswayGuardSpeed &&
+                    osmLimit <= SIDE_STREET_GUARD_LIMIT_KMH &&
+                    !osmRoadClass.isExpressway &&
+                    (prevLimit != null && prevLimit >= 80)
+                if (isSuspectOsmSideStreet) {
+                    return prevLimit
+                }
                 if (prevLimit != null && prevLimit >= MOTORWAY_LIMIT_FLOOR_KMH && osmLimit < prevLimit &&
                     currentSpeedKmh >= MOTORWAY_SPEED_KMH
                 ) {
@@ -236,7 +279,9 @@ object SpeedHudPolicy {
                 return osmLimit
             }
 
-            return prevLimit ?: revLimit
+            return prevLimit ?: revLimit?.takeUnless {
+                aboveExpresswayGuardSpeed && it <= SIDE_STREET_GUARD_LIMIT_KMH && !reverseGeocodeRoadClass.isExpressway
+            }
         }
 
         // Non-expressway driving: TomTom routing > approaching same-heading camera > TomTom reverse geocode > OSM > previous

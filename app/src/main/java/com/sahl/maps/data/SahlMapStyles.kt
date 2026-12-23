@@ -21,55 +21,225 @@ object SahlMapStyles {
 
     enum class MapTheme { AUTO, DOHA_DUSK, DAYLIGHT_CREAM }
 
+    data class MapPalette(
+        val isDark: Boolean,
+        val background: String,
+        val land: String,
+        val landSand: String,
+        val landCivic: String,
+        val park: String,
+        val parkDeep: String,
+        val water: String,
+        val building: String,
+        val buildingMid: String,
+        val buildingHigh: String,
+        val roadMotorway: String,
+        val roadMotorwayCasing: String,
+        val roadPrimary: String,
+        val roadSecondary: String,
+        val roadMinor: String,
+        val roadService: String,
+        val roadCasing: String,
+        val roadCasingMinor: String,
+        val textColor: String,
+        val textHaloColor: String,
+        val textHaloWidth: Float,
+        val placeColor: String
+    )
+
+    // Natural Qatar Desert Day Mode palette (low-glare warm sand, botanical sage parks, Arabian Gulf blue)
+    internal const val DAY_DESERT_BG = "#E9DFCB"
+    internal const val DAY_DESERT_LAND = "#E9DFCB"
+    internal const val DAY_DESERT_SAND = "#E4D7BE"
+    internal const val DAY_DESERT_CIVIC = "#E6DCC6"
+    internal const val DAY_DESERT_PARK = "#C3DEC0"
+    internal const val DAY_DESERT_PARK_DEEP = "#B5D6B2"
+    internal const val DAY_DESERT_WATER = "#A4D2E8"
+    internal const val DAY_DESERT_BUILDING = "#DDD3C0"
+    internal const val DAY_DESERT_BUILDING_MID = "#D4C8B2"
+    internal const val DAY_DESERT_BUILDING_HIGH = "#C9BCA4"
+
+    // Night Mode Preset 1: Deep Night (darker calm emerald for pitch-black highway night driving)
+    internal const val DARK_DEEP_LAND = "#121D1A"
+    internal const val DARK_DEEP_PARK = "#142B21"
+    internal const val DARK_DEEP_WATER = "#091C24"
+    internal const val DARK_DEEP_ROAD_MAJOR = "#2A3E39"
+    internal const val DARK_DEEP_ROAD_MOTORWAY = "#334A44"
+
+    // Night Mode Preset 2: Balanced (Default lifted Sahl Emerald)
+    internal const val DARK_BALANCED_LAND = "#1A2824"
+    internal const val DARK_BALANCED_PARK = "#1C3A2C"
+    internal const val DARK_BALANCED_WATER = "#0E2936"
+    internal const val DARK_BALANCED_ROAD_SECONDARY = "#344F47"
+    internal const val DARK_BALANCED_ROAD_MOTORWAY = "#4A6960"
+
+    // Night Mode Preset 3: High-Contrast / Sunglasses (charcoal-emerald tuned for sunlit sunglasses viewing)
+    internal const val DARK_HIGH_CONTRAST_LAND = "#263632"
+    internal const val DARK_HIGH_CONTRAST_PARK = "#254D3B"
+    internal const val DARK_HIGH_CONTRAST_WATER = "#194152"
+    internal const val DARK_HIGH_CONTRAST_ROAD_SECONDARY = "#4E6E64"
+    internal const val DARK_HIGH_CONTRAST_ROAD_MOTORWAY = "#6F9186"
+    internal const val DARK_HIGH_CONTRAST_TEXT = "#F4F8F6"
+    internal const val DARK_HIGH_CONTRAST_HALO = "#0A1613"
+
+    fun dayDesertPalette(): MapPalette = MapPalette(
+        isDark = false,
+        background = DAY_DESERT_BG,
+        land = DAY_DESERT_LAND,
+        landSand = DAY_DESERT_SAND,
+        landCivic = DAY_DESERT_CIVIC,
+        park = DAY_DESERT_PARK,
+        parkDeep = DAY_DESERT_PARK_DEEP,
+        water = DAY_DESERT_WATER,
+        building = DAY_DESERT_BUILDING,
+        buildingMid = DAY_DESERT_BUILDING_MID,
+        buildingHigh = DAY_DESERT_BUILDING_HIGH,
+        roadMotorway = "#FFF5D8",
+        roadMotorwayCasing = "#B8913F",
+        roadPrimary = "#FCF9F2",
+        roadSecondary = "#FCF9F2",
+        roadMinor = "#FCF9F2",
+        roadService = "#F4EFE3",
+        roadCasing = "#7D7362",
+        roadCasingMinor = "#A89E8B",
+        textColor = "#10241E",
+        textHaloColor = "#F7F2E7",
+        textHaloWidth = 2.0f,
+        placeColor = "#0E4D3B"
+    )
+
+    fun darkPaletteFor(contrast: MapsPrefs.DarkMapContrast): MapPalette = when (contrast) {
+        MapsPrefs.DarkMapContrast.DEEP_NIGHT -> MapPalette(
+            isDark = true,
+            background = DARK_DEEP_LAND,
+            land = DARK_DEEP_LAND,
+            landSand = "#15221E",
+            landCivic = "#14211D",
+            park = DARK_DEEP_PARK,
+            parkDeep = "#11251C",
+            water = DARK_DEEP_WATER,
+            building = "#192824",
+            buildingMid = "#1F312C",
+            buildingHigh = "#263B35",
+            roadMotorway = DARK_DEEP_ROAD_MOTORWAY,
+            roadMotorwayCasing = "#0B1210",
+            roadPrimary = DARK_DEEP_ROAD_MAJOR,
+            roadSecondary = "#22332F",
+            roadMinor = "#1D2C28",
+            roadService = "#182522",
+            roadCasing = "#0B1210",
+            roadCasingMinor = "#0B1210",
+            textColor = "#DCE8E3",
+            textHaloColor = "#0A1411",
+            textHaloWidth = 1.6f,
+            placeColor = "#E5BC54"
+        )
+        MapsPrefs.DarkMapContrast.BALANCED -> MapPalette(
+            isDark = true,
+            background = DARK_BALANCED_LAND,
+            land = DARK_BALANCED_LAND,
+            landSand = "#1E2E29",
+            landCivic = "#1D2D28",
+            park = DARK_BALANCED_PARK,
+            parkDeep = "#183326",
+            water = DARK_BALANCED_WATER,
+            building = "#243631",
+            buildingMid = "#2B403A",
+            buildingHigh = "#334B44",
+            roadMotorway = DARK_BALANCED_ROAD_MOTORWAY,
+            roadMotorwayCasing = "#101B18",
+            roadPrimary = "#3D5A52",
+            roadSecondary = DARK_BALANCED_ROAD_SECONDARY,
+            roadMinor = "#2C433C",
+            roadService = "#253832",
+            roadCasing = "#101B18",
+            roadCasingMinor = "#101B18",
+            textColor = "#E8F2EE",
+            textHaloColor = DARK_HIGH_CONTRAST_HALO,
+            textHaloWidth = 1.8f,
+            placeColor = "#EED078"
+        )
+        MapsPrefs.DarkMapContrast.HIGH_CONTRAST -> MapPalette(
+            isDark = true,
+            background = DARK_HIGH_CONTRAST_LAND,
+            land = DARK_HIGH_CONTRAST_LAND,
+            landSand = "#2B3D38",
+            landCivic = "#2A3C37",
+            park = DARK_HIGH_CONTRAST_PARK,
+            parkDeep = "#1F4333",
+            water = DARK_HIGH_CONTRAST_WATER,
+            building = "#324741",
+            buildingMid = "#3A524B",
+            buildingHigh = "#435E56",
+            roadMotorway = DARK_HIGH_CONTRAST_ROAD_MOTORWAY,
+            roadMotorwayCasing = "#131F1C",
+            roadPrimary = "#5D7F74",
+            roadSecondary = DARK_HIGH_CONTRAST_ROAD_SECONDARY,
+            roadMinor = "#425F56",
+            roadService = "#38524A",
+            roadCasing = "#131F1C",
+            roadCasingMinor = "#131F1C",
+            textColor = DARK_HIGH_CONTRAST_TEXT,
+            textHaloColor = DARK_HIGH_CONTRAST_HALO,
+            textHaloWidth = 2.2f,
+            placeColor = "#F7D674"
+        )
+    }
+
+    fun paletteFor(
+        isDark: Boolean,
+        darkContrast: MapsPrefs.DarkMapContrast = MapsPrefs.DarkMapContrast.BALANCED
+    ): MapPalette = if (isDark) darkPaletteFor(darkContrast) else dayDesertPalette()
+
     // Calm, low-saturation Night slate-emerald base road palette (zero bright cyan/turquoise on base roads)
-    internal const val NIGHT_MOTORWAY_FILL = "#2E423E"
-    internal const val NIGHT_MOTORWAY_FILL_CAR = "#3E5651"
-    internal const val NIGHT_MOTORWAY_CASING = "#131F1D"
-    internal const val NIGHT_PRIMARY_FILL = "#243431"
-    internal const val NIGHT_PRIMARY_FILL_CAR = "#344A45"
-    internal const val NIGHT_SECONDARY_FILL = "#1D2B28"
-    internal const val NIGHT_SECONDARY_FILL_CAR = "#30443F"
-    internal const val NIGHT_MINOR_FILL = "#1B2825"
-    internal const val NIGHT_MINOR_FILL_CAR = "#2B3D39"
-    internal const val NIGHT_SERVICE_FILL = "#172321"
-    internal const val NIGHT_SERVICE_FILL_CAR = "#25342F"
-    internal const val NIGHT_ROAD_CASING = "#101917"
+    internal const val NIGHT_MOTORWAY_FILL = DARK_BALANCED_ROAD_MOTORWAY
+    internal const val NIGHT_MOTORWAY_FILL_CAR = DARK_BALANCED_ROAD_MOTORWAY
+    internal const val NIGHT_MOTORWAY_CASING = "#101B18"
+    internal const val NIGHT_PRIMARY_FILL = "#3D5A52"
+    internal const val NIGHT_PRIMARY_FILL_CAR = "#3D5A52"
+    internal const val NIGHT_SECONDARY_FILL = DARK_BALANCED_ROAD_SECONDARY
+    internal const val NIGHT_SECONDARY_FILL_CAR = DARK_BALANCED_ROAD_SECONDARY
+    internal const val NIGHT_MINOR_FILL = "#2C433C"
+    internal const val NIGHT_MINOR_FILL_CAR = "#2C433C"
+    internal const val NIGHT_SERVICE_FILL = "#253832"
+    internal const val NIGHT_SERVICE_FILL_CAR = "#253832"
+    internal const val NIGHT_ROAD_CASING = "#101B18"
 
     // Android Auto raised-contrast Night (never pitch-black on glossy head units in daytime shade)
-    internal const val CAR_NIGHT_LAND = "#172220"
-    internal const val CAR_NIGHT_LAND_COMMERCIAL = "#1A2624"
-    internal const val CAR_NIGHT_LAND_CIVIC = "#192724"
-    internal const val CAR_NIGHT_BUILDING = "#233330"
-    internal const val CAR_NIGHT_BUILDING_MID = "#293B37"
-    internal const val CAR_NIGHT_BUILDING_HIGH = "#30443F"
+    internal const val CAR_NIGHT_LAND = DARK_BALANCED_LAND
+    internal const val CAR_NIGHT_LAND_COMMERCIAL = "#1E2E29"
+    internal const val CAR_NIGHT_LAND_CIVIC = "#1D2D28"
+    internal const val CAR_NIGHT_BUILDING = "#243631"
+    internal const val CAR_NIGHT_BUILDING_MID = "#2B403A"
+    internal const val CAR_NIGHT_BUILDING_HIGH = "#334B44"
     internal const val CAR_NIGHT_ROAD = NIGHT_PRIMARY_FILL_CAR
-    internal const val CAR_NIGHT_WATER = "#0E2C2E"
-    internal const val CAR_NIGHT_PARK = "#183A2E"
+    internal const val CAR_NIGHT_WATER = DARK_BALANCED_WATER
+    internal const val CAR_NIGHT_PARK = DARK_BALANCED_PARK
 
-    // Android Auto warm low-glare Daylight (no bleached white under direct sunlight)
-    internal const val CAR_DAY_LAND = "#ECE8DF"
-    internal const val CAR_DAY_LAND_COMMERCIAL = "#E6E1D6"
-    internal const val CAR_DAY_LAND_CIVIC = "#E3DFD2"
-    internal const val CAR_DAY_BUILDING = "#DBD6CB"
-    internal const val CAR_DAY_BUILDING_MID = "#D1CBBE"
-    internal const val CAR_DAY_BUILDING_HIGH = "#C6BFB1"
-    internal const val CAR_DAY_WATER = "#A8CEDB"
-    internal const val CAR_DAY_PARK = "#D2E2CC"
-    internal const val CAR_DAY_ROAD_FILL = "#FDFBF6"
-    internal const val CAR_DAY_SERVICE_FILL = "#F6F3EC"
-    internal const val CAR_DAY_ROAD_CASING = "#6A6152"
-    internal const val CAR_DAY_ROAD_CASING_MINOR = "#9C9384"
+    // Android Auto warm low-glare Daylight (Qatar Desert palette)
+    internal const val CAR_DAY_LAND = DAY_DESERT_LAND
+    internal const val CAR_DAY_LAND_COMMERCIAL = DAY_DESERT_SAND
+    internal const val CAR_DAY_LAND_CIVIC = DAY_DESERT_CIVIC
+    internal const val CAR_DAY_BUILDING = DAY_DESERT_BUILDING
+    internal const val CAR_DAY_BUILDING_MID = DAY_DESERT_BUILDING_MID
+    internal const val CAR_DAY_BUILDING_HIGH = DAY_DESERT_BUILDING_HIGH
+    internal const val CAR_DAY_WATER = DAY_DESERT_WATER
+    internal const val CAR_DAY_PARK = DAY_DESERT_PARK
+    internal const val CAR_DAY_ROAD_FILL = "#FCF9F2"
+    internal const val CAR_DAY_SERVICE_FILL = "#F4EFE3"
+    internal const val CAR_DAY_ROAD_CASING = "#7D7362"
+    internal const val CAR_DAY_ROAD_CASING_MINOR = "#A89E8B"
 
-    // TomTom Vector Night runtime polish tokens
-    internal const val TOMTOM_NIGHT_TEXT_COLOR = "#E2ECE8"
-    internal const val TOMTOM_NIGHT_TEXT_HALO_COLOR = "#0A1613"
-    internal const val TOMTOM_NIGHT_TEXT_HALO_WIDTH = 1.4f
-    internal const val TOMTOM_NIGHT_BG_COLOR = "#081613"
-    internal const val TOMTOM_NIGHT_LAND_COLOR = "#0B1B17"
-    internal const val TOMTOM_NIGHT_PARK_COLOR = "#0B241C"
-    internal const val TOMTOM_NIGHT_WATER_COLOR = "#072224"
-    internal const val TOMTOM_NIGHT_BUILDING_3D_COLOR = "#112B24"
-    internal const val TOMTOM_DAY_BUILDING_3D_COLOR = "#D5DFDA"
+    // TomTom Vector Night runtime polish tokens (Balanced default)
+    internal const val TOMTOM_NIGHT_TEXT_COLOR = "#E8F2EE"
+    internal const val TOMTOM_NIGHT_TEXT_HALO_COLOR = DARK_HIGH_CONTRAST_HALO
+    internal const val TOMTOM_NIGHT_TEXT_HALO_WIDTH = 1.8f
+    internal const val TOMTOM_NIGHT_BG_COLOR = DARK_BALANCED_LAND
+    internal const val TOMTOM_NIGHT_LAND_COLOR = DARK_BALANCED_LAND
+    internal const val TOMTOM_NIGHT_PARK_COLOR = DARK_BALANCED_PARK
+    internal const val TOMTOM_NIGHT_WATER_COLOR = DARK_BALANCED_WATER
+    internal const val TOMTOM_NIGHT_BUILDING_3D_COLOR = "#2B403A"
+    internal const val TOMTOM_DAY_BUILDING_3D_COLOR = DAY_DESERT_BUILDING_MID
     internal const val TOMTOM_BUILDING_3D_LAYER_ID = "sahl-tomtom-buildings-3d"
 
     private const val OPENFREEMAP_TILES = "https://tiles.openfreemap.org/planet"
@@ -83,8 +253,14 @@ object SahlMapStyles {
         BACKGROUND,
         WATER_FILL,
         PARK_FILL,
+        PARK_DEEP_FILL,
+        SAND_FILL,
         LAND_FILL,
         BUILDING_FOOTPRINT,
+        ROAD_MOTORWAY_LINE,
+        ROAD_MAJOR_LINE,
+        ROAD_MINOR_LINE,
+        ROAD_CASING_LINE,
         TEXT_SYMBOL,
         PRESERVE
     }
@@ -161,7 +337,8 @@ object SahlMapStyles {
         labelLanguage: MapsPrefs.LabelLanguage = MapsPrefs.LabelLanguage.AUTO,
         systemDarkMode: Boolean = true,
         highContrastCar: Boolean = false,
-        mapBaseEngine: MapsPrefs.MapBaseEngine = MapsPrefs.MapBaseEngine.OPEN_FREE_MAP
+        mapBaseEngine: MapsPrefs.MapBaseEngine = MapsPrefs.MapBaseEngine.OPEN_FREE_MAP,
+        darkContrast: MapsPrefs.DarkMapContrast = MapsPrefs.DarkMapContrast.BALANCED
     ): List<ResolvedStyleSource> {
         val resolved = resolveTheme(theme, systemDarkMode)
         val isDark = resolved == MapTheme.DOHA_DUSK
@@ -172,7 +349,8 @@ object SahlMapStyles {
             labelLanguage = labelLanguage,
             systemDarkMode = systemDarkMode,
             highContrastCar = highContrastCar,
-            mapBaseEngine = MapsPrefs.MapBaseEngine.OPEN_FREE_MAP
+            mapBaseEngine = MapsPrefs.MapBaseEngine.OPEN_FREE_MAP,
+            darkContrast = darkContrast
         )
         if (resolveMapBaseEngine(mapBaseEngine, tomtomApiKey) != MapsPrefs.MapBaseEngine.TOMTOM_MAPS) {
             return listOf(ResolvedStyleSource.InlineJson(openFreeMapJson))
@@ -250,16 +428,18 @@ object SahlMapStyles {
                         combined.contains("bay") ||
                         combined.contains("reservoir") ->
                         TomTomLayerRole.WATER_FILL
-                    combined.contains("park") ||
+                    combined.contains("wood") ||
                         combined.contains("forest") ||
-                        combined.contains("wood") ||
+                        combined.contains("tree") ||
+                        combined.contains("vegetation") ->
+                        TomTomLayerRole.PARK_DEEP_FILL
+                    combined.contains("park") ||
                         combined.contains("grass") ||
                         combined.contains("green") ||
                         combined.contains("garden") ||
                         combined.contains("cemetery") ||
                         combined.contains("recreation") ||
-                        combined.contains("golf") ||
-                        combined.contains("vegetation") ->
+                        combined.contains("golf") ->
                         TomTomLayerRole.PARK_FILL
                     combined.contains("road") ||
                         combined.contains("motorway") ||
@@ -268,6 +448,12 @@ object SahlMapStyles {
                         combined.contains("tunnel") ||
                         combined.contains("traffic") ->
                         TomTomLayerRole.PRESERVE
+                    combined.contains("sand") ||
+                        combined.contains("desert") ||
+                        combined.contains("beach") ||
+                        combined.contains("dune") ||
+                        combined.contains("scrub") ->
+                        TomTomLayerRole.SAND_FILL
                     combined.contains("land") ||
                         combined.contains("earth") ||
                         combined.contains("built") ||
@@ -283,6 +469,48 @@ object SahlMapStyles {
                         combined.contains("aerodrome") ->
                         TomTomLayerRole.LAND_FILL
                     else -> TomTomLayerRole.PRESERVE
+                }
+            }
+            "line" -> {
+                val combined = "$id $srcLayer"
+                val isExcluded = combined.contains("traffic") ||
+                    combined.contains("flow") ||
+                    combined.contains("incident") ||
+                    combined.contains("ferry") ||
+                    combined.contains("rail") ||
+                    combined.contains("transit") ||
+                    combined.contains("boundary") ||
+                    combined.contains("border") ||
+                    combined.contains("water") ||
+                    combined.contains("shore") ||
+                    combined.contains("aero") ||
+                    combined.contains("runway") ||
+                    combined.contains("pedestrian") ||
+                    combined.contains("foot") ||
+                    combined.contains("path") ||
+                    combined.contains("cycle") ||
+                    combined.contains("centerline") ||
+                    combined.contains("shadow") ||
+                    combined.contains("dash")
+                if (isExcluded) {
+                    TomTomLayerRole.PRESERVE
+                } else if (id.contains("casing") || id.contains("outline") || id.contains("border")) {
+                    if (combined.contains("road") || combined.contains("motorway") || combined.contains("highway") ||
+                        combined.contains("street") || combined.contains("transport") || combined.contains("trunk") ||
+                        combined.contains("primary") || combined.contains("secondary") || combined.contains("local")
+                    ) {
+                        TomTomLayerRole.ROAD_CASING_LINE
+                    } else {
+                        TomTomLayerRole.PRESERVE
+                    }
+                } else if (combined.contains("motorway") || combined.contains("highway") || combined.contains("freeway") || combined.contains("trunk")) {
+                    TomTomLayerRole.ROAD_MOTORWAY_LINE
+                } else if (combined.contains("primary") || combined.contains("secondary") || combined.contains("arterial") || combined.contains("major") || combined.contains("connecting")) {
+                    TomTomLayerRole.ROAD_MAJOR_LINE
+                } else if (combined.contains("road") || combined.contains("street") || combined.contains("minor") || combined.contains("local") || combined.contains("service") || combined.contains("residential") || combined.contains("tertiary")) {
+                    TomTomLayerRole.ROAD_MINOR_LINE
+                } else {
+                    TomTomLayerRole.PRESERVE
                 }
             }
             else -> TomTomLayerRole.PRESERVE
@@ -308,9 +536,10 @@ object SahlMapStyles {
         isDark: Boolean,
         showTraffic: Boolean,
         tomtomApiKey: String,
-        labelLanguage: MapsPrefs.LabelLanguage
+        labelLanguage: MapsPrefs.LabelLanguage,
+        darkContrast: MapsPrefs.DarkMapContrast = MapsPrefs.DarkMapContrast.BALANCED
     ): String {
-        val bg = if (isDark) "#071813" else "#F2F5F3"
+        val bg = paletteFor(isDark, darkContrast).background
         val sources = JSONObject().apply {
             put("tomtom-base", JSONObject().apply {
                 put("type", "raster")
@@ -429,7 +658,8 @@ object SahlMapStyles {
         labelLanguage: MapsPrefs.LabelLanguage = MapsPrefs.LabelLanguage.AUTO,
         systemDarkMode: Boolean = true,
         highContrastCar: Boolean = false,
-        mapBaseEngine: MapsPrefs.MapBaseEngine = MapsPrefs.MapBaseEngine.OPEN_FREE_MAP
+        mapBaseEngine: MapsPrefs.MapBaseEngine = MapsPrefs.MapBaseEngine.OPEN_FREE_MAP,
+        darkContrast: MapsPrefs.DarkMapContrast = MapsPrefs.DarkMapContrast.BALANCED
     ): String {
         val resolved = resolveTheme(theme, systemDarkMode)
         val isDark = resolved == MapTheme.DOHA_DUSK
@@ -438,134 +668,35 @@ object SahlMapStyles {
                 isDark = isDark,
                 showTraffic = showTraffic,
                 tomtomApiKey = tomtomApiKey,
-                labelLanguage = labelLanguage
+                labelLanguage = labelLanguage,
+                darkContrast = darkContrast
             )
         }
+        val palette = paletteFor(isDark, darkContrast)
         val vividCar = isDark && highContrastCar
-        val brightCar = !isDark && highContrastCar
 
-        // Doha Dusk keeps Sahl's signature #071813 dark-emerald base & #E5BC54 gold accents,
-        // with clear figure-ground separation: Gulf blue-teal water, warm champagne-bronze motorways,
-        // and genuine high-contrast luminance boosts when highContrastCar = true for car dashboards.
-        val bg = when {
-            vividCar -> CAR_NIGHT_LAND
-            isDark -> "#071813"
-            brightCar -> CAR_DAY_LAND
-            else -> "#F2F5F3"
-        }
-        val water = when {
-            vividCar -> CAR_NIGHT_WATER
-            isDark -> "#07282A"
-            brightCar -> CAR_DAY_WATER
-            else -> "#B7DCE8"
-        }
-        val park = when {
-            vividCar -> CAR_NIGHT_PARK
-            isDark -> "#0B2C22"
-            brightCar -> CAR_DAY_PARK
-            else -> "#DCEBE1"
-        }
-        val building = when {
-            vividCar -> CAR_NIGHT_BUILDING
-            isDark -> "#0B241D"
-            brightCar -> CAR_DAY_BUILDING
-            else -> "#E1E7E4"
-        }
-        val bldLow = when {
-            vividCar -> CAR_NIGHT_BUILDING
-            isDark -> "#0B241D"
-            brightCar -> CAR_DAY_BUILDING
-            else -> "#E1E7E4"
-        }
-        val bldMid = when {
-            vividCar -> CAR_NIGHT_BUILDING_MID
-            isDark -> "#0F2F25"
-            brightCar -> CAR_DAY_BUILDING_MID
-            else -> "#D3DDD8"
-        }
-        val bldHigh = when {
-            vividCar -> CAR_NIGHT_BUILDING_HIGH
-            isDark -> "#143D31"
-            brightCar -> CAR_DAY_BUILDING_HIGH
-            else -> "#C4D1CC"
-        }
-        val landResidential = when {
-            vividCar -> CAR_NIGHT_LAND
-            isDark -> "#091E18"
-            brightCar -> CAR_DAY_LAND
-            else -> "#ECF0EE"
-        }
-        val landCommercial = when {
-            vividCar -> CAR_NIGHT_LAND_COMMERCIAL
-            isDark -> "#0C251E"
-            brightCar -> CAR_DAY_LAND_COMMERCIAL
-            else -> "#E5ECE8"
-        }
-        val landCivic = when {
-            vividCar -> CAR_NIGHT_LAND_CIVIC
-            isDark -> "#0A271E"
-            brightCar -> CAR_DAY_LAND_CIVIC
-            else -> "#E0EAE4"
-        }
-        val roadService = when {
-            vividCar -> NIGHT_SERVICE_FILL_CAR
-            isDark -> NIGHT_SERVICE_FILL
-            brightCar -> CAR_DAY_SERVICE_FILL
-            else -> "#FFFFFF"
-        }
-        val roadResidential = when {
-            vividCar -> NIGHT_MINOR_FILL_CAR
-            isDark -> NIGHT_MINOR_FILL
-            brightCar -> CAR_DAY_ROAD_FILL
-            else -> "#FFFFFF"
-        }
-        val roadSecondary = when {
-            vividCar -> NIGHT_SECONDARY_FILL_CAR
-            isDark -> NIGHT_SECONDARY_FILL
-            brightCar -> CAR_DAY_ROAD_FILL
-            else -> "#FFFFFF"
-        }
-        val roadPrimary = when {
-            vividCar -> NIGHT_PRIMARY_FILL_CAR
-            isDark -> NIGHT_PRIMARY_FILL
-            brightCar -> CAR_DAY_ROAD_FILL
-            else -> "#FFFFFF"
-        }
-        val roadMotorway = when {
-            vividCar -> NIGHT_MOTORWAY_FILL_CAR
-            isDark -> NIGHT_MOTORWAY_FILL
-            else -> "#FFF4D6"
-        }
-        val roadMotorwayCasing = when {
-            isDark -> NIGHT_MOTORWAY_CASING
-            else -> "#B8913F"
-        }
-        val roadOutline = when {
-            isDark -> NIGHT_ROAD_CASING
-            brightCar -> CAR_DAY_ROAD_CASING
-            else -> "#3A524C"
-        }
-        val roadOutlineMinor = when {
-            isDark -> NIGHT_ROAD_CASING
-            brightCar -> CAR_DAY_ROAD_CASING_MINOR
-            else -> "#6E827C"
-        }
-        val textColor = when {
-            vividCar -> "#FFFFFF"
-            isDark -> "#F5FAF7"
-            else -> "#10241E"
-        }
-        val textHalo = when {
-            vividCar -> "#030D0A"
-            isDark -> "#061510"
-            else -> "#FFFFFF"
-        }
-        val placeColor = when {
-            vividCar -> "#F7D36C"
-            isDark -> "#E5BC54"
-            brightCar -> "#053328"
-            else -> "#0E4D3B"
-        }
+        val bg = palette.background
+        val water = palette.water
+        val park = palette.park
+        val parkDeep = palette.parkDeep
+        val building = palette.building
+        val bldLow = palette.building
+        val bldMid = palette.buildingMid
+        val bldHigh = palette.buildingHigh
+        val landResidential = palette.land
+        val landCommercial = palette.landSand
+        val landCivic = palette.landCivic
+        val roadService = palette.roadService
+        val roadResidential = palette.roadMinor
+        val roadSecondary = palette.roadSecondary
+        val roadPrimary = palette.roadPrimary
+        val roadMotorway = palette.roadMotorway
+        val roadMotorwayCasing = palette.roadMotorwayCasing
+        val roadOutline = palette.roadCasing
+        val roadOutlineMinor = palette.roadCasingMinor
+        val textColor = palette.textColor
+        val textHalo = palette.textHaloColor
+        val placeColor = palette.placeColor
         val carWidthMult = if (highContrastCar) 1.15 else 1.0
         fun carExpZoomWidth(base: Double, vararg stops: Pair<Int, Double>): JSONArray {
             return JSONArray().apply {
@@ -652,6 +783,22 @@ object SahlMapStyles {
                 put("source-layer", "landuse")
                 put("filter", JSONArray().put("in").put("class").put("grass").put("park").put("cemetery"))
                 put("paint", JSONObject().put("fill-color", park))
+            })
+            put(JSONObject().apply {
+                put("id", "landcover-wood")
+                put("type", "fill")
+                put("source", "openmaptiles")
+                put("source-layer", "landcover")
+                put("filter", JSONArray().put("in").put("class").put("wood").put("forest"))
+                put("paint", JSONObject().put("fill-color", parkDeep))
+            })
+            put(JSONObject().apply {
+                put("id", "landcover-sand")
+                put("type", "fill")
+                put("source", "openmaptiles")
+                put("source-layer", "landcover")
+                put("filter", JSONArray().put("in").put("class").put("sand").put("desert"))
+                put("paint", JSONObject().put("fill-color", landCommercial))
             })
             put(JSONObject().apply {
                 put("id", "water")
@@ -1258,8 +1405,8 @@ object SahlMapStyles {
                     put("text-color", textColor)
                     put("text-halo-color", textHalo)
                     put("text-halo-width", when {
-                        vividCar -> 2.4
-                        isDark -> 2.2
+                        vividCar -> maxOf(palette.textHaloWidth.toDouble(), 2.2)
+                        isDark -> palette.textHaloWidth.toDouble()
                         else -> 2.0
                     })
                     put("text-halo-blur", if (isDark) 0.4 else 0.2)

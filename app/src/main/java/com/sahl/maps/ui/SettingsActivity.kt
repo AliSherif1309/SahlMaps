@@ -590,6 +590,86 @@ class SettingsActivity : AppCompatActivity() {
             }
             refreshSwatches(prefs.mapThemeMode)
             addView(swatchRow)
+
+            // Live Dark Mode Contrast Presets (Deep Night / Balanced / High-Contrast Sunglasses)
+            addView(buildHairlineDivider(this@SettingsActivity, pal, startMarginDp = 0f).apply {
+                (layoutParams as? LinearLayout.LayoutParams)?.apply {
+                    topMargin = dp(this@SettingsActivity, 14f)
+                    bottomMargin = dp(this@SettingsActivity, 10f)
+                }
+            })
+            addView(TextView(this@SettingsActivity).apply {
+                text = getString(R.string.settings_dark_contrast_label)
+                setTextColor(pal.textPrimary)
+                textSize = 13.5f
+                setTypeface(typeface, Typeface.BOLD)
+                textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+                setPadding(0, 0, 0, dp(this@SettingsActivity, 8f))
+            })
+
+            val contrastPresets = listOf(
+                MapsPrefs.DarkMapContrast.DEEP_NIGHT to getString(R.string.dark_contrast_deep_night),
+                MapsPrefs.DarkMapContrast.BALANCED to getString(R.string.dark_contrast_balanced),
+                MapsPrefs.DarkMapContrast.HIGH_CONTRAST to getString(R.string.dark_contrast_high_contrast)
+            )
+            val contrastRow = LinearLayout(this@SettingsActivity).apply { orientation = LinearLayout.HORIZONTAL }
+            val contrastCards = mutableListOf<Triple<MapsPrefs.DarkMapContrast, MaterialCardView, TextView>>()
+
+            fun refreshContrastCards(active: MapsPrefs.DarkMapContrast) {
+                contrastCards.forEach { (preset, cardView, labelView) ->
+                    val sel = preset == active
+                    cardView.setCardBackgroundColor(if (sel) pal.emerald else pal.innerBg)
+                    cardView.strokeColor = if (sel) pal.gold else pal.hairline
+                    cardView.strokeWidth = dp(this@SettingsActivity, if (sel) 2f else 1f)
+                    labelView.setTextColor(if (sel) textDark else pal.textPrimary)
+                    labelView.setTypeface(labelView.typeface, if (sel) Typeface.BOLD else Typeface.NORMAL)
+                }
+            }
+
+            contrastPresets.forEachIndexed { idx, (preset, label) ->
+                val labelView = TextView(this@SettingsActivity).apply {
+                    text = label
+                    textSize = 11f
+                    gravity = Gravity.CENTER
+                    maxLines = 2
+                    setPadding(0, dp(this@SettingsActivity, 6f), 0, 0)
+                }
+                val presetCard = MaterialCardView(this@SettingsActivity).apply {
+                    radius = dp(this@SettingsActivity, 14f).toFloat()
+                    cardElevation = 0f
+                    attachSahlPressSpring()
+                    setOnClickListener {
+                        it.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+                        prefs.darkMapContrast = preset
+                        refreshContrastCards(preset)
+                    }
+                }
+                presetCard.addView(LinearLayout(this@SettingsActivity).apply {
+                    orientation = LinearLayout.VERTICAL
+                    gravity = Gravity.CENTER_HORIZONTAL
+                    setPadding(
+                        dp(this@SettingsActivity, 8f),
+                        dp(this@SettingsActivity, 8f),
+                        dp(this@SettingsActivity, 8f),
+                        dp(this@SettingsActivity, 10f)
+                    )
+                    addView(
+                        DarkContrastPreviewView(
+                            context = this@SettingsActivity,
+                            palette = SahlMapStyles.darkPaletteFor(preset),
+                            strokeCol = pal.hairline
+                        ),
+                        LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(this@SettingsActivity, 34f))
+                    )
+                    addView(labelView)
+                })
+                contrastCards.add(Triple(preset, presetCard, labelView))
+                contrastRow.addView(presetCard, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    if (idx < contrastPresets.lastIndex) marginEnd = dp(this@SettingsActivity, 8f)
+                })
+            }
+            refreshContrastCards(prefs.darkMapContrast)
+            addView(contrastRow)
         })
 
         // Studio 3D Vehicle Puck Picker Card (Phone & Android Auto)
@@ -2097,20 +2177,28 @@ class SettingsActivity : AppCompatActivity() {
         }
 
         private fun drawMapHalf(canvas: Canvas, w: Float, h: Float, isDark: Boolean) {
-            fillPaint.color = if (isDark) 0xFF091E18.toInt() else 0xFFF2F5F3.toInt()
+            val dayPal = SahlMapStyles.dayDesertPalette()
+            val darkPal = SahlMapStyles.darkPaletteFor(MapsPrefs.DarkMapContrast.BALANCED)
+            fillPaint.color = Color.parseColor(if (isDark) darkPal.land else dayPal.land)
             canvas.drawRect(0f, 0f, w, h, fillPaint)
 
-            roadPaint.color = if (isDark) 0xFF3C8C74.toInt() else 0xFF3A524C.toInt()
+            // Park & Gulf water accent corners
+            fillPaint.color = Color.parseColor(if (isDark) darkPal.park else dayPal.park)
+            canvas.drawRect(0f, 0f, w * 0.36f, h * 0.42f, fillPaint)
+            fillPaint.color = Color.parseColor(if (isDark) darkPal.water else dayPal.water)
+            canvas.drawRect(w * 0.68f, h * 0.54f, w, h, fillPaint)
+
+            roadPaint.color = Color.parseColor(if (isDark) darkPal.roadMotorway else dayPal.roadCasing)
             roadPaint.strokeWidth = dp(context, 3.2f).toFloat()
             canvas.drawLine(-w * 0.05f, h * 0.78f, w * 1.05f, h * 0.22f, roadPaint)
 
             if (!isDark) {
-                roadPaint.color = 0xFFFFFFFF.toInt()
+                roadPaint.color = Color.parseColor(dayPal.roadPrimary)
                 roadPaint.strokeWidth = dp(context, 1.8f).toFloat()
                 canvas.drawLine(-w * 0.05f, h * 0.78f, w * 1.05f, h * 0.22f, roadPaint)
             }
 
-            roadPaint.color = if (isDark) 0xFF2E6E5B.toInt() else 0xFF6E827C.toInt()
+            roadPaint.color = Color.parseColor(if (isDark) darkPal.roadSecondary else dayPal.roadCasingMinor)
             roadPaint.strokeWidth = dp(context, 1.8f).toFloat()
             canvas.drawLine(w * 0.15f, -h * 0.05f, w * 0.85f, h * 1.05f, roadPaint)
 
@@ -2146,6 +2234,64 @@ class SettingsActivity : AppCompatActivity() {
                     canvas.restore()
                 }
             }
+
+            canvas.restore()
+            canvas.drawRoundRect(RectF(0.5f, 0.5f, w - 0.5f, h - 0.5f), r, r, borderPaint)
+        }
+    }
+
+    private class DarkContrastPreviewView(
+        context: Context,
+        private val palette: SahlMapStyles.MapPalette,
+        private val strokeCol: Int
+    ) : View(context) {
+        private val clipPath = Path()
+        private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val roadPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeCap = Paint.Cap.ROUND
+        }
+        private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            color = strokeCol
+            strokeWidth = dp(context, 1f).toFloat()
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            val w = width.toFloat()
+            val h = height.toFloat()
+            if (w <= 0f || h <= 0f) return
+
+            val r = dp(context, 8f).toFloat()
+            clipPath.reset()
+            clipPath.addRoundRect(RectF(0f, 0f, w, h), r, r, Path.Direction.CW)
+            canvas.save()
+            canvas.clipPath(clipPath)
+
+            // Land background
+            fillPaint.color = Color.parseColor(palette.land)
+            canvas.drawRect(0f, 0f, w, h, fillPaint)
+
+            // Park block (top-left) and coastal water block (bottom-right)
+            fillPaint.color = Color.parseColor(palette.park)
+            canvas.drawRect(0f, 0f, w * 0.34f, h * 0.46f, fillPaint)
+            fillPaint.color = Color.parseColor(palette.water)
+            canvas.drawRect(w * 0.66f, h * 0.50f, w, h, fillPaint)
+
+            // Secondary + motorway roads
+            roadPaint.color = Color.parseColor(palette.roadSecondary)
+            roadPaint.strokeWidth = dp(context, 2.0f).toFloat()
+            canvas.drawLine(w * 0.14f, -h * 0.05f, w * 0.82f, h * 1.05f, roadPaint)
+
+            roadPaint.color = Color.parseColor(palette.roadMotorway)
+            roadPaint.strokeWidth = dp(context, 3.2f).toFloat()
+            canvas.drawLine(-w * 0.05f, h * 0.78f, w * 1.05f, h * 0.20f, roadPaint)
+
+            // Crisp active route sliver
+            roadPaint.color = 0xFF1FD199.toInt()
+            roadPaint.strokeWidth = dp(context, 2.2f).toFloat()
+            canvas.drawLine(w * 0.24f, h * 0.06f, w * 0.56f, h * 0.94f, roadPaint)
 
             canvas.restore()
             canvas.drawRoundRect(RectF(0.5f, 0.5f, w - 0.5f, h - 0.5f), r, r, borderPaint)
