@@ -3,4 +3,6 @@
 -keep class org.maplibre.** { *; }
 -dontwarn org.maplibre.**
 -keep class androidx.car.app.** { *; }
+-keep class androidx.credentials.** { *; }
+-keep class com.google.android.libraries.identity.googleid.** { *; }
 -keepattributes *Annotation*,Signature,InnerClasses,EnclosingMethod

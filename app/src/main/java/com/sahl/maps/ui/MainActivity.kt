@@ -3549,6 +3549,25 @@ class MainActivity : AppCompatActivity(), LocationListener {
             }
         }
         lifecycleScope.launch {
+            app.savedPlaces.placesRevision.collectLatest { rev ->
+                if (rev <= 0L || isFinishing || isDestroyed) return@collectLatest
+                map?.getStyle { style ->
+                    if (isFinishing || isDestroyed) return@getStyle
+                    MapRouteRenderer.updateSavedPins(
+                        style,
+                        app.savedPlaces.home,
+                        app.savedPlaces.work,
+                        app.savedPlaces.parkedCar
+                    )
+                }
+                recentsDirty = true
+                if (app.navEngine.state.value.mode == NavMode.EXPLORE) {
+                    refreshRecents()
+                    recentsDirty = false
+                }
+            }
+        }
+        lifecycleScope.launch {
             app.navEngine.notices.collect { notice ->
                 if (!isFinishing && !isDestroyed && notice.isNotBlank()) {
                     Toast.makeText(this@MainActivity, notice, Toast.LENGTH_SHORT).show()

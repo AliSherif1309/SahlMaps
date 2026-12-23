@@ -18,6 +18,8 @@ import android.os.Looper
 import android.provider.Settings
 import android.speech.tts.TextToSpeech
 import android.text.InputType
+import android.text.TextUtils
+import android.text.format.DateFormat
 import android.text.method.PasswordTransformationMethod
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
@@ -40,6 +42,8 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.lifecycleScope
 import com.aly.typography.ArabicDialogBuilder
+import com.aly.typography.ArabicFonts
+import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.card.MaterialCardView
 import com.google.android.material.materialswitch.MaterialSwitch
@@ -48,6 +52,7 @@ import com.sahl.maps.R
 import com.sahl.maps.SahlMapsApp
 import com.sahl.maps.data.CameraPin
 import com.sahl.maps.data.CameraType
+import com.sahl.maps.data.CloudSyncManager
 import com.sahl.maps.data.CrashLogStore
 import com.sahl.maps.data.DeviceSetupEvaluator
 import com.sahl.maps.data.MapsPrefs
@@ -92,6 +97,12 @@ class SettingsActivity : AppCompatActivity() {
     }
     private lateinit var uiPalette: SahlUiPalette
     private var activeDownloadHandle: OfflineRegionManager.DownloadHandle? = null
+    private lateinit var cloudSync: CloudSyncManager
+    private lateinit var accountSyncCardContainer: LinearLayout
+    private var signingIn = false
+    private val cloudStateListener: () -> Unit = {
+        if (!isFinishing && !isDestroyed) renderAccountSyncCard()
+    }
 
     private val fineLocationPermLauncher =
         registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
@@ -169,6 +180,7 @@ class SettingsActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         val app = application as SahlMapsApp
         val prefs = app.prefs
+        cloudSync = CloudSyncManager.get(this)
 
         val uiMode = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
         val systemDark = uiMode == Configuration.UI_MODE_NIGHT_YES
@@ -374,6 +386,13 @@ class SettingsActivity : AppCompatActivity() {
             headerRow.addView(titleCol, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
             addView(headerRow)
         })
+
+        // Sahl-Styled Account & Cloud Sync Card (optional, offline-first)
+        accountSyncCardContainer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        addCard(accountSyncCardContainer)
+        renderAccountSyncCard()
 
         // Dedicated Device Setup & Permissions Card (auto-refreshes live in onResume)
         addCard(card(null, strokeColor = if (pal.isDark) 0x66E5BC54 else pal.hairline) {
@@ -2140,11 +2159,380 @@ class SettingsActivity : AppCompatActivity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        cloudSync.addStateListener(cloudStateListener)
+        renderAccountSyncCard()
+    }
+
+    override fun onStop() {
+        cloudSync.removeStateListener(cloudStateListener)
+        super.onStop()
+    }
+
     override fun onResume() {
         super.onResume()
+        renderAccountSyncCard()
         refreshDeviceSetupCard()
         mainHandler.removeCallbacks(ttsRecheckRunnable)
         mainHandler.postDelayed(ttsRecheckRunnable, 800L)
+    }
+
+    private fun renderAccountSyncCard() {
+        if (!::accountSyncCardContainer.isInitialized) return
+        val pal = uiPalette
+        val sahlBgDark = 0xFF091E18.toInt()
+        val sahlSurfaceDark = 0xFF0E2A22.toInt()
+        val sahlGold = 0xFFE5BC54.toInt()
+        val cardBg = if (pal.isDark) sahlSurfaceDark else pal.cardSurface
+        val cardBorder = if (pal.isDark) 0x66E5BC54 else pal.hairline
+        val panelBg = if (pal.isDark) sahlBgDark else pal.innerBg
+        val panelBorder = if (pal.isDark) 0xFF1F3F36.toInt() else pal.hairline
+        val accent = if (pal.isDark) sahlGold else pal.emerald
+        val primaryBtnText = if (pal.isDark) sahlBgDark else 0xFFF4F7F5.toInt()
+        val dangerColor = ContextCompat.getColor(this, R.color.sahl_traffic_red)
+
+        accountSyncCardContainer.removeAllViews()
+
+        val inner = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(this@SettingsActivity, 16f), dp(this@SettingsActivity, 14f), dp(this@SettingsActivity, 16f), dp(this@SettingsActivity, 14f))
+        }
+
+        val headerRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, 0, 0, dp(this@SettingsActivity, 10f))
+        }
+        val iconBadge = ImageView(this).apply {
+            setImageResource(R.drawable.ic_cloud)
+            imageTintList = ColorStateList.valueOf(accent)
+            scaleType = ImageView.ScaleType.CENTER_INSIDE
+            background = roundedDrawable(
+                fillColor = if (pal.isDark) 0x22E5BC54 else 0x140E2A22,
+                radiusDp = 16f,
+                context = this@SettingsActivity,
+                strokeColor = panelBorder,
+                strokeDp = 0.8f
+            )
+            val p = dp(this@SettingsActivity, 7f)
+            setPadding(p, p, p, p)
+        }
+        headerRow.addView(iconBadge, LinearLayout.LayoutParams(dp(this, 34f), dp(this, 34f)).apply {
+            marginEnd = dp(this@SettingsActivity, 10f)
+        })
+        headerRow.addView(TextView(this).apply {
+            text = getString(R.string.cloud_sync_card_title)
+            setTextColor(accent)
+            textSize = 15f
+            setTypeface(typeface, Typeface.BOLD)
+            textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+        }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        inner.addView(headerRow)
+
+        val account = cloudSync.currentAccount
+        if (account == null) {
+            inner.addView(TextView(this).apply {
+                text = getString(R.string.cloud_sync_desc)
+                setTextColor(pal.textSecondary)
+                textSize = 12.5f
+                textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+                setPadding(0, 0, 0, dp(this@SettingsActivity, 12f))
+            })
+
+            val signInBtn = MaterialButton(this).apply {
+                text = getString(if (signingIn) R.string.cloud_sync_signing_in else R.string.cloud_sync_sign_in)
+                setTextColor(primaryBtnText)
+                backgroundTintList = ColorStateList.valueOf(accent)
+                cornerRadius = dp(this@SettingsActivity, 14f)
+                isAllCaps = false
+                isEnabled = !signingIn
+                alpha = if (signingIn) 0.72f else 1f
+                setTypeface(typeface, Typeface.BOLD)
+                attachSahlPressSpring()
+                setOnClickListener {
+                    it.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+                    startGoogleSignIn()
+                }
+            }
+            inner.addView(signInBtn, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ))
+        } else {
+            val identityPanel = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                background = roundedDrawable(panelBg, 14f, this@SettingsActivity, panelBorder, 1f)
+                setPadding(dp(this@SettingsActivity, 12f), dp(this@SettingsActivity, 10f), dp(this@SettingsActivity, 12f), dp(this@SettingsActivity, 10f))
+            }
+
+            val initial = (account.displayName.firstOrNull() ?: account.email.firstOrNull() ?: 'S')
+                .uppercaseChar().toString()
+            val avatarBadge = TextView(this).apply {
+                text = initial
+                textSize = 15.5f
+                setTypeface(typeface, Typeface.BOLD)
+                gravity = Gravity.CENTER
+                setTextColor(primaryBtnText)
+                background = roundedDrawable(accent, 20f, this@SettingsActivity)
+            }
+            identityPanel.addView(avatarBadge, LinearLayout.LayoutParams(dp(this, 38f), dp(this, 38f)).apply {
+                marginEnd = dp(this@SettingsActivity, 10f)
+            })
+
+            val textCol = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(TextView(this@SettingsActivity).apply {
+                    text = account.displayName.ifBlank { account.email }
+                    setTextColor(pal.textPrimary)
+                    textSize = 14f
+                    setTypeface(typeface, Typeface.BOLD)
+                    isSingleLine = true
+                    ellipsize = TextUtils.TruncateAt.END
+                    textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+                })
+                if (account.email.isNotBlank() && account.email != account.displayName) {
+                    addView(TextView(this@SettingsActivity).apply {
+                        text = account.email
+                        setTextColor(pal.textSecondary)
+                        textSize = 12f
+                        isSingleLine = true
+                        ellipsize = TextUtils.TruncateAt.END
+                        textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+                        setPadding(0, dp(this@SettingsActivity, 2f), 0, 0)
+                    })
+                }
+            }
+            identityPanel.addView(textCol, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginEnd = dp(this@SettingsActivity, 8f)
+            })
+
+            val effectiveState = if (!cloudSync.isOnline()) CloudSyncManager.SyncState.OFFLINE else cloudSync.syncState
+            val (statusLabel, statusFg, statusBg, statusStroke) = when (effectiveState) {
+                CloudSyncManager.SyncState.SYNCING -> listOf(
+                    getString(R.string.cloud_sync_status_syncing),
+                    accent,
+                    if (pal.isDark) 0x24E5BC54 else 0x1F0E2A22,
+                    if (pal.isDark) 0x80E5BC54.toInt() else 0x550E2A22
+                )
+                CloudSyncManager.SyncState.OFFLINE -> listOf(
+                    getString(R.string.cloud_sync_status_offline),
+                    pal.textSecondary,
+                    if (pal.isDark) 0xFF162C25.toInt() else 0x18586E66,
+                    panelBorder
+                )
+                CloudSyncManager.SyncState.ERROR -> listOf(
+                    getString(R.string.cloud_sync_status_error),
+                    dangerColor,
+                    if (pal.isDark) 0x28EF4444 else 0x1AEF4444,
+                    0x66EF4444
+                )
+                else -> listOf(
+                    getString(R.string.cloud_sync_status_synced),
+                    if (pal.isDark) 0xFF1FD199.toInt() else 0xFF05664D.toInt(),
+                    if (pal.isDark) 0x241FD199 else 0x1F05664D,
+                    if (pal.isDark) 0x801FD199.toInt() else 0x6605664D
+                )
+            }
+            val statusPill = TextView(this).apply {
+                text = statusLabel as String
+                setTextColor(statusFg as Int)
+                textSize = 11.5f
+                setTypeface(typeface, Typeface.BOLD)
+                maxLines = 1
+                background = roundedDrawable(
+                    fillColor = statusBg as Int,
+                    radiusDp = 999f,
+                    context = this@SettingsActivity,
+                    strokeColor = statusStroke as Int,
+                    strokeDp = 0.9f
+                )
+                setPadding(dp(this@SettingsActivity, 10f), dp(this@SettingsActivity, 4f), dp(this@SettingsActivity, 10f), dp(this@SettingsActivity, 4f))
+            }
+            identityPanel.addView(statusPill)
+            inner.addView(identityPanel, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(this@SettingsActivity, 8f) })
+
+            if (cloudSync.lastSyncAt > 0L) {
+                val formatted = DateFormat.getMediumDateFormat(this).format(Date(cloudSync.lastSyncAt)) +
+                    " " + DateFormat.getTimeFormat(this).format(Date(cloudSync.lastSyncAt))
+                inner.addView(TextView(this).apply {
+                    text = getString(R.string.cloud_sync_last_fmt, formatted)
+                    setTextColor(pal.textSecondary)
+                    textSize = 11.5f
+                    textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+                    setPadding(dp(this@SettingsActivity, 2f), 0, dp(this@SettingsActivity, 2f), dp(this@SettingsActivity, 10f))
+                })
+            }
+
+            val btnRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+            }
+            val syncNowBtn = MaterialButton(this).apply {
+                text = getString(R.string.cloud_sync_sync_now)
+                setIconResource(R.drawable.ic_sync)
+                iconTint = ColorStateList.valueOf(primaryBtnText)
+                iconSize = dp(this@SettingsActivity, 18f)
+                setTextColor(primaryBtnText)
+                backgroundTintList = ColorStateList.valueOf(accent)
+                cornerRadius = dp(this@SettingsActivity, 14f)
+                isAllCaps = false
+                setTypeface(typeface, Typeface.BOLD)
+                attachSahlPressSpring()
+                setOnClickListener {
+                    it.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+                    cloudSync.syncNow { changed, ok ->
+                        if (isFinishing || isDestroyed) return@syncNow
+                        renderAccountSyncCard()
+                        (application as? SahlMapsApp)?.let { appRef -> refreshCameraStatus(appRef) }
+                        val msg = when {
+                            !ok && !cloudSync.isOnline() -> getString(R.string.cloud_sync_status_offline)
+                            !ok -> getString(R.string.cloud_sync_failed)
+                            changed -> getString(R.string.cloud_sync_done_updated)
+                            else -> getString(R.string.cloud_sync_done_ok)
+                        }
+                        Toast.makeText(this@SettingsActivity, msg, Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+            val signOutBtn = MaterialButton(this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply {
+                text = getString(R.string.cloud_sync_sign_out)
+                setTextColor(dangerColor)
+                strokeColor = ColorStateList.valueOf(dangerColor)
+                strokeWidth = dp(this@SettingsActivity, 1f)
+                cornerRadius = dp(this@SettingsActivity, 14f)
+                isAllCaps = false
+                setTypeface(typeface, Typeface.BOLD)
+                attachSahlPressSpring()
+                setOnClickListener {
+                    it.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+                    showSignOutConfirmSheet()
+                }
+            }
+            btnRow.addView(syncNowBtn, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginEnd = dp(this@SettingsActivity, 8f)
+            })
+            btnRow.addView(signOutBtn, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            inner.addView(btnRow)
+        }
+
+        val syncCard = MaterialCardView(this).apply {
+            setCardBackgroundColor(cardBg)
+            radius = dp(this@SettingsActivity, 16f).toFloat()
+            strokeColor = cardBorder
+            strokeWidth = dp(this@SettingsActivity, 1f)
+            cardElevation = dp(this@SettingsActivity, 2f).toFloat()
+            addView(inner)
+        }
+        accountSyncCardContainer.addView(syncCard, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ))
+        ArabicFonts.watchRoot(accountSyncCardContainer)
+    }
+
+    private fun startGoogleSignIn() {
+        if (signingIn) return
+        signingIn = true
+        renderAccountSyncCard()
+        cloudSync.signInWithGoogle(this) { ok, errorMessage ->
+            signingIn = false
+            if (isFinishing || isDestroyed) return@signInWithGoogle
+            renderAccountSyncCard()
+            if (ok) {
+                Toast.makeText(this, R.string.cloud_sync_signed_in_msg, Toast.LENGTH_SHORT).show()
+            } else if (!errorMessage.isNullOrBlank()) {
+                showCloudSyncMessageSheet(getString(R.string.cloud_sync_card_title), errorMessage)
+            }
+        }
+    }
+
+    private fun showSignOutConfirmSheet() {
+        val pal = uiPalette
+        val dangerColor = ContextCompat.getColor(this, R.color.sahl_traffic_red)
+        val sheet = BottomSheetDialog(this)
+        val root = createSheetRoot(this, pal)
+        root.addView(TextView(this).apply {
+            text = getString(R.string.cloud_sync_sign_out_title)
+            setTextColor(if (pal.isDark) pal.gold else pal.emerald)
+            textSize = 17f
+            setTypeface(typeface, Typeface.BOLD)
+            textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+            setPadding(0, 0, 0, dp(this@SettingsActivity, 8f))
+        })
+        root.addView(TextView(this).apply {
+            text = getString(R.string.cloud_sync_sign_out_msg)
+            setTextColor(pal.textPrimary)
+            textSize = 14f
+            textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+            setPadding(0, 0, 0, dp(this@SettingsActivity, 18f))
+        })
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val cancelBtn = sahlOutlinedButton(getString(R.string.cancel), pal) { sheet.dismiss() }
+        val confirmBtn = MaterialButton(this).apply {
+            text = getString(R.string.cloud_sync_sign_out)
+            setTextColor(0xFFFFFFFF.toInt())
+            backgroundTintList = ColorStateList.valueOf(dangerColor)
+            cornerRadius = dp(this@SettingsActivity, 14f)
+            isAllCaps = false
+            setTypeface(typeface, Typeface.BOLD)
+            attachSahlPressSpring()
+            setOnClickListener {
+                sheet.dismiss()
+                cloudSync.signOut { renderAccountSyncCard() }
+            }
+        }
+        row.addView(cancelBtn, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+            marginEnd = dp(this@SettingsActivity, 10f)
+        })
+        row.addView(confirmBtn, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        root.addView(row)
+        sheet.setContentView(root)
+        sheet.window?.let { ArabicFonts.watch(it) }
+        sheet.show()
+    }
+
+    private fun showCloudSyncMessageSheet(title: String, message: String) {
+        val pal = uiPalette
+        val accent = if (pal.isDark) pal.gold else pal.emerald
+        val btnText = if (pal.isDark) 0xFF091E18.toInt() else 0xFFF4F7F5.toInt()
+        val sheet = BottomSheetDialog(this)
+        val root = createSheetRoot(this, pal)
+        root.addView(TextView(this).apply {
+            text = title
+            setTextColor(accent)
+            textSize = 17f
+            setTypeface(typeface, Typeface.BOLD)
+            textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+            setPadding(0, 0, 0, dp(this@SettingsActivity, 8f))
+        })
+        root.addView(TextView(this).apply {
+            text = message
+            setTextColor(pal.textPrimary)
+            textSize = 14f
+            textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+            setPadding(0, 0, 0, dp(this@SettingsActivity, 18f))
+        })
+        val okBtn = MaterialButton(this).apply {
+            text = getString(R.string.cloud_sync_ok)
+            setTextColor(btnText)
+            backgroundTintList = ColorStateList.valueOf(accent)
+            cornerRadius = dp(this@SettingsActivity, 14f)
+            isAllCaps = false
+            setTypeface(typeface, Typeface.BOLD)
+            attachSahlPressSpring()
+            setOnClickListener { sheet.dismiss() }
+        }
+        root.addView(okBtn, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ))
+        sheet.setContentView(root)
+        sheet.window?.let { ArabicFonts.watch(it) }
+        sheet.show()
     }
 
     override fun onPause() {

@@ -1,0 +1,47 @@
+{
+  "project_info": {
+    "project_number": "333092047309",
+    "project_id": "sahlmaps",
+    "storage_bucket": "sahlmaps.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:333092047309:android:620e3fdc2c7a954872dc84",
+        "android_client_info": {
+          "package_name": "com.sahl.maps"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "333092047309-292u1eoj4o7kck6icf19tude94inn3f4.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.sahl.maps",
+            "certificate_hash": "f0b416924522c75f3a381849fbc67081b384e405"
+          }
+        },
+        {
+          "client_id": "333092047309-8fqdktrom0mb1pug54pe01mk4app65om.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDF2pP4DEmx7IHEfPHqk5ZaR9bwPQL4tR4"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "333092047309-8fqdktrom0mb1pug54pe01mk4app65om.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

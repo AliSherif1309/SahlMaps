@@ -11,6 +11,7 @@ import androidx.car.app.model.ListTemplate
 import androidx.car.app.model.Row
 import androidx.car.app.model.Template
 import androidx.lifecycle.DefaultLifecycleObserver
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import com.sahl.maps.R
 import com.sahl.maps.SahlMapsApp
@@ -23,6 +24,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 
 /**
@@ -67,6 +69,13 @@ class CarFavoritesScreen(
                         if (CarPlaceRowFormatter.shouldRefreshForGpsChange(lastRenderedOrigin, nextOrigin)) {
                             lastRenderedOrigin = nextOrigin
                             CarPlaceRowFormatter.safeInvalidate(this@CarFavoritesScreen)
+                        }
+                    }
+                }
+                s.launch {
+                    app.savedPlaces.placesRevision.drop(1).collectLatest {
+                        if (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+                            notifyDataChanged()
                         }
                     }
                 }

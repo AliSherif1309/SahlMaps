@@ -36,6 +36,87 @@ class MapsPrefs(context: Context) {
     private val prefs: SharedPreferences =
         context.getSharedPreferences("sahl_maps_prefs", Context.MODE_PRIVATE)
 
+    @Volatile var onSyncablePrefChanged: (() -> Unit)? = null
+    @Volatile private var suppressSyncCallback = false
+
+    private fun markSyncablePrefChanged() {
+        if (suppressSyncCallback) return
+        prefs.edit().putLong(KEY_PREFS_UPDATED_AT, System.currentTimeMillis()).apply()
+        onSyncablePrefChanged?.invoke()
+    }
+
+    var preferencesUpdatedAt: Long
+        get() = prefs.getLong(KEY_PREFS_UPDATED_AT, 0L)
+        private set(value) {
+            prefs.edit().putLong(KEY_PREFS_UPDATED_AT, value.coerceAtLeast(0L)).apply()
+        }
+
+    /** Reads only non-sensitive UI/map preferences for cloud sync (never includes API keys). */
+    fun readSyncedPreferences(): CloudSyncEngine.SyncedMapPreferences =
+        CloudSyncEngine.SyncedMapPreferences(
+            darkMapContrast = darkMapContrast,
+            cameraIconScale = cameraIconScale,
+            searchProvider = searchProvider,
+            mapThemeMode = mapThemeMode,
+            labelLanguage = labelLanguage,
+            puckSizeScale = puckSizeScale,
+            vehiclePuckStyle = vehiclePuckStyle,
+            showTraffic = showTraffic,
+            showTrafficIncidents = showTrafficIncidents,
+            showSpeedCameras = showSpeedCameras,
+            voiceEnabled = voiceEnabled,
+            prayerEtaEnabled = prayerEtaEnabled,
+            speedAlertsEnabled = speedAlertsEnabled,
+            avoidTolls = avoidTolls,
+            avoidHighways = avoidHighways,
+            avoidFerries = avoidFerries,
+            alwaysDarkOnCar = alwaysDarkOnCar,
+            autoSaveParkingOnCarDisconnect = autoSaveParkingOnCarDisconnect,
+            mapBaseEngine = mapBaseEngine,
+            routingEngine = routingEngine,
+            updatedAt = preferencesUpdatedAt
+        )
+
+    /** Applies merged non-sensitive UI/map preferences without touching API keys or echo-pushing. */
+    fun applySyncedPreferences(synced: CloudSyncEngine.SyncedMapPreferences) {
+        suppressSyncCallback = true
+        try {
+            val legacyTheme = when (synced.mapThemeMode) {
+                MapThemeMode.AUTO -> SahlMapStyles.MapTheme.AUTO
+                MapThemeMode.DAY -> SahlMapStyles.MapTheme.DAYLIGHT_CREAM
+                MapThemeMode.NIGHT -> SahlMapStyles.MapTheme.DOHA_DUSK
+            }
+            prefs.edit()
+                .putString(KEY_DARK_MAP_CONTRAST, synced.darkMapContrast.name)
+                .putFloat(KEY_CAMERA_ICON_SCALE, clampCameraIconScale(synced.cameraIconScale))
+                .putString(KEY_SEARCH_PROVIDER, synced.searchProvider.name)
+                .putString(KEY_MAP_THEME_MODE, synced.mapThemeMode.name)
+                .putString(KEY_THEME, legacyTheme.name)
+                .putString(KEY_LABEL_LANG, synced.labelLanguage.name)
+                .putFloat(KEY_PUCK_SIZE_SCALE, clampPuckSizeScale(synced.puckSizeScale))
+                .putString(KEY_VEHICLE_PUCK_STYLE, synced.vehiclePuckStyle.name)
+                .putString(KEY_AVATAR_STYLE, synced.vehiclePuckStyle.toNavAvatarStyle().name)
+                .putString(KEY_AVATAR_COLOR, synced.vehiclePuckStyle.toNavAvatarColor().name)
+                .putBoolean(KEY_TRAFFIC, synced.showTraffic)
+                .putBoolean(KEY_TRAFFIC_INCIDENTS, synced.showTrafficIncidents)
+                .putBoolean(KEY_SPEED_CAMERAS, synced.showSpeedCameras)
+                .putBoolean(KEY_VOICE, synced.voiceEnabled)
+                .putBoolean(KEY_PRAYER_ETA, synced.prayerEtaEnabled)
+                .putBoolean(KEY_SPEED_ALERTS, synced.speedAlertsEnabled)
+                .putBoolean(KEY_AVOID_TOLLS, synced.avoidTolls)
+                .putBoolean(KEY_AVOID_HIGHWAYS, synced.avoidHighways)
+                .putBoolean(KEY_AVOID_FERRIES, synced.avoidFerries)
+                .putBoolean(KEY_ALWAYS_DARK_ON_CAR, synced.alwaysDarkOnCar)
+                .putBoolean(KEY_AUTO_SAVE_PARKING_CAR, synced.autoSaveParkingOnCarDisconnect)
+                .putString(KEY_MAP_BASE_ENGINE, synced.mapBaseEngine.name)
+                .putString(KEY_ROUTING_ENGINE, synced.routingEngine.name)
+                .putLong(KEY_PREFS_UPDATED_AT, synced.updatedAt.coerceAtLeast(1L))
+                .apply()
+        } finally {
+            suppressSyncCallback = false
+        }
+    }
+
     fun registerOnChangeListener(listener: SharedPreferences.OnSharedPreferenceChangeListener) {
         prefs.registerOnSharedPreferenceChangeListener(listener)
     }
@@ -90,6 +171,7 @@ class MapsPrefs(context: Context) {
                 .putString(KEY_THEME, legacyTheme.name)
                 .putBoolean(KEY_ALWAYS_DARK_ON_CAR, value == MapThemeMode.NIGHT)
                 .apply()
+            markSyncablePrefChanged()
         }
 
     var mapTheme: SahlMapStyles.MapTheme
@@ -108,6 +190,7 @@ class MapsPrefs(context: Context) {
                 .putString(KEY_THEME, value.name)
                 .putString(KEY_MAP_THEME_MODE, mode.name)
                 .apply()
+            markSyncablePrefChanged()
         }
 
     var darkMapContrast: DarkMapContrast
@@ -118,6 +201,7 @@ class MapsPrefs(context: Context) {
         }
         set(value) {
             prefs.edit().putString(KEY_DARK_MAP_CONTRAST, value.name).apply()
+            markSyncablePrefChanged()
         }
 
     var labelLanguage: LabelLanguage
@@ -128,31 +212,50 @@ class MapsPrefs(context: Context) {
         }
         set(value) {
             prefs.edit().putString(KEY_LABEL_LANG, value.name).apply()
+            markSyncablePrefChanged()
         }
 
     var showTraffic: Boolean
         get() = prefs.getBoolean(KEY_TRAFFIC, true)
-        set(value) = prefs.edit().putBoolean(KEY_TRAFFIC, value).apply()
+        set(value) {
+            prefs.edit().putBoolean(KEY_TRAFFIC, value).apply()
+            markSyncablePrefChanged()
+        }
 
     var voiceEnabled: Boolean
         get() = prefs.getBoolean(KEY_VOICE, true)
-        set(value) = prefs.edit().putBoolean(KEY_VOICE, value).apply()
+        set(value) {
+            prefs.edit().putBoolean(KEY_VOICE, value).apply()
+            markSyncablePrefChanged()
+        }
 
     var prayerEtaEnabled: Boolean
         get() = prefs.getBoolean(KEY_PRAYER_ETA, true)
-        set(value) = prefs.edit().putBoolean(KEY_PRAYER_ETA, value).apply()
+        set(value) {
+            prefs.edit().putBoolean(KEY_PRAYER_ETA, value).apply()
+            markSyncablePrefChanged()
+        }
 
     var avoidTolls: Boolean
         get() = prefs.getBoolean(KEY_AVOID_TOLLS, false)
-        set(value) = prefs.edit().putBoolean(KEY_AVOID_TOLLS, value).apply()
+        set(value) {
+            prefs.edit().putBoolean(KEY_AVOID_TOLLS, value).apply()
+            markSyncablePrefChanged()
+        }
 
     var avoidHighways: Boolean
         get() = prefs.getBoolean(KEY_AVOID_HIGHWAYS, false)
-        set(value) = prefs.edit().putBoolean(KEY_AVOID_HIGHWAYS, value).apply()
+        set(value) {
+            prefs.edit().putBoolean(KEY_AVOID_HIGHWAYS, value).apply()
+            markSyncablePrefChanged()
+        }
 
     var avoidFerries: Boolean
         get() = prefs.getBoolean(KEY_AVOID_FERRIES, false)
-        set(value) = prefs.edit().putBoolean(KEY_AVOID_FERRIES, value).apply()
+        set(value) {
+            prefs.edit().putBoolean(KEY_AVOID_FERRIES, value).apply()
+            markSyncablePrefChanged()
+        }
 
     var travelMode: TravelMode
         get() {
@@ -165,11 +268,17 @@ class MapsPrefs(context: Context) {
 
     var speedAlertsEnabled: Boolean
         get() = prefs.getBoolean(KEY_SPEED_ALERTS, true)
-        set(value) = prefs.edit().putBoolean(KEY_SPEED_ALERTS, value).apply()
+        set(value) {
+            prefs.edit().putBoolean(KEY_SPEED_ALERTS, value).apply()
+            markSyncablePrefChanged()
+        }
 
     var alwaysDarkOnCar: Boolean
         get() = prefs.getBoolean(KEY_ALWAYS_DARK_ON_CAR, true)
-        set(value) = prefs.edit().putBoolean(KEY_ALWAYS_DARK_ON_CAR, value).apply()
+        set(value) {
+            prefs.edit().putBoolean(KEY_ALWAYS_DARK_ON_CAR, value).apply()
+            markSyncablePrefChanged()
+        }
 
     var navAvatarStyle: NavAvatarStyle
         get() {
@@ -199,30 +308,42 @@ class MapsPrefs(context: Context) {
                 .putString(KEY_AVATAR_STYLE, value.toNavAvatarStyle().name)
                 .putString(KEY_AVATAR_COLOR, value.toNavAvatarColor().name)
                 .apply()
+            markSyncablePrefChanged()
         }
 
     var showTrafficIncidents: Boolean
         get() = prefs.getBoolean(KEY_TRAFFIC_INCIDENTS, true)
-        set(value) = prefs.edit().putBoolean(KEY_TRAFFIC_INCIDENTS, value).apply()
+        set(value) {
+            prefs.edit().putBoolean(KEY_TRAFFIC_INCIDENTS, value).apply()
+            markSyncablePrefChanged()
+        }
 
     var showSpeedCameras: Boolean
         get() = prefs.getBoolean(KEY_SPEED_CAMERAS, true)
-        set(value) = prefs.edit().putBoolean(KEY_SPEED_CAMERAS, value).apply()
+        set(value) {
+            prefs.edit().putBoolean(KEY_SPEED_CAMERAS, value).apply()
+            markSyncablePrefChanged()
+        }
 
     var autoSaveParkingOnCarDisconnect: Boolean
         get() = prefs.getBoolean(KEY_AUTO_SAVE_PARKING_CAR, true)
-        set(value) = prefs.edit().putBoolean(KEY_AUTO_SAVE_PARKING_CAR, value).apply()
+        set(value) {
+            prefs.edit().putBoolean(KEY_AUTO_SAVE_PARKING_CAR, value).apply()
+            markSyncablePrefChanged()
+        }
 
     var puckSizeScale: Float
         get() = clampPuckSizeScale(prefs.getFloat(KEY_PUCK_SIZE_SCALE, DEFAULT_PUCK_SIZE_SCALE))
         set(value) {
             prefs.edit().putFloat(KEY_PUCK_SIZE_SCALE, clampPuckSizeScale(value)).apply()
+            markSyncablePrefChanged()
         }
 
     var cameraIconScale: Float
         get() = clampCameraIconScale(prefs.getFloat(KEY_CAMERA_ICON_SCALE, DEFAULT_CAMERA_ICON_SCALE))
         set(value) {
             prefs.edit().putFloat(KEY_CAMERA_ICON_SCALE, clampCameraIconScale(value)).apply()
+            markSyncablePrefChanged()
         }
 
     var mapBaseEngine: MapBaseEngine
@@ -233,6 +354,7 @@ class MapsPrefs(context: Context) {
         }
         set(value) {
             prefs.edit().putString(KEY_MAP_BASE_ENGINE, value.name).apply()
+            markSyncablePrefChanged()
         }
 
     var routingEngine: RoutingEngine
@@ -243,6 +365,7 @@ class MapsPrefs(context: Context) {
         }
         set(value) {
             prefs.edit().putString(KEY_ROUTING_ENGINE, value.name).apply()
+            markSyncablePrefChanged()
         }
 
     var searchProvider: SearchProvider
@@ -253,6 +376,7 @@ class MapsPrefs(context: Context) {
         }
         set(value) {
             prefs.edit().putString(KEY_SEARCH_PROVIDER, value.name).apply()
+            markSyncablePrefChanged()
         }
 
     companion object {
@@ -282,6 +406,7 @@ class MapsPrefs(context: Context) {
         private const val KEY_VEHICLE_PUCK_STYLE = "vehicle_puck_style"
         private const val KEY_PUCK_SIZE_SCALE = "puck_size_scale"
         const val KEY_CAMERA_ICON_SCALE = "camera_icon_scale"
+        private const val KEY_PREFS_UPDATED_AT = "prefs_updated_at"
 
         const val DEFAULT_PUCK_SIZE_SCALE = 1.0f
         const val MIN_PUCK_SIZE_SCALE = 0.7f

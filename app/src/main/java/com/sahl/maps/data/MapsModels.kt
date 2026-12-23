@@ -34,7 +34,8 @@ data class PlaceResult(
     val savedCategory: PlaceCategory = PlaceCategory.FAVORITES,
     val note: String? = null,
     val visitCount: Int = 0,
-    val lastVisitedAt: Long = 0L
+    val lastVisitedAt: Long = 0L,
+    val updatedAt: Long = 0L
 ) {
     val displayTitle: String
         get() = customName?.takeIf { it.isNotBlank() } ?: name

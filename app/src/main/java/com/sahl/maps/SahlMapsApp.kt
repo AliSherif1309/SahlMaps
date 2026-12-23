@@ -4,6 +4,7 @@ import android.app.Application
 import android.os.StrictMode
 import com.aly.typography.ArabicFonts
 import com.sahl.maps.data.CameraStore
+import com.sahl.maps.data.CloudSyncManager
 import com.sahl.maps.data.CrashLogStore
 import com.sahl.maps.data.MapsPrefs
 import com.sahl.maps.data.RoadReportsStore
@@ -29,6 +30,9 @@ class SahlMapsApp : Application() {
     lateinit var navEngine: NavigationEngine
         private set
 
+    val cloudSync: CloudSyncManager
+        get() = CloudSyncManager.get(this)
+
     override fun onCreate() {
         super.onCreate()
         if (BuildConfig.DEBUG) {
@@ -53,6 +57,11 @@ class SahlMapsApp : Application() {
         savedPlaces = SavedPlacesStore(this)
         roadReports = RoadReportsStore(this)
         cameraStore = CameraStore(this)
+        CloudSyncManager.install(this)
+        val syncManager = CloudSyncManager.get(this)
+        savedPlaces.onLocalMutation = { syncManager.onLocalWrite() }
+        cameraStore.onLocalMutation = { syncManager.onLocalWrite() }
+        prefs.onSyncablePrefChanged = { syncManager.onLocalWrite() }
         navEngine = NavigationEngine(
             this,
             prefs,

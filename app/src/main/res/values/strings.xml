@@ -487,4 +487,26 @@
     <string name="car_time_hr_ago_fmt">%1$dh ago</string>
     <string name="car_time_two_days_ago">2d ago</string>
     <string name="car_time_days_ago_fmt">%1$dd ago</string>
+
+    <!-- v2.33 Optional Google Sign-In & Cloud Firestore Sync -->
+    <string name="cloud_sync_card_title">Account &amp; Cloud Sync</string>
+    <string name="cloud_sync_desc">Optionally sign in to back up and sync Home, Work, Favorites, Recents, custom cameras, and map preferences across devices.</string>
+    <string name="cloud_sync_sign_in">Sign in with Google</string>
+    <string name="cloud_sync_signing_in">Signing in…</string>
+    <string name="cloud_sync_sync_now">Sync now</string>
+    <string name="cloud_sync_sign_out">Sign out</string>
+    <string name="cloud_sync_sign_out_title">Sign out of Cloud Sync?</string>
+    <string name="cloud_sync_sign_out_msg">Your Home, Work, Favorites, Recents, and custom cameras will stay safely on this device.</string>
+    <string name="cloud_sync_status_synced">Synced</string>
+    <string name="cloud_sync_status_syncing">Syncing…</string>
+    <string name="cloud_sync_status_offline">Offline</string>
+    <string name="cloud_sync_status_error">Sync issue</string>
+    <string name="cloud_sync_last_fmt">Last synced: %1$s</string>
+    <string name="cloud_sync_unavailable">Google Sign-In is unavailable on this device.</string>
+    <string name="cloud_sync_auth_failed">Could not sign in with Google. Please try again.</string>
+    <string name="cloud_sync_signed_in_msg">Signed in. Syncing your places and cameras…</string>
+    <string name="cloud_sync_done_updated">Synced. Updates merged.</string>
+    <string name="cloud_sync_done_ok">Synced. Already up to date.</string>
+    <string name="cloud_sync_failed">Sync failed. Check connection and try again.</string>
+    <string name="cloud_sync_ok">OK</string>
 </resources>

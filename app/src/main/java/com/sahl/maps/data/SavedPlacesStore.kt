@@ -2,6 +2,9 @@ package com.sahl.maps.data
 
 import android.content.Context
 import android.content.SharedPreferences
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -10,16 +13,44 @@ class SavedPlacesStore(context: Context) {
     private val prefs: SharedPreferences =
         context.getSharedPreferences("sahl_maps_places", Context.MODE_PRIVATE)
 
+    private val _placesRevision = MutableStateFlow(0L)
+    val placesRevision: StateFlow<Long> = _placesRevision.asStateFlow()
+
+    @Volatile var onLocalMutation: (() -> Unit)? = null
+    @Volatile private var suppressMutationCallback = false
+
     @Volatile private var cachedFavorites: List<PlaceResult>? = null
     @Volatile private var cachedRecents: List<PlaceResult>? = null
 
     var home: PlaceResult?
         get() = readPlace(KEY_HOME)
-        set(value) = writePlace(KEY_HOME, value)
+        set(value) {
+            val now = System.currentTimeMillis()
+            if (value == null) {
+                recordTombstone(KEY_PLACE_TOMBSTONES, CloudSyncEngine.DOC_HOME, now)
+                writePlace(KEY_HOME, null)
+            } else {
+                val stamped = value.copy(updatedAt = if (value.updatedAt > 0L) value.updatedAt else now)
+                clearTombstone(KEY_PLACE_TOMBSTONES, CloudSyncEngine.DOC_HOME)
+                writePlace(KEY_HOME, stamped)
+            }
+            bumpRevisionAndNotify()
+        }
 
     var work: PlaceResult?
         get() = readPlace(KEY_WORK)
-        set(value) = writePlace(KEY_WORK, value)
+        set(value) {
+            val now = System.currentTimeMillis()
+            if (value == null) {
+                recordTombstone(KEY_PLACE_TOMBSTONES, CloudSyncEngine.DOC_WORK, now)
+                writePlace(KEY_WORK, null)
+            } else {
+                val stamped = value.copy(updatedAt = if (value.updatedAt > 0L) value.updatedAt else now)
+                clearTombstone(KEY_PLACE_TOMBSTONES, CloudSyncEngine.DOC_WORK)
+                writePlace(KEY_WORK, stamped)
+            }
+            bumpRevisionAndNotify()
+        }
 
     fun getFavorites(): List<PlaceResult> {
         cachedFavorites?.let { return it }
@@ -56,27 +87,41 @@ class SavedPlacesStore(context: Context) {
         val cleanedCustomName = customName?.trim()?.takeIf { it.isNotEmpty() }
         val cleanedNote = note?.trim()?.takeIf { it.isNotEmpty() }
         val existing = findFavorite(place)
+        val now = System.currentTimeMillis()
         val enriched = place.copy(
             customName = cleanedCustomName,
             savedCategory = category,
             note = cleanedNote,
             visitCount = maxOf(place.visitCount, existing?.visitCount ?: 0),
-            lastVisitedAt = maxOf(place.lastVisitedAt, existing?.lastVisitedAt ?: 0L)
+            lastVisitedAt = maxOf(place.lastVisitedAt, existing?.lastVisitedAt ?: 0L),
+            updatedAt = now
         )
         val remaining = getFavorites().filterNot { samePlace(it, place) }
         val updated = buildList {
             add(enriched)
             addAll(remaining.take(MAX_FAVORITES - 1))
         }
+        clearTombstone(KEY_PLACE_TOMBSTONES, CloudSyncEngine.favoriteDocId(enriched))
+        existing?.let { clearTombstone(KEY_PLACE_TOMBSTONES, CloudSyncEngine.favoriteDocId(it)) }
         cachedFavorites = updated
         writeList(KEY_FAVORITES, updated)
+        bumpRevisionAndNotify()
         return enriched
     }
 
     fun removeFavorite(place: PlaceResult) {
-        val updated = getFavorites().filterNot { samePlace(it, place) }
+        val current = getFavorites()
+        val removed = current.filter { samePlace(it, place) }
+        val updated = current.filterNot { samePlace(it, place) }
+        val now = System.currentTimeMillis()
+        if (removed.isNotEmpty()) {
+            removed.forEach { recordTombstone(KEY_PLACE_TOMBSTONES, CloudSyncEngine.favoriteDocId(it), now) }
+        } else {
+            recordTombstone(KEY_PLACE_TOMBSTONES, CloudSyncEngine.favoriteDocId(place), now)
+        }
         cachedFavorites = updated
         writeList(KEY_FAVORITES, updated)
+        bumpRevisionAndNotify()
     }
 
     fun toggleFavorite(place: PlaceResult): Boolean {
@@ -107,7 +152,8 @@ class SavedPlacesStore(context: Context) {
             },
             note = place.note ?: prev?.note,
             visitCount = (prev?.visitCount ?: place.visitCount) + 1,
-            lastVisitedAt = nowMillis
+            lastVisitedAt = nowMillis,
+            updatedAt = nowMillis
         )
         val updated = buildList {
             add(entry)
@@ -116,14 +162,26 @@ class SavedPlacesStore(context: Context) {
                 .take(MAX_RECENTS - 1)
                 .forEach { add(it) }
         }
+        clearTombstone(KEY_RECENT_TOMBSTONES, CloudSyncEngine.recentDocId(entry))
+        prev?.let { clearTombstone(KEY_RECENT_TOMBSTONES, CloudSyncEngine.recentDocId(it)) }
         cachedRecents = updated
         writeList(KEY_RECENTS, updated)
+        bumpRevisionAndNotify()
     }
 
     fun removeRecent(place: PlaceResult) {
-        val updated = getRecents().filterNot { samePlace(it, place) }
+        val current = getRecents()
+        val removed = current.filter { samePlace(it, place) }
+        val updated = current.filterNot { samePlace(it, place) }
+        val now = System.currentTimeMillis()
+        if (removed.isNotEmpty()) {
+            removed.forEach { recordTombstone(KEY_RECENT_TOMBSTONES, CloudSyncEngine.recentDocId(it), now) }
+        } else {
+            recordTombstone(KEY_RECENT_TOMBSTONES, CloudSyncEngine.recentDocId(place), now)
+        }
         cachedRecents = updated
         writeList(KEY_RECENTS, updated)
+        bumpRevisionAndNotify()
     }
 
     /** Clears only recent navigation/search history; never deletes saved favorites, Home, or Work. */
@@ -132,8 +190,104 @@ class SavedPlacesStore(context: Context) {
     }
 
     fun clearRecents() {
+        val existing = getRecents()
+        val now = System.currentTimeMillis()
+        if (existing.isNotEmpty()) {
+            val map = readTombstones(KEY_RECENT_TOMBSTONES).toMutableMap()
+            existing.forEach { map[CloudSyncEngine.recentDocId(it)] = now }
+            writeTombstones(KEY_RECENT_TOMBSTONES, map)
+        }
         cachedRecents = emptyList()
         prefs.edit().remove(KEY_RECENTS).apply()
+        bumpRevisionAndNotify()
+    }
+
+    fun getPlaceTombstones(): Map<String, Long> = readTombstones(KEY_PLACE_TOMBSTONES)
+
+    fun getRecentTombstones(): Map<String, Long> = readTombstones(KEY_RECENT_TOMBSTONES)
+
+    /**
+     * Atomically applies merged cloud state without triggering [onLocalMutation] echo pushes.
+     * Always increments [placesRevision] so Phone UI and started Android Auto screens refresh.
+     */
+    fun applySyncedState(
+        home: PlaceResult?,
+        work: PlaceResult?,
+        favorites: List<PlaceResult>,
+        recents: List<PlaceResult>,
+        placeTombstones: Map<String, Long>,
+        recentTombstones: Map<String, Long>
+    ) {
+        suppressMutationCallback = true
+        try {
+            val editor = prefs.edit()
+            if (home == null) editor.remove(KEY_HOME) else editor.putString(KEY_HOME, toJson(home).toString())
+            if (work == null) editor.remove(KEY_WORK) else editor.putString(KEY_WORK, toJson(work).toString())
+            val favArr = JSONArray().apply { favorites.forEach { put(toJson(it)) } }
+            val recArr = JSONArray().apply { recents.forEach { put(toJson(it)) } }
+            editor.putString(KEY_FAVORITES, favArr.toString())
+            editor.putString(KEY_RECENTS, recArr.toString())
+            editor.putString(KEY_PLACE_TOMBSTONES, tombstonesToJson(placeTombstones))
+            editor.putString(KEY_RECENT_TOMBSTONES, tombstonesToJson(recentTombstones))
+            editor.apply()
+            cachedFavorites = favorites
+            cachedRecents = recents
+            _placesRevision.value = _placesRevision.value + 1L
+        } finally {
+            suppressMutationCallback = false
+        }
+    }
+
+    private fun bumpRevisionAndNotify() {
+        _placesRevision.value = _placesRevision.value + 1L
+        if (!suppressMutationCallback) {
+            onLocalMutation?.invoke()
+        }
+    }
+
+    private fun readTombstones(key: String): Map<String, Long> {
+        val raw = prefs.getString(key, null) ?: return emptyMap()
+        return runCatching {
+            val obj = JSONObject(raw)
+            val out = LinkedHashMap<String, Long>()
+            val keys = obj.keys()
+            while (keys.hasNext()) {
+                val k = keys.next()
+                val v = obj.optLong(k, 0L)
+                if (k.isNotBlank() && v > 0L) out[k] = v
+            }
+            out
+        }.getOrDefault(emptyMap())
+    }
+
+    private fun tombstonesToJson(map: Map<String, Long>): String {
+        val obj = JSONObject()
+        // Keep the most recent tombstones bounded to avoid unbounded SharedPreferences growth
+        map.entries
+            .filter { it.key.isNotBlank() && it.value > 0L }
+            .sortedByDescending { it.value }
+            .take(MAX_TOMBSTONES)
+            .forEach { (k, v) -> obj.put(k, v) }
+        return obj.toString()
+    }
+
+    private fun writeTombstones(key: String, map: Map<String, Long>) {
+        prefs.edit().putString(key, tombstonesToJson(map)).apply()
+    }
+
+    private fun recordTombstone(key: String, docId: String, deletedAtMs: Long) {
+        if (docId.isBlank()) return
+        val map = readTombstones(key).toMutableMap()
+        map[docId] = deletedAtMs.coerceAtLeast(1L)
+        writeTombstones(key, map)
+    }
+
+    private fun clearTombstone(key: String, docId: String) {
+        if (docId.isBlank()) return
+        val map = readTombstones(key).toMutableMap()
+        if (map.remove(docId) != null) {
+            writeTombstones(key, map)
+        }
     }
 
     private fun readList(key: String): List<PlaceResult> {
@@ -182,6 +336,7 @@ class SavedPlacesStore(context: Context) {
         if (!p.note.isNullOrBlank()) put("note", p.note)
         if (p.visitCount > 0) put("visitCount", p.visitCount)
         if (p.lastVisitedAt > 0L) put("lastVisitedAt", p.lastVisitedAt)
+        if (p.updatedAt > 0L) put("updatedAt", p.updatedAt)
     }
 
     private fun parsePlace(obj: JSONObject): PlaceResult? {
@@ -205,7 +360,8 @@ class SavedPlacesStore(context: Context) {
             savedCategory = savedCategory,
             note = obj.optString("note").ifBlank { null },
             visitCount = obj.optInt("visitCount", 0).coerceAtLeast(0),
-            lastVisitedAt = obj.optLong("lastVisitedAt", 0L).coerceAtLeast(0L)
+            lastVisitedAt = obj.optLong("lastVisitedAt", 0L).coerceAtLeast(0L),
+            updatedAt = obj.optLong("updatedAt", 0L).coerceAtLeast(0L)
         )
     }
 
@@ -246,9 +402,12 @@ class SavedPlacesStore(context: Context) {
         private const val KEY_WORK = "work"
         private const val KEY_FAVORITES = "favorites"
         private const val KEY_RECENTS = "recents"
+        private const val KEY_PLACE_TOMBSTONES = "place_tombstones"
+        private const val KEY_RECENT_TOMBSTONES = "recent_tombstones"
         private const val KEY_PARKED_CAR = "parked_car"
         private const val MAX_RECENTS = 20
         private const val MAX_FAVORITES = 48
+        private const val MAX_TOMBSTONES = 200
 
         internal fun samePlace(a: PlaceResult, b: PlaceResult): Boolean {
             if (a.id == b.id && a.id.isNotBlank()) return true
