@@ -523,7 +523,7 @@ class TomTomClient {
                     )
                 )
             }
-            if (parsedEntries.size > 1 && vehicleSpeedKmh >= com.sahl.maps.nav.SpeedHudPolicy.MOTORWAY_SPEED_KMH) {
+            if (parsedEntries.size > 1 && vehicleSpeedKmh > com.sahl.maps.nav.SpeedHudPolicy.EXPRESSWAY_GUARD_SPEED_KMH) {
                 parsedEntries.firstOrNull { it.roadClass.isExpressway && it.speedLimitKmh != null }?.let { return it }
                 parsedEntries.firstOrNull { !it.roadClass.isServiceOrLocal && it.speedLimitKmh != null }?.let { return it }
             }
@@ -696,13 +696,20 @@ class TomTomClient {
                             }
                         }
                     } else emptyList()
-                    val signpostText = ins.optString("signpostText", "").trim()
+                    val rawSignpost = ins.optString("signpostText", "").trim()
                     val rawHighwayExit = ins.optString("exitNumber", "").trim()
                     val exitNumber = com.sahl.maps.nav.HighwayExitHelper.resolveExitNumber(
                         explicitExitNumber = rawHighwayExit,
-                        signpostText = signpostText,
+                        signpostText = rawSignpost,
                         instruction = message,
                         roadNumbers = roadNumbers,
+                        maneuver = maneuver
+                    )
+                    val signpostText = com.sahl.maps.nav.HighwayExitHelper.resolveExitSignpost(
+                        explicitSignpostText = rawSignpost,
+                        street = street,
+                        roadNumbers = roadNumbers,
+                        instruction = message,
                         maneuver = maneuver
                     )
                     steps.add(

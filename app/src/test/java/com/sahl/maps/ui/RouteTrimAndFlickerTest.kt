@@ -85,10 +85,10 @@ class RouteTrimAndFlickerTest {
 
     @Test
     fun computeTurnArrowVisibilityAndScale_appliesBoundaryHysteresis() {
-        assertEquals(false to false, MapRouteRenderer.computeTurnArrowVisibilityAndScale(360, false, false))
-        assertEquals(true to false, MapRouteRenderer.computeTurnArrowVisibilityAndScale(350, false, false))
-        assertEquals(true to false, MapRouteRenderer.computeTurnArrowVisibilityAndScale(365, true, false))
-        assertEquals(false to false, MapRouteRenderer.computeTurnArrowVisibilityAndScale(371, true, false))
+        assertEquals(false to false, MapRouteRenderer.computeTurnArrowVisibilityAndScale(610, false, false))
+        assertEquals(true to false, MapRouteRenderer.computeTurnArrowVisibilityAndScale(600, false, false))
+        assertEquals(true to false, MapRouteRenderer.computeTurnArrowVisibilityAndScale(615, true, false))
+        assertEquals(false to false, MapRouteRenderer.computeTurnArrowVisibilityAndScale(621, true, false))
 
         assertEquals(true to true, MapRouteRenderer.computeTurnArrowVisibilityAndScale(120, true, false))
         assertEquals(true to true, MapRouteRenderer.computeTurnArrowVisibilityAndScale(132, true, true))

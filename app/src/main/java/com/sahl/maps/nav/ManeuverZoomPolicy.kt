@@ -126,7 +126,12 @@ object ManeuverZoomPolicy {
     /** Fraction of the remaining junction distance the camera anchor slides forward by at full NEAR focus. */
     const val NEAR_ANCHOR_FRACTION = 0.42
     const val NEAR_ANCHOR_MIN_M = 12.0
-    const val NEAR_ANCHOR_MAX_M = 72.0
+    const val NEAR_ANCHOR_MAX_M = 95.0
+
+    /** Distance threshold (< 500 m) inside which Android Auto actively frames upcoming turns in view. */
+    const val TURN_IN_VIEW_MAX_M = 500
+    const val TURN_APPROACH_PITCH_FLOOR = 47.0
+    const val TURN_APPROACH_ZOOM_CAP = 16.45
 
     internal fun isJunctionManeuver(maneuver: ManeuverKind?): Boolean =
         maneuver != null && maneuver != ManeuverKind.STRAIGHT && maneuver != ManeuverKind.DEPART
@@ -214,13 +219,44 @@ object ManeuverZoomPolicy {
                     pitchTauSec = CRUISE_PITCH_TAU_SEC
                 )
             }
-            Band.CRUISE -> NavCameraTarget(
-                zoom = baseZoom.coerceIn(MIN_ZOOM, MAX_ZOOM),
-                pitch = basePitch.coerceAtMost(MAX_PITCH),
-                lookAheadMeters = null,
-                zoomTauSec = CRUISE_ZOOM_TAU_SEC,
-                pitchTauSec = CRUISE_PITCH_TAU_SEC
-            )
+            Band.CRUISE -> {
+                if (isJunctionManeuver(upcomingManeuver) && distanceToNextStepMeters in 1..TURN_IN_VIEW_MAX_M) {
+                    // Within < 500 m of an upcoming turn, gently flatten tilt, bound zoom, and slide
+                    // camera look-ahead forward so the turn corner sits comfortably inside the visible
+                    // upper-center of the Android Auto viewport instead of clipping at the top edge.
+                    val span = (TURN_IN_VIEW_MAX_M - NEAR_ENTER_M).toDouble().coerceAtLeast(1.0)
+                    val approachW = smoothstep((TURN_IN_VIEW_MAX_M - distanceToNextStepMeters) / span)
+                    val framedZoom = if (baseZoom > TURN_APPROACH_ZOOM_CAP) {
+                        baseZoom + (TURN_APPROACH_ZOOM_CAP - baseZoom) * (approachW * 0.65)
+                    } else {
+                        baseZoom
+                    }
+                    val framedPitch = if (basePitch > TURN_APPROACH_PITCH_FLOOR) {
+                        basePitch + (TURN_APPROACH_PITCH_FLOOR - basePitch) * (approachW * 0.75)
+                    } else {
+                        basePitch
+                    }
+                    val defaultLook = defaultLookAheadMeters(safeSpeed)
+                    val desiredAnchor = (distanceToNextStepMeters * NEAR_ANCHOR_FRACTION)
+                        .coerceIn(defaultLook, NEAR_ANCHOR_MAX_M)
+                    val framedLookAhead = defaultLook + (desiredAnchor - defaultLook) * approachW
+                    NavCameraTarget(
+                        zoom = framedZoom.coerceIn(MIN_ZOOM, MAX_ZOOM),
+                        pitch = framedPitch.coerceAtMost(MAX_PITCH),
+                        lookAheadMeters = framedLookAhead,
+                        zoomTauSec = CRUISE_ZOOM_TAU_SEC,
+                        pitchTauSec = CRUISE_PITCH_TAU_SEC
+                    )
+                } else {
+                    NavCameraTarget(
+                        zoom = baseZoom.coerceIn(MIN_ZOOM, MAX_ZOOM),
+                        pitch = basePitch.coerceAtMost(MAX_PITCH),
+                        lookAheadMeters = null,
+                        zoomTauSec = CRUISE_ZOOM_TAU_SEC,
+                        pitchTauSec = CRUISE_PITCH_TAU_SEC
+                    )
+                }
+            }
             Band.NEAR -> {
                 val isRoundabout = upcomingManeuver == ManeuverKind.ROUNDABOUT
                 val focus = nearFocus(distanceToNextStepMeters, upcomingManeuver)

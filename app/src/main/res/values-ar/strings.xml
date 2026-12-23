@@ -48,7 +48,11 @@
     <string name="settings_api_key_help">الباقة المجانية لا تتطلب بطاقة بنكية، وتوفّر طبقة المرور المباشرة والتوجيه والبحث.</string>
     <string name="settings_theme_label">مظهر الخريطة</string>
     <string name="theme_doha_dusk">زمردي داكن (ليلي)</string>
-    <string name="theme_daylight_cream">نهاري عالي التباين</string>
+    <string name="theme_daylight_cream">صحراء قطر (نهاري)</string>
+    <string name="settings_dark_contrast_label">تباين الوضع الليلي</string>
+    <string name="dark_contrast_deep_night">ليلي داكن</string>
+    <string name="dark_contrast_balanced">متوازن</string>
+    <string name="dark_contrast_high_contrast">تباين عالي / نظارة شمسية</string>
     <string name="settings_voice_label">التوجيه الصوتي (عربي وإنجليزي)</string>
     <string name="settings_prayer_eta_label">تنبيه الوصول قبل الصلاة</string>
     <string name="settings_prayer_eta_sub">يعرض وقت الوصول مقارنة بالأذان القادم</string>

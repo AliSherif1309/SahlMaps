@@ -484,6 +484,16 @@ class CarMapSurfaceRenderer(
             MapsPrefs.KEY_THEME,
             MapsPrefs.KEY_LABEL_LANG,
             MapsPrefs.KEY_ALWAYS_DARK_ON_CAR -> refreshStyle()
+            MapsPrefs.KEY_DARK_MAP_CONTRAST -> {
+                map?.getStyle { style ->
+                    MapRouteRenderer.applyLiveMapPalette(
+                        style = style,
+                        isDark = activeStyleChainIsDark,
+                        darkContrast = app.prefs.darkMapContrast,
+                        isCarSurface = true
+                    )
+                }
+            }
             MapsPrefs.KEY_SPEED_CAMERAS,
             MapsPrefs.KEY_TRAFFIC_INCIDENTS -> {
                 map?.getStyle { style ->
@@ -558,7 +568,8 @@ class CarMapSurfaceRenderer(
             labelLanguage = app.prefs.labelLanguage,
             systemDarkMode = useDark,
             highContrastCar = true,
-            mapBaseEngine = app.prefs.mapBaseEngine
+            mapBaseEngine = app.prefs.mapBaseEngine,
+            darkContrast = app.prefs.darkMapContrast
         )
         activeStyleChainIndex = 0
         activeStyleChainIsDark = useDark
@@ -589,7 +600,19 @@ class CarMapSurfaceRenderer(
             mlMap.setStyle(builder) { style ->
                 if (generation != activeStyleLoadGen || mapView !== mv || !style.isFullyLoaded) return@setStyle
                 if (candidate is SahlMapStyles.ResolvedStyleSource.VectorUri) {
-                    MapRouteRenderer.polishTomTomVectorStyle(style, isDark = useDark, isCarSurface = true)
+                    MapRouteRenderer.polishTomTomVectorStyle(
+                        style = style,
+                        isDark = useDark,
+                        isCarSurface = true,
+                        darkContrast = app.prefs.darkMapContrast
+                    )
+                } else {
+                    MapRouteRenderer.applyLiveMapPalette(
+                        style = style,
+                        isDark = useDark,
+                        darkContrast = app.prefs.darkMapContrast,
+                        isCarSurface = true
+                    )
                 }
                 hazeIsDark = useDark
                 horizonHazeView?.background = HorizonHazePolicy.createDrawable(useDark, isCarSurface = true)

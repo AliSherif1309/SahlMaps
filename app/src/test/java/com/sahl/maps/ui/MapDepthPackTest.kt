@@ -89,26 +89,26 @@ class MapDepthPackTest {
 
     @Test
     fun turnArrowVisuals_fadesInSmoothlyAndScalesContinuouslyWithDistance() {
-        // Hidden outside 350m when not visible, kept alive until 370m hysteresis when already visible
-        assertFalse(MapRouteRenderer.computeTurnArrowVisuals(360, currentlyVisible = false).visible)
-        assertTrue(MapRouteRenderer.computeTurnArrowVisuals(350, currentlyVisible = false).visible)
-        assertTrue(MapRouteRenderer.computeTurnArrowVisuals(365, currentlyVisible = true).visible)
-        assertFalse(MapRouteRenderer.computeTurnArrowVisuals(371, currentlyVisible = true).visible)
+        // Hidden outside 600m when not visible, kept alive until 620m hysteresis when already visible
+        assertFalse(MapRouteRenderer.computeTurnArrowVisuals(610, currentlyVisible = false).visible)
+        assertTrue(MapRouteRenderer.computeTurnArrowVisuals(600, currentlyVisible = false).visible)
+        assertTrue(MapRouteRenderer.computeTurnArrowVisuals(615, currentlyVisible = true).visible)
+        assertFalse(MapRouteRenderer.computeTurnArrowVisuals(621, currentlyVisible = true).visible)
 
-        val v350 = MapRouteRenderer.computeTurnArrowVisuals(350, currentlyVisible = false)
-        val v300 = MapRouteRenderer.computeTurnArrowVisuals(300, currentlyVisible = true)
-        val v240 = MapRouteRenderer.computeTurnArrowVisuals(240, currentlyVisible = true)
-        val v165 = MapRouteRenderer.computeTurnArrowVisuals(165, currentlyVisible = true)
-        val v70 = MapRouteRenderer.computeTurnArrowVisuals(70, currentlyVisible = true)
+        val v600 = MapRouteRenderer.computeTurnArrowVisuals(600, currentlyVisible = false)
+        val v540 = MapRouteRenderer.computeTurnArrowVisuals(540, currentlyVisible = true)
+        val v480 = MapRouteRenderer.computeTurnArrowVisuals(480, currentlyVisible = true)
+        val v265 = MapRouteRenderer.computeTurnArrowVisuals(265, currentlyVisible = true)
+        val v80 = MapRouteRenderer.computeTurnArrowVisuals(80, currentlyVisible = true)
 
-        // Smooth fade-in from 350m -> 240m
-        assertTrue("Expected gradual opacity fade-in", v350.opacity < v300.opacity && v300.opacity < v240.opacity)
-        assertEquals(1f, v240.opacity, 0.001f)
-        assertEquals(1f, v70.opacity, 0.001f)
+        // Smooth fade-in from 600m -> 480m
+        assertTrue("Expected gradual opacity fade-in", v600.opacity < v540.opacity && v540.opacity < v480.opacity)
+        assertEquals(1f, v480.opacity, 0.001f)
+        assertEquals(1f, v80.opacity, 0.001f)
 
-        // Smooth continuous scale transition from 0.44 (260m+) -> 0.56 (<= 70m)
-        assertEquals(0.44, v350.headScale, 0.001)
-        assertTrue("Expected smooth intermediate scale at 165m", v165.headScale > 0.48 && v165.headScale < 0.52)
-        assertEquals(0.56, v70.headScale, 0.001)
+        // Smooth continuous scale transition from 0.50 (450m+) -> 0.64 (<= 80m)
+        assertEquals(0.50, v600.headScale, 0.001)
+        assertTrue("Expected smooth intermediate scale at 265m", v265.headScale > 0.55 && v265.headScale < 0.59)
+        assertEquals(0.64, v80.headScale, 0.001)
     }
 }

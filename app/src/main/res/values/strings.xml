@@ -46,9 +46,13 @@
     <string name="settings_api_key_label">TomTom API Key (Free 2,500 req/day)</string>
     <string name="settings_api_key_hint">Paste your developer.tomtom.com key</string>
     <string name="settings_api_key_help">Free tier needs no credit card. Powers live traffic flow tiles, traffic-aware routing, and place search.</string>
-    <string name="settings_theme_label">Map Theme</string>
+    <string name="settings_theme_label">Map Appearance</string>
     <string name="theme_doha_dusk">Dark Emerald (Night)</string>
-    <string name="theme_daylight_cream">High-Contrast Daylight</string>
+    <string name="theme_daylight_cream">Qatar Desert (Day)</string>
+    <string name="settings_dark_contrast_label">Dark Mode Contrast</string>
+    <string name="dark_contrast_deep_night">Deep Night</string>
+    <string name="dark_contrast_balanced">Balanced</string>
+    <string name="dark_contrast_high_contrast">High-Contrast / Sunglasses</string>
     <string name="settings_voice_label">Voice Guidance (Arabic &amp; English)</string>
     <string name="settings_prayer_eta_label">Prayer-Aware ETA Pill</string>
     <string name="settings_prayer_eta_sub">Shows arrival relative to next Adhan</string>

@@ -128,7 +128,10 @@ object AlternativeRoutePolicy {
     const val FORK_DIVERGENCE_THRESHOLD_M = 28.0
     const val FORK_VISUAL_OVERLAP_M = 5.0
     const val FORK_TOUCH_TOLERANCE_M = 4.0
+    const val FORK_SHARED_VERTEX_MAX_M = 25.0
+    const val FORK_ANCHOR_MAX_GAP_M = 45.0
     const val FORK_MAX_BACKTRACK_M = 80.0
+    const val FORK_SHARED_BACKTRACK_MAX_M = 250.0
     const val FORK_PASSED_TOLERANCE_M = 5.0
     const val FORK_PILL_MIN_OFFSET_M = 150.0
     const val FORK_PILL_TARGET_OFFSET_M = 240.0
@@ -476,13 +479,23 @@ object AlternativeRoutePolicy {
         return cum
     }
 
+    private fun resolvePrimaryVertexIndex(snap: PolylineSnap, activeCum: DoubleArray): Int {
+        if (activeCum.size < 2) return 0
+        val segIdx = snap.segmentIndex.coerceIn(0, activeCum.lastIndex - 1)
+        val nextIdx = (segIdx + 1).coerceAtMost(activeCum.lastIndex)
+        return if (abs(snap.distanceAlongRouteMeters - activeCum[nextIdx]) <= 1.0) nextIdx else segIdx
+    }
+
     /**
      * Slices [altPoints] so rendering starts strictly at the upcoming divergence `forkPoint`
-     * (with a tiny [overlapMeters] ~5m lead-in at the fork dot so the junction connects seamlessly)
-     * and NEVER draws the shared trunk behind the puck or underneath the active route.
+     * using only authentic road polyline vertices from [altPoints] and NEVER draws the shared
+     * trunk behind the puck or any artificial straight-line chord (`> 45 m`) across buildings.
      *
      * Returns `null` (hiding/dropping the alternative) when:
-     * - The alternative's divergence fork has already been passed behind the user's current progress, OR
+     * - The alternative's divergence fork index is at or behind the driver's current progress
+     *   (`forkPrimaryIndex <= activeTraversedIndex`), OR
+     * - The gap between the primary-route fork anchor and the first real vertex on [altPoints]
+     *   exceeds [FORK_ANCHOR_MAX_GAP_M] (45 m) even after walking back to find a shared road vertex, OR
      * - No upcoming divergence >= [divergenceThresholdMeters] exists ahead on [activePoints].
      */
     fun clipAltRouteFromFork(
@@ -523,6 +536,16 @@ object AlternativeRoutePolicy {
 
         val hasUserProgress = clampedActiveIdx > 0 || (validSnap != null && userAlongActive > FORK_PASSED_TOLERANCE_M)
 
+        fun isForkAtOrBehindCar(pointOnPrimary: GeoPoint): Boolean {
+            if (!hasUserProgress) return false
+            val fullSnap = GeoMath.snapToPolyline(pointOnPrimary, activePoints, hintSegmentIndex = 0)
+            val forkPrimaryIndex = resolvePrimaryVertexIndex(fullSnap, activeCum)
+            if (clampedActiveIdx > 0 && forkPrimaryIndex <= clampedActiveIdx) {
+                return true
+            }
+            return fullSnap.distanceAlongRouteMeters <= userAlongActive + FORK_PASSED_TOLERANCE_M
+        }
+
         val userAltSnap = if (hasUserProgress) {
             GeoMath.snapToPolyline(userPos, altPoints, hintSegmentIndex = 0)
         } else {
@@ -547,7 +570,6 @@ object AlternativeRoutePolicy {
         var forkPoint: GeoPoint? = null
         var firstDivIdx = -1
         var firstDivDist = 0.0
-        var forkPrevPt: GeoPoint = prevPt
         var forkPrevAltIdx = prevAltIdx
 
         // Edge case: at route start (no progress yet), if alt[0] is already separated >= threshold
@@ -555,7 +577,6 @@ object AlternativeRoutePolicy {
             forkPoint = altPoints.first()
             firstDivIdx = 0
             firstDivDist = prevDist
-            forkPrevPt = altPoints.first()
             forkPrevAltIdx = 0
         } else {
             for (i in scanStartIdx..altPoints.lastIndex) {
@@ -577,18 +598,14 @@ object AlternativeRoutePolicy {
                         lat = prevPt.lat + (curPt.lat - prevPt.lat) * frac,
                         lon = prevPt.lon + (curPt.lon - prevPt.lon) * frac
                     )
-                    if (hasUserProgress) {
-                        val forkActiveSnap = GeoMath.snapToPolyline(candidateFork, activePoints, hintSegmentIndex = userSegIdx)
-                        if (forkActiveSnap.distanceAlongRouteMeters < userAlongActive - FORK_PASSED_TOLERANCE_M) {
-                            // Fork lies strictly behind the driver's current route progress — drop unless it rejoins & forks later.
-                            awaitingRejoin = true
-                            continue
-                        }
+                    if (hasUserProgress && isForkAtOrBehindCar(candidateFork)) {
+                        // Fork lies at or behind the driver's current route progress — drop unless it rejoins & forks later.
+                        awaitingRejoin = true
+                        continue
                     }
                     forkPoint = candidateFork
                     firstDivIdx = i
                     firstDivDist = d
-                    forkPrevPt = prevPt
                     forkPrevAltIdx = prevAltIdx
                     break
                 } else {
@@ -601,76 +618,79 @@ object AlternativeRoutePolicy {
 
         val resolvedFork = forkPoint ?: return null
 
-        // Resolve the exact primary-route divergence anchor (0m from remainingActive) so vertex 0
-        // of the clipped gold-dashed alt track connects seamlessly to the emerald active route with
-        // zero visual gap, while preserving any real ramp curvature between divergence and threshold.
-        val clipped = ArrayList<GeoPoint>((altPoints.size - firstDivIdx).coerceAtLeast(0) + 6)
-        val primaryForkAnchor: GeoPoint
-        if (firstDivIdx > 0) {
-            val minVertexIdx = if (hasUserProgress) (startSegIdx + 1).coerceAtMost(altPoints.lastIndex) else 0
-            val rampLeadBack = ArrayList<GeoPoint>(6)
-            var anchorSource = forkPrevPt
-            var anchorDistToActive = GeoMath.distanceToPolylineMeters(anchorSource, remainingActive)
-            if (anchorDistToActive > FORK_TOUCH_TOLERANCE_M) {
-                rampLeadBack.add(anchorSource)
-                var walkedBack = 0.0
-                var cur = anchorSource
-                var k = forkPrevAltIdx - 1
-                while (k >= minVertexIdx && walkedBack < FORK_MAX_BACKTRACK_M) {
-                    val prevVertex = altPoints[k]
-                    val segLen = GeoMath.distanceMeters(cur, prevVertex)
-                    if (walkedBack + segLen > FORK_MAX_BACKTRACK_M && segLen > 1e-4) {
-                        val frac = ((FORK_MAX_BACKTRACK_M - walkedBack) / segLen).coerceIn(0.0, 1.0)
-                        val partial = GeoPoint(
-                            lat = cur.lat + (prevVertex.lat - cur.lat) * frac,
-                            lon = cur.lon + (prevVertex.lon - cur.lon) * frac
-                        )
-                        anchorSource = partial
-                        anchorDistToActive = GeoMath.distanceToPolylineMeters(partial, remainingActive)
-                        break
-                    }
-                    walkedBack += segLen
-                    val dActive = GeoMath.distanceToPolylineMeters(prevVertex, remainingActive)
-                    anchorSource = prevVertex
-                    anchorDistToActive = dActive
-                    if (dActive <= FORK_TOUCH_TOLERANCE_M) {
-                        break
-                    }
-                    rampLeadBack.add(prevVertex)
-                    cur = prevVertex
-                    k--
-                }
-                if (anchorDistToActive > FORK_TOUCH_TOLERANCE_M && hasUserProgress && walkedBack < FORK_MAX_BACKTRACK_M) {
-                    val dStart = GeoMath.distanceToPolylineMeters(startPt, remainingActive)
-                    if (dStart < anchorDistToActive) {
-                        anchorSource = startPt
-                    }
-                }
-            }
-            primaryForkAnchor = GeoMath.snapToPolyline(anchorSource, remainingActive, hintSegmentIndex = 0).snappedPoint
-            clipped.add(primaryForkAnchor)
-            for (idx in rampLeadBack.lastIndex downTo 0) {
-                val pt = rampLeadBack[idx]
-                if (GeoMath.distanceMeters(clipped.last(), pt) > 0.5) {
-                    clipped.add(pt)
-                }
-            }
+        // Walk backward along REAL altPoints vertices to locate the true shared road vertex
+        // (<= 25m from primary route, ideally <= 4m) and verify BOTH:
+        // 1. The true fork vertex is strictly ahead of the car (forkPrimaryIndex > traversedPointIndex).
+        // 2. The primary-route anchor gap to altPoints[forkAltIndex] is strictly <= 45m (no laser chords).
+        var forkAltIndex = if (firstDivIdx > 0) {
+            forkPrevAltIdx.coerceIn(0, firstDivIdx - 1)
         } else {
-            val startDist = GeoMath.distanceToPolylineMeters(altPoints.first(), remainingActive)
-            primaryForkAnchor = if (startDist <= FORK_MAX_BACKTRACK_M) {
-                GeoMath.snapToPolyline(altPoints.first(), remainingActive, hintSegmentIndex = 0).snappedPoint
-            } else {
-                altPoints.first()
+            0
+        }
+
+        if (firstDivIdx > 0) {
+            var bestIdx = forkAltIndex
+            var bestDistFull = GeoMath.distanceToPolylineMeters(altPoints[bestIdx], activePoints)
+            var walkedBack = 0.0
+            var k = bestIdx - 1
+            // Walk back along real altPoints vertices to find the true physical divergence point
+            // on the primary route (catches gradual off-ramps that already split behind the car,
+            // as well as finding a <= 25m shared road vertex when firstDivIdx - 1 was further out).
+            while (k >= 0 && bestDistFull > FORK_TOUCH_TOLERANCE_M) {
+                val segLen = GeoMath.distanceMeters(altPoints[k + 1], altPoints[k])
+                val maxWalk = if (bestDistFull > FORK_SHARED_VERTEX_MAX_M) {
+                    FORK_SHARED_BACKTRACK_MAX_M
+                } else {
+                    FORK_MAX_BACKTRACK_M
+                }
+                if (walkedBack + segLen > maxWalk) break
+                walkedBack += segLen
+                val dFull = GeoMath.distanceToPolylineMeters(altPoints[k], activePoints)
+                if (dFull < bestDistFull) {
+                    bestDistFull = dFull
+                    bestIdx = k
+                } else if (bestDistFull <= FORK_SHARED_VERTEX_MAX_M && dFull > bestDistFull + 2.0) {
+                    break
+                }
+                k--
             }
-            clipped.add(primaryForkAnchor)
-            if (GeoMath.distanceMeters(clipped.last(), altPoints.first()) > 0.5) {
-                clipped.add(altPoints.first())
+            forkAltIndex = bestIdx
+        }
+
+        val firstAltVertex = altPoints[forkAltIndex]
+        val fullPrimarySnap = GeoMath.snapToPolyline(firstAltVertex, activePoints, hintSegmentIndex = 0)
+
+        // 1. Strict passed-fork drop: never render or re-anchor an already-passed alternative.
+        if (hasUserProgress) {
+            val forkPrimaryIndex = resolvePrimaryVertexIndex(fullPrimarySnap, activeCum)
+            if ((clampedActiveIdx > 0 && forkPrimaryIndex <= clampedActiveIdx) ||
+                fullPrimarySnap.distanceAlongRouteMeters <= userAlongActive + FORK_PASSED_TOLERANCE_M
+            ) {
+                return null
             }
         }
-        val tailStart = if (firstDivIdx == 0) 1 else firstDivIdx
-        for (i in tailStart..altPoints.lastIndex) {
+
+        val remainingPrimarySnap = GeoMath.snapToPolyline(firstAltVertex, remainingActive, hintSegmentIndex = 0)
+        val primaryForkAnchor = remainingPrimarySnap.snappedPoint
+
+        // Double-check the snapped remaining-active anchor itself is not at/behind the car.
+        if (isForkAtOrBehindCar(primaryForkAnchor)) {
+            return null
+        }
+
+        // 2. Strict Max-Gap Guard (<= 45 m): never draw an artificial straight chord across buildings.
+        val anchorGapMeters = GeoMath.distanceMeters(primaryForkAnchor, firstAltVertex)
+        if (!anchorGapMeters.isFinite() || anchorGapMeters > FORK_ANCHOR_MAX_GAP_M) {
+            return null
+        }
+
+        // 3. Build clipped alt polyline strictly from primaryForkAnchor + real altPoints[forkAltIndex..lastIndex].
+        val clipped = ArrayList<GeoPoint>((altPoints.size - forkAltIndex).coerceAtLeast(0) + 2)
+        clipped.add(primaryForkAnchor)
+        for (i in forkAltIndex..altPoints.lastIndex) {
             val pt = altPoints[i]
-            if (GeoMath.distanceMeters(clipped.last(), pt) > 0.1) {
+            val minSep = if (i == forkAltIndex) 0.5 else 0.1
+            if (GeoMath.distanceMeters(clipped.last(), pt) > minSep) {
                 clipped.add(pt)
             }
         }

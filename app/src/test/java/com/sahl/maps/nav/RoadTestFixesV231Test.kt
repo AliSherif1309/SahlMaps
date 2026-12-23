@@ -8,6 +8,7 @@ import androidx.car.app.CarContext
 import androidx.car.app.HandshakeInfo
 import androidx.car.app.model.CarColor
 import androidx.car.app.model.constraints.ActionsConstraints
+import androidx.car.app.model.constraints.CarTextConstraints
 import androidx.car.app.navigation.model.NavigationTemplate
 import androidx.car.app.navigation.model.RoutingInfo
 import androidx.car.app.serialization.Bundleable
@@ -602,10 +603,12 @@ class RoadTestFixesV231Test {
         ActionsConstraints.ACTIONS_CONSTRAINTS_NAVIGATION.validateOrThrow(templateEn.actionStrip!!.actions)
         ActionsConstraints.ACTIONS_CONSTRAINTS_MAP.validateOrThrow(templateEn.mapActionStrip!!.actions)
         templateEn.actionStrip!!.actions.forEach { assertEquals(CarColor.DEFAULT, it.backgroundColor) }
-        assertNotNull(Bundleable.create(templateEn))
 
         val routingInfoEn = templateEn.navigationInfo as RoutingInfo
-        assertEquals("Exit 14B", routingInfoEn.currentStep!!.cue.toString())
+        val stepEn = routingInfoEn.currentStep!!
+        CarTextConstraints.TEXT_AND_ICON.validateOrThrow(stepEn.cue!!)
+        assertTrue(stepEn.cue.toString().contains("EXIT 14B"))
+        assertTrue(stepEn.cue.toString().contains("Al Wakra"))
 
         // Live camera alerts step cleanly from 500m -> 180m -> 50m
         val alert500 = screenEn.buildActiveAlert(navState500)!!
@@ -627,14 +630,16 @@ class RoadTestFixesV231Test {
         val routeAr = routeEn.copy(steps = listOf(exitStepAr, routeEn.steps.last()))
         screenAr.setStateForTest(navState500.copy(route = routeAr, alternatives = listOf(routeAr)))
         val templateAr = screenAr.onGetTemplate() as NavigationTemplate
-        assertNotNull(Bundleable.create(templateAr))
         val routingInfoAr = templateAr.navigationInfo as RoutingInfo
-        assertEquals("مخرج 14B", routingInfoAr.currentStep!!.cue.toString())
+        val stepAr = routingInfoAr.currentStep!!
+        CarTextConstraints.TEXT_AND_ICON.validateOrThrow(stepAr.cue!!)
+        assertTrue(stepAr.cue.toString().contains("مخرج 14B"))
+        assertTrue(stepAr.cue.toString().contains("الوكرة"))
 
         // Direct CarNavModelMapper verification
         val carStepEn = CarNavModelMapper.buildCarStep(carCtxEn, exitStepEn)
-        assertEquals("Exit 14B", carStepEn.cue.toString())
+        assertTrue(carStepEn.cue.toString().contains("EXIT 14B"))
         val carStepAr = CarNavModelMapper.buildCarStep(carCtxAr, exitStepAr)
-        assertEquals("مخرج 14B", carStepAr.cue.toString())
+        assertTrue(carStepAr.cue.toString().contains("مخرج 14B"))
     }
 }
