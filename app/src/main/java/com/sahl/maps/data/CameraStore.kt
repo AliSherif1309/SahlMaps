@@ -35,7 +35,10 @@ data class CameraPin(
     val bearingDeg: Float? = null,
     val isCustom: Boolean = false,
     val label: String = "",
-    val createdAtMs: Long = System.currentTimeMillis()
+    val createdAtMs: Long = System.currentTimeMillis(),
+    val updatedAtMs: Long = createdAtMs,
+    val speedLimitKmh: Int? = null,
+    val monitorsBeltPhone: Boolean = (type == CameraType.SEATBELT_PHONE)
 ) {
     val point: GeoPoint get() = GeoPoint(lat, lon)
 }
@@ -73,6 +76,9 @@ class CameraStore(private val context: Context) {
 
     private val _camerasRevision = MutableStateFlow(0L)
     val camerasRevision: StateFlow<Long> = _camerasRevision.asStateFlow()
+
+    @Volatile var onLocalMutation: (() -> Unit)? = null
+    @Volatile private var suppressMutationCallback = false
 
     @Volatile
     private var autoSyncInFlight = false
@@ -175,9 +181,14 @@ class CameraStore(private val context: Context) {
         type: CameraType,
         point: GeoPoint,
         bearingDeg: Float? = null,
-        label: String = ""
+        label: String = "",
+        speedLimitKmh: Int? = null,
+        monitorsBeltPhone: Boolean = (type == CameraType.SEATBELT_PHONE)
     ): CameraPin {
         val cleanBearing = bearingDeg?.takeIf { it.isFinite() }?.let { ((it % 360f) + 360f) % 360f }
+        val now = System.currentTimeMillis()
+        val cleanLabel = label.trim()
+        val resolvedSpeed = speedLimitKmh?.takeIf { it in 20..180 } ?: CloudSyncEngine.extractSpeedLimitKmh(cleanLabel)
         val pin = CameraPin(
             id = "cam_${UUID.randomUUID().toString().take(8)}",
             type = type,
@@ -185,27 +196,104 @@ class CameraStore(private val context: Context) {
             lon = point.lon,
             bearingDeg = cleanBearing,
             isCustom = true,
-            label = label.trim(),
-            createdAtMs = System.currentTimeMillis()
+            label = cleanLabel,
+            createdAtMs = now,
+            updatedAtMs = now,
+            speedLimitKmh = resolvedSpeed,
+            monitorsBeltPhone = monitorsBeltPhone || type == CameraType.SEATBELT_PHONE
         )
         synchronized(fileLock) {
             val updated = listOf(pin) + cachedCustom
             cachedCustom = updated
+            clearCameraTombstoneLocked(CloudSyncEngine.cameraDocId(pin))
             invalidateMergedCaches()
             persistListLocked(customFile, updated)
         }
+        notifyLocalMutation()
         return pin
     }
 
     fun deleteCustomCamera(id: String): Boolean {
+        val removedPin: CameraPin?
         synchronized(fileLock) {
             val before = cachedCustom
+            removedPin = before.firstOrNull { it.id == id }
             val after = before.filterNot { it.id == id }
             if (after.size == before.size) return false
             cachedCustom = after
+            val docId = removedPin?.let { CloudSyncEngine.cameraDocId(it) } ?: id
+            recordCameraTombstoneLocked(docId, System.currentTimeMillis())
             invalidateMergedCaches()
             persistListLocked(customFile, after)
-            return true
+        }
+        notifyLocalMutation()
+        return true
+    }
+
+    fun getCameraTombstones(): Map<String, Long> = synchronized(fileLock) {
+        readCameraTombstonesLocked()
+    }
+
+    /**
+     * Atomically applies merged cloud custom cameras & tombstones without triggering [onLocalMutation].
+     */
+    fun applySyncedCustomCameras(cameras: List<CameraPin>, tombstones: Map<String, Long>) {
+        suppressMutationCallback = true
+        try {
+            synchronized(fileLock) {
+                cachedCustom = cameras
+                writeCameraTombstonesLocked(tombstones)
+                invalidateMergedCaches()
+                persistListLocked(customFile, cameras)
+            }
+        } finally {
+            suppressMutationCallback = false
+        }
+    }
+
+    private fun notifyLocalMutation() {
+        if (!suppressMutationCallback) {
+            onLocalMutation?.invoke()
+        }
+    }
+
+    private fun readCameraTombstonesLocked(): Map<String, Long> {
+        val raw = prefs.getString(KEY_CAMERA_TOMBSTONES, null) ?: return emptyMap()
+        return runCatching {
+            val obj = JSONObject(raw)
+            val out = LinkedHashMap<String, Long>()
+            val keys = obj.keys()
+            while (keys.hasNext()) {
+                val k = keys.next()
+                val v = obj.optLong(k, 0L)
+                if (k.isNotBlank() && v > 0L) out[k] = v
+            }
+            out
+        }.getOrDefault(emptyMap())
+    }
+
+    private fun writeCameraTombstonesLocked(map: Map<String, Long>) {
+        val obj = JSONObject()
+        map.entries
+            .filter { it.key.isNotBlank() && it.value > 0L }
+            .sortedByDescending { it.value }
+            .take(MAX_CAMERA_TOMBSTONES)
+            .forEach { (k, v) -> obj.put(k, v) }
+        prefs.edit().putString(KEY_CAMERA_TOMBSTONES, obj.toString()).apply()
+    }
+
+    private fun recordCameraTombstoneLocked(docId: String, deletedAtMs: Long) {
+        if (docId.isBlank()) return
+        val map = readCameraTombstonesLocked().toMutableMap()
+        map[docId] = deletedAtMs.coerceAtLeast(1L)
+        writeCameraTombstonesLocked(map)
+    }
+
+    private fun clearCameraTombstoneLocked(docId: String) {
+        if (docId.isBlank()) return
+        val map = readCameraTombstonesLocked().toMutableMap()
+        if (map.remove(docId) != null) {
+            writeCameraTombstonesLocked(map)
         }
     }
 
@@ -222,7 +310,9 @@ class CameraStore(private val context: Context) {
             cachedCustom = merged
             invalidateMergedCaches()
             persistListLocked(customFile, merged)
-            (merged.size - beforeSize).coerceAtLeast(0)
+            val added = (merged.size - beforeSize).coerceAtLeast(0)
+            if (added > 0) notifyLocalMutation()
+            added
         }
     }
 
@@ -258,6 +348,7 @@ class CameraStore(private val context: Context) {
             persistListLocked(customFile, merged)
             val added = (merged.size - beforeSize).coerceAtLeast(0)
             val dupes = (incoming.size - added).coerceAtLeast(0)
+            if (added > 0) notifyLocalMutation()
             CameraImportReport(
                 format = format,
                 parsedCount = incoming.size,
@@ -373,6 +464,8 @@ class CameraStore(private val context: Context) {
         private const val KEY_LAST_OSM_REFRESH_MS = "last_osm_refresh_ms"
         private const val KEY_LAST_OSM_LAT = "last_osm_sync_lat"
         private const val KEY_LAST_OSM_LON = "last_osm_sync_lon"
+        private const val KEY_CAMERA_TOMBSTONES = "camera_tombstones"
+        private const val MAX_CAMERA_TOMBSTONES = 200
 
         const val AUTO_SYNC_INTERVAL_MS = 7L * 24L * 60L * 60L * 1000L // 7 days
         const val AUTO_SYNC_DISTANCE_M = 40_000.0 // 40 km
@@ -781,6 +874,11 @@ class CameraStore(private val context: Context) {
                     .put("isCustom", pin.isCustom)
                     .put("label", pin.label)
                     .put("createdAtMs", pin.createdAtMs)
+                    .put("updatedAtMs", pin.updatedAtMs)
+                    .put("monitorsBeltPhone", pin.monitorsBeltPhone)
+                if (pin.speedLimitKmh != null) {
+                    obj.put("speedLimitKmh", pin.speedLimitKmh)
+                }
                 if (pin.bearingDeg != null && pin.bearingDeg.isFinite()) {
                     obj.put("bearingDeg", pin.bearingDeg.toDouble())
                 }
@@ -1305,6 +1403,12 @@ class CameraStore(private val context: Context) {
                     obj.optDouble("bearingDeg", Double.NaN).toFloat().takeIf { it.isFinite() }
                 } else null
                 val id = obj.optString("id").ifBlank { "cam_${i}_${lat}_${lon}" }
+                val createdAtMs = obj.optLong("createdAtMs", 0L)
+                val updatedAtMs = obj.optLong("updatedAtMs", createdAtMs)
+                val speedLimitKmh = if (obj.has("speedLimitKmh") && !obj.isNull("speedLimitKmh")) {
+                    obj.optInt("speedLimitKmh", -1).takeIf { it in 20..180 }
+                } else null
+                val monitorsBeltPhone = obj.optBoolean("monitorsBeltPhone", type == CameraType.SEATBELT_PHONE)
                 add(
                     CameraPin(
                         id = id,
@@ -1314,7 +1418,10 @@ class CameraStore(private val context: Context) {
                         bearingDeg = bearing,
                         isCustom = obj.optBoolean("isCustom", isCustomDefault),
                         label = obj.optString("label", ""),
-                        createdAtMs = obj.optLong("createdAtMs", 0L)
+                        createdAtMs = createdAtMs,
+                        updatedAtMs = updatedAtMs,
+                        speedLimitKmh = speedLimitKmh,
+                        monitorsBeltPhone = monitorsBeltPhone
                     )
                 )
             }

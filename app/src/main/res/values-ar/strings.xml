@@ -487,4 +487,26 @@
     <string name="car_time_hr_ago_fmt">منذ %1$d س</string>
     <string name="car_time_two_days_ago">منذ يومين</string>
     <string name="car_time_days_ago_fmt">منذ %1$d أيام</string>
+
+    <!-- v2.33 Optional Google Sign-In & Cloud Firestore Sync -->
+    <string name="cloud_sync_card_title">الحساب والمزامنة السحابية</string>
+    <string name="cloud_sync_desc">سجّل الدخول اختياريًا لحفظ ومزامنة المنزل والعمل والمفضّلة والأخيرة وكاميراتك المخصّصة وتفضيلات الخريطة بين أجهزتك.</string>
+    <string name="cloud_sync_sign_in">تسجيل الدخول بحساب جوجل</string>
+    <string name="cloud_sync_signing_in">جارٍ تسجيل الدخول…</string>
+    <string name="cloud_sync_sync_now">مزامنة الآن</string>
+    <string name="cloud_sync_sign_out">تسجيل الخروج</string>
+    <string name="cloud_sync_sign_out_title">تسجيل الخروج من المزامنة السحابية؟</string>
+    <string name="cloud_sync_sign_out_msg">ستبقى عناوين المنزل والعمل والمفضّلة والأخيرة وكاميراتك المخصّصة محفوظة بأمان على هذا الجهاز.</string>
+    <string name="cloud_sync_status_synced">تمت المزامنة</string>
+    <string name="cloud_sync_status_syncing">جارٍ المزامنة…</string>
+    <string name="cloud_sync_status_offline">غير متصل</string>
+    <string name="cloud_sync_status_error">تعذّرت المزامنة</string>
+    <string name="cloud_sync_last_fmt">آخر مزامنة: %1$s</string>
+    <string name="cloud_sync_unavailable">تسجيل الدخول بحساب جوجل غير متاح على هذا الجهاز.</string>
+    <string name="cloud_sync_auth_failed">تعذّر تسجيل الدخول بحساب جوجل. يُرجى المحاولة مجددًا.</string>
+    <string name="cloud_sync_signed_in_msg">تم تسجيل الدخول. جارٍ مزامنة أماكنك وكاميراتك…</string>
+    <string name="cloud_sync_done_updated">تمت المزامنة ودُمجت التحديثات.</string>
+    <string name="cloud_sync_done_ok">تمت المزامنة. بياناتك محدّثة.</string>
+    <string name="cloud_sync_failed">تعذّرت المزامنة. تحقّق من الاتصال وحاول مجددًا.</string>
+    <string name="cloud_sync_ok">حسنًا</string>
 </resources>
