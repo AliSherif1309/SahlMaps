@@ -579,7 +579,8 @@ class SettingsActivity : AppCompatActivity() {
                     text = label
                     textSize = 11.5f
                     gravity = Gravity.CENTER
-                    maxLines = 2
+                    maxLines = 1
+                    ellipsize = android.text.TextUtils.TruncateAt.END
                     setPadding(0, dp(this@SettingsActivity, 7f), 0, 0)
                 }
                 val swatchCard = MaterialCardView(this@SettingsActivity).apply {

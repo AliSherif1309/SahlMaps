@@ -144,6 +144,12 @@ class NavigationEngine(
     @Volatile private var lastAcceptedFixElapsedNanos: Long = 0L
     @Volatile private var lastAcceptedFixWallMs: Long = 0L
     @Volatile private var lastSnappedAlongMeters: Double = -1.0
+    @Volatile private var wasSnappedOnRoute: Boolean = false
+    @Volatile private var prevNavFixPoint: GeoPoint? = null
+    @Volatile private var prevNavFixBearingDeg: Float? = null
+    @Volatile private var prevNavFixOffRouteMeters: Double = 0.0
+    @Volatile private var prevNavFixWallMs: Long = 0L
+    @Volatile private var consecutiveSuppressedSpikes: Int = 0
     @Volatile private var smoothedSpeedKmh: Float? = null
     @Volatile private var lastFreeDriveSpeedLookupMs: Long = 0L
     @Volatile private var lastFreeDriveSpeedLookupPoint: GeoPoint? = null
@@ -698,6 +704,12 @@ class NavigationEngine(
         isTunnelDeadReckoning = false
         lastValidNavAlongMeters = -1.0
         lastSnappedAlongMeters = -1.0
+        wasSnappedOnRoute = snapImmediatelyPoint != null
+        prevNavFixPoint = snapImmediatelyPoint
+        prevNavFixBearingDeg = null
+        prevNavFixOffRouteMeters = 0.0
+        prevNavFixWallMs = 0L
+        consecutiveSuppressedSpikes = 0
         lastCameraConfirmedLimitKmh = null
         lastCameraConfirmedLimitMs = 0L
         val newRouteId = routeIdCounter.incrementAndGet()
@@ -851,6 +863,12 @@ class NavigationEngine(
         lastValidNavFixWallMs = 0L
         lastValidNavAlongMeters = -1.0
         lastSnappedAlongMeters = -1.0
+        wasSnappedOnRoute = false
+        prevNavFixPoint = null
+        prevNavFixBearingDeg = null
+        prevNavFixOffRouteMeters = 0.0
+        prevNavFixWallMs = 0L
+        consecutiveSuppressedSpikes = 0
         rerouteFailureCount = 0
         wasOverSpeedLimit = false
         underLimitSinceMs = 0L
@@ -1023,6 +1041,12 @@ class NavigationEngine(
             tunnelDrJob?.cancel()
             tunnelDrJob = null
             isTunnelDeadReckoning = false
+            wasSnappedOnRoute = false
+            prevNavFixPoint = null
+            prevNavFixBearingDeg = null
+            prevNavFixOffRouteMeters = 0.0
+            prevNavFixWallMs = 0L
+            consecutiveSuppressedSpikes = 0
             val now = System.currentTimeMillis()
             val elapsedSec = if (navigationStartTimeMs > 0L) {
                 ((now - navigationStartTimeMs) / 1000L).toInt().coerceAtLeast(1)
@@ -1085,6 +1109,7 @@ class NavigationEngine(
         }
 
         // Distance-bounded, bearing-aware polyline snap prevents U-turn/roundabout/return-leg jumps
+        val now = System.currentTimeMillis()
         val snap = GeoMath.snapToPolylineBearingAware(
             point = point,
             geom = geom,
@@ -1092,19 +1117,55 @@ class NavigationEngine(
             bearingDeg = safeBearing,
             hasValidBearing = hasValidBearing
         )
-        val offRouteLimit = (safeAccuracy * 1.5).coerceIn(OFF_ROUTE_THRESHOLD_M, MAX_OFF_ROUTE_THRESHOLD_M)
-        val isOnRoute = snap.distanceOffRouteMeters <= offRouteLimit
         val segBearing = geom.segmentBearings.getOrNull(snap.segmentIndex)?.takeIf { it.isFinite() }
-        val isWrongWay = isOnRoute && hasValidBearing && speedKmh >= 15 && segBearing != null &&
+        val dtSec = if (prevNavFixWallMs > 0L) ((now - prevNavFixWallMs) / 1000.0).coerceAtLeast(0.0) else 0.0
+        val spikeEval = if (!fromSimulation && route.points.size >= 2) {
+            PuckAntiJumpFilter.evaluateNavFix(
+                rawPoint = point,
+                snap = snap,
+                segBearingDeg = segBearing,
+                accuracyMeters = safeAccuracy,
+                speedMps = if (speedMps.isFinite() && speedMps >= 0f) speedMps else (speedKmh / 3.6f),
+                bearingDeg = safeBearing,
+                hasValidBearing = hasValidBearing,
+                prevPoint = prevNavFixPoint,
+                prevBearingDeg = prevNavFixBearingDeg,
+                prevOffRouteMeters = prevNavFixOffRouteMeters,
+                dtSec = dtSec,
+                wasSnappedOnRoute = wasSnappedOnRoute,
+                consecutiveSuppressedSpikes = consecutiveSuppressedSpikes
+            )
+        } else {
+            PuckAntiJumpFilter.NavFixFilterResult(point, isSuppressedSpike = false, keepSnapped = false)
+        }
+
+        val offRouteLimit = (safeAccuracy * 1.5).coerceIn(OFF_ROUTE_THRESHOLD_M, MAX_OFF_ROUTE_THRESHOLD_M)
+        val isOnRoute = spikeEval.keepSnapped || snap.distanceOffRouteMeters <= offRouteLimit
+        val isWrongWay = !spikeEval.isSuppressedSpike && isOnRoute && hasValidBearing && speedKmh >= 15 && segBearing != null &&
             abs(GeoMath.shortestAngleDelta(safeBearing, segBearing)) > WRONG_WAY_ANGLE_DEG
 
-        val snapAligned = GeoMath.isSnapAligned(
-            snap = snap,
-            polyline = route.points,
-            actualBearingDeg = safeBearing,
-            hasValidBearing = hasValidBearing
-        )
-        val snappedPos = if (snapAligned) snap.snappedPoint else point
+        val snapAligned = if (spikeEval.keepSnapped) {
+            true
+        } else {
+            GeoMath.isSnapAligned(
+                snap = snap,
+                polyline = route.points,
+                actualBearingDeg = safeBearing,
+                hasValidBearing = hasValidBearing,
+                wasSnapped = wasSnappedOnRoute
+            )
+        }
+        if (spikeEval.isSuppressedSpike) {
+            consecutiveSuppressedSpikes++
+        } else {
+            consecutiveSuppressedSpikes = 0
+            wasSnappedOnRoute = snapAligned
+            prevNavFixPoint = point
+            prevNavFixBearingDeg = if (hasValidBearing) safeBearing else segBearing
+            prevNavFixOffRouteMeters = snap.distanceOffRouteMeters
+            prevNavFixWallMs = now
+        }
+        val snappedPos = if (snapAligned) snap.snappedPoint else spikeEval.effectivePoint
         val alongDist = snap.distanceAlongRouteMeters
         val totalLen = snap.totalRouteLengthMeters.takeIf { it > 1.0 } ?: route.lengthMeters.toDouble().coerceAtLeast(1.0)
         val offsetScale = route.lengthMeters.toDouble() / totalLen
@@ -1154,7 +1215,6 @@ class NavigationEngine(
             .firstOrNull { snap.segmentIndex in it.startPointIndex..it.endPointIndex }
             ?.maxSpeedKmh
 
-        val now = System.currentTimeMillis()
         if (!fromSimulation) {
             lastValidNavFixWallMs = now
             lastValidNavSpeedKmh = if (speedMps >= 0f && speedMps.isFinite()) {

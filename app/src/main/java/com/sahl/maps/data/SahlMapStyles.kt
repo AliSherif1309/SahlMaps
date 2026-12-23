@@ -47,17 +47,20 @@ object SahlMapStyles {
         val placeColor: String
     )
 
-    // Natural Qatar Desert Day Mode palette (low-glare warm sand, botanical sage parks, Arabian Gulf blue)
-    internal const val DAY_DESERT_BG = "#E9DFCB"
-    internal const val DAY_DESERT_LAND = "#E9DFCB"
-    internal const val DAY_DESERT_SAND = "#E4D7BE"
-    internal const val DAY_DESERT_CIVIC = "#E6DCC6"
-    internal const val DAY_DESERT_PARK = "#C3DEC0"
-    internal const val DAY_DESERT_PARK_DEEP = "#B5D6B2"
-    internal const val DAY_DESERT_WATER = "#A4D2E8"
-    internal const val DAY_DESERT_BUILDING = "#DDD3C0"
-    internal const val DAY_DESERT_BUILDING_MID = "#D4C8B2"
-    internal const val DAY_DESERT_BUILDING_HIGH = "#C9BCA4"
+    // Natural Qatar Desert Day Mode palette (rich warm sand tuned for direct Doha sunlight on car LCDs)
+    internal const val DAY_DESERT_BG = "#D6C4A0"
+    internal const val DAY_DESERT_LAND = "#D6C4A0"
+    internal const val DAY_DESERT_SAND = "#CCBA94"
+    internal const val DAY_DESERT_CIVIC = "#D1BF9B"
+    internal const val DAY_DESERT_PARK = "#9EC496"
+    internal const val DAY_DESERT_PARK_DEEP = "#8DB685"
+    internal const val DAY_DESERT_WATER = "#7EBAD9"
+    internal const val DAY_DESERT_BUILDING = "#C2B08C"
+    internal const val DAY_DESERT_BUILDING_MID = "#B8A580"
+    internal const val DAY_DESERT_BUILDING_HIGH = "#AD9A74"
+    internal const val DAY_DESERT_ROAD_FILL = "#F5F1E8"
+    internal const val DAY_DESERT_ROAD_SERVICE = "#EDE7DB"
+    internal const val DAY_DESERT_ROAD_CASING = "#B5A382"
 
     // Night Mode Preset 1: Deep Night (darker calm emerald for pitch-black highway night driving)
     internal const val DARK_DEEP_LAND = "#121D1A"
@@ -96,14 +99,14 @@ object SahlMapStyles {
         buildingHigh = DAY_DESERT_BUILDING_HIGH,
         roadMotorway = "#FFF5D8",
         roadMotorwayCasing = "#B8913F",
-        roadPrimary = "#FCF9F2",
-        roadSecondary = "#FCF9F2",
-        roadMinor = "#FCF9F2",
-        roadService = "#F4EFE3",
-        roadCasing = "#7D7362",
-        roadCasingMinor = "#A89E8B",
+        roadPrimary = DAY_DESERT_ROAD_FILL,
+        roadSecondary = DAY_DESERT_ROAD_FILL,
+        roadMinor = DAY_DESERT_ROAD_FILL,
+        roadService = DAY_DESERT_ROAD_SERVICE,
+        roadCasing = DAY_DESERT_ROAD_CASING,
+        roadCasingMinor = DAY_DESERT_ROAD_CASING,
         textColor = "#10241E",
-        textHaloColor = "#F7F2E7",
+        textHaloColor = DAY_DESERT_ROAD_FILL,
         textHaloWidth = 2.0f,
         placeColor = "#0E4D3B"
     )
@@ -225,10 +228,10 @@ object SahlMapStyles {
     internal const val CAR_DAY_BUILDING_HIGH = DAY_DESERT_BUILDING_HIGH
     internal const val CAR_DAY_WATER = DAY_DESERT_WATER
     internal const val CAR_DAY_PARK = DAY_DESERT_PARK
-    internal const val CAR_DAY_ROAD_FILL = "#FCF9F2"
-    internal const val CAR_DAY_SERVICE_FILL = "#F4EFE3"
-    internal const val CAR_DAY_ROAD_CASING = "#7D7362"
-    internal const val CAR_DAY_ROAD_CASING_MINOR = "#A89E8B"
+    internal const val CAR_DAY_ROAD_FILL = DAY_DESERT_ROAD_FILL
+    internal const val CAR_DAY_SERVICE_FILL = DAY_DESERT_ROAD_SERVICE
+    internal const val CAR_DAY_ROAD_CASING = DAY_DESERT_ROAD_CASING
+    internal const val CAR_DAY_ROAD_CASING_MINOR = DAY_DESERT_ROAD_CASING
 
     // TomTom Vector Night runtime polish tokens (Balanced default)
     internal const val TOMTOM_NIGHT_TEXT_COLOR = "#E8F2EE"
@@ -426,19 +429,35 @@ object SahlMapStyles {
                         combined.contains("lake") ||
                         combined.contains("river") ||
                         combined.contains("bay") ||
+                        combined.contains("canal") ||
+                        combined.contains("lagoon") ||
+                        combined.contains("pond") ||
+                        combined.contains("basin") ||
+                        combined.contains("marsh") ||
+                        combined.contains("wetland") ||
                         combined.contains("reservoir") ->
                         TomTomLayerRole.WATER_FILL
                     combined.contains("wood") ||
                         combined.contains("forest") ||
                         combined.contains("tree") ||
+                        combined.contains("orchard") ||
+                        combined.contains("grove") ||
                         combined.contains("vegetation") ->
                         TomTomLayerRole.PARK_DEEP_FILL
+                    combined.contains("parking") ->
+                        TomTomLayerRole.LAND_FILL
                     combined.contains("park") ||
                         combined.contains("grass") ||
                         combined.contains("green") ||
                         combined.contains("garden") ||
                         combined.contains("cemetery") ||
                         combined.contains("recreation") ||
+                        combined.contains("meadow") ||
+                        combined.contains("lawn") ||
+                        combined.contains("oasis") ||
+                        combined.contains("nature") ||
+                        combined.contains("reserve") ||
+                        combined.contains("pitch") ||
                         combined.contains("golf") ->
                         TomTomLayerRole.PARK_FILL
                     combined.contains("road") ||
@@ -446,12 +465,27 @@ object SahlMapStyles {
                         combined.contains("highway") ||
                         combined.contains("bridge") ||
                         combined.contains("tunnel") ||
-                        combined.contains("traffic") ->
+                        combined.contains("traffic") ||
+                        combined.contains("flow") ||
+                        combined.contains("incident") ||
+                        combined.contains("congestion") ||
+                        combined.contains("route") ||
+                        combined.contains("arrow") ||
+                        combined.contains("chevron") ||
+                        combined.contains("shadow") ||
+                        combined.contains("outline") ||
+                        combined.contains("border") ||
+                        combined.contains("boundary") ->
                         TomTomLayerRole.PRESERVE
                     combined.contains("sand") ||
                         combined.contains("desert") ||
                         combined.contains("beach") ||
                         combined.contains("dune") ||
+                        combined.contains("bare") ||
+                        combined.contains("rock") ||
+                        combined.contains("soil") ||
+                        combined.contains("gravel") ||
+                        combined.contains("wasteland") ||
                         combined.contains("scrub") ->
                         TomTomLayerRole.SAND_FILL
                     combined.contains("land") ||
@@ -461,13 +495,49 @@ object SahlMapStyles {
                         combined.contains("residential") ||
                         combined.contains("commercial") ||
                         combined.contains("industrial") ||
+                        combined.contains("retail") ||
                         combined.contains("hospital") ||
+                        combined.contains("medical") ||
                         combined.contains("school") ||
+                        combined.contains("university") ||
+                        combined.contains("college") ||
+                        combined.contains("educational") ||
+                        combined.contains("institutional") ||
                         combined.contains("campus") ||
                         combined.contains("ground") ||
                         combined.contains("airport") ||
-                        combined.contains("aerodrome") ->
+                        combined.contains("aerodrome") ||
+                        combined.contains("aeroway") ||
+                        combined.contains("apron") ||
+                        combined.contains("runway") ||
+                        combined.contains("military") ||
+                        combined.contains("country") ||
+                        combined.contains("island") ||
+                        combined.contains("district") ||
+                        combined.contains("suburb") ||
+                        combined.contains("neighbourhood") ||
+                        combined.contains("neighborhood") ||
+                        combined.contains("parking") ||
+                        combined.contains("plaza") ||
+                        combined.contains("square") ||
+                        combined.contains("pedestrian") ||
+                        combined.contains("civic") ||
+                        combined.contains("sports") ||
+                        combined.contains("stadium") ||
+                        combined.contains("harbor") ||
+                        combined.contains("harbour") ||
+                        combined.contains("port") ||
+                        combined.contains("pier") ||
+                        combined.contains("marina") ||
+                        combined.contains("area") ||
+                        combined.contains("zone") ||
+                        combined.contains("surface") ||
+                        combined.contains("terrain") ||
+                        combined.contains("background") ||
+                        combined.contains("cover") ->
                         TomTomLayerRole.LAND_FILL
+                    // Guarantee no unrecognized basemap fill polygon in TomTom Driving Vector leaks glaring pale white
+                    type == "fill" -> TomTomLayerRole.LAND_FILL
                     else -> TomTomLayerRole.PRESERVE
                 }
             }
@@ -814,7 +884,7 @@ object SahlMapStyles {
                 put("source-layer", "water")
                 put("minzoom", 13)
                 put("paint", JSONObject().apply {
-                    put("line-color", if (isDark) "#0F3D36" else "#96C5C5")
+                    put("line-color", if (isDark) "#0F3D36" else "#65A3C4")
                     put("line-width", expZoomWidth(1.3, 13 to 0.9, 18 to 1.8))
                     put("line-opacity", 0.22)
                 })
@@ -841,7 +911,7 @@ object SahlMapStyles {
                 put("minzoom", 11)
                 put("filter", JSONArray().put("in").put("class").put("apron").put("aerodrome"))
                 put("paint", JSONObject().apply {
-                    put("fill-color", if (isDark) "#112621" else "#E5DFCF")
+                    put("fill-color", if (isDark) "#112621" else landCivic)
                     put("fill-opacity", 0.75)
                 })
             })
@@ -854,7 +924,7 @@ object SahlMapStyles {
                 put("filter", JSONArray().put("in").put("class").put("runway").put("taxiway"))
                 put("layout", JSONObject().put("line-cap", "butt").put("line-join", "miter"))
                 put("paint", JSONObject().apply {
-                    put("line-color", if (isDark) "#1B3830" else "#CFC7B4")
+                    put("line-color", if (isDark) "#1B3830" else "#B8A580")
                     put("line-width", expZoomWidth(1.5, 11 to 2.0, 14 to 8.0, 17 to 22.0))
                 })
             })
@@ -1001,7 +1071,7 @@ object SahlMapStyles {
                 put("minzoom", 15)
                 put("filter", JSONArray().put("in").put("class").put("path").put("footway").put("pedestrian"))
                 put("paint", JSONObject().apply {
-                    put("line-color", if (isDark) "#1D463A" else "#D9D2C0")
+                    put("line-color", if (isDark) "#1D463A" else "#C2B08C")
                     put("line-opacity", 0.55)
                     put("line-dasharray", JSONArray().put(2.0).put(2.0))
                     put("line-width", expZoomWidth(1.3, 15 to 0.9, 18 to 2.4))

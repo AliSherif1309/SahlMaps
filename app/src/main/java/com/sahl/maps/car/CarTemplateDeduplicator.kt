@@ -28,7 +28,8 @@ object CarTemplateDeduplicator {
         val upcomingReportDistBucket: Int?,
         val upcomingIncidentId: String?,
         val upcomingCameraId: String? = null,
-        val upcomingCameraDistBucket: Int? = null
+        val upcomingCameraDistBucket: Int? = null,
+        val junctionSignVisible: Boolean = false
     )
 
     fun keyFor(st: NavState): Key {
@@ -57,7 +58,8 @@ object CarTemplateDeduplicator {
             upcomingReportDistBucket = repDistBucket,
             upcomingIncidentId = st.upcomingIncident?.id,
             upcomingCameraId = st.upcomingCamera?.id,
-            upcomingCameraDistBucket = camDistBucket
+            upcomingCameraDistBucket = camDistBucket,
+            junctionSignVisible = CarJunctionSignRenderer.shouldShowJunctionSign(st)
         )
     }
 

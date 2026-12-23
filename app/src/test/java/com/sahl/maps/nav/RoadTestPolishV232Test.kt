@@ -310,20 +310,22 @@ class RoadTestPolishV232Test {
     fun mapPalettesAndDarkContrastPersistence_matchExactSahlColorTokens() {
         // Day Mode: Qatar Desert
         val day = SahlMapStyles.dayDesertPalette()
-        assertEquals("#E9DFCB", day.background)
-        assertEquals("#E9DFCB", day.land)
-        assertEquals("#E4D7BE", day.landSand)
-        assertEquals("#C3DEC0", day.park)
-        assertEquals("#B5D6B2", day.parkDeep)
-        assertEquals("#A4D2E8", day.water)
-        assertEquals("#DDD3C0", day.building)
+        assertEquals("#D6C4A0", day.background)
+        assertEquals("#D6C4A0", day.land)
+        assertEquals("#CCBA94", day.landSand)
+        assertEquals("#9EC496", day.park)
+        assertEquals("#8DB685", day.parkDeep)
+        assertEquals("#7EBAD9", day.water)
+        assertEquals("#C2B08C", day.building)
+        assertEquals("#F5F1E8", day.roadPrimary)
+        assertEquals("#B5A382", day.roadCasing)
 
         val dayJson = SahlMapStyles.buildStyleJson(
             theme = SahlMapStyles.MapTheme.DAYLIGHT_CREAM,
             showTraffic = false,
             tomtomApiKey = ""
         )
-        for (hex in listOf("#E9DFCB", "#E4D7BE", "#C3DEC0", "#B5D6B2", "#A4D2E8", "#DDD3C0")) {
+        for (hex in listOf("#D6C4A0", "#CCBA94", "#9EC496", "#8DB685", "#7EBAD9", "#C2B08C", "#F5F1E8", "#B5A382")) {
             assertTrue("Expected Qatar Desert hex $hex in Day style JSON", dayJson.contains(hex))
         }
 
