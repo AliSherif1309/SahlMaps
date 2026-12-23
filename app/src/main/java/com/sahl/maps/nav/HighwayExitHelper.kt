@@ -1,0 +1,144 @@
+package com.sahl.maps.nav
+
+import com.sahl.maps.data.ManeuverKind
+import com.sahl.maps.data.NavStep
+import com.sahl.maps.data.SearchCoordinateHelper
+import java.util.Locale
+
+/**
+ * Pure-Kotlin helper for extracting and formatting highway exit numbers consistently
+ * across Google Routes API v2, TomTom Routing API, Phone HUD badges, and Android Auto cues.
+ */
+object HighwayExitHelper {
+
+    private val EN_EXIT_CLAUSE_REGEX = Regex(
+        """\b(?:take\s+)?exit\s+(?:no\.?\s*|number\s+|#\s*)?(\d{1,4}(?:-[A-Za-z]{1,2}|[A-Za-z]{1,2})?)\b""",
+        RegexOption.IGNORE_CASE
+    )
+
+    private val AR_EXIT_CLAUSE_REGEX = Regex(
+        """(?:اسلك\s+|خذ\s+|اتجه\s+(?:إلى|الى)\s+)?(?:ال)?مخرج\s*(?:رقم\s*)?(\d{1,4}(?:-[A-Za-z]{1,2}|[A-Za-z]{1,2})?)"""
+    )
+
+    private val CLEAN_EXIT_TOKEN_REGEX = Regex(
+        """^(\d{1,4}(?:-[A-Za-z]{1,2}|[A-Za-z]{1,2})?)$"""
+    )
+
+    private val LEADING_EXIT_PREFIX_REGEX = Regex(
+        """^(?:exit\s*(?:no\.?|number|#)?\s*|(?:ال)?مخرج\s*(?:رقم\s*)?|#\s*)""",
+        RegexOption.IGNORE_CASE
+    )
+
+    private val ARABIC_CHAR_REGEX = Regex("""[\u0600-\u06FF]""")
+
+    /**
+     * Normalizes an explicit exit token (e.g. `" 14b "`, `"Exit 14A"`, `"١٤"`) into a clean
+     * canonical badge token (`"14B"`, `"14A"`, `"14"`), or `""` if invalid.
+     */
+    fun normalizeExitToken(raw: String?): String {
+        if (raw.isNullOrBlank()) return ""
+        val digitsNormalized = SearchCoordinateHelper.normalizeDigitsAndSeparators(raw.trim())
+        val stripped = digitsNormalized.replace(LEADING_EXIT_PREFIX_REGEX, "").trim()
+        val compact = stripped.replace(Regex("""\s+"""), "")
+        val match = CLEAN_EXIT_TOKEN_REGEX.matchEntire(compact) ?: return ""
+        return match.groupValues[1].uppercase(Locale.ROOT)
+    }
+
+    /**
+     * Extracts a highway exit number from a localized instruction string (EN & AR).
+     * Never matches roundabout exits (`ROUNDABOUT` maneuvers or instructions mentioning roundabout/الدوار).
+     */
+    fun extractFromInstruction(
+        instruction: String?,
+        maneuver: ManeuverKind? = null
+    ): String {
+        if (maneuver == ManeuverKind.ROUNDABOUT) return ""
+        if (instruction.isNullOrBlank()) return ""
+        val normalized = SearchCoordinateHelper.normalizeDigitsAndSeparators(instruction.trim())
+        if (normalized.contains("roundabout", ignoreCase = true) || normalized.contains("الدوار") || normalized.contains("دوار")) {
+            return ""
+        }
+        EN_EXIT_CLAUSE_REGEX.find(normalized)?.let { m ->
+            val token = normalizeExitToken(m.groupValues[1])
+            if (token.isNotEmpty()) return token
+        }
+        AR_EXIT_CLAUSE_REGEX.find(normalized)?.let { m ->
+            val token = normalizeExitToken(m.groupValues[1])
+            if (token.isNotEmpty()) return token
+        }
+        return ""
+    }
+
+    /**
+     * Resolves a highway exit number from structured routing fields (TomTom `exitNumber`,
+     * `signpostText`, `roadNumbers`) with fallback to localized instruction parsing (Google & TomTom).
+     */
+    fun resolveExitNumber(
+        explicitExitNumber: String? = null,
+        signpostText: String? = null,
+        instruction: String? = null,
+        roadNumbers: List<String> = emptyList(),
+        maneuver: ManeuverKind? = null
+    ): String {
+        if (maneuver == ManeuverKind.ROUNDABOUT) return ""
+
+        val explicit = normalizeExitToken(explicitExitNumber)
+        if (explicit.isNotEmpty()) return explicit
+
+        val fromSignpost = extractFromInstruction(signpostText, maneuver)
+        if (fromSignpost.isNotEmpty()) return fromSignpost
+
+        for (roadNum in roadNumbers) {
+            val fromRoad = extractFromInstruction(roadNum, maneuver)
+            if (fromRoad.isNotEmpty()) return fromRoad
+        }
+
+        return extractFromInstruction(instruction, maneuver)
+    }
+
+    fun resolveStepExitNumber(step: NavStep?): String {
+        if (step == null) return ""
+        return resolveExitNumber(
+            explicitExitNumber = step.exitNumber,
+            signpostText = step.signpostText,
+            instruction = step.instruction,
+            roadNumbers = step.roadNumbers,
+            maneuver = step.maneuver
+        )
+    }
+
+    /**
+     * High-contrast Phone HUD exit badge text (`EXIT 14` / `مخرج 14`).
+     */
+    fun formatPhoneBadge(exitNumber: String?, isArabic: Boolean): String? {
+        val token = normalizeExitToken(exitNumber)
+        if (token.isEmpty()) return null
+        return if (isArabic) "مخرج $token" else "EXIT $token"
+    }
+
+    fun formatPhoneBadge(step: NavStep?, isArabic: Boolean): String? {
+        val token = resolveStepExitNumber(step)
+        return formatPhoneBadge(token, isArabic)
+    }
+
+    /**
+     * Native Android Auto `Step.Builder.setCue(...)` exit label (`Exit 14` / `مخرج 14`).
+     */
+    fun formatCarCue(exitNumber: String?, isArabic: Boolean): String? {
+        val token = normalizeExitToken(exitNumber)
+        if (token.isEmpty()) return null
+        return if (isArabic) "مخرج $token" else "Exit $token"
+    }
+
+    fun formatCarCue(step: NavStep?, isArabic: Boolean): String? {
+        val token = resolveStepExitNumber(step)
+        return formatCarCue(token, isArabic)
+    }
+
+    internal fun inferArabicFromStep(step: NavStep?): Boolean {
+        if (step == null) return Locale.getDefault().language.equals("ar", ignoreCase = true)
+        return ARABIC_CHAR_REGEX.containsMatchIn(step.instruction) ||
+            ARABIC_CHAR_REGEX.containsMatchIn(step.signpostText) ||
+            Locale.getDefault().language.equals("ar", ignoreCase = true)
+    }
+}

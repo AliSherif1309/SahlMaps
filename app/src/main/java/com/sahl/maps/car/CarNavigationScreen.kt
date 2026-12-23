@@ -1,6 +1,9 @@
 package com.sahl.maps.car
 
 import android.graphics.Color
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
 import androidx.annotation.VisibleForTesting
 import androidx.car.app.AppManager
 import androidx.car.app.CarContext
@@ -19,11 +22,13 @@ import androidx.car.app.navigation.model.NavigationTemplate
 import androidx.car.app.navigation.model.RoutingInfo
 import androidx.core.graphics.drawable.IconCompat
 import androidx.lifecycle.DefaultLifecycleObserver
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import com.sahl.maps.R
 import com.sahl.maps.SahlMapsApp
 import com.sahl.maps.data.NavMode
 import com.sahl.maps.data.NavState
+import com.sahl.maps.nav.CameraAlertEngine
 import com.sahl.maps.nav.IncidentAlertDeduplicator
 import com.sahl.maps.nav.TrafficAheadPolicy
 import com.sahl.maps.ui.Formatters
@@ -48,15 +53,33 @@ class CarNavigationScreen(
     private val mapRenderer: CarMapSurfaceRenderer
 ) : Screen(carContext) {
 
+    private val mainHandler = Handler(Looper.getMainLooper())
     private var collectScope: CoroutineScope? = null
     private var currentState: NavState = app.navEngine.state.value
     private var lastTemplateKey: CarTemplateDeduplicator.Key? = null
+    private var lastInvalidatedCameraDistBucket: Int? = null
+    private var lastCameraInvalidateMs: Long = 0L
     private var lastPushedPreviewRouteId: Long = -1L
     private var lastShownAlertSig: String? = null
     private var lastShownAlertId: Int? = null
+    private var lastShownCameraId: String? = null
+    private var lastCameraAlertUpdateMs: Long = 0L
     private val alertDeduplicator = IncidentAlertDeduplicator()
     private var lastShownError: String? = null
     private var lastBgLocBlocked: Boolean = false
+
+    private fun safeInvalidate() {
+        val runInvalidate = {
+            if (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+                invalidate()
+            }
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            runInvalidate()
+        } else {
+            mainHandler.post(runInvalidate)
+        }
+    }
 
     init {
         lifecycle.addObserver(object : DefaultLifecycleObserver {
@@ -68,7 +91,7 @@ class CarNavigationScreen(
                     com.sahl.maps.nav.NavigationService.backgroundLocationBlockedFlow.collectLatest { blocked ->
                         if (blocked != lastBgLocBlocked) {
                             lastBgLocBlocked = blocked
-                            invalidate()
+                            safeInvalidate()
                         }
                     }
                 }
@@ -93,12 +116,24 @@ class CarNavigationScreen(
                             lastShownError = null
                         }
                         syncActiveAlert(st)
-                        // Ignore pure camera-distance bucket ticks for NavigationTemplate invalidation
-                        // because cameras are rendered via AppManager.showAlert, not NavigationTemplate.
-                        val key = CarTemplateDeduplicator.keyFor(st).copy(upcomingCameraDistBucket = null)
-                        if (key != lastTemplateKey || (st.mode == NavMode.NAVIGATING && lastTemplateKey == null)) {
-                            lastTemplateKey = key
-                            invalidate()
+                        val fullKey = CarTemplateDeduplicator.keyFor(st)
+                        val nonCamKey = fullKey.copy(upcomingCameraDistBucket = null)
+                        val nowElapsedMs = SystemClock.elapsedRealtime()
+                        val nonCamChanged = nonCamKey != lastTemplateKey ||
+                            (st.mode == NavMode.NAVIGATING && lastTemplateKey == null)
+                        val camStepDue = shouldInvalidateForCameraCountdown(
+                            prevBucket = lastInvalidatedCameraDistBucket,
+                            nextBucket = fullKey.upcomingCameraDistBucket,
+                            nowElapsedMs = nowElapsedMs,
+                            lastInvalidateElapsedMs = lastCameraInvalidateMs
+                        )
+                        if (nonCamChanged || camStepDue) {
+                            lastTemplateKey = nonCamKey
+                            if (fullKey.upcomingCameraDistBucket != lastInvalidatedCameraDistBucket) {
+                                lastInvalidatedCameraDistBucket = fullKey.upcomingCameraDistBucket
+                                lastCameraInvalidateMs = nowElapsedMs
+                            }
+                            safeInvalidate()
                         }
                     }
                 }
@@ -125,6 +160,8 @@ class CarNavigationScreen(
         }
         lastShownAlertId = null
         lastShownAlertSig = null
+        lastShownCameraId = null
+        lastCameraAlertUpdateMs = 0L
     }
 
     private val mapActionStrip: ActionStrip by lazy {
@@ -225,24 +262,38 @@ class CarNavigationScreen(
             lastShownAlertId?.let { id -> runCatching { appMgr.dismissAlert(id) } }
             lastShownAlertId = null
             lastShownAlertSig = null
+            lastShownCameraId = null
+            lastCameraAlertUpdateMs = 0L
             if (st.mode == NavMode.EXPLORE || st.mode == NavMode.ARRIVED) {
                 alertDeduplicator.resetTrip()
             }
             return
         }
 
+        val nowElapsedMs = SystemClock.elapsedRealtime()
         val jamAhead = if (st.mode == NavMode.NAVIGATING) {
             TrafficAheadPolicy.findJamAhead(st.route, st.traversedPointIndex)
         } else null
+        var isCameraUpdate = false
         val (sig, alert) = when {
             st.fasterRoute != null && st.mode == NavMode.NAVIGATING ->
                 "faster:${st.routeId}:${st.fasterRoute.savedSeconds}" to buildActiveAlert(st)
             st.upcomingCamera != null -> {
-                val sig = cameraAlertSignature(st.upcomingCamera.id)
-                if (shouldShowCameraAlert(st.upcomingCamera.id, lastShownAlertSig)) {
+                val steppedDist = CameraAlertEngine.stepDistanceMeters(st.distanceToUpcomingCameraMeters ?: 0)
+                val sig = cameraAlertSignature(st.upcomingCamera.id, steppedDist)
+                if (shouldUpdateCameraAlert(
+                        cameraId = st.upcomingCamera.id,
+                        steppedDistanceMeters = steppedDist,
+                        lastShownSig = lastShownAlertSig,
+                        lastShownCameraId = lastShownCameraId,
+                        nowElapsedMs = nowElapsedMs,
+                        lastUpdateElapsedMs = lastCameraAlertUpdateMs
+                    )
+                ) {
+                    isCameraUpdate = true
                     sig to buildActiveAlert(st)
                 } else {
-                    sig to null
+                    (lastShownAlertSig ?: sig) to null
                 }
             }
             st.upcomingReport != null && st.mode == NavMode.NAVIGATING -> {
@@ -291,9 +342,18 @@ class CarNavigationScreen(
             lastShownAlertId?.let { id -> runCatching { appMgr.dismissAlert(id) } }
             lastShownAlertId = null
             lastShownAlertSig = null
+            lastShownCameraId = null
+            lastCameraAlertUpdateMs = 0L
         } else if (alert != null && sig != lastShownAlertSig) {
             lastShownAlertSig = sig
             lastShownAlertId = alert.id
+            if (isCameraUpdate && st.upcomingCamera != null) {
+                lastShownCameraId = st.upcomingCamera.id
+                lastCameraAlertUpdateMs = nowElapsedMs
+            } else if (!isCameraUpdate) {
+                lastShownCameraId = null
+                lastCameraAlertUpdateMs = 0L
+            }
             runCatching { appMgr.showAlert(alert) }
         }
     }
@@ -520,11 +580,11 @@ class CarNavigationScreen(
         }
 
         st.upcomingCamera?.let { cam ->
-            val dist = st.distanceToUpcomingCameraMeters ?: 0
+            val steppedDist = CameraAlertEngine.stepDistanceMeters(st.distanceToUpcomingCameraMeters ?: 0)
             val title = carContext.getString(
                 R.string.camera_ahead_banner_fmt,
                 app.navEngine.cameraTypeLabel(cam.type),
-                dist
+                steppedDist
             )
             return Alert.Builder(
                 ALERT_ID_CAMERA,
@@ -536,10 +596,14 @@ class CarNavigationScreen(
                     override fun onCancel(reason: Int) {
                         lastShownAlertId = null
                         lastShownAlertSig = null
+                        lastShownCameraId = null
+                        lastCameraAlertUpdateMs = 0L
                     }
                     override fun onDismiss() {
                         lastShownAlertId = null
                         lastShownAlertSig = null
+                        lastShownCameraId = null
+                        lastCameraAlertUpdateMs = 0L
                     }
                 })
                 .build()
@@ -629,14 +693,47 @@ class CarNavigationScreen(
         internal fun shouldShowAltRouteActionInNav(st: NavState): Boolean =
             st.mode == NavMode.NAVIGATING && st.alternatives.size > 1
 
-        /**
-         * Stable per-camera alert signature (independent of countdown distance buckets) so
-         * Android Auto shows each approaching camera alert once without re-chiming every 20m/50m.
-         */
-        internal fun cameraAlertSignature(cameraId: String): String = "cam:$cameraId"
+        internal const val CAMERA_COUNTDOWN_THROTTLE_MS = 1_000L
 
-        internal fun shouldShowCameraAlert(cameraId: String, lastShownSig: String?): Boolean =
-            cameraAlertSignature(cameraId) != lastShownSig
+        /**
+         * Live countdown signature combining camera ID and stepped remaining distance
+         * (nearest 50m above 200m, nearest 10m below 200m) so Android Auto updates in place
+         * as the vehicle approaches and clears cleanly once passed.
+         */
+        internal fun cameraAlertSignature(cameraId: String, steppedDistanceMeters: Int? = null): String =
+            if (steppedDistanceMeters != null) "cam:$cameraId:$steppedDistanceMeters" else "cam:$cameraId"
+
+        internal fun shouldShowCameraAlert(
+            cameraId: String,
+            lastShownSig: String?,
+            steppedDistanceMeters: Int? = null
+        ): Boolean = cameraAlertSignature(cameraId, steppedDistanceMeters) != lastShownSig
+
+        internal fun shouldUpdateCameraAlert(
+            cameraId: String,
+            steppedDistanceMeters: Int,
+            lastShownSig: String?,
+            lastShownCameraId: String?,
+            nowElapsedMs: Long,
+            lastUpdateElapsedMs: Long,
+            minIntervalMs: Long = CAMERA_COUNTDOWN_THROTTLE_MS
+        ): Boolean {
+            if (lastShownSig == null || lastShownCameraId != cameraId) return true
+            if (cameraAlertSignature(cameraId, steppedDistanceMeters) == lastShownSig) return false
+            return (nowElapsedMs - lastUpdateElapsedMs) >= minIntervalMs
+        }
+
+        internal fun shouldInvalidateForCameraCountdown(
+            prevBucket: Int?,
+            nextBucket: Int?,
+            nowElapsedMs: Long,
+            lastInvalidateElapsedMs: Long,
+            minIntervalMs: Long = CAMERA_COUNTDOWN_THROTTLE_MS
+        ): Boolean {
+            if (prevBucket == nextBucket) return false
+            if (prevBucket == null || nextBucket == null) return true
+            return (nowElapsedMs - lastInvalidateElapsedMs) >= minIntervalMs
+        }
 
         private const val ALERT_ID_FASTER_ROUTE = 101
         private const val ALERT_ID_REPORT = 102

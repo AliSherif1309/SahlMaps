@@ -145,9 +145,10 @@ class AltForkClipSpeedCardAndAaCameraV226Test {
         val startPt = clipped!!.points.first()
         val forkPt = clipped.forkPoint
 
-        // First vertex sits ~5m behind forkPoint for seamless visual join at fork dot
-        val leadDistM = GeoMath.distanceMeters(startPt, forkPt)
-        assertTrue("Expected ~5m lead-in overlap (<= 6m), got ${leadDistM}m", leadDistM in 3.5..6.5)
+        // First vertex is the exact primary-route divergence anchor (0m gap from emerald active route)
+        val gapToActiveM = GeoMath.distanceToPolylineMeters(startPt, active)
+        assertTrue("Expected zero gap from active route (<= 1m), got ${gapToActiveM}m", gapToActiveM <= 1.0)
+        assertEquals("forkPoint should coincide with seamless anchor vertex 0", forkPt, startPt)
 
         // Shared trunk behind puck (lat 25.2500..25.2590) must NEVER be present in clipped points
         val driverLat = active[3].lat

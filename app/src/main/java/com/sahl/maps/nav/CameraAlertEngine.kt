@@ -8,7 +8,10 @@ import kotlin.math.cos
 data class CameraAlertState(
     val camera: CameraPin,
     val distanceMeters: Int
-)
+) {
+    val steppedDistanceMeters: Int
+        get() = CameraAlertEngine.stepDistanceMeters(distanceMeters)
+}
 
 /**
  * Directional speed-adaptive camera alert engine:
@@ -35,6 +38,22 @@ object CameraAlertEngine {
 
     fun isFreeDriveCoPilotSpeed(speedKmh: Int): Boolean =
         speedKmh >= FREE_DRIVE_MIN_SPEED_KMH.toInt()
+
+    /**
+     * Rounds an approaching camera's remaining distance cleanly for live Phone & Android Auto
+     * countdown banners:
+     * - Above 200 m: nearest 50 m (e.g. 500, 450, 400, 350, 300, 250)
+     * - 10..200 m: nearest 10 m (e.g. 200, 190, 150, 100, 50, 40, 30, 20, 10)
+     * - Below 10 m: exact non-negative meters
+     */
+    fun stepDistanceMeters(meters: Int): Int {
+        val m = meters.coerceAtLeast(0)
+        return when {
+            m > 200 -> ((m + 25) / 50) * 50
+            m >= 10 -> ((m + 5) / 10) * 10
+            else -> m
+        }
+    }
 
     /**
      * Perpendicular lateral distance (meters) of a camera from the driver's forward heading ray.

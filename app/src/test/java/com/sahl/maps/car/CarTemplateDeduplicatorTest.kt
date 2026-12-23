@@ -89,12 +89,14 @@ class CarTemplateDeduplicatorTest {
         val k350 = CarTemplateDeduplicator.keyFor(base.copy(distanceToUpcomingCameraMeters = 350))
         val k200 = CarTemplateDeduplicator.keyFor(base.copy(distanceToUpcomingCameraMeters = 200))
         val k180 = CarTemplateDeduplicator.keyFor(base.copy(distanceToUpcomingCameraMeters = 180))
-        val k190SameBucket = CarTemplateDeduplicator.keyFor(base.copy(distanceToUpcomingCameraMeters = 190))
+        val k184SameBucket = CarTemplateDeduplicator.keyFor(base.copy(distanceToUpcomingCameraMeters = 184))
+        val k190NextStep = CarTemplateDeduplicator.keyFor(base.copy(distanceToUpcomingCameraMeters = 190))
 
         assertEquals(k400, k415SameBucket)
         assertNotEquals(k400, k350)
         assertNotEquals(k350, k200)
         assertNotEquals(k200, k180)
-        assertEquals(k180, k190SameBucket)
+        assertEquals(k180, k184SameBucket)
+        assertNotEquals(k180, k190NextStep)
     }
 }

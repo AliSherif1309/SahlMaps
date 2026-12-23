@@ -147,6 +147,8 @@ class NavigationEngine(
     @Volatile private var smoothedSpeedKmh: Float? = null
     @Volatile private var lastFreeDriveSpeedLookupMs: Long = 0L
     @Volatile private var lastFreeDriveSpeedLookupPoint: GeoPoint? = null
+    @Volatile private var lastCameraConfirmedLimitKmh: Int? = null
+    @Volatile private var lastCameraConfirmedLimitMs: Long = 0L
     @Volatile private var lastCountryDetectPoint: GeoPoint? = null
     @Volatile private var lastCountryDetectFailMs: Long = 0L
 
@@ -696,6 +698,8 @@ class NavigationEngine(
         isTunnelDeadReckoning = false
         lastValidNavAlongMeters = -1.0
         lastSnappedAlongMeters = -1.0
+        lastCameraConfirmedLimitKmh = null
+        lastCameraConfirmedLimitMs = 0L
         val newRouteId = routeIdCounter.incrementAndGet()
         val geom = GeoMath.precomputeRoute(plan.points)
         precomputedGeoms.clear()
@@ -851,6 +855,8 @@ class NavigationEngine(
         wasOverSpeedLimit = false
         underLimitSinceMs = 0L
         fasterRouteOfferedAtMs = 0L
+        lastCameraConfirmedLimitKmh = null
+        lastCameraConfirmedLimitMs = 0L
         _state.update {
             it.copy(
                 mode = NavMode.EXPLORE,
@@ -932,10 +938,8 @@ class NavigationEngine(
 
         if (cur.mode != NavMode.NAVIGATING || cur.route == null) {
             val isCarMode = cur.travelMode == TravelMode.CAR
-            val freeLimit = if (isCarMode) cur.currentSpeedLimitKmh else null
-            val freeLevel = if (isCarMode) SpeedHudPolicy.alertLevel(speedKmh, freeLimit) else SpeedAlertLevel.NORMAL
-            val freeOverLimit = freeLevel == SpeedAlertLevel.OVER_RED
             val effectiveFreeBearing = if (hasValidBearing) safeBearing else cur.bearingDegrees
+            val hasFreeBearing = hasValidBearing || cur.hasValidBearing
             val nowMs = System.currentTimeMillis()
             val camEval = if (isCarMode && !fromSimulation && prefs.speedAlertsEnabled &&
                 (CameraAlertEngine.isFreeDriveCoPilotSpeed(speedKmh) || activeCameraId != null)
@@ -943,7 +947,7 @@ class NavigationEngine(
                 evaluateApproachingCamera(
                     point = point,
                     bearingDeg = effectiveFreeBearing,
-                    hasReliableBearing = hasValidBearing || cur.hasValidBearing,
+                    hasReliableBearing = hasFreeBearing,
                     speedKmh = speedKmh.toFloat(),
                     nowMs = nowMs,
                     voiceMuted = cur.voiceMuted,
@@ -953,15 +957,34 @@ class NavigationEngine(
                 )
             } else null
             val camAlert = camEval?.alert
+            val alignedCamLimit = SpeedHudPolicy.extractAlignedCameraSpeedLimit(
+                camera = camAlert?.camera,
+                distanceMeters = camAlert?.distanceMeters,
+                vehicleBearingDeg = effectiveFreeBearing,
+                hasValidBearing = hasFreeBearing
+            )
+            val carriedCamLimit = updateAndGetCarriedCameraLimit(alignedCamLimit, speedKmh, nowMs)
+            val freeLimit = if (isCarMode) {
+                SpeedHudPolicy.resolveEffectiveSpeedLimit(
+                    tomtomRouteLimitKmh = null,
+                    approachingCameraLimitKmh = alignedCamLimit,
+                    recentCameraConfirmedLimitKmh = carriedCamLimit,
+                    currentSpeedKmh = speedKmh,
+                    previousLimitKmh = cur.currentSpeedLimitKmh
+                )
+            } else null
+            val freeLevel = if (isCarMode) SpeedHudPolicy.alertLevel(speedKmh, freeLimit) else SpeedAlertLevel.NORMAL
+            val freeOverLimit = freeLevel == SpeedAlertLevel.OVER_RED
             _state.update {
                 it.copy(
                     currentLocation = point,
                     snappedLocation = null,
                     accuracyMeters = safeAccuracy,
                     bearingDegrees = effectiveFreeBearing,
-                    hasValidBearing = hasValidBearing || it.hasValidBearing,
+                    hasValidBearing = hasFreeBearing,
                     hasLocationFix = if (fromSimulation) it.hasLocationFix else true,
                     speedKmh = speedKmh,
+                    currentSpeedLimitKmh = freeLimit,
                     isOverSpeedLimit = freeOverLimit,
                     speedAlertLevel = freeLevel,
                     upcomingCamera = camAlert?.camera,
@@ -969,7 +992,7 @@ class NavigationEngine(
                 )
             }
             if (isCarMode && !fromSimulation) {
-                refreshFreeDriveSpeedLimitIfDue(point, speedKmh, nowMs)
+                refreshFreeDriveSpeedLimitIfDue(point, speedKmh, nowMs, effectiveFreeBearing, hasFreeBearing)
             }
             return
         }
@@ -1130,9 +1153,6 @@ class NavigationEngine(
         val routeSpeedLimit = route.speedLimitSections
             .firstOrNull { snap.segmentIndex in it.startPointIndex..it.endPointIndex }
             ?.maxSpeedKmh
-        val speedLimit = routeSpeedLimit ?: cur.currentSpeedLimitKmh
-        val speedLevel = SpeedHudPolicy.alertLevel(speedKmh, speedLimit)
-        val overLimit = SpeedHudPolicy.isOverSpeedLimit(speedKmh, speedLimit, SPEED_ALERT_TOLERANCE_KMH)
 
         val now = System.currentTimeMillis()
         if (!fromSimulation) {
@@ -1144,22 +1164,6 @@ class NavigationEngine(
             }
             if (snapAligned || isOnRoute) {
                 lastValidNavAlongMeters = alongDist
-            }
-        }
-        // Per-episode hysteresis for speed limit voice alert (no repetitive 25s nagging)
-        if (overLimit) {
-            underLimitSinceMs = 0L
-            if (!wasOverSpeedLimit && speedLimit != null && prefs.speedAlertsEnabled && !cur.voiceMuted &&
-                (now - lastSpeedAlertTimeMs) > SPEED_ALERT_COOLDOWN_MS
-            ) {
-                wasOverSpeedLimit = true
-                lastSpeedAlertTimeMs = now
-                speakSafely(appContext.getString(R.string.speed_alert_spoken, speedLimit), VoiceGuidance.Priority.LOW)
-            }
-        } else if (speedLimit != null && speedKmh <= speedLimit + 2) {
-            if (underLimitSinceMs == 0L) underLimitSinceMs = now
-            if (now - underLimitSinceMs > 10_000L) {
-                wasOverSpeedLimit = false
             }
         }
 
@@ -1242,12 +1246,13 @@ class NavigationEngine(
         )
 
         val isCarMode = cur.travelMode == TravelMode.CAR
+        val hasNavBearing = hasValidBearing || cur.hasValidBearing
         val camEval = if (isCarMode && !fromSimulation && prefs.speedAlertsEnabled) {
             val turnPoints = route.steps.drop(stepIdx).map { it.point }
             evaluateApproachingCamera(
                 point = snappedPos,
                 bearingDeg = effectiveBearing,
-                hasReliableBearing = hasValidBearing || cur.hasValidBearing,
+                hasReliableBearing = hasNavBearing,
                 speedKmh = speedKmh.toFloat(),
                 nowMs = now,
                 voiceMuted = cur.voiceMuted,
@@ -1260,6 +1265,42 @@ class NavigationEngine(
             )
         } else null
         val camAlert = camEval?.alert
+
+        val alignedCamLimit = SpeedHudPolicy.extractAlignedCameraSpeedLimit(
+            camera = camAlert?.camera,
+            distanceMeters = camAlert?.distanceMeters,
+            vehicleBearingDeg = effectiveBearing,
+            hasValidBearing = hasNavBearing
+        )
+        val carriedCamLimit = updateAndGetCarriedCameraLimit(alignedCamLimit, speedKmh, now)
+        val speedLimit = if (isCarMode) {
+            SpeedHudPolicy.resolveEffectiveSpeedLimit(
+                tomtomRouteLimitKmh = routeSpeedLimit,
+                approachingCameraLimitKmh = alignedCamLimit,
+                recentCameraConfirmedLimitKmh = carriedCamLimit,
+                currentSpeedKmh = speedKmh,
+                previousLimitKmh = cur.currentSpeedLimitKmh
+            )
+        } else null
+        val speedLevel = SpeedHudPolicy.alertLevel(speedKmh, speedLimit)
+        val overLimit = SpeedHudPolicy.isOverSpeedLimit(speedKmh, speedLimit, SPEED_ALERT_TOLERANCE_KMH)
+
+        // Per-episode hysteresis for speed limit voice alert (no repetitive 25s nagging)
+        if (overLimit) {
+            underLimitSinceMs = 0L
+            if (!wasOverSpeedLimit && speedLimit != null && prefs.speedAlertsEnabled && !cur.voiceMuted &&
+                (now - lastSpeedAlertTimeMs) > SPEED_ALERT_COOLDOWN_MS
+            ) {
+                wasOverSpeedLimit = true
+                lastSpeedAlertTimeMs = now
+                speakSafely(appContext.getString(R.string.speed_alert_spoken, speedLimit), VoiceGuidance.Priority.LOW)
+            }
+        } else if (speedLimit != null && speedKmh <= speedLimit + 2) {
+            if (underLimitSinceMs == 0L) underLimitSinceMs = now
+            if (now - underLimitSinceMs > 10_000L) {
+                wasOverSpeedLimit = false
+            }
+        }
 
         // Auto-dismiss stale faster-route suggestion after 90s
         val clearStaleFasterRoute = cur.fasterRoute != null &&
@@ -1307,7 +1348,7 @@ class NavigationEngine(
         }
 
         if (isCarMode && routeSpeedLimit == null && !fromSimulation) {
-            refreshFreeDriveSpeedLimitIfDue(point, speedKmh, now)
+            refreshFreeDriveSpeedLimitIfDue(snappedPos, speedKmh, now, effectiveBearing, hasNavBearing)
         }
 
         if (shouldReroute) {
@@ -1452,41 +1493,94 @@ class NavigationEngine(
         }
     }
 
-    private fun refreshFreeDriveSpeedLimitIfDue(point: GeoPoint, speedKmh: Int, nowMs: Long) {
+    private fun updateAndGetCarriedCameraLimit(alignedCamLimit: Int?, speedKmh: Int, nowMs: Long): Int? {
+        if (alignedCamLimit != null && alignedCamLimit >= SpeedHudPolicy.MOTORWAY_LIMIT_FLOOR_KMH) {
+            lastCameraConfirmedLimitKmh = alignedCamLimit
+            lastCameraConfirmedLimitMs = nowMs
+            return alignedCamLimit
+        }
+        val existing = lastCameraConfirmedLimitKmh ?: return null
+        if (speedKmh < 65 || (nowMs - lastCameraConfirmedLimitMs) > SpeedHudPolicy.CAMERA_LIMIT_CARRYOVER_MS) {
+            lastCameraConfirmedLimitKmh = null
+            lastCameraConfirmedLimitMs = 0L
+            return null
+        }
+        return existing
+    }
+
+    private fun refreshFreeDriveSpeedLimitIfDue(
+        point: GeoPoint,
+        speedKmh: Int,
+        nowMs: Long,
+        bearingDeg: Float = 0f,
+        hasValidBearing: Boolean = false
+    ) {
         val apiKey = prefs.tomtomApiKey
         if (apiKey.isBlank()) return
         // Protect TomTom daily quota: never query speed limits while parked or barely moving
         if (speedKmh < 12) return
+        val currentLimit = _state.value.currentSpeedLimitKmh
+        val minInterval = if (speedKmh >= 95 && (currentLimit == null || currentLimit < SpeedHudPolicy.MOTORWAY_LIMIT_FLOOR_KMH)) {
+            FREE_DRIVE_MOTORWAY_SPEED_REFRESH_MS
+        } else {
+            FREE_DRIVE_SPEED_LIMIT_MIN_INTERVAL_MS
+        }
         val elapsed = nowMs - lastFreeDriveSpeedLookupMs
         val prevPt = lastFreeDriveSpeedLookupPoint
         val movedM = if (prevPt != null) GeoMath.distanceMeters(prevPt, point) else Double.MAX_VALUE
-        if (elapsed < FREE_DRIVE_SPEED_LIMIT_MIN_INTERVAL_MS) return
+        if (elapsed < minInterval) return
         if (prevPt != null && movedM < FREE_DRIVE_SPEED_LIMIT_MIN_MOVE_M) return
         lastFreeDriveSpeedLookupMs = nowMs
         lastFreeDriveSpeedLookupPoint = point
+        val headingParam = if (hasValidBearing && bearingDeg.isFinite()) bearingDeg.roundToInt() else null
         computeScope.launch(Dispatchers.IO) {
-            client.reverseGeocodeDetails(point.lat, point.lon, apiLanguageTag(), apiKey)
-                .onSuccess { details ->
-                    details.countryCode?.let { currentCountryCode = it }
-                    val limit = details.speedLimitKmh
-                    if (limit != null) {
-                        _state.update { st ->
-                            if (st.travelMode != TravelMode.CAR) return@update st
-                            val activeRouteLimit = if (st.mode == NavMode.NAVIGATING) {
-                                st.route?.speedLimitSections
-                                    ?.firstOrNull { st.traversedPointIndex in it.startPointIndex..it.endPointIndex }
-                                    ?.maxSpeedKmh
-                            } else null
-                            val effectiveLimit = activeRouteLimit ?: limit
-                            val lvl = SpeedHudPolicy.alertLevel(st.speedKmh, effectiveLimit)
-                            st.copy(
-                                currentSpeedLimitKmh = effectiveLimit,
-                                isOverSpeedLimit = lvl == SpeedAlertLevel.OVER_RED,
-                                speedAlertLevel = lvl
-                            )
+            client.reverseGeocodeDetails(
+                lat = point.lat,
+                lon = point.lon,
+                language = apiLanguageTag(),
+                apiKey = apiKey,
+                headingDeg = headingParam,
+                vehicleSpeedKmh = speedKmh
+            ).onSuccess { details ->
+                details.countryCode?.let { currentCountryCode = it }
+                val limit = details.speedLimitKmh
+                if (limit != null) {
+                    val replyNow = System.currentTimeMillis()
+                    _state.update { st ->
+                        if (st.travelMode != TravelMode.CAR) return@update st
+                        val activeRouteLimit = if (st.mode == NavMode.NAVIGATING) {
+                            st.route?.speedLimitSections
+                                ?.firstOrNull { st.traversedPointIndex in it.startPointIndex..it.endPointIndex }
+                                ?.maxSpeedKmh
+                        } else null
+                        val activeCamLimit = SpeedHudPolicy.extractAlignedCameraSpeedLimit(
+                            camera = st.upcomingCamera,
+                            distanceMeters = st.distanceToUpcomingCameraMeters,
+                            vehicleBearingDeg = st.bearingDegrees,
+                            hasValidBearing = st.hasValidBearing
+                        )
+                        val carriedCam = lastCameraConfirmedLimitKmh?.takeIf {
+                            (replyNow - lastCameraConfirmedLimitMs) <= SpeedHudPolicy.CAMERA_LIMIT_CARRYOVER_MS &&
+                                st.speedKmh >= 75
                         }
+                        val effectiveLimit = SpeedHudPolicy.resolveEffectiveSpeedLimit(
+                            tomtomRouteLimitKmh = activeRouteLimit,
+                            approachingCameraLimitKmh = activeCamLimit,
+                            recentCameraConfirmedLimitKmh = carriedCam,
+                            reverseGeocodeLimitKmh = limit,
+                            reverseGeocodeRoadClass = details.roadClass,
+                            currentSpeedKmh = st.speedKmh,
+                            previousLimitKmh = st.currentSpeedLimitKmh
+                        )
+                        val lvl = SpeedHudPolicy.alertLevel(st.speedKmh, effectiveLimit)
+                        st.copy(
+                            currentSpeedLimitKmh = effectiveLimit,
+                            isOverSpeedLimit = lvl == SpeedAlertLevel.OVER_RED,
+                            speedAlertLevel = lvl
+                        )
                     }
                 }
+            }
         }
     }
 
@@ -2539,6 +2633,7 @@ class NavigationEngine(
             return if (savedSec >= minSavingsSec) best to savedSec else null
         }
         const val FREE_DRIVE_SPEED_LIMIT_MIN_INTERVAL_MS = 45_000L
+        const val FREE_DRIVE_MOTORWAY_SPEED_REFRESH_MS = 15_000L
         const val FREE_DRIVE_SPEED_LIMIT_MAX_AGE_MS = 60_000L
         const val FREE_DRIVE_SPEED_LIMIT_MIN_MOVE_M = 250.0
         const val COUNTRY_DETECT_MIN_MOVE_M = 5_000.0
