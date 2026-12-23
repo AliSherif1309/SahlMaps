@@ -358,6 +358,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
     private lateinit var cameraAlertCard: MaterialCardView
     private lateinit var tvCameraAlertTitle: TextView
     private lateinit var tvCameraAlertDist: TextView
+    private lateinit var tvHighwayExitBadge: TextView
     private lateinit var gpsOffBannerCard: MaterialCardView
     private lateinit var ivGpsOffIcon: ImageView
     private lateinit var tvGpsOffBanner: TextView
@@ -571,6 +572,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
         altRoutesContainer = findViewById(R.id.altRoutesContainer)
         ivManeuverIcon = findViewById(R.id.ivManeuverIcon)
         tvTurnDistance = findViewById(R.id.tvTurnDistance)
+        tvHighwayExitBadge = findViewById(R.id.tvHighwayExitBadge)
         tvTurnInstruction = findViewById(R.id.tvTurnInstruction)
         laneGuidanceRow = findViewById(R.id.laneGuidanceRow)
         thenRow = findViewById(R.id.thenRow)
@@ -643,6 +645,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
         HudCraftAnimator.enableTabularNumerals(
             tvSpeed,
             tvTurnDistance,
+            tvHighwayExitBadge,
             tvEtaMain,
             tvSpeedLimit,
             tvCameraAlertDist
@@ -3582,13 +3585,18 @@ class MainActivity : AppCompatActivity(), LocationListener {
             }
         }
 
+        val cam = st.upcomingCamera
+        val camDist = st.distanceToUpcomingCameraMeters
+        val showCameraAlert = cam != null && camDist != null && !isPreview && st.mode != NavMode.ARRIVED
+
         exploreTopGroup.visibility = if (isNav) View.GONE else View.VISIBLE
         quickChipsScroll.visibility = if (st.mode == NavMode.EXPLORE) View.VISIBLE else View.GONE
         mapControlDockCard.visibility = if (isPreview || st.mode == NavMode.ARRIVED) View.GONE else View.VISIBLE
         btnTraffic.visibility = if (isPreview || st.mode == NavMode.ARRIVED) View.GONE else View.VISIBLE
         btnReportHazard.visibility = if (isPreview || st.mode == NavMode.ARRIVED) View.GONE else View.VISIBLE
         fabRecenter.visibility = if (st.mode == NavMode.EXPLORE) View.VISIBLE else View.GONE
-        navTopGroup.visibility = if (isActivelyNavigating) View.VISIBLE else View.GONE
+        maneuverBannerCard.visibility = if (isActivelyNavigating) View.VISIBLE else View.GONE
+        navTopGroup.visibility = if (isActivelyNavigating || showCameraAlert) View.VISIBLE else View.GONE
         NavHudTransitionHelper.setExploreSheetVisible(
             exploreBottomSheet,
             exploreSheetBehavior,
@@ -3606,12 +3614,10 @@ class MainActivity : AppCompatActivity(), LocationListener {
         val speedAlert = com.sahl.maps.nav.SpeedHudPolicy.alertLevel(st.speedKmh, st.currentSpeedLimitKmh)
 
         // Update phone Upcoming Camera alert banner (visible during both active nav & free-drive)
-        val cam = st.upcomingCamera
-        val camDist = st.distanceToUpcomingCameraMeters
-        val showCameraAlert = cam != null && camDist != null && !isPreview && st.mode != NavMode.ARRIVED
         if (showCameraAlert) {
+            val steppedCamDist = com.sahl.maps.nav.CameraAlertEngine.stepDistanceMeters(camDist!!)
             tvCameraAlertTitle.text = app.navEngine.cameraTypeLabel(cam!!.type)
-            tvCameraAlertDist.text = Formatters.formatDistance(this, camDist!!)
+            tvCameraAlertDist.text = Formatters.formatDistance(this, steppedCamDist)
             HudCraftAnimator.setAlertBannerVisible(cameraAlertCard, visible = true, slideOffsetPx = alertSlidePx)
             cameraAlertPulseController?.setPulsing(
                 HudCraftAnimator.shouldPulseCameraAlert(camDist, speedAlert)
@@ -3793,6 +3799,16 @@ class MainActivity : AppCompatActivity(), LocationListener {
                 st.mode == NavMode.ARRIVED -> st.route?.destination?.name.orEmpty()
                 else -> Formatters.formatStepInstruction(this, displayStep)
             }
+            val exitBadgeText = if (!st.isRerouting && st.mode != NavMode.ARRIVED) {
+                val isAr = resources.configuration.locales.get(0)?.language?.equals("ar", ignoreCase = true) == true
+                com.sahl.maps.nav.HighwayExitHelper.formatPhoneBadge(displayStep, isAr)
+            } else null
+            if (!exitBadgeText.isNullOrBlank()) {
+                tvHighwayExitBadge.text = exitBadgeText
+                tvHighwayExitBadge.visibility = View.VISIBLE
+            } else {
+                tvHighwayExitBadge.visibility = View.GONE
+            }
             if (stepAdvanced) {
                 HudCraftAnimator.animateManeuverStepAdvance(
                     maneuverContentRow,
@@ -3963,6 +3979,9 @@ class MainActivity : AppCompatActivity(), LocationListener {
             lastApproachTargetFrac = -1f
             turnApproachProgress.scaleX = 0f
             laneGuidanceRow.visibility = View.GONE
+            prayerEtaPillCard.visibility = View.GONE
+            mosqueOnRouteCard.visibility = View.GONE
+            tvHighwayExitBadge.visibility = View.GONE
             HudCraftAnimator.setAlertBannerVisible(reportAlertCard, visible = false, slideOffsetPx = alertSlidePx)
             HudCraftAnimator.setAlertBannerVisible(fasterRouteCard, visible = false, slideOffsetPx = alertSlidePx)
             HudCraftAnimator.setAlertBannerVisible(incidentBannerCard, visible = false, slideOffsetPx = alertSlidePx)

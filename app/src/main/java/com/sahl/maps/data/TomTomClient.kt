@@ -34,7 +34,8 @@ class TomTomClient {
     data class ReverseGeocodeDetails(
         val place: PlaceResult,
         val speedLimitKmh: Int? = null,
-        val countryCode: String? = null
+        val countryCode: String? = null,
+        val roadClass: com.sahl.maps.nav.RoadClass = com.sahl.maps.nav.RoadClass.UNKNOWN
     )
 
     suspend fun search(
@@ -203,7 +204,9 @@ class TomTomClient {
         lat: Double,
         lon: Double,
         language: String,
-        apiKey: String
+        apiKey: String,
+        headingDeg: Int? = null,
+        vehicleSpeedKmh: Int = 0
     ): Result<ReverseGeocodeDetails> = withContext(Dispatchers.IO) {
         if (apiKey.isBlank()) {
             return@withContext Result.success(
@@ -217,9 +220,15 @@ class TomTomClient {
                 )
             )
         }
-        val url = "https://api.tomtom.com/search/2/reverseGeocode/$lat,$lon.json" +
-            "?key=$apiKey&language=$language&returnSpeedLimit=true"
-        runCatching { parseReverseGeocodeDetails(httpGet(url, connectTimeoutMs = 4_000, readTimeoutMs = 5_000), lat, lon) }
+        val url = buildReverseGeocodeUrl(lat, lon, language, apiKey, headingDeg = headingDeg)
+        runCatching {
+            parseReverseGeocodeDetails(
+                json = httpGet(url, connectTimeoutMs = 4_000, readTimeoutMs = 5_000),
+                lat = lat,
+                lon = lon,
+                vehicleSpeedKmh = vehicleSpeedKmh
+            )
+        }
     }
 
     private fun httpGet(
@@ -443,30 +452,82 @@ class TomTomClient {
             return kotlin.math.round(kmh).toInt().takeIf { it in 5..200 }
         }
 
-        fun parseReverseGeocodeDetails(json: String, lat: Double, lon: Double): ReverseGeocodeDetails {
+        fun buildReverseGeocodeUrl(
+            lat: Double,
+            lon: Double,
+            language: String,
+            apiKey: String,
+            headingDeg: Int? = null
+        ): String {
+            val headingParam = headingDeg?.let { "&heading=${((it % 360) + 360) % 360}" }.orEmpty()
+            return "https://api.tomtom.com/search/2/reverseGeocode/$lat,$lon.json" +
+                "?key=$apiKey&language=$language&returnSpeedLimit=true&returnRoadUse=true$headingParam"
+        }
+
+        fun parseReverseGeocodeDetails(
+            json: String,
+            lat: Double,
+            lon: Double,
+            vehicleSpeedKmh: Int = 0
+        ): ReverseGeocodeDetails {
             val root = JSONObject(json)
             val addresses = root.optJSONArray("addresses")
-            val first = if (addresses != null && addresses.length() > 0) addresses.getJSONObject(0) else null
-            val addr = first?.optJSONObject("address")
-            val freeform = addr?.optString("freeformAddress").orEmpty()
-            val street = addr?.optString("streetNameAndNumber")?.takeIf { it.isNotBlank() }
-                ?: addr?.optString("streetName")?.takeIf { it.isNotBlank() }
-                ?: addr?.optString("municipalitySubdivision")?.takeIf { it.isNotBlank() }
-            val name = street ?: freeform.ifBlank { "${String.format(Locale.US, "%.5f", lat)}, ${String.format(Locale.US, "%.5f", lon)}" }
-            val speedLimitKmh = parseSpeedLimitKmh(addr?.optString("speedLimit"))
-                ?: parseSpeedLimitKmh(first?.optString("speedLimit"))
-            val countryCode = addr?.optString("countryCode")?.trim()?.uppercase(java.util.Locale.ROOT)
-                ?.takeIf { it.length == 2 && it.all(Char::isLetter) }
-            return ReverseGeocodeDetails(
-                place = PlaceResult(
-                    id = "pin:$lat,$lon",
-                    name = name,
-                    address = freeform,
-                    point = GeoPoint(lat, lon)
-                ),
-                speedLimitKmh = speedLimitKmh,
-                countryCode = countryCode
-            )
+            val parsedEntries = buildList {
+                if (addresses != null) {
+                    for (i in 0 until addresses.length()) {
+                        val item = addresses.optJSONObject(i) ?: continue
+                        val addr = item.optJSONObject("address")
+                        val freeform = addr?.optString("freeformAddress").orEmpty()
+                        val street = addr?.optString("streetNameAndNumber")?.takeIf { it.isNotBlank() }
+                            ?: addr?.optString("streetName")?.takeIf { it.isNotBlank() }
+                            ?: addr?.optString("municipalitySubdivision")?.takeIf { it.isNotBlank() }
+                        val name = street ?: freeform.ifBlank {
+                            "${String.format(Locale.US, "%.5f", lat)}, ${String.format(Locale.US, "%.5f", lon)}"
+                        }
+                        val speedLimitKmh = parseSpeedLimitKmh(addr?.optString("speedLimit"))
+                            ?: parseSpeedLimitKmh(item.optString("speedLimit"))
+                        val countryCode = addr?.optString("countryCode")?.trim()?.uppercase(java.util.Locale.ROOT)
+                            ?.takeIf { it.length == 2 && it.all(Char::isLetter) }
+                        val roadUseArr = item.optJSONArray("roadUse") ?: addr?.optJSONArray("roadUse")
+                        val roadUses = buildList {
+                            if (roadUseArr != null) {
+                                for (r in 0 until roadUseArr.length()) {
+                                    roadUseArr.optString(r)?.takeIf { it.isNotBlank() }?.let { add(it) }
+                                }
+                            }
+                        }
+                        val roadClass = com.sahl.maps.nav.RoadClass.fromTomTomRoadUse(roadUses)
+                        add(
+                            ReverseGeocodeDetails(
+                                place = PlaceResult(
+                                    id = "pin:$lat,$lon",
+                                    name = name,
+                                    address = freeform,
+                                    point = GeoPoint(lat, lon)
+                                ),
+                                speedLimitKmh = speedLimitKmh,
+                                countryCode = countryCode,
+                                roadClass = roadClass
+                            )
+                        )
+                    }
+                }
+            }
+            if (parsedEntries.isEmpty()) {
+                return ReverseGeocodeDetails(
+                    place = PlaceResult(
+                        id = "pin:$lat,$lon",
+                        name = "${String.format(Locale.US, "%.5f", lat)}, ${String.format(Locale.US, "%.5f", lon)}",
+                        address = "",
+                        point = GeoPoint(lat, lon)
+                    )
+                )
+            }
+            if (parsedEntries.size > 1 && vehicleSpeedKmh >= com.sahl.maps.nav.SpeedHudPolicy.MOTORWAY_SPEED_KMH) {
+                parsedEntries.firstOrNull { it.roadClass.isExpressway && it.speedLimitKmh != null }?.let { return it }
+                parsedEntries.firstOrNull { !it.roadClass.isServiceOrLocal && it.speedLimitKmh != null }?.let { return it }
+            }
+            return parsedEntries.first()
         }
 
         fun parseReverseGeocodeResponse(json: String, lat: Double, lon: Double): PlaceResult =
@@ -636,7 +697,14 @@ class TomTomClient {
                         }
                     } else emptyList()
                     val signpostText = ins.optString("signpostText", "").trim()
-                    val exitNumber = ins.optString("exitNumber", "").trim()
+                    val rawHighwayExit = ins.optString("exitNumber", "").trim()
+                    val exitNumber = com.sahl.maps.nav.HighwayExitHelper.resolveExitNumber(
+                        explicitExitNumber = rawHighwayExit,
+                        signpostText = signpostText,
+                        instruction = message,
+                        roadNumbers = roadNumbers,
+                        maneuver = maneuver
+                    )
                     steps.add(
                         NavStep(
                             point = pt,

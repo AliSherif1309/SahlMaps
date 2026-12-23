@@ -61,10 +61,8 @@ object CarTemplateDeduplicator {
         )
     }
 
-    fun bucketCameraDistance(meters: Int): Int {
-        val m = meters.coerceAtLeast(0)
-        return if (m >= 200) (m / 50) * 50 else (m / 20) * 20
-    }
+    fun bucketCameraDistance(meters: Int): Int =
+        com.sahl.maps.nav.CameraAlertEngine.stepDistanceMeters(meters)
 
     private fun bucketDistance(meters: Int): Int {
         val m = meters.coerceAtLeast(0)

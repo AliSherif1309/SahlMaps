@@ -383,6 +383,10 @@ class GoogleRoutesClient {
                             val exitNum = if (maneuverKind == ManeuverKind.ROUNDABOUT) {
                                 com.sahl.maps.nav.RoundaboutExitHelper.extractExitNumber(instruction)
                             } else null
+                            val highwayExit = com.sahl.maps.nav.HighwayExitHelper.extractFromInstruction(
+                                instruction = instruction,
+                                maneuver = maneuverKind
+                            )
                             val parsedLanes = parseStepLanes(s.optJSONArray("lanes") ?: navInstr?.optJSONArray("lanes"))
                             steps.add(
                                 NavStep(
@@ -393,7 +397,8 @@ class GoogleRoutesClient {
                                     street = "",
                                     roundaboutExitNumber = exitNum,
                                     lanes = parsedLanes,
-                                    routeOffsetSeconds = offsetSeconds
+                                    routeOffsetSeconds = offsetSeconds,
+                                    exitNumber = highwayExit
                                 )
                             )
                             offsetMeters += stepDist

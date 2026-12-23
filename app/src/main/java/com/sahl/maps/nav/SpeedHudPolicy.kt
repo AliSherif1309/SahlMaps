@@ -1,6 +1,12 @@
 package com.sahl.maps.nav
 
+import com.sahl.maps.data.CameraPin
+import com.sahl.maps.data.CameraType
+import com.sahl.maps.ui.CameraIconRenderer
+import java.util.Locale
+import kotlin.math.abs
 import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.roundToInt
 
 enum class SpeedAlertLevel {
@@ -9,8 +15,64 @@ enum class SpeedAlertLevel {
     OVER_RED
 }
 
+enum class RoadClass {
+    MOTORWAY,
+    TRUNK,
+    PRIMARY,
+    SECONDARY,
+    LOCAL,
+    SERVICE_OR_RAMP,
+    UNKNOWN;
+
+    val isExpressway: Boolean
+        get() = this == MOTORWAY || this == TRUNK
+
+    val isServiceOrLocal: Boolean
+        get() = this == SERVICE_OR_RAMP || this == LOCAL
+
+    companion object {
+        fun fromTomTomRoadUse(roadUses: Collection<String>): RoadClass {
+            if (roadUses.isEmpty()) return UNKNOWN
+            val norm = roadUses.map { it.trim().lowercase(Locale.ROOT) }
+            return when {
+                norm.any { it.contains("limitedaccess") || it.contains("motorway") || it.contains("freeway") } -> MOTORWAY
+                norm.any { it.contains("arterial") || it.contains("trunk") || it.contains("expressway") } -> TRUNK
+                norm.any {
+                    it.contains("ramp") || it.contains("access") || it.contains("terminal") ||
+                        it.contains("service") || it.contains("parking")
+                } -> SERVICE_OR_RAMP
+                norm.any { it.contains("local") || it.contains("rotary") } -> LOCAL
+                else -> UNKNOWN
+            }
+        }
+
+        fun fromOsmHighwayTag(highway: String?): RoadClass {
+            val tag = highway?.trim()?.lowercase(Locale.ROOT).orEmpty()
+            return when (tag) {
+                "motorway" -> MOTORWAY
+                "trunk" -> TRUNK
+                "primary" -> PRIMARY
+                "secondary", "tertiary" -> SECONDARY
+                "motorway_link", "trunk_link", "primary_link", "secondary_link", "tertiary_link", "service" -> SERVICE_OR_RAMP
+                "residential", "unclassified", "living_street" -> LOCAL
+                else -> UNKNOWN
+            }
+        }
+    }
+}
+
+data class RoadSpeedCandidate(
+    val speedLimitKmh: Int,
+    val roadClass: RoadClass,
+    val distanceMeters: Double,
+    val wayBearingDeg: Float? = null,
+    val isBidirectional: Boolean = false,
+    val isAuthoritativeTomTom: Boolean = false
+)
+
 /**
- * Pure speed smoothing and speed-limit alert threshold logic shared by Phone and Android Auto HUDs.
+ * Pure speed smoothing, highway-aware speed-limit resolution, and speed-limit alert threshold logic
+ * shared by Phone and Android Auto HUDs.
  */
 object SpeedHudPolicy {
 
@@ -18,6 +80,168 @@ object SpeedHudPolicy {
     const val SEVERE_OVER_LIMIT_KMH = 15
     const val DEFAULT_SMOOTHING_ALPHA = 0.45f
     const val STATIONARY_SNAP_KMH = 2.0f
+    const val MOTORWAY_SPEED_KMH = 85
+    const val MOTORWAY_LIMIT_FLOOR_KMH = 100
+    const val MAX_ROAD_HEADING_DELTA_DEG = 55f
+    const val MAX_CAMERA_HEADING_DELTA_DEG = 45f
+    const val CAMERA_LIMIT_APPROACH_MAX_M = 650
+    const val CAMERA_LIMIT_CARRYOVER_MS = 60_000L
+    const val EXPRESSWAY_MATCH_MAX_DIST_M = 45.0
+
+    /**
+     * Selects the best road-matched speed limit candidate enforcing:
+     * 1. Heading alignment (rejects cross-streets and opposite carriageways > 55° off heading).
+     * 2. Highway-class preference (when travelling at motorway speed >= 85 km/h, prefers
+     *    matching `MOTORWAY`/`TRUNK` ways over parallel `SERVICE_OR_RAMP`/`LOCAL` ways).
+     * 3. Authoritative TomTom preference over stale OSM `maxspeed` when both match the road.
+     */
+    fun selectBestRoadSpeedLimit(
+        candidates: List<RoadSpeedCandidate>,
+        vehicleSpeedKmh: Int,
+        vehicleBearingDeg: Float,
+        hasValidBearing: Boolean
+    ): RoadSpeedCandidate? {
+        val valid = candidates.filter { it.speedLimitKmh in 20..160 && it.distanceMeters.isFinite() }
+        if (valid.isEmpty()) return null
+
+        val headingFiltered = if (hasValidBearing && vehicleBearingDeg.isFinite()) {
+            valid.filter { cand ->
+                val wb = cand.wayBearingDeg
+                if (wb == null || !wb.isFinite()) {
+                    true
+                } else {
+                    val rawDelta = abs(GeoMath.shortestAngleDelta(vehicleBearingDeg, wb))
+                    val effectiveDelta = if (cand.isBidirectional) min(rawDelta, 180f - rawDelta) else rawDelta
+                    effectiveDelta <= MAX_ROAD_HEADING_DELTA_DEG
+                }
+            }
+        } else {
+            valid
+        }
+        if (headingFiltered.isEmpty()) return null
+
+        val atMotorwaySpeed = vehicleSpeedKmh >= MOTORWAY_SPEED_KMH
+        val pool = if (atMotorwaySpeed) {
+            val expressways = headingFiltered.filter {
+                it.roadClass.isExpressway && it.distanceMeters <= EXPRESSWAY_MATCH_MAX_DIST_M
+            }
+            if (expressways.isNotEmpty()) expressways else headingFiltered
+        } else {
+            headingFiltered
+        }
+
+        return pool.minByOrNull { cand ->
+            var score = cand.distanceMeters.coerceAtLeast(0.0)
+            if (hasValidBearing && vehicleBearingDeg.isFinite() && cand.wayBearingDeg != null && cand.wayBearingDeg.isFinite()) {
+                val rawDelta = abs(GeoMath.shortestAngleDelta(vehicleBearingDeg, cand.wayBearingDeg))
+                val effectiveDelta = if (cand.isBidirectional) min(rawDelta, 180f - rawDelta) else rawDelta
+                score += (effectiveDelta / 10.0) * 6.0
+            }
+            if (atMotorwaySpeed) {
+                score += when (cand.roadClass) {
+                    RoadClass.MOTORWAY -> -40.0
+                    RoadClass.TRUNK -> -25.0
+                    RoadClass.PRIMARY -> -5.0
+                    RoadClass.SERVICE_OR_RAMP -> 60.0
+                    RoadClass.LOCAL -> 50.0
+                    else -> 0.0
+                }
+            }
+            if (cand.isAuthoritativeTomTom) {
+                score -= 15.0
+            }
+            score
+        }
+    }
+
+    /**
+     * Extracts a valid speed limit (km/h) from an approaching speed / average-speed camera ONLY
+     * when its heading aligns with the driver's direction (<= 45°) and it lies within approach range.
+     */
+    fun extractAlignedCameraSpeedLimit(
+        camera: CameraPin?,
+        distanceMeters: Int?,
+        vehicleBearingDeg: Float,
+        hasValidBearing: Boolean
+    ): Int? {
+        if (camera == null) return null
+        if (camera.type != CameraType.SPEED && camera.type != CameraType.AVERAGE_SPEED) return null
+        if (distanceMeters != null && (distanceMeters < 0 || distanceMeters > CAMERA_LIMIT_APPROACH_MAX_M)) {
+            return null
+        }
+        val limit = CameraIconRenderer.extractSpeedLimitKmh(camera.label) ?: return null
+        val camBearing = camera.bearingDeg
+        if (hasValidBearing && vehicleBearingDeg.isFinite() && camBearing != null && camBearing.isFinite()) {
+            val delta = abs(GeoMath.shortestAngleDelta(vehicleBearingDeg, camBearing))
+            if (delta > MAX_CAMERA_HEADING_DELTA_DEG) return null
+        }
+        return limit
+    }
+
+    /**
+     * Reconciles live speed limit sources during navigation and free-drive:
+     * - Protects expressway limits from being overridden by stale OSM `maxspeed` or adjacent
+     *   lower-speed service roads / ramps when travelling at motorway speed.
+     * - Lets an approaching (or recently confirmed) same-heading motorway speed camera (e.g. 120 km/h
+     *   on Doha G-Ring Road) upgrade a stale lower limit (e.g. 100 km/h).
+     * - Prioritizes authoritative TomTom routing speed-limit sections over stale OSM data.
+     */
+    fun resolveEffectiveSpeedLimit(
+        tomtomRouteLimitKmh: Int?,
+        approachingCameraLimitKmh: Int?,
+        recentCameraConfirmedLimitKmh: Int? = null,
+        reverseGeocodeLimitKmh: Int? = null,
+        reverseGeocodeRoadClass: RoadClass = RoadClass.UNKNOWN,
+        osmMaxSpeedKmh: Int? = null,
+        osmRoadClass: RoadClass = RoadClass.UNKNOWN,
+        currentSpeedKmh: Int = 0,
+        previousLimitKmh: Int? = null
+    ): Int? {
+        val routeLimit = tomtomRouteLimitKmh?.takeIf { it in 20..160 }
+        val camLimit = approachingCameraLimitKmh?.takeIf { it in 20..160 }
+        val carriedCamLimit = recentCameraConfirmedLimitKmh?.takeIf { it in 20..160 }
+        val revLimit = reverseGeocodeLimitKmh?.takeIf { it in 20..160 }
+        val osmLimit = osmMaxSpeedKmh?.takeIf { it in 20..160 }
+        val prevLimit = previousLimitKmh?.takeIf { it in 20..160 }
+
+        val onExpressway = currentSpeedKmh >= MOTORWAY_SPEED_KMH ||
+            (routeLimit != null && routeLimit >= 80) ||
+            (camLimit != null && camLimit >= MOTORWAY_LIMIT_FLOOR_KMH)
+
+        if (onExpressway) {
+            // Same-heading motorway camera (e.g. 120 km/h on G-Ring) upgrades stale 100 km/h limits
+            val activeMotorwayCam = camLimit?.takeIf { it >= MOTORWAY_LIMIT_FLOOR_KMH }
+                ?: carriedCamLimit?.takeIf { it >= MOTORWAY_LIMIT_FLOOR_KMH && currentSpeedKmh >= 75 }
+            if (activeMotorwayCam != null) {
+                return if (routeLimit != null && routeLimit >= activeMotorwayCam) routeLimit else activeMotorwayCam
+            }
+            if (routeLimit != null) return routeLimit
+
+            if (revLimit != null) {
+                val isSuspectServiceOverride = reverseGeocodeRoadClass.isServiceOrLocal &&
+                    ((prevLimit != null && prevLimit >= MOTORWAY_LIMIT_FLOOR_KMH && revLimit < prevLimit) ||
+                        (currentSpeedKmh >= MOTORWAY_SPEED_KMH && revLimit <= 60))
+                if (!isSuspectServiceOverride) {
+                    return revLimit
+                }
+                if (prevLimit != null && prevLimit >= 80) return prevLimit
+            }
+
+            if (osmLimit != null && !osmRoadClass.isServiceOrLocal) {
+                if (prevLimit != null && prevLimit >= MOTORWAY_LIMIT_FLOOR_KMH && osmLimit < prevLimit &&
+                    currentSpeedKmh >= MOTORWAY_SPEED_KMH
+                ) {
+                    return prevLimit
+                }
+                return osmLimit
+            }
+
+            return prevLimit ?: revLimit
+        }
+
+        // Non-expressway driving: TomTom routing > approaching same-heading camera > TomTom reverse geocode > OSM > previous
+        return routeLimit ?: camLimit ?: revLimit ?: osmLimit ?: prevLimit
+    }
 
     /**
      * Converts raw GPS speed (m/s) to km/h and applies an exponential moving average (EMA).

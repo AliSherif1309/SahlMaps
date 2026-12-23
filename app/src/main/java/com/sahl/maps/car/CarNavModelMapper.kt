@@ -41,6 +41,12 @@ internal object CarNavModelMapper {
         if (!step?.street.isNullOrBlank()) {
             builder.setRoad(step!!.street)
         }
+        val isArabic = context?.resources?.configuration?.locales?.get(0)?.language?.equals("ar", ignoreCase = true)
+            ?: com.sahl.maps.nav.HighwayExitHelper.inferArabicFromStep(step)
+        val exitCue = com.sahl.maps.nav.HighwayExitHelper.formatCarCue(step, isArabic)
+        if (!exitCue.isNullOrBlank()) {
+            builder.setCue(exitCue)
+        }
         val showLanes = distanceToStepMeters <= 0 || distanceToStepMeters <= LANE_GUIDANCE_VISIBILITY_M
         val validLanes = if (showLanes) {
             step?.lanes?.filter { it.directions.isNotEmpty() }.orEmpty()
