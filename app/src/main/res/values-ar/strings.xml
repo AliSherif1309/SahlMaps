@@ -516,4 +516,25 @@
     <string name="cloud_sync_done_ok">تمت المزامنة. بياناتك محدّثة.</string>
     <string name="cloud_sync_failed">تعذّرت المزامنة. تحقّق من الاتصال وحاول مجددًا.</string>
     <string name="cloud_sync_ok">حسنًا</string>
+
+    <!-- v2.35 Custom Favorite Categories & Google Maps Takeout Import -->
+    <string name="fav_category_general">عام</string>
+    <string name="fav_category_new">فئة جديدة</string>
+    <string name="fav_category_new_hint">أدخل اسم الفئة (مثل: العمل أو الخدمات)</string>
+    <string name="fav_category_empty_filter">لا توجد أماكن مفضّلة في هذه الفئة بعد.</string>
+    <string name="car_lists_action">القوائم</string>
+    <string name="car_lists_title">قوائم المفضّلة</string>
+    <string name="car_lists_empty">لا توجد قوائم مفضّلة مخصّصة بعد</string>
+    <string name="car_list_count_one">مكان واحد</string>
+    <string name="car_list_count_many_fmt">%1$d أماكن</string>
+    <string name="takeout_import_title">استيراد من خرائط جوجل</string>
+    <string name="takeout_import_sub">استيراد ملف Takeout (.zip) أو Saved Places.json أو قوائم .csv</string>
+    <string name="takeout_import_reading">جارٍ قراءة ملف خرائط جوجل…</string>
+    <string name="takeout_import_resolving_fmt">جارٍ تحديد المواقع %1$d / %2$d…</string>
+    <string name="takeout_import_summary_fmt">تم استيراد %1$d · تم تخطّي %2$d مكرّر</string>
+    <string name="takeout_import_summary_unresolved_fmt">تم استيراد %1$d · تم تخطّي %2$d مكرّر · تعذّر تحديد %3$d</string>
+    <string name="takeout_import_categories_fmt">القوائم المضافة: %1$s</string>
+    <string name="takeout_import_nothing_found">لم يُعثر على أماكن صالحة من خرائط جوجل في الملف المختار.</string>
+    <string name="takeout_import_failed_fmt">تعذّر الاستيراد: %1$s</string>
+    <string name="takeout_import_cancelled">تم إلغاء الاستيراد.</string>
 </resources>

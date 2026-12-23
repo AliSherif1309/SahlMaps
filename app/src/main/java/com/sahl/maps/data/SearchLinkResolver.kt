@@ -187,6 +187,23 @@ object SearchLinkResolver {
             }
         }
 
+        // 4c. Google /maps/search/<lat>,<lon> or /maps/place/<lat>,<lon>
+        parsed.path?.let { rawPath ->
+            PLACE_PATH_REGEX.find(rawPath)?.groupValues?.getOrNull(1)?.let { segment ->
+                val decodedSeg = urlDecode(segment).replace('+', ' ').trim()
+                QUERY_COORD_REGEX.matchEntire(decodedSeg)?.let { match ->
+                    validPoint(match.groupValues[1], match.groupValues[2])?.let { pt ->
+                        val inlineLabel = match.groupValues[3].trim().takeIf { it.isNotEmpty() }
+                        return LinkResolution.ExactCoordinate(
+                            point = pt,
+                            label = inlineLabel ?: labelFromQuery,
+                            sourceUrl = urlString
+                        )
+                    }
+                }
+            }
+        }
+
         // 5. Google viewport @lat,lon ONLY if no exact pin/param exists
         AT_COORDS_REGEX.find(decodedFull)?.let { match ->
             validPoint(match.groupValues[1], match.groupValues[2])?.let { pt ->

@@ -44,7 +44,8 @@ class CarFavoritesScreen(
     private val favoritesProvider: () -> List<PlaceResult> = { app.savedPlaces.getFavorites() },
     private val originProvider: () -> GeoPoint? = {
         CarPlaceRowFormatter.resolveValidOrigin(app.navEngine.state.value)
-    }
+    },
+    private val categoryFilter: String? = null
 ) : Screen(carContext) {
 
     internal data class FavoriteEntry(
@@ -105,12 +106,25 @@ class CarFavoritesScreen(
         val origin = originProvider().takeIf { CarPlaceRowFormatter.isValidPoint(it) }
         lastRenderedOrigin = origin
 
-        val entries = prepareFavorites(
-            home = homeProvider(),
-            work = workProvider(),
-            favorites = favoritesProvider(),
-            maxItems = maxItems
-        )
+        val allFavorites = favoritesProvider()
+        val activeFilter = categoryFilter?.trim()?.takeIf { it.isNotEmpty() }
+        val entries = if (activeFilter != null) {
+            prepareFavorites(
+                home = null,
+                work = null,
+                favorites = allFavorites.filter {
+                    it.effectiveFavoriteCategory.equals(activeFilter, ignoreCase = true)
+                },
+                maxItems = maxItems
+            )
+        } else {
+            prepareFavorites(
+                home = homeProvider(),
+                work = workProvider(),
+                favorites = allFavorites,
+                maxItems = maxItems
+            )
+        }
 
         val listBuilder = ItemList.Builder()
             .setNoItemsMessage(carContext.getString(R.string.car_no_favorites))
@@ -144,24 +158,58 @@ class CarFavoritesScreen(
             listBuilder.addItem(row)
         }
 
-        val actionStrip = ActionStrip.Builder()
-            .addAction(
-                Action.Builder()
-                    .setTitle(carContext.getString(R.string.car_recents_label))
-                    .setIcon(CarIconCache.get(carContext, R.drawable.ic_recent_clock))
-                    .setOnClickListener {
-                        screenManager.push(CarRecentsScreen(carContext, app, fromFavorites = true))
-                    }
-                    .build()
-            )
-            .build()
-
-        return ListTemplate.Builder()
-            .setTitle(carContext.getString(R.string.car_favorites_label))
+        val templateBuilder = ListTemplate.Builder()
+            .setTitle(activeFilter ?: carContext.getString(R.string.car_favorites_label))
             .setHeaderAction(Action.BACK)
-            .setActionStrip(actionStrip)
             .setSingleList(listBuilder.build())
-            .build()
+
+        if (activeFilter == null) {
+            val hasCustomCategories = CarFavoriteCategoriesScreen
+                .prepareCategories(allFavorites, maxItems = 1)
+                .isNotEmpty()
+            val stripBuilder = ActionStrip.Builder()
+            if (hasCustomCategories) {
+                // Car App Library ListTemplate ActionStrip allows at most 1 custom title across up to 2 actions:
+                // keep titled "Lists" action + icon-only Recents button so ActionsConstraints never throws.
+                stripBuilder.addAction(
+                    Action.Builder()
+                        .setTitle(carContext.getString(R.string.car_lists_action))
+                        .setIcon(CarIconCache.get(carContext, R.drawable.ic_lists))
+                        .setOnClickListener {
+                            screenManager.push(
+                                CarFavoriteCategoriesScreen(
+                                    carContext = carContext,
+                                    app = app,
+                                    favoritesProvider = favoritesProvider,
+                                    originProvider = originProvider
+                                )
+                            )
+                        }
+                        .build()
+                )
+                stripBuilder.addAction(
+                    Action.Builder()
+                        .setIcon(CarIconCache.get(carContext, R.drawable.ic_recent_clock))
+                        .setOnClickListener {
+                            screenManager.push(CarRecentsScreen(carContext, app, fromFavorites = true))
+                        }
+                        .build()
+                )
+            } else {
+                stripBuilder.addAction(
+                    Action.Builder()
+                        .setTitle(carContext.getString(R.string.car_recents_label))
+                        .setIcon(CarIconCache.get(carContext, R.drawable.ic_recent_clock))
+                        .setOnClickListener {
+                            screenManager.push(CarRecentsScreen(carContext, app, fromFavorites = true))
+                        }
+                        .build()
+                )
+            }
+            templateBuilder.setActionStrip(stripBuilder.build())
+        }
+
+        return templateBuilder.build()
     }
 
     internal companion object {

@@ -884,6 +884,19 @@ class FederatedSearchEngine(
             parseNominatimResponse(httpGetJson(base + buildNominatimQuery(query, near, countryCode)))
         }
 
+        internal suspend fun searchGooglePlacesText(
+            context: Context,
+            query: String,
+            near: GeoPoint?,
+            language: String,
+            apiKey: String
+        ): List<PlaceResult> {
+            val appContext = context.applicationContext
+            val packageName = appContext.packageName
+            val certSha1 = readSigningCertSha1(appContext, packageName)
+            return fetchGooglePlacesNew(query, near, language, apiKey, packageName, certSha1)
+        }
+
         private suspend fun fetchGooglePlacesNew(
             query: String,
             near: GeoPoint?,

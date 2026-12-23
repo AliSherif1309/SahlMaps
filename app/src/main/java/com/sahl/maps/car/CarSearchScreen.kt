@@ -83,49 +83,19 @@ class CarSearchScreen(
         return Formatters.formatDistance(carContext, meters)
     }
 
-    private fun buildInitialShortcuts(): List<ShortcutItem> {
-        val seen = HashSet<String>()
-        return buildList {
-            app.savedPlaces.home?.let { home ->
-                if (seen.add(home.id)) {
-                    add(ShortcutItem(
-                        title = "${carContext.getString(R.string.chip_home)} · ${home.name}",
-                        subtitle = formatShortcutSubtitle(distanceTextFor(home), home.address),
-                        place = home
-                    ))
+    private fun buildInitialShortcuts(): List<ShortcutItem> =
+        buildEmptySearchShortcuts(
+            home = app.savedPlaces.home,
+            work = app.savedPlaces.work,
+            recents = app.savedPlaces.getRecents(),
+            favorites = app.savedPlaces.getFavorites(),
+            distanceFormatter = { distanceTextFor(it) },
+            categoryLabelFormatter = { fav ->
+                fav.effectiveFavoriteCategory.ifBlank {
+                    carContext.getString(com.sahl.maps.ui.placeCategoryLabelRes(fav.savedCategory))
                 }
             }
-            app.savedPlaces.work?.let { work ->
-                if (seen.add(work.id)) {
-                    add(ShortcutItem(
-                        title = "${carContext.getString(R.string.chip_work)} · ${work.name}",
-                        subtitle = formatShortcutSubtitle(distanceTextFor(work), work.address),
-                        place = work
-                    ))
-                }
-            }
-            app.savedPlaces.getFavorites().forEach { fav ->
-                if (seen.add(fav.id)) {
-                    val catLabel = carContext.getString(com.sahl.maps.ui.placeCategoryLabelRes(fav.savedCategory))
-                    val addr = fav.address.ifBlank { catLabel }
-                    add(ShortcutItem(
-                        title = fav.displayTitle,
-                        subtitle = formatShortcutSubtitle(distanceTextFor(fav), "$catLabel · $addr"),
-                        place = fav
-                    ))
-                }
-            }
-            app.savedPlaces.getRecents().forEach { rec ->
-                if (seen.add(rec.id)) {
-                    add(ShortcutItem(
-                        title = rec.displayTitle,
-                        subtitle = formatShortcutSubtitle(distanceTextFor(rec), rec.address),
-                        place = rec
-                    ))
-                }
-            }
-        }
-    }
+        )
 
     override fun onGetTemplate(): Template {
         val listLimit = runCatching {
@@ -236,6 +206,52 @@ class CarSearchScreen(
 
     internal companion object {
         internal const val MAX_ITEMS = 6
+
+        /**
+         * Builds Android Auto empty-search suggestions: strictly excludes Home and Work
+         * (already pinned in Favorites) so slots go to actual recent searches and saved places.
+         */
+        internal fun buildEmptySearchShortcuts(
+            home: PlaceResult?,
+            work: PlaceResult?,
+            recents: List<PlaceResult>,
+            favorites: List<PlaceResult>,
+            distanceFormatter: (PlaceResult) -> String?,
+            categoryLabelFormatter: (PlaceResult) -> String
+        ): List<ShortcutItem> {
+            val filteredRecents = com.sahl.maps.data.SavedPlacesStore.filterExcludingHomeAndWork(recents, home, work)
+            val filteredFavorites = com.sahl.maps.data.SavedPlacesStore.filterExcludingHomeAndWork(favorites, home, work)
+            val addedPlaces = ArrayList<PlaceResult>()
+            return buildList {
+                filteredRecents.forEach { rec ->
+                    if (addedPlaces.none { com.sahl.maps.data.SavedPlacesStore.samePlace(it, rec) }) {
+                        addedPlaces.add(rec)
+                        add(
+                            ShortcutItem(
+                                title = rec.displayTitle,
+                                subtitle = formatShortcutSubtitle(distanceFormatter(rec), rec.address),
+                                place = rec
+                            )
+                        )
+                    }
+                }
+                filteredFavorites.forEach { fav ->
+                    if (addedPlaces.none { com.sahl.maps.data.SavedPlacesStore.samePlace(it, fav) }) {
+                        addedPlaces.add(fav)
+                        val catLabel = categoryLabelFormatter(fav)
+                        val addr = fav.address.ifBlank { catLabel }
+                        val detail = if (addr.equals(catLabel, ignoreCase = true)) catLabel else "$catLabel \u00b7 $addr"
+                        add(
+                            ShortcutItem(
+                                title = fav.displayTitle,
+                                subtitle = formatShortcutSubtitle(distanceFormatter(fav), detail),
+                                place = fav
+                            )
+                        )
+                    }
+                }
+            }
+        }
 
         internal fun formatShortcutSubtitle(distanceText: String?, address: String): String {
             val dist = distanceText?.trim().orEmpty()

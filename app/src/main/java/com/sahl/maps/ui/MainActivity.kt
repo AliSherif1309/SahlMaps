@@ -403,6 +403,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
     private enum class PlacesTab { RECENT, FAVORITES, CATEGORIES }
     private var activePlacesTab: PlacesTab = PlacesTab.RECENT
     private var selectedCategoryFilter: PlaceCategory? = null
+    private var selectedFavoriteCategoryFilter: String? = null
     private val commutePeekLimiter = com.sahl.maps.nav.CommutePeekLimiter()
 
     private val voiceSearchLauncher = registerForActivityResult(
@@ -1885,7 +1886,12 @@ class MainActivity : AppCompatActivity(), LocationListener {
 
     private fun refreshOverlayRecents() {
         searchOverlayRecentsList.removeAllViews()
-        val hasRecents = app.savedPlaces.getRecents().isNotEmpty()
+        val overlayRecents = SavedPlacesStore.filterExcludingHomeAndWork(
+            app.savedPlaces.getRecents(),
+            app.savedPlaces.home,
+            app.savedPlaces.work
+        )
+        val hasRecents = overlayRecents.isNotEmpty()
         searchOverlayRecentsHeader.visibility =
             if (activePlacesTab == PlacesTab.RECENT && hasRecents) View.VISIBLE else View.GONE
         btnClearAllRecents.text = getString(R.string.clear_history_short)
@@ -2274,7 +2280,16 @@ class MainActivity : AppCompatActivity(), LocationListener {
 
         when (activePlacesTab) {
             PlacesTab.RECENT -> {
-                val recents = app.savedPlaces.getRecents()
+                val rawRecents = app.savedPlaces.getRecents()
+                val recents = if (inOverlay) {
+                    SavedPlacesStore.filterExcludingHomeAndWork(
+                        rawRecents,
+                        app.savedPlaces.home,
+                        app.savedPlaces.work
+                    )
+                } else {
+                    rawRecents
+                }
                 if (recents.isEmpty()) {
                     container.addView(buildPlacesEmptyCard(pal, R.drawable.ic_pin, R.string.no_recent_places))
                     return
@@ -2332,19 +2347,72 @@ class MainActivity : AppCompatActivity(), LocationListener {
             }
 
             PlacesTab.FAVORITES -> {
-                container.addView(buildHomeWorkPinnedRow(pal, onSelectPlace))
-                val favorites = app.savedPlaces.getFavorites()
+                if (!inOverlay) {
+                    container.addView(buildHomeWorkPinnedRow(pal, onSelectPlace))
+                }
+                val rawFavorites = app.savedPlaces.getFavorites()
+                val baseFavorites = if (inOverlay) {
+                    SavedPlacesStore.filterExcludingHomeAndWork(
+                        rawFavorites,
+                        app.savedPlaces.home,
+                        app.savedPlaces.work
+                    )
+                } else {
+                    rawFavorites
+                }
+                val customCategoryCounts = linkedMapOf<String, Int>().apply {
+                    val canonical = linkedMapOf<String, String>()
+                    val byLower = linkedMapOf<String, Int>()
+                    baseFavorites.forEach { fav ->
+                        val cat = fav.effectiveFavoriteCategory
+                        if (cat.isNotEmpty()) {
+                            val key = cat.lowercase(Locale.ROOT)
+                            canonical.putIfAbsent(key, cat)
+                            byLower[key] = (byLower[key] ?: 0) + 1
+                        }
+                    }
+                    canonical.entries
+                        .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.value })
+                        .forEach { (k, label) -> put(label, byLower[k] ?: 0) }
+                }
+                val activeCustomFilter = selectedFavoriteCategoryFilter
+                if (activeCustomFilter != null &&
+                    customCategoryCounts.keys.none { it.equals(activeCustomFilter, ignoreCase = true) }
+                ) {
+                    selectedFavoriteCategoryFilter = null
+                }
+                if (customCategoryCounts.isNotEmpty()) {
+                    container.addView(
+                        buildCustomFavoriteCategoryStrip(
+                            pal = pal,
+                            inOverlay = inOverlay,
+                            categoryCounts = customCategoryCounts,
+                            totalCount = baseFavorites.size
+                        )
+                    )
+                }
+                val favorites = selectedFavoriteCategoryFilter?.let { filter ->
+                    baseFavorites.filter { it.effectiveFavoriteCategory.equals(filter, ignoreCase = true) }
+                } ?: baseFavorites
                 if (favorites.isEmpty()) {
-                    container.addView(buildPlacesEmptyCard(pal, R.drawable.ic_star, R.string.no_favorites_yet))
+                    val emptyMsg = if (selectedFavoriteCategoryFilter != null) {
+                        R.string.fav_category_empty_filter
+                    } else {
+                        R.string.no_favorites_yet
+                    }
+                    container.addView(buildPlacesEmptyCard(pal, R.drawable.ic_star, emptyMsg))
                     return
                 }
                 favorites.forEachIndexed { idx, place ->
+                    val displayCategory = place.effectiveFavoriteCategory.ifBlank {
+                        getString(placeCategoryLabelRes(place.savedCategory))
+                    }
                     val row = buildPlaceRow(
                         place = place,
                         isFav = true,
                         onQuickRoute = { onQuickRoute(place) },
                         categoryIconRes = placeCategoryIconRes(place.savedCategory),
-                        categoryLabel = getString(placeCategoryLabelRes(place.savedCategory)),
+                        categoryLabel = displayCategory,
                         onEdit = {
                             showSaveEditPlaceSheet(place) {
                                 refreshRecents()
@@ -2363,18 +2431,30 @@ class MainActivity : AppCompatActivity(), LocationListener {
 
             PlacesTab.CATEGORIES -> {
                 container.addView(buildCategoryFilterStrip(pal, inOverlay))
-                val filtered = app.savedPlaces.getFavoritesByCategory(selectedCategoryFilter)
+                val rawFiltered = app.savedPlaces.getFavoritesByCategory(selectedCategoryFilter)
+                val filtered = if (inOverlay) {
+                    SavedPlacesStore.filterExcludingHomeAndWork(
+                        rawFiltered,
+                        app.savedPlaces.home,
+                        app.savedPlaces.work
+                    )
+                } else {
+                    rawFiltered
+                }
                 if (filtered.isEmpty()) {
                     container.addView(buildPlacesEmptyCard(pal, R.drawable.ic_pin, R.string.no_category_places))
                     return
                 }
                 filtered.forEachIndexed { idx, place ->
+                    val displayCategory = place.effectiveFavoriteCategory.ifBlank {
+                        getString(placeCategoryLabelRes(place.savedCategory))
+                    }
                     val row = buildPlaceRow(
                         place = place,
                         isFav = true,
                         onQuickRoute = { onQuickRoute(place) },
                         categoryIconRes = placeCategoryIconRes(place.savedCategory),
-                        categoryLabel = getString(placeCategoryLabelRes(place.savedCategory)),
+                        categoryLabel = displayCategory,
                         onEdit = {
                             showSaveEditPlaceSheet(place) {
                                 refreshRecents()
@@ -2539,6 +2619,86 @@ class MainActivity : AppCompatActivity(), LocationListener {
         }
     }
 
+    private fun buildCustomFavoriteCategoryStrip(
+        pal: SahlUiPalette,
+        inOverlay: Boolean,
+        categoryCounts: Map<String, Int>,
+        totalCount: Int
+    ): View {
+        val scroll = android.widget.HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            overScrollMode = View.OVER_SCROLL_NEVER
+        }
+        val strip = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(this@MainActivity, 2f), 0, dp(this@MainActivity, 8f))
+        }
+        fun addFilterChip(categoryValue: String?, label: String, count: Int) {
+            val selected = if (categoryValue == null) {
+                selectedFavoriteCategoryFilter == null
+            } else {
+                selectedFavoriteCategoryFilter?.equals(categoryValue, ignoreCase = true) == true
+            }
+            val fg = when {
+                selected && pal.isDark -> 0xFF091E18.toInt()
+                selected -> 0xFFFFFFFF.toInt()
+                else -> pal.textPrimary
+            }
+            val chip = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                background = roundedDrawable(
+                    fillColor = when {
+                        selected && pal.isDark -> 0xFFE5BC54.toInt()
+                        selected -> 0xFF0B5D4B.toInt()
+                        pal.isDark -> 0xFF0E2A22.toInt()
+                        else -> pal.innerBg
+                    },
+                    radiusDp = 16f,
+                    context = this@MainActivity,
+                    strokeColor = if (selected) 0x00000000 else pal.hairline,
+                    strokeDp = 1f
+                )
+                setPadding(
+                    dp(this@MainActivity, 11f),
+                    dp(this@MainActivity, 6f),
+                    dp(this@MainActivity, 11f),
+                    dp(this@MainActivity, 6f)
+                )
+                attachSahlPressSpring()
+                addView(TextView(this@MainActivity).apply {
+                    text = "$label ($count)"
+                    setTextColor(fg)
+                    textSize = 12f
+                    setTypeface(typeface, Typeface.BOLD)
+                    maxLines = 1
+                })
+                setOnClickListener {
+                    it.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                    selectedFavoriteCategoryFilter = categoryValue
+                    refreshRecents()
+                    if (inOverlay || searchOverlay.visibility == View.VISIBLE) {
+                        refreshOverlayRecents()
+                    }
+                }
+            }
+            strip.addView(chip, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                marginEnd = dp(this@MainActivity, 6f)
+            })
+        }
+
+        addFilterChip(null, getString(R.string.cat_all), totalCount)
+        categoryCounts.forEach { (catName, count) ->
+            addFilterChip(catName, catName, count)
+        }
+        scroll.addView(strip)
+        return scroll
+    }
+
     private fun buildCategoryFilterStrip(pal: SahlUiPalette, inOverlay: Boolean): View {
         val counts = app.savedPlaces.countByCategory()
         val total = counts.values.sum()
@@ -2656,6 +2816,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
 
     /**
      * Sleek Sahl Bottom Sheet to save or edit a Favorite place with custom nickname,
+     * custom list/category picker (existing categories or inline new category input),
      * category icon chips, and optional note. Never uses AlertDialog.
      */
     private fun showSaveEditPlaceSheet(place: PlaceResult, onSaved: (() -> Unit)? = null) {
@@ -2664,6 +2825,15 @@ class MainActivity : AppCompatActivity(), LocationListener {
         val existing = app.savedPlaces.findFavorite(place)
         val initial = existing ?: place
         var pickedCategory = initial.savedCategory
+        var pickedCustomCategory = initial.effectiveFavoriteCategory
+        var creatingNewCategory = false
+
+        val existingCustomCategories = linkedSetOf<String>().apply {
+            addAll(app.savedPlaces.getCustomCategories())
+            if (pickedCustomCategory.isNotEmpty() && none { it.equals(pickedCustomCategory, ignoreCase = true) }) {
+                add(pickedCustomCategory)
+            }
+        }.toList()
 
         val nameInput = EditText(this).apply {
             setText(initial.customName ?: "")
@@ -2678,6 +2848,19 @@ class MainActivity : AppCompatActivity(), LocationListener {
             textAlignment = View.TEXT_ALIGNMENT_VIEW_START
         }
 
+        val newCategoryInput = EditText(this).apply {
+            hint = getString(R.string.fav_category_new_hint)
+            setTextColor(pal.textPrimary)
+            setHintTextColor(pal.textSecondary)
+            textSize = 14f
+            maxLines = 1
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_WORDS
+            background = roundedDrawable(pal.innerBg, 12f, this@MainActivity, pal.hairline, 1f)
+            setPadding(dp(this@MainActivity, 12f), dp(this@MainActivity, 10f), dp(this@MainActivity, 12f), dp(this@MainActivity, 10f))
+            textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+            visibility = View.GONE
+        }
+
         val noteInput = EditText(this).apply {
             setText(initial.note ?: "")
             hint = getString(R.string.note_hint)
@@ -2690,6 +2873,91 @@ class MainActivity : AppCompatActivity(), LocationListener {
             setPadding(dp(this@MainActivity, 12f), dp(this@MainActivity, 10f), dp(this@MainActivity, 12f), dp(this@MainActivity, 10f))
             textAlignment = View.TEXT_ALIGNMENT_VIEW_START
         }
+
+        val customCategoryStrip = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(this@MainActivity, 4f), 0, dp(this@MainActivity, 6f))
+        }
+
+        fun renderCustomCategoryChips() {
+            customCategoryStrip.removeAllViews()
+            fun addCustomChip(label: String, selected: Boolean, onTap: () -> Unit) {
+                val fg = when {
+                    selected && pal.isDark -> 0xFF091E18.toInt()
+                    selected -> 0xFFFFFFFF.toInt()
+                    else -> pal.textPrimary
+                }
+                val chip = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    background = roundedDrawable(
+                        fillColor = when {
+                            selected && pal.isDark -> 0xFFE5BC54.toInt()
+                            selected -> 0xFF0B5D4B.toInt()
+                            pal.isDark -> 0xFF0E2A22.toInt()
+                            else -> pal.innerBg
+                        },
+                        radiusDp = 16f,
+                        context = this@MainActivity,
+                        strokeColor = if (selected) 0x00000000 else pal.hairline,
+                        strokeDp = 1f
+                    )
+                    setPadding(dp(this@MainActivity, 11f), dp(this@MainActivity, 7f), dp(this@MainActivity, 11f), dp(this@MainActivity, 7f))
+                    attachSahlPressSpring()
+                    addView(TextView(this@MainActivity).apply {
+                        text = label
+                        setTextColor(fg)
+                        textSize = 12f
+                        setTypeface(typeface, Typeface.BOLD)
+                        maxLines = 1
+                    })
+                    setOnClickListener {
+                        it.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                        onTap()
+                    }
+                }
+                customCategoryStrip.addView(chip, LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    marginEnd = dp(this@MainActivity, 6f)
+                })
+            }
+
+            addCustomChip(
+                label = getString(R.string.fav_category_general),
+                selected = !creatingNewCategory && pickedCustomCategory.isEmpty()
+            ) {
+                creatingNewCategory = false
+                pickedCustomCategory = ""
+                newCategoryInput.visibility = View.GONE
+                renderCustomCategoryChips()
+            }
+
+            existingCustomCategories.forEach { catName ->
+                addCustomChip(
+                    label = catName,
+                    selected = !creatingNewCategory && pickedCustomCategory.equals(catName, ignoreCase = true)
+                ) {
+                    creatingNewCategory = false
+                    pickedCustomCategory = catName
+                    newCategoryInput.visibility = View.GONE
+                    renderCustomCategoryChips()
+                }
+            }
+
+            addCustomChip(
+                label = getString(R.string.fav_category_new),
+                selected = creatingNewCategory
+            ) {
+                creatingNewCategory = true
+                newCategoryInput.visibility = View.VISIBLE
+                newCategoryInput.requestFocus()
+                renderCustomCategoryChips()
+            }
+        }
+        renderCustomCategoryChips()
 
         val categoryStrip = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -2781,6 +3049,24 @@ class MainActivity : AppCompatActivity(), LocationListener {
                 bottomMargin = dp(this@MainActivity, 12f)
             })
             addView(TextView(this@MainActivity).apply {
+                text = getString(R.string.car_lists_title)
+                setTextColor(pal.textPrimary)
+                textSize = 12.5f
+                setTypeface(typeface, Typeface.BOLD)
+                textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+                setPadding(0, 0, 0, dp(this@MainActivity, 4f))
+            })
+            addView(android.widget.HorizontalScrollView(this@MainActivity).apply {
+                isHorizontalScrollBarEnabled = false
+                overScrollMode = View.OVER_SCROLL_NEVER
+                addView(customCategoryStrip)
+            }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(this@MainActivity, 8f)
+            })
+            addView(newCategoryInput, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(this@MainActivity, 12f)
+            })
+            addView(TextView(this@MainActivity).apply {
                 text = getString(R.string.category_label)
                 setTextColor(pal.textPrimary)
                 textSize = 12.5f
@@ -2814,11 +3100,17 @@ class MainActivity : AppCompatActivity(), LocationListener {
                 minHeight = dp(this@MainActivity, 48f)
                 attachSahlPressSpring()
                 setOnClickListener {
+                    val resolvedFavoriteCategory = if (creatingNewCategory) {
+                        newCategoryInput.text?.toString()?.trim().orEmpty()
+                    } else {
+                        pickedCustomCategory.trim()
+                    }
                     app.savedPlaces.saveOrUpdateFavorite(
                         place = initial,
                         customName = nameInput.text?.toString(),
                         category = pickedCategory,
-                        note = noteInput.text?.toString()
+                        note = noteInput.text?.toString(),
+                        favoriteCategory = resolvedFavoriteCategory
                     )
                     Toast.makeText(this@MainActivity, R.string.saved_to_favorites, Toast.LENGTH_SHORT).show()
                     sheet.dismiss()
@@ -2846,7 +3138,12 @@ class MainActivity : AppCompatActivity(), LocationListener {
                 })
             }
         }
-        sheet.setContentView(root)
+        val scrollWrapper = android.widget.ScrollView(this).apply {
+            isVerticalScrollBarEnabled = false
+            addView(root)
+        }
+        sheet.setContentView(scrollWrapper)
+        sheet.window?.let { com.aly.typography.ArabicFonts.watch(it) }
         sheet.show()
     }
 

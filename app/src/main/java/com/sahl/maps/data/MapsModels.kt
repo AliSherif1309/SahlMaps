@@ -32,6 +32,7 @@ data class PlaceResult(
     val brand: String? = null,
     val customName: String? = null,
     val savedCategory: PlaceCategory = PlaceCategory.FAVORITES,
+    val favoriteCategory: String = "",
     val note: String? = null,
     val visitCount: Int = 0,
     val lastVisitedAt: Long = 0L,
@@ -39,6 +40,9 @@ data class PlaceResult(
 ) {
     val displayTitle: String
         get() = customName?.takeIf { it.isNotBlank() } ?: name
+
+    val effectiveFavoriteCategory: String
+        get() = favoriteCategory.trim()
 }
 
 data class ParkedCar(
