@@ -93,7 +93,7 @@
     <string name="roundabout_exit_fmt">المخرج %1$d</string>
     <string name="notif_mute">كتم</string>
     <string name="notif_unmute">تشغيل الصوت</string>
-    <string name="theme_auto">تلقائي (موصى به)</string>
+    <string name="theme_auto">تلقائي</string>
     <string name="recenter_pill">توسيط</string>
     <string name="compass_north">إعادة للشمال</string>
     <string name="route_overview">نظرة عامة</string>
@@ -338,6 +338,13 @@
     <string name="car_no_places">لا توجد أماكن قريبة</string>
     <string name="car_no_turns">لا توجد منعطفات قادمة</string>
     <string name="car_arrived_title">وصلت إلى وجهتك</string>
+    <string name="car_arrived_header">وصلت بالسلامة</string>
+    <string name="car_arrived_header_fmt">وصلت · %1$s</string>
+    <string name="car_action_save_parking">حفظ الركنة</string>
+    <string name="car_action_parking">مواقف</string>
+    <string name="car_action_favorite">مفضلة</string>
+    <string name="car_action_done">إنهاء</string>
+    <string name="car_gantry_continue">استمر</string>
     <string name="tab_recent">السجل</string>
     <string name="tab_favorites">المفضلة</string>
     <string name="tab_categories">التصنيفات</string>

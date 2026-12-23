@@ -61,7 +61,7 @@ class SahlMapStylesTest {
         )
         val obj = JSONObject(json)
         assertEquals("Sahl Daylight Cream", obj.getString("name"))
-        for (hex in listOf("#E9DFCB", "#E4D7BE", "#C3DEC0", "#B5D6B2", "#A4D2E8", "#DDD3C0", "#FCF9F2", "#7D7362", "#A89E8B", "#10241E")) {
+        for (hex in listOf("#D6C4A0", "#CCBA94", "#9EC496", "#8DB685", "#7EBAD9", "#C2B08C", "#F5F1E8", "#B5A382", "#10241E")) {
             assertTrue("Missing Qatar Desert Day color $hex", json.contains(hex))
         }
         val roadLabels = (0 until obj.getJSONArray("layers").length())
@@ -184,7 +184,7 @@ class SahlMapStylesTest {
         assertEquals("Sahl TomTom Main", obj.getString("name"))
         val url = obj.getJSONObject("sources").getJSONObject("tomtom-base").getJSONArray("tiles").getString(0)
         assertTrue(url.contains("api.tomtom.com/map/1/tile/basic/main"))
-        assertTrue(dayJson.contains("#E9DFCB"))
+        assertTrue(dayJson.contains("#D6C4A0"))
     }
 
     @Test

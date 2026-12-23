@@ -1,5 +1,6 @@
 package com.sahl.maps.car
 
+import android.content.Context
 import android.graphics.Color
 import android.os.Handler
 import android.os.Looper
@@ -219,24 +220,10 @@ class CarNavigationScreen(
             } else null
             builder.setDestinationTravelEstimate(CarNavModelMapper.buildDestinationEstimate(st, tripText = tripHint))
         } else if (st.mode == NavMode.ARRIVED) {
-            val destName = st.tripSummary?.destinationName ?: st.route?.destination?.name.orEmpty()
-            val stats = st.tripSummary?.let { s ->
-                "${Formatters.formatDistance(carContext, s.distanceMeters)} · ${Formatters.formatDuration(carContext, s.elapsedSeconds)}"
-            }.orEmpty()
-            val msgText = buildString {
-                if (destName.isNotBlank()) append(destName)
-                if (stats.isNotBlank()) {
-                    if (isNotEmpty()) append(" · ")
-                    append(stats)
-                }
-                if (!st.isSimulating) {
-                    if (isNotEmpty()) append("\n")
-                    append(carContext.getString(R.string.parked_car_saved_short))
-                }
-            }
-            val msgInfo = MessageInfo.Builder(carContext.getString(R.string.car_arrived_title))
+            val arrival = buildArrivalCardContent(carContext, st, app.savedPlaces)
+            val msgInfo = MessageInfo.Builder(arrival.title)
                 .apply {
-                    if (msgText.isNotBlank()) setText(msgText)
+                    if (arrival.text.isNotBlank()) setText(arrival.text)
                     setImage(CarIconCache.get(carContext, R.drawable.ic_maneuver_arrive))
                 }
                 .build()
@@ -444,9 +431,23 @@ class CarNavigationScreen(
                 )
             }
             NavMode.ARRIVED -> {
+                val dest = st.route?.destination
                 builder.addAction(
                     Action.Builder()
-                        .setTitle(carContext.getString(R.string.find_parking))
+                        .setTitle(carContext.getString(R.string.car_action_save_parking))
+                        .setIcon(CarIconCache.get(carContext, R.drawable.ic_pin))
+                        .setOnClickListener {
+                            val label = st.tripSummary?.destinationName
+                                ?.takeIf { it.isNotBlank() }
+                                ?: dest?.name.orEmpty()
+                            app.navEngine.saveParkedCarHere(label)
+                            CarToast.makeText(carContext, R.string.parked_car_saved_short, CarToast.LENGTH_SHORT).show()
+                        }
+                        .build()
+                )
+                builder.addAction(
+                    Action.Builder()
+                        .setTitle(carContext.getString(R.string.car_action_parking))
                         .setIcon(CarIconCache.get(carContext, R.drawable.ic_parking))
                         .setOnClickListener {
                             screenManager.push(
@@ -460,8 +461,22 @@ class CarNavigationScreen(
                         }
                         .build()
                 )
+                if (dest != null && !isDestinationAlreadySaved(dest, app.savedPlaces)) {
+                    builder.addAction(
+                        Action.Builder()
+                            .setTitle(carContext.getString(R.string.car_action_favorite))
+                            .setIcon(CarIconCache.get(carContext, R.drawable.ic_star))
+                            .setOnClickListener {
+                                app.savedPlaces.saveOrUpdateFavorite(dest)
+                                CarToast.makeText(carContext, R.string.saved_to_favorites, CarToast.LENGTH_SHORT).show()
+                                safeInvalidate()
+                            }
+                            .build()
+                    )
+                }
                 builder.addAction(
                     Action.Builder()
+                        .setTitle(carContext.getString(R.string.car_action_done))
                         .setIcon(CarIconCache.get(carContext, R.drawable.ic_close))
                         .setOnClickListener { app.navEngine.stopNavigation() }
                         .build()
@@ -741,6 +756,110 @@ class CarNavigationScreen(
         private const val ALERT_ID_CAMERA = 104
         private const val ALERT_ID_JAM = 105
 
+        internal data class ArrivalCardContent(
+            val title: String,
+            val text: String
+        )
+
+        internal fun isDestinationAlreadySaved(
+            dest: com.sahl.maps.data.PlaceResult?,
+            savedPlaces: com.sahl.maps.data.SavedPlacesStore?
+        ): Boolean {
+            if (dest == null || savedPlaces == null) return false
+            if (savedPlaces.home?.let { com.sahl.maps.data.SavedPlacesStore.samePlace(dest, it) } == true) return true
+            if (savedPlaces.work?.let { com.sahl.maps.data.SavedPlacesStore.samePlace(dest, it) } == true) return true
+            return savedPlaces.isFavorite(dest)
+        }
+
+        internal fun buildArrivalCardContent(
+            context: Context,
+            st: NavState,
+            savedPlaces: com.sahl.maps.data.SavedPlacesStore? = null
+        ): ArrivalCardContent {
+            val dest = st.route?.destination
+            val rawName = (st.tripSummary?.destinationName?.takeIf { it.isNotBlank() } ?: dest?.name.orEmpty()).trim()
+            val rawAddress = dest?.address.orEmpty().trim()
+
+            val shortHeaderLabel: String? = when {
+                dest != null && savedPlaces?.home?.let { com.sahl.maps.data.SavedPlacesStore.samePlace(dest, it) } == true ->
+                    context.getString(R.string.chip_home)
+                dest != null && savedPlaces?.work?.let { com.sahl.maps.data.SavedPlacesStore.samePlace(dest, it) } == true ->
+                    context.getString(R.string.chip_work)
+                !dest?.customName.isNullOrBlank() && dest!!.customName!!.trim().length <= 18 ->
+                    dest.customName!!.trim()
+                rawName.isNotEmpty() && rawName.length <= 18 && !rawName.contains(",") && !rawName.contains("،") ->
+                    rawName
+                else -> null
+            }
+
+            val title = if (shortHeaderLabel != null) {
+                context.getString(R.string.car_arrived_header_fmt, shortHeaderLabel)
+            } else {
+                context.getString(R.string.car_arrived_header)
+            }
+
+            val durationText = st.tripSummary?.let { Formatters.formatDuration(context, it.elapsedSeconds) }.orEmpty()
+            val distanceText = st.tripSummary?.let { Formatters.formatDistance(context, it.distanceMeters) }.orEmpty()
+
+            val locationCandidate = when {
+                rawAddress.isNotEmpty() && !rawAddress.equals(shortHeaderLabel, ignoreCase = true) ->
+                    condenseArrivalAddress(rawAddress, maxChars = 24)
+                rawName.isNotEmpty() && !rawName.equals(shortHeaderLabel, ignoreCase = true) ->
+                    condenseArrivalAddress(rawName, maxChars = 24)
+                else -> ""
+            }
+
+            val text = when {
+                locationCandidate.isNotEmpty() && durationText.isNotEmpty() -> "$locationCandidate · $durationText"
+                locationCandidate.isNotEmpty() -> locationCandidate
+                distanceText.isNotEmpty() && durationText.isNotEmpty() -> "$distanceText · $durationText"
+                durationText.isNotEmpty() -> durationText
+                distanceText.isNotEmpty() -> distanceText
+                else -> ""
+            }
+
+            return ArrivalCardContent(title = title, text = text)
+        }
+
+        /**
+         * Condenses an address or destination name cleanly at comma/word boundaries so Android Auto's
+         * compact `MessageInfo` card never truncates mid-word (e.g. `Building 3, St 991, Zone 45, Doha`
+         * -> `Building 3, St 991`).
+         */
+        internal fun condenseArrivalAddress(raw: String, maxChars: Int = 24): String {
+            val clean = raw.trim().replace(Regex("""\s+"""), " ")
+            if (clean.length <= maxChars) return clean
+
+            val parts = clean.split(Regex("""[,،]""")).map { it.trim() }.filter { it.isNotEmpty() }
+            if (parts.size > 1) {
+                val sep = if (clean.contains("،")) "، " else ", "
+                val joined = StringBuilder()
+                for (part in parts) {
+                    val candidate = if (joined.isEmpty()) part else "$joined$sep$part"
+                    if (candidate.length <= maxChars) {
+                        if (joined.isNotEmpty()) joined.append(sep)
+                        joined.append(part)
+                    } else {
+                        break
+                    }
+                }
+                if (joined.isNotEmpty()) return joined.toString()
+            }
+
+            val words = clean.split(" ")
+            val built = StringBuilder()
+            for (word in words) {
+                val candidate = if (built.isEmpty()) word else "$built $word"
+                if (candidate.length <= maxChars) {
+                    if (built.isNotEmpty()) built.append(' ')
+                    built.append(word)
+                } else {
+                    break
+                }
+            }
+            return if (built.isNotEmpty()) built.toString() else clean.take(maxChars).trimEnd()
+        }
+
         internal fun buildRoutingInfo(
             st: NavState,
             fallbackTitle: String,
@@ -762,6 +881,14 @@ class CarNavigationScreen(
             if (CarNavModelMapper.shouldIncludeNextStep(st.currentStep, st.nextStep, st.speedKmh)) {
                 st.nextStep?.let { next ->
                     infoBuilder.setNextStep(CarNavModelMapper.buildCarStep(fallbackTitle, next, context))
+                }
+            }
+
+            // Attach Qatar-style overhead highway gantry signboard within ~800m of exits/ramps/forks;
+            // automatically omitted once past the exit/fork.
+            runCatching {
+                CarJunctionSignRenderer.buildJunctionIcon(st, context)?.let { junctionIcon ->
+                    infoBuilder.setJunctionImage(junctionIcon)
                 }
             }
             return infoBuilder.build()

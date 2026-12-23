@@ -43,6 +43,101 @@ object GpsFilter {
     }
 }
 
+/**
+ * Pure navigation-puck anti-jump filter that suppresses sudden sideways GPS multipath spikes
+ * near overpasses and wide expressways without delaying genuine turns or sustained off-route exits:
+ * 1. Suppresses sideways excursions when GPS [accuracyMeters] > 30 m while the puck is on-route.
+ * 2. Suppresses single-fix lateral displacements physically inconsistent with speed/heading.
+ */
+object PuckAntiJumpFilter {
+    const val NOISY_ACCURACY_THRESHOLD_M = 30f
+    const val MAX_SPIKE_HOLD_CORRIDOR_M = 55.0
+    const val LATERAL_SPIKE_MIN_DISPLACEMENT_M = 12.0
+    const val LATERAL_SPIKE_MAX_HEADING_CHANGE_DEG = 28.0
+    const val MAX_CONSECUTIVE_SUPPRESSED_SPIKES = 2
+
+    data class NavFixFilterResult(
+        val effectivePoint: GeoPoint,
+        val isSuppressedSpike: Boolean,
+        val keepSnapped: Boolean
+    )
+
+    fun evaluateNavFix(
+        rawPoint: GeoPoint,
+        snap: PolylineSnap,
+        segBearingDeg: Float?,
+        accuracyMeters: Float,
+        speedMps: Float,
+        bearingDeg: Float,
+        hasValidBearing: Boolean,
+        prevPoint: GeoPoint?,
+        prevBearingDeg: Float?,
+        prevOffRouteMeters: Double,
+        dtSec: Double,
+        wasSnappedOnRoute: Boolean,
+        consecutiveSuppressedSpikes: Int
+    ): NavFixFilterResult {
+        if (!wasSnappedOnRoute || consecutiveSuppressedSpikes >= MAX_CONSECUTIVE_SUPPRESSED_SPIKES) {
+            return NavFixFilterResult(rawPoint, isSuppressedSpike = false, keepSnapped = false)
+        }
+
+        val offRouteM = snap.distanceOffRouteMeters
+        if (!offRouteM.isFinite() || offRouteM <= 8.0 || offRouteM > MAX_SPIKE_HOLD_CORRIDOR_M) {
+            return NavFixFilterResult(rawPoint, isSuppressedSpike = false, keepSnapped = false)
+        }
+
+        val alignedWithSegment = !hasValidBearing ||
+            segBearingDeg == null ||
+            !segBearingDeg.isFinite() ||
+            abs(GeoMath.shortestAngleDelta(bearingDeg, segBearingDeg)) <= 45f
+
+        // 1. Poor GPS accuracy (> 30m) trying to yank the puck sideways off the active route
+        if (accuracyMeters.isFinite() && accuracyMeters > NOISY_ACCURACY_THRESHOLD_M && alignedWithSegment) {
+            return NavFixFilterResult(
+                effectivePoint = snap.snappedPoint,
+                isSuppressedSpike = true,
+                keepSnapped = true
+            )
+        }
+
+        // 2. Physically inconsistent sudden sideways displacement while heading stays straight
+        val refBearing = prevBearingDeg?.takeIf { it.isFinite() } ?: segBearingDeg?.takeIf { it.isFinite() }
+        if (prevPoint != null && refBearing != null && dtSec.isFinite() && dtSec in 0.15..4.0) {
+            val totalDispM = GeoMath.distanceMeters(prevPoint, rawPoint)
+            if (totalDispM >= LATERAL_SPIKE_MIN_DISPLACEMENT_M) {
+                val moveBearing = GeoMath.bearingDegrees(prevPoint, rawPoint)
+                val angleFromRefRad = Math.toRadians(abs(GeoMath.shortestAngleDelta(refBearing, moveBearing)).toDouble())
+                val lateralDispM = totalDispM * sin(angleFromRefRad)
+                val headingChangeDeg = if (hasValidBearing && prevBearingDeg != null && prevBearingDeg.isFinite()) {
+                    abs(GeoMath.shortestAngleDelta(prevBearingDeg, bearingDeg)).toDouble()
+                } else {
+                    0.0
+                }
+                val safeSpeedMps = if (speedMps.isFinite() && speedMps > 0f) speedMps.toDouble() else 0.0
+                val steeringRad = Math.toRadians(max(20.0, headingChangeDeg + 12.0))
+                val maxPlausibleLateralM = max(
+                    LATERAL_SPIKE_MIN_DISPLACEMENT_M,
+                    safeSpeedMps * dtSec * sin(steeringRad) + 5.0
+                )
+                val jumpedAwayFromRoute = offRouteM > prevOffRouteMeters + 6.0 && offRouteM > 10.0
+                if (jumpedAwayFromRoute &&
+                    lateralDispM > maxPlausibleLateralM &&
+                    headingChangeDeg <= LATERAL_SPIKE_MAX_HEADING_CHANGE_DEG &&
+                    alignedWithSegment
+                ) {
+                    return NavFixFilterResult(
+                        effectivePoint = snap.snappedPoint,
+                        isSuppressedSpike = true,
+                        keepSnapped = true
+                    )
+                }
+            }
+        }
+
+        return NavFixFilterResult(rawPoint, isSuppressedSpike = false, keepSnapped = false)
+    }
+}
+
 data class PrecomputedRouteGeometry(
     val points: List<GeoPoint>,
     val cumulativeDistances: DoubleArray,
@@ -58,6 +153,8 @@ object GeoMath {
     const val LOCAL_FALLBACK_THRESHOLD_M = 45.0
     const val SNAP_MAX_DISTANCE_M = 18.0
     const val SNAP_MAX_BEARING_DIFF_DEG = 45.0
+    const val SNAP_HYSTERESIS_ALIGNED_MAX_DISTANCE_M = 30.0
+    const val SNAP_HYSTERESIS_ALIGNED_BEARING_DEG = 35.0
 
     fun segmentBearingDegrees(polyline: List<GeoPoint>, segmentIndex: Int): Float? {
         if (polyline.size < 2) return null
@@ -262,9 +359,13 @@ object GeoMath {
     }
 
     /**
-     * Returns true only when [snap] is within [maxDistanceMeters] (default 18m)
-     * AND (when [hasValidBearing] is true) [actualBearingDeg] is within [maxBearingDiffDeg]
-     * (default 45 deg) of the snapped route segment's bearing.
+     * Returns true when [snap] is aligned with the active route segment:
+     * - Standard entry threshold: within [maxDistanceMeters] (default 18 m) and bearing within
+     *   [maxBearingDiffDeg] (default 45 deg).
+     * - Heading-aligned hysteresis ([wasSnapped] == true): keeps the puck smoothly snapped up to
+     *   [SNAP_HYSTERESIS_ALIGNED_MAX_DISTANCE_M] (30 m) lateral distance whenever travel heading
+     *   aligns with the route segment within [SNAP_HYSTERESIS_ALIGNED_BEARING_DEG] (35 deg),
+     *   preventing brief unsnap/resnap flickers on 5-lane expressways.
      */
     fun isSnapAligned(
         snap: PolylineSnap,
@@ -272,12 +373,22 @@ object GeoMath {
         actualBearingDeg: Float,
         hasValidBearing: Boolean,
         maxDistanceMeters: Double = SNAP_MAX_DISTANCE_M,
-        maxBearingDiffDeg: Double = SNAP_MAX_BEARING_DIFF_DEG
+        maxBearingDiffDeg: Double = SNAP_MAX_BEARING_DIFF_DEG,
+        wasSnapped: Boolean = false
     ): Boolean {
-        if (snap.distanceOffRouteMeters > maxDistanceMeters) return false
-        if (!hasValidBearing || !actualBearingDeg.isFinite()) return true
-        val segBearing = segmentBearingDegrees(polyline, snap.segmentIndex) ?: return true
-        return abs(shortestAngleDelta(actualBearingDeg, segBearing)) <= maxBearingDiffDeg
+        val segBearing = segmentBearingDegrees(polyline, snap.segmentIndex)
+        val bearingDiff = if (hasValidBearing && actualBearingDeg.isFinite() && segBearing != null) {
+            abs(shortestAngleDelta(actualBearingDeg, segBearing)).toDouble()
+        } else {
+            null
+        }
+        if (bearingDiff != null && bearingDiff > maxBearingDiffDeg) return false
+        val effectiveMaxDist = if (wasSnapped && bearingDiff != null && bearingDiff <= SNAP_HYSTERESIS_ALIGNED_BEARING_DEG) {
+            maxOf(maxDistanceMeters, SNAP_HYSTERESIS_ALIGNED_MAX_DISTANCE_M)
+        } else {
+            maxDistanceMeters
+        }
+        return snap.distanceOffRouteMeters <= effectiveMaxDist
     }
 
     fun distanceMeters(a: GeoPoint, b: GeoPoint): Double {

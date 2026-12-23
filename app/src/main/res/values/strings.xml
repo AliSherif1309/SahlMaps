@@ -93,7 +93,7 @@
     <string name="roundabout_exit_fmt">Exit %1$d</string>
     <string name="notif_mute">Mute</string>
     <string name="notif_unmute">Unmute</string>
-    <string name="theme_auto">Auto (Recommended)</string>
+    <string name="theme_auto">Auto (Solar)</string>
     <string name="recenter_pill">Recenter</string>
     <string name="compass_north">Reset North</string>
     <string name="route_overview">Overview</string>
@@ -338,6 +338,13 @@
     <string name="car_no_places">No places found nearby</string>
     <string name="car_no_turns">No upcoming turns</string>
     <string name="car_arrived_title">You have arrived</string>
+    <string name="car_arrived_header">Arrived</string>
+    <string name="car_arrived_header_fmt">Arrived · %1$s</string>
+    <string name="car_action_save_parking">Save Parking</string>
+    <string name="car_action_parking">Parking</string>
+    <string name="car_action_favorite">Favorite</string>
+    <string name="car_action_done">Done</string>
+    <string name="car_gantry_continue">Continue</string>
     <string name="tab_recent">Recent</string>
     <string name="tab_favorites">Favorites</string>
     <string name="tab_categories">Categories</string>

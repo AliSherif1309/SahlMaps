@@ -2401,12 +2401,10 @@ object MapRouteRenderer {
                                 SahlMapStyles.TomTomLayerRole.SAND_FILL ->
                                     layer.setProperties(fillColor(palette.landSand))
                                 SahlMapStyles.TomTomLayerRole.LAND_FILL -> {
-                                    val landColor = if (layer.id == "landuse-commercial") {
-                                        palette.landSand
-                                    } else if (layer.id == "landuse-civic") {
-                                        palette.landCivic
-                                    } else {
-                                        palette.land
+                                    val landColor = when (layer.id) {
+                                        "landuse-commercial" -> palette.landSand
+                                        "landuse-civic", "aeroway-area" -> palette.landCivic
+                                        else -> palette.land
                                     }
                                     layer.setProperties(fillColor(landColor))
                                 }
@@ -2424,28 +2422,29 @@ object MapRouteRenderer {
                             }
                         }
                         is LineLayer -> {
-                            if (isDark) {
-                                val srcLayer = runCatching { layer.sourceLayer }.getOrNull()
-                                val role = SahlMapStyles.classifyTomTomLayer(
-                                    layerId = layer.id,
-                                    layerType = "line",
-                                    sourceLayer = srcLayer
-                                )
-                                when (role) {
-                                    SahlMapStyles.TomTomLayerRole.ROAD_MOTORWAY_LINE ->
-                                        layer.setProperties(lineColor(palette.roadMotorway))
-                                    SahlMapStyles.TomTomLayerRole.ROAD_MAJOR_LINE -> {
-                                        val isSecondary = layer.id.lowercase(java.util.Locale.ROOT).contains("secondary")
-                                        layer.setProperties(lineColor(if (isSecondary) palette.roadSecondary else palette.roadPrimary))
-                                    }
-                                    SahlMapStyles.TomTomLayerRole.ROAD_MINOR_LINE -> {
-                                        val isService = layer.id.lowercase(java.util.Locale.ROOT).contains("service")
-                                        layer.setProperties(lineColor(if (isService) palette.roadService else palette.roadMinor))
-                                    }
-                                    SahlMapStyles.TomTomLayerRole.ROAD_CASING_LINE ->
-                                        layer.setProperties(lineColor(palette.roadCasing))
-                                    else -> Unit
+                            val srcLayer = runCatching { layer.sourceLayer }.getOrNull()
+                            val role = SahlMapStyles.classifyTomTomLayer(
+                                layerId = layer.id,
+                                layerType = "line",
+                                sourceLayer = srcLayer
+                            )
+                            val lowerId = layer.id.lowercase(java.util.Locale.ROOT)
+                            when (role) {
+                                SahlMapStyles.TomTomLayerRole.ROAD_MOTORWAY_LINE ->
+                                    layer.setProperties(lineColor(palette.roadMotorway))
+                                SahlMapStyles.TomTomLayerRole.ROAD_MAJOR_LINE -> {
+                                    val isSecondary = lowerId.contains("secondary")
+                                    layer.setProperties(lineColor(if (isSecondary) palette.roadSecondary else palette.roadPrimary))
                                 }
+                                SahlMapStyles.TomTomLayerRole.ROAD_MINOR_LINE -> {
+                                    val isService = lowerId.contains("service")
+                                    layer.setProperties(lineColor(if (isService) palette.roadService else palette.roadMinor))
+                                }
+                                SahlMapStyles.TomTomLayerRole.ROAD_CASING_LINE -> {
+                                    val isMotorwayCasing = lowerId.contains("motorway") || lowerId.contains("highway") || lowerId.contains("trunk")
+                                    layer.setProperties(lineColor(if (isMotorwayCasing) palette.roadMotorwayCasing else palette.roadCasing))
+                                }
+                                else -> Unit
                             }
                         }
                     }
@@ -4184,6 +4183,8 @@ class ChoreographerNavLoop(
     private var routePoints: List<GeoPoint> = emptyList()
     private var cachedGeom: com.sahl.maps.nav.PrecomputedRouteGeometry? = null
     private var cachedRouteRef: List<GeoPoint>? = null
+    private var cachedRouteGeomSig: String? = null
+    private var wasSnappedOnRoute: Boolean = false
     private var hintSegmentIndex = 0
     private var isActiveNav = false
     private var distanceToNextStepMeters = Int.MAX_VALUE
@@ -4240,18 +4241,44 @@ class ChoreographerNavLoop(
         val safeAcc = if (targetAccuracy.isFinite()) targetAccuracy else currentPuckAccuracy
         val safeSpeed = if (speedKmh.isFinite()) speedKmh.coerceAtLeast(0f) else 0f
 
+        val prevIsActiveNav = this.isActiveNav
         this.speedKmh = safeSpeed
         val incomingRoute = routePoints.orEmpty()
         if (incomingRoute !== cachedRouteRef) {
+            val newGeomSig = routeGeometrySignature(incomingRoute)
             cachedRouteRef = incomingRoute
-            cachedGeom = if (incomingRoute.size >= 2) GeoMath.precomputeRoute(incomingRoute) else null
-            hasArcGlide = false
+            if (incomingRoute.size >= 2 && newGeomSig == cachedRouteGeomSig && cachedGeom != null) {
+                // Background traffic/faster-route refresh on the same active polyline:
+                // preserve cachedGeom and active arc-glide animation with zero visual jump!
+            } else {
+                cachedRouteGeomSig = newGeomSig
+                cachedGeom = if (incomingRoute.size >= 2) GeoMath.precomputeRoute(incomingRoute) else null
+                hasArcGlide = false
+            }
         }
         this.routePoints = incomingRoute
         this.hintSegmentIndex = hintSegmentIndex
         this.isActiveNav = isActiveNav
         this.distanceToNextStepMeters = distanceToNextStepMeters
         this.upcomingManeuver = upcomingManeuver
+        if (!isActiveNav) {
+            wasSnappedOnRoute = false
+        }
+
+        // Preserve current interpolated puck position, bearing, and arc-glide progress when a
+        // background state refresh (e.g. checkFasterRouteIfDue / traffic / alert update) re-emits
+        // the exact same target fix without a new GPS sample.
+        if (currentPuckPoint != null && isDuplicateFixTarget(
+                currentTarget = targetPoint,
+                incomingTarget = target,
+                currentTargetBearing = this.targetBearing,
+                incomingBearing = safeBearing,
+                wasActiveNav = prevIsActiveNav,
+                incomingActiveNav = isActiveNav
+            )
+        ) {
+            return
+        }
 
         val now = SystemClock.elapsedRealtime()
         val prev = currentPuckPoint
@@ -4347,8 +4374,21 @@ class ChoreographerNavLoop(
                 bearingDeg = safeBearing,
                 hasValidBearing = hasValidBrng
             )
-            val startAligned = GeoMath.isSnapAligned(startSnap, incomingRoute, currentPuckBearing, hasValidBrng)
-            val targetAligned = GeoMath.isSnapAligned(targetSnap, incomingRoute, safeBearing, hasValidBrng)
+            val startAligned = GeoMath.isSnapAligned(
+                snap = startSnap,
+                polyline = incomingRoute,
+                actualBearingDeg = currentPuckBearing,
+                hasValidBearing = hasValidBrng,
+                wasSnapped = wasSnappedOnRoute
+            )
+            val targetAligned = GeoMath.isSnapAligned(
+                snap = targetSnap,
+                polyline = incomingRoute,
+                actualBearingDeg = safeBearing,
+                hasValidBearing = hasValidBrng,
+                wasSnapped = wasSnappedOnRoute || startAligned
+            )
+            wasSnappedOnRoute = targetAligned
             val alongDelta = targetSnap.distanceAlongRouteMeters - startSnap.distanceAlongRouteMeters
             if (startAligned && targetAligned && alongDelta >= -1.5 && alongDelta <= 250.0) {
                 startAlongM = startSnap.distanceAlongRouteMeters
@@ -4552,11 +4592,15 @@ class ChoreographerNavLoop(
                         snap = snap,
                         polyline = routePoints,
                         actualBearingDeg = rawPuckB,
-                        hasValidBearing = speedKmh >= 3f
+                        hasValidBearing = speedKmh >= 3f,
+                        wasSnapped = wasSnappedOnRoute
                     )
                 ) {
+                    wasSnappedOnRoute = true
                     puckPt = snap.snappedPoint
                     snappedSegBearing = geom.segmentBearings.getOrNull(snap.segmentIndex)?.takeIf { it.isFinite() }
+                } else {
+                    wasSnappedOnRoute = false
                 }
             }
         }
@@ -4775,6 +4819,7 @@ class ChoreographerNavLoop(
         lastDispatchedPoint = null
         lastDispatchedBearing = Float.NaN
         hasArcGlide = false
+        wasSnappedOnRoute = false
         swoopFromPose = null
         turnBoostUntilElapsedMs = 0L
         lastMotionBearingDeltaDeg = 0f
@@ -4782,5 +4827,36 @@ class ChoreographerNavLoop(
         cameraTargetLon = Double.NaN
         smoothedLookAheadM = 0.0
         Choreographer.getInstance().removeFrameCallback(this)
+    }
+
+    internal companion object {
+        internal fun routeGeometrySignature(points: List<GeoPoint>): String {
+            if (points.isEmpty()) return ""
+            val n = points.size
+            val indices = intArrayOf(0, n / 4, n / 2, (3 * n) / 4, n - 1)
+            val sb = StringBuilder(64).append(n)
+            for (idx in indices) {
+                val p = points[idx.coerceIn(0, n - 1)]
+                sb.append('|')
+                    .append((p.lat * 1e6).toLong())
+                    .append(',')
+                    .append((p.lon * 1e6).toLong())
+            }
+            return sb.toString()
+        }
+
+        internal fun isDuplicateFixTarget(
+            currentTarget: GeoPoint?,
+            incomingTarget: GeoPoint,
+            currentTargetBearing: Float,
+            incomingBearing: Float,
+            wasActiveNav: Boolean,
+            incomingActiveNav: Boolean
+        ): Boolean {
+            if (currentTarget == null || wasActiveNav != incomingActiveNav) return false
+            if (GeoMath.distanceMeters(currentTarget, incomingTarget) >= 0.05) return false
+            if (!currentTargetBearing.isFinite() || !incomingBearing.isFinite()) return false
+            return kotlin.math.abs(GeoMath.shortestAngleDelta(currentTargetBearing, incomingBearing)) < 0.5f
+        }
     }
 }

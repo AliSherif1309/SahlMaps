@@ -28,7 +28,7 @@ class CarPolishAndPolicyTest {
             systemDarkMode = false,
             highContrastCar = true
         )
-        for (hex in listOf("#E9DFCB", "#E4D7BE", "#C3DEC0", "#A4D2E8", "#DDD3C0", "#FCF9F2", "#7D7362")) {
+        for (hex in listOf("#D6C4A0", "#CCBA94", "#9EC496", "#8DB685", "#7EBAD9", "#C2B08C", "#F5F1E8", "#B5A382")) {
             assertTrue("Expected Qatar Desert Day hex $hex", json.contains(hex))
         }
     }
