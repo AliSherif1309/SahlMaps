@@ -76,8 +76,8 @@ object ManeuverZoomPolicy {
     const val BAND_TRANSITION_DURATION_MS = 1_200L
     const val BAND_TRANSITION_TRACK_TAU_SEC = 0.25
 
-    /** Minimum fraction of safe viewport height the puck must stay above the AA media/dock bar. */
-    const val MIN_PUCK_BOTTOM_FRACTION = 0.30
+    /** Minimum fraction of safe viewport height the puck must stay above the AA media/dock bar (~20%). */
+    const val MIN_PUCK_BOTTOM_FRACTION = 0.20
     const val PERSPECTIVE_LOWER_HALF_FACTOR = 1.25
     private const val EARTH_METERS_PER_512DP_AT_ZOOM0 = 78_271.516964
 

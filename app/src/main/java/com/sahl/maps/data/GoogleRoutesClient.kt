@@ -146,6 +146,7 @@ class GoogleRoutesClient {
                     })
                 }
                 put("computeAlternativeRoutes", computeAlternatives && waypoints.isEmpty())
+                put("polylineQuality", "HIGH_QUALITY")
                 put("languageCode", normalizeLanguageCode(language))
                 put("units", "METRIC")
             }.toString()

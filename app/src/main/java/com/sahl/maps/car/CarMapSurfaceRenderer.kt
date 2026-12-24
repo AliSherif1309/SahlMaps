@@ -827,6 +827,10 @@ class CarMapSurfaceRenderer(
             }
             MapRouteRenderer.updateIncidents(style, st.incidents)
             MapRouteRenderer.updateRoadReports(style, st.roadReports)
+            MapRouteRenderer.updateTrafficSignals(
+                style,
+                if (isNav || st.mode == NavMode.PREVIEW) st.routeTrafficSignals else emptyList()
+            )
             MapRouteRenderer.updateCameras(style, app.cameraStore.getAllCameras())
             MapRouteRenderer.updateSavedPins(
                 style,
@@ -1022,7 +1026,7 @@ class CarMapSurfaceRenderer(
     internal companion object {
         const val HUD_EDGE_MARGIN_DP = 8f
         const val THEME_RECHECK_INTERVAL_MS = 60_000L
-        const val MIN_CAMERA_CENTER_BOTTOM_FRACTION = 0.42
+        const val MIN_CAMERA_CENTER_BOTTOM_FRACTION = 0.28
 
         internal data class CarPaddingPlan(
             val left: Int,
@@ -1071,7 +1075,7 @@ class CarMapSurfaceRenderer(
 
             val baseCamCenterY = (safeTop + safeBottom) / 2.0
             val clampedNavBias = if (isNavigating && safeHeight > 0) {
-                val desiredNavBias = (safeHeight * 0.14).toInt()
+                val desiredNavBias = (safeHeight * 0.36).toInt()
                 val maxAllowedCamCenterY = safeBottom - safeHeight * MIN_CAMERA_CENTER_BOTTOM_FRACTION
                 val maxNavBias = ((maxAllowedCamCenterY - baseCamCenterY) * 2.0).toInt().coerceAtLeast(0)
                 desiredNavBias.coerceIn(0, maxNavBias)

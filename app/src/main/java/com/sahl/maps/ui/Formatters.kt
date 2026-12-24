@@ -54,6 +54,48 @@ object Formatters {
         return (timeFormatThreadLocal.get() ?: DateFormat.getTimeInstance(DateFormat.SHORT)).format(Date(etaMs))
     }
 
+    enum class TrafficEtaSeverity {
+        CLEAR,
+        MODERATE,
+        HEAVY
+    }
+
+    /**
+     * Unified live traffic ETA severity shared across Phone (`MainActivity`) and Android Auto
+     * (`CarNavigationScreen` / `CarNavModelMapper`):
+     * - [TrafficEtaSeverity.HEAVY] (Red): delay >= 3 min OR remaining route has a [CongestionLevel.HEAVY] section ahead.
+     * - [TrafficEtaSeverity.MODERATE] (Amber): delay >= 1 min.
+     * - [TrafficEtaSeverity.CLEAR] (Green): otherwise.
+     */
+    fun trafficEtaSeverity(
+        delaySeconds: Int,
+        route: com.sahl.maps.data.RoutePlan? = null,
+        traversedPointIndex: Int = 0
+    ): TrafficEtaSeverity {
+        val safeDelay = delaySeconds.coerceAtLeast(0)
+        val hasHeavyAhead = route?.trafficSections?.any { sec ->
+            sec.endPointIndex > traversedPointIndex &&
+                sec.level == com.sahl.maps.data.CongestionLevel.HEAVY
+        } == true
+        return when {
+            safeDelay >= 180 || hasHeavyAhead -> TrafficEtaSeverity.HEAVY
+            safeDelay >= 60 -> TrafficEtaSeverity.MODERATE
+            else -> TrafficEtaSeverity.CLEAR
+        }
+    }
+
+    /**
+     * Compact traffic delay token (`"+3 min"` EN / `"+3 د"` AR) when delay >= 1 min, else `null`.
+     */
+    fun formatShortTrafficDelay(context: Context, delaySeconds: Int): String? {
+        val delayMin = (delaySeconds + 30) / 60
+        return if (delaySeconds >= 60 && delayMin >= 1) {
+            context.getString(R.string.route_slower_fmt, delayMin)
+        } else {
+            null
+        }
+    }
+
     fun formatTrafficBadge(context: Context, delaySeconds: Int): String {
         val delayMin = (delaySeconds + 30) / 60
         return if (delaySeconds >= 60 && delayMin >= 1) {
