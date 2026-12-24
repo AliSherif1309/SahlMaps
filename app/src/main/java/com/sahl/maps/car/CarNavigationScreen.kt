@@ -596,17 +596,29 @@ class CarNavigationScreen(
 
         st.upcomingCamera?.let { cam ->
             val steppedDist = CameraAlertEngine.stepDistanceMeters(st.distanceToUpcomingCameraMeters ?: 0)
+            val verifiedLimit = com.sahl.maps.data.CameraStore.verifiedSpeedLimitKmh(cam)
             val title = carContext.getString(
                 R.string.camera_ahead_banner_fmt,
                 app.navEngine.cameraTypeLabel(cam.type),
                 steppedDist
             )
+            val alertIcon = if (verifiedLimit != null) {
+                runCatching {
+                    CarIcon.Builder(
+                        IconCompat.createWithBitmap(
+                            com.sahl.maps.ui.CameraIconRenderer.renderSpeedLimitSignIcon(verifiedLimit)
+                        )
+                    ).build()
+                }.getOrElse { CarIconCache.get(carContext, R.drawable.ic_speed_camera) }
+            } else {
+                CarIconCache.get(carContext, R.drawable.ic_speed_camera)
+            }
             return Alert.Builder(
                 ALERT_ID_CAMERA,
                 CarText.create(title),
                 60_000L
             )
-                .setIcon(CarIconCache.get(carContext, R.drawable.ic_speed_camera))
+                .setIcon(alertIcon)
                 .setCallback(object : AlertCallback {
                     override fun onCancel(reason: Int) {
                         lastShownAlertId = null

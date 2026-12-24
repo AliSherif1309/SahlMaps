@@ -119,10 +119,15 @@ class CompassHeadingProvider(
     private val orientation = FloatArray(3)
 
     private var registered = false
+    private var hostStarted = false
+    private var drivingPaused = false
     private var lastEmitMs = 0L
     private var lastEmittedDeg = Float.NaN
     @Volatile private var declinationDeg = 0f
     @Volatile private var sensorUnreliable = false
+
+    val isSensorRegistered: Boolean
+        get() = registered
 
     fun updateLocation(lat: Double, lon: Double, altitudeM: Double = 0.0) {
         if (!lat.isFinite() || !lon.isFinite()) return
@@ -137,10 +142,38 @@ class CompassHeadingProvider(
         }
     }
 
+    /**
+     * Auto-disables compass/rotation-vector sensor listeners while driving (`speedMps >= 1.5f`)
+     * to save battery and rely purely on GNSS bearing. Automatically re-registers when stopped
+     * only if the host Activity is still active (`onResume`).
+     */
+    fun updateSpeedMps(speedMps: Float) {
+        val shouldPause = speedMps.isFinite() && speedMps >= DRIVING_PAUSE_SPEED_MPS
+        if (shouldPause == drivingPaused) return
+        drivingPaused = shouldPause
+        if (shouldPause) {
+            unregisterInternal(resetFilter = false)
+        } else if (hostStarted) {
+            registerInternal()
+        }
+    }
+
     val isAvailable: Boolean
         get() = sensorManager != null && rotationSensor != null
 
     fun start() {
+        hostStarted = true
+        if (!drivingPaused) {
+            registerInternal()
+        }
+    }
+
+    fun stop() {
+        hostStarted = false
+        unregisterInternal(resetFilter = true)
+    }
+
+    private fun registerInternal() {
         val sm = sensorManager ?: return
         val sensor = rotationSensor ?: return
         if (registered) return
@@ -149,14 +182,16 @@ class CompassHeadingProvider(
         }.getOrDefault(false)
     }
 
-    fun stop() {
+    private fun unregisterInternal(resetFilter: Boolean) {
         if (registered) {
             runCatching { sensorManager?.unregisterListener(this) }
             registered = false
         }
-        filter.reset()
-        lastEmitMs = 0L
-        lastEmittedDeg = Float.NaN
+        if (resetFilter) {
+            filter.reset()
+            lastEmitMs = 0L
+            lastEmittedDeg = Float.NaN
+        }
     }
 
     override fun onSensorChanged(event: SensorEvent) {
@@ -235,6 +270,7 @@ class CompassHeadingProvider(
     }
 
     companion object {
+        const val DRIVING_PAUSE_SPEED_MPS = 1.5f
         private const val MIN_EMIT_INTERVAL_MS = 50L
     }
 }

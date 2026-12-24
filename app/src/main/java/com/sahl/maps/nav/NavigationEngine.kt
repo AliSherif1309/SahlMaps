@@ -149,6 +149,7 @@ class NavigationEngine(
     @Volatile private var prevNavFixBearingDeg: Float? = null
     @Volatile private var prevNavFixOffRouteMeters: Double = 0.0
     @Volatile private var prevNavFixWallMs: Long = 0L
+    @Volatile private var prevNavSpeedMps: Float? = null
     @Volatile private var consecutiveSuppressedSpikes: Int = 0
     @Volatile private var smoothedSpeedKmh: Float? = null
     @Volatile private var lastFreeDriveSpeedLookupMs: Long = 0L
@@ -268,7 +269,10 @@ class NavigationEngine(
         val cur = _state.value
         val bearing = cur.bearingDegrees.takeIf { cur.hasValidBearing && it.isFinite() }
         val effectiveLabel = label.trim().ifBlank {
-            cur.currentSpeedLimitKmh?.takeIf { it in 20..160 }?.let { "$it km/h" }.orEmpty()
+            if (type == CameraType.SPEED || type == CameraType.AVERAGE_SPEED) {
+                SpeedHudPolicy.sanitizeSpeedLimitForLocation(cur.currentSpeedLimitKmh, cur.displayLocation)
+                    ?.let { "$it km/h" }.orEmpty()
+            } else ""
         }
         val pin = store.saveCustomCamera(type, cur.displayLocation, bearing, effectiveLabel)
         // Avoid immediately alerting for the camera we just pinned
@@ -709,6 +713,7 @@ class NavigationEngine(
         prevNavFixBearingDeg = null
         prevNavFixOffRouteMeters = 0.0
         prevNavFixWallMs = 0L
+        prevNavSpeedMps = null
         consecutiveSuppressedSpikes = 0
         lastCameraConfirmedLimitKmh = null
         lastCameraConfirmedLimitMs = 0L
@@ -790,6 +795,21 @@ class NavigationEngine(
         if (autoStart) {
             startTunnelDeadReckoningLoop()
         }
+        // Non-blocking OSM motorway_junction enrichment for exit/ramp/fork steps missing exit numbers
+        if (OsmExitEnricher.findStepsNeedingExitEnrichment(plan.steps).isNotEmpty()) {
+            val isAr = isArabicLocale()
+            computeScope.launch {
+                val enriched = runCatching { OsmExitEnricher.enrichRouteAsync(plan, preferArabic = isAr) }.getOrNull()
+                    ?: return@launch
+                _state.update { st ->
+                    if (st.routeId != newRouteId || st.route == null) return@update st
+                    val updatedAlts = st.alternatives.mapIndexed { i, r ->
+                        if (i == st.selectedRouteIndex) enriched else r
+                    }
+                    st.copy(route = enriched, alternatives = updatedAlts)
+                }
+            }
+        }
     }
 
     fun startNavigation() {
@@ -868,6 +888,7 @@ class NavigationEngine(
         prevNavFixBearingDeg = null
         prevNavFixOffRouteMeters = 0.0
         prevNavFixWallMs = 0L
+        prevNavSpeedMps = null
         consecutiveSuppressedSpikes = 0
         rerouteFailureCount = 0
         wasOverSpeedLimit = false
@@ -988,7 +1009,8 @@ class NavigationEngine(
                     approachingCameraLimitKmh = alignedCamLimit,
                     recentCameraConfirmedLimitKmh = carriedCamLimit,
                     currentSpeedKmh = speedKmh,
-                    previousLimitKmh = cur.currentSpeedLimitKmh
+                    previousLimitKmh = cur.currentSpeedLimitKmh,
+                    location = point
                 )
             } else null
             val freeLevel = if (isCarMode) SpeedHudPolicy.alertLevel(speedKmh, freeLimit) else SpeedAlertLevel.NORMAL
@@ -1110,22 +1132,23 @@ class NavigationEngine(
 
         // Distance-bounded, bearing-aware polyline snap prevents U-turn/roundabout/return-leg jumps
         val now = System.currentTimeMillis()
-        val snap = GeoMath.snapToPolylineBearingAware(
+        val effectiveSpeedMps = if (speedMps.isFinite() && speedMps >= 0f) speedMps else (speedKmh / 3.6f)
+        val rawSnap = GeoMath.snapToPolylineBearingAware(
             point = point,
             geom = geom,
             hintSegmentIndex = cur.traversedPointIndex,
             bearingDeg = safeBearing,
             hasValidBearing = hasValidBearing
         )
-        val segBearing = geom.segmentBearings.getOrNull(snap.segmentIndex)?.takeIf { it.isFinite() }
+        val rawSegBearing = geom.segmentBearings.getOrNull(rawSnap.segmentIndex)?.takeIf { it.isFinite() }
         val dtSec = if (prevNavFixWallMs > 0L) ((now - prevNavFixWallMs) / 1000.0).coerceAtLeast(0.0) else 0.0
         val spikeEval = if (!fromSimulation && route.points.size >= 2) {
             PuckAntiJumpFilter.evaluateNavFix(
                 rawPoint = point,
-                snap = snap,
-                segBearingDeg = segBearing,
+                snap = rawSnap,
+                segBearingDeg = rawSegBearing,
                 accuracyMeters = safeAccuracy,
-                speedMps = if (speedMps.isFinite() && speedMps >= 0f) speedMps else (speedKmh / 3.6f),
+                speedMps = effectiveSpeedMps,
                 bearingDeg = safeBearing,
                 hasValidBearing = hasValidBearing,
                 prevPoint = prevNavFixPoint,
@@ -1139,12 +1162,29 @@ class NavigationEngine(
             PuckAntiJumpFilter.NavFixFilterResult(point, isSuppressedSpike = false, keepSnapped = false)
         }
 
+        // Instant post-turn lock-on: within <= 25m of a turn vertex with bearing rotated within ±35°
+        // of the post-turn leg, commit immediately onto the post-turn segment so the puck tracks
+        // cleanly through corners without sticking to the old road and snapping late.
+        val activeStepBeforeSnap = route.steps.getOrNull(cur.currentStepIndex.coerceIn(0, max(0, route.steps.lastIndex)))
+        val postTurnLock = if (!spikeEval.isSuppressedSpike && !fromSimulation && route.points.size >= 2) {
+            findPostTurnLockSnap(
+                point = point,
+                geom = geom,
+                activeStep = activeStepBeforeSnap,
+                currentBearingDeg = safeBearing,
+                hasValidBearing = hasValidBearing,
+                speedMps = effectiveSpeedMps
+            )
+        } else null
+        val snap = postTurnLock ?: rawSnap
+        val segBearing = geom.segmentBearings.getOrNull(snap.segmentIndex)?.takeIf { it.isFinite() } ?: rawSegBearing
+
         val offRouteLimit = (safeAccuracy * 1.5).coerceIn(OFF_ROUTE_THRESHOLD_M, MAX_OFF_ROUTE_THRESHOLD_M)
-        val isOnRoute = spikeEval.keepSnapped || snap.distanceOffRouteMeters <= offRouteLimit
+        val isOnRoute = postTurnLock != null || spikeEval.keepSnapped || snap.distanceOffRouteMeters <= offRouteLimit
         val isWrongWay = !spikeEval.isSuppressedSpike && isOnRoute && hasValidBearing && speedKmh >= 15 && segBearing != null &&
             abs(GeoMath.shortestAngleDelta(safeBearing, segBearing)) > WRONG_WAY_ANGLE_DEG
 
-        val snapAligned = if (spikeEval.keepSnapped) {
+        val snapAligned = if (postTurnLock != null || spikeEval.keepSnapped) {
             true
         } else {
             GeoMath.isSnapAligned(
@@ -1155,6 +1195,7 @@ class NavigationEngine(
                 wasSnapped = wasSnappedOnRoute
             )
         }
+        val prevSpeedForTaper = prevNavSpeedMps
         if (spikeEval.isSuppressedSpike) {
             consecutiveSuppressedSpikes++
         } else {
@@ -1164,13 +1205,60 @@ class NavigationEngine(
             prevNavFixBearingDeg = if (hasValidBearing) safeBearing else segBearing
             prevNavFixOffRouteMeters = snap.distanceOffRouteMeters
             prevNavFixWallMs = now
+            prevNavSpeedMps = effectiveSpeedMps
         }
-        val snappedPos = if (snapAligned) snap.snappedPoint else spikeEval.effectivePoint
-        val alongDist = snap.distanceAlongRouteMeters
+
         val totalLen = snap.totalRouteLengthMeters.takeIf { it > 1.0 } ?: route.lengthMeters.toDouble().coerceAtLeast(1.0)
         val offsetScale = route.lengthMeters.toDouble() / totalLen
+
+        // GPS fix age compensation + route-snapped forward extrapolation (dead reckoning)
+        // capped cleanly at <= 1.2s / <= 30m and tapered/clamped near turns (< 15m), low speed (< 1.5 m/s), or braking.
+        val nowElapsedNanos = if (!fromSimulation) runCatching { android.os.SystemClock.elapsedRealtimeNanos() }.getOrDefault(0L) else 0L
+        val fixAgeSec = if (!fromSimulation) computeFixAgeSec(fixElapsedNanos, nowElapsedNanos) else 0.0
+        val nextStepForGuard = if (postTurnLock != null) {
+            route.steps.getOrNull((cur.currentStepIndex + 1).coerceIn(0, max(0, route.steps.lastIndex)))
+        } else {
+            activeStepBeforeSnap
+        }
+        val rawDistToNextTurnM = if (nextStepForGuard != null &&
+            nextStepForGuard.maneuver != ManeuverKind.STRAIGHT &&
+            nextStepForGuard.maneuver != ManeuverKind.DEPART
+        ) {
+            if (nextStepForGuard.routeOffsetMeters > 0) {
+                (nextStepForGuard.routeOffsetMeters - snap.distanceAlongRouteMeters * offsetScale).coerceAtLeast(0.0)
+            } else {
+                GeoMath.distanceMeters(snap.snappedPoint, nextStepForGuard.point)
+            }
+        } else null
+
+        val forwardLeadM = if (snapAligned && !fromSimulation && !spikeEval.isSuppressedSpike && fixAgeSec > 0.0) {
+            computeForwardExtrapolationMeters(
+                speedMps = effectiveSpeedMps,
+                prevSpeedMps = prevSpeedForTaper,
+                ageSec = fixAgeSec,
+                dtExtraSec = 0.0,
+                distToNextTurnMeters = rawDistToNextTurnM
+            )
+        } else 0.0
+
+        val baseAlongDist = snap.distanceAlongRouteMeters
+        val alongDist = if (forwardLeadM > 0.0) {
+            (baseAlongDist + forwardLeadM).coerceAtMost(totalLen)
+        } else {
+            baseAlongDist
+        }
+        val compensatedSample = if (forwardLeadM > 0.0) {
+            GeoMath.pointAtDistanceAlongRoute(geom, alongDist)
+        } else null
+        val snappedPos = when {
+            compensatedSample != null -> compensatedSample.first
+            snapAligned -> snap.snappedPoint
+            else -> spikeEval.effectivePoint
+        }
+        val effectiveSegIdx = compensatedSample?.second ?: snap.segmentIndex
+        val effectiveSegBearing = geom.segmentBearings.getOrNull(effectiveSegIdx)?.takeIf { it.isFinite() } ?: segBearing
         val scaledAlong = alongDist * offsetScale
-        val remainingDist = snap.remainingDistanceMeters.roundToInt()
+        val remainingDist = (totalLen - alongDist).coerceAtLeast(0.0).roundToInt()
         val remainingSec = EtaMath.remainingSeconds(
             steps = route.steps,
             alongMeters = scaledAlong,
@@ -1180,6 +1268,9 @@ class NavigationEngine(
 
         // Advance steps only when aligned with route (prevents skipping turns on loops/overpasses)
         var stepIdx = cur.currentStepIndex.coerceIn(0, max(0, route.steps.lastIndex))
+        if (postTurnLock != null && stepIdx < route.steps.lastIndex) {
+            stepIdx++
+        }
         if (snapAligned || isOnRoute) {
             while (stepIdx < route.steps.lastIndex) {
                 val step = route.steps[stepIdx]
@@ -1208,12 +1299,13 @@ class NavigationEngine(
             hasValidBearing = hasValidBearing,
             speedKmh = speedKmh,
             snapAligned = snapAligned,
-            segBearing = segBearing
+            segBearing = effectiveSegBearing
         )
 
         val routeSpeedLimit = route.speedLimitSections
-            .firstOrNull { snap.segmentIndex in it.startPointIndex..it.endPointIndex }
+            .firstOrNull { effectiveSegIdx in it.startPointIndex..it.endPointIndex }
             ?.maxSpeedKmh
+            ?.let { SpeedHudPolicy.sanitizeSpeedLimitForLocation(it, snappedPos) }
 
         if (!fromSimulation) {
             lastValidNavFixWallMs = now
@@ -1339,7 +1431,8 @@ class NavigationEngine(
                 approachingCameraLimitKmh = alignedCamLimit,
                 recentCameraConfirmedLimitKmh = carriedCamLimit,
                 currentSpeedKmh = speedKmh,
-                previousLimitKmh = cur.currentSpeedLimitKmh
+                previousLimitKmh = cur.currentSpeedLimitKmh,
+                location = snappedPos
             )
         } else null
         val speedLevel = SpeedHudPolicy.alertLevel(speedKmh, speedLimit)
@@ -1507,12 +1600,13 @@ class NavigationEngine(
             }
             if (!voiceMuted) {
                 val camLabel = cameraTypeLabel(visibleAlert.camera.type)
-                val spokenText = if (visibleAlert.distanceMeters < IMMEDIATE_VOICE_DISTANCE_M) {
-                    appContext.getString(R.string.camera_ahead_now_spoken, camLabel)
-                } else {
-                    val roundedDist = roundVoiceDistance(visibleAlert.distanceMeters)
-                    appContext.getString(R.string.camera_ahead_spoken, camLabel, roundedDist)
-                }
+                val verifiedLimit = CameraStore.verifiedSpeedLimitKmh(visibleAlert.camera)
+                val spokenText = formatCameraSpokenAlert(
+                    context = appContext,
+                    camLabel = camLabel,
+                    distanceMeters = visibleAlert.distanceMeters,
+                    verifiedSpeedLimitKmh = verifiedLimit
+                )
                 val camPriority = cameraAlertPriority(
                     isNavigating = routePoints != null,
                     distanceToNextStepMeters = imminentTurnMeters
@@ -1630,7 +1724,8 @@ class NavigationEngine(
                             reverseGeocodeLimitKmh = limit,
                             reverseGeocodeRoadClass = details.roadClass,
                             currentSpeedKmh = st.speedKmh,
-                            previousLimitKmh = st.currentSpeedLimitKmh
+                            previousLimitKmh = st.currentSpeedLimitKmh,
+                            location = st.displayLocation
                         )
                         val lvl = SpeedHudPolicy.alertLevel(st.speedKmh, effectiveLimit)
                         st.copy(
@@ -2209,6 +2304,33 @@ class NavigationEngine(
             else -> VoiceGuidance.Priority.NORMAL
         }
 
+        /**
+         * Formats spoken camera alert text including the verified speed limit when known
+         * (`"Speed camera ahead, 80"` / `"كاميرا سرعة أمامك، السرعة 80"`), or cleanly
+         * without any guessed number when unknown.
+         */
+        internal fun formatCameraSpokenAlert(
+            context: Context,
+            camLabel: String,
+            distanceMeters: Int,
+            verifiedSpeedLimitKmh: Int?
+        ): String {
+            return if (verifiedSpeedLimitKmh != null) {
+                if (distanceMeters < IMMEDIATE_VOICE_DISTANCE_M) {
+                    context.getString(R.string.camera_ahead_now_with_speed_spoken, camLabel, verifiedSpeedLimitKmh)
+                } else {
+                    context.getString(R.string.camera_ahead_with_speed_spoken, camLabel, verifiedSpeedLimitKmh)
+                }
+            } else {
+                if (distanceMeters < IMMEDIATE_VOICE_DISTANCE_M) {
+                    context.getString(R.string.camera_ahead_now_spoken, camLabel)
+                } else {
+                    val roundedDist = roundVoiceDistance(distanceMeters)
+                    context.getString(R.string.camera_ahead_spoken, camLabel, roundedDist)
+                }
+            }
+        }
+
         internal fun cameraAlertPriority(
             isNavigating: Boolean,
             distanceToNextStepMeters: Int?
@@ -2645,6 +2767,147 @@ class NavigationEngine(
                 }
             }
             return (listOf(activeRoute) + merged) to 0
+        }
+
+        const val MAX_FIX_AGE_SEC = 1.0
+        const val DR_MIN_SPEED_MPS = 1.5f
+        const val DR_MAX_LEAD_SEC = 1.2
+        const val DR_MAX_LEAD_METERS = 30.0
+        const val DR_TURN_STOP_MARGIN_M = 15.0
+        const val DR_CONVERGENCE_MS = 200L
+        const val POST_TURN_LOCK_MAX_DIST_M = 25.0
+        const val POST_TURN_LOCK_BEARING_TOL_DEG = 35f
+
+        /**
+         * Computes clamped GPS fix age in seconds (`0.0..1.0s`).
+         * Returns `0.0` if monotonic timestamps are unavailable.
+         */
+        internal fun computeFixAgeSec(fixElapsedNanos: Long, nowElapsedNanos: Long): Double {
+            if (fixElapsedNanos <= 0L || nowElapsedNanos <= 0L) return 0.0
+            val ageSec = (nowElapsedNanos - fixElapsedNanos) / 1_000_000_000.0
+            return ageSec.coerceIn(0.0, MAX_FIX_AGE_SEC)
+        }
+
+        /**
+         * Route-snapped forward extrapolation distance (meters) compensating for GPS fix age
+         * and short-horizon dead reckoning:
+         * - Zero when stopped/slow (`speedMps < 1.5f`).
+         * - Capped cleanly at `<= 1.2s` and `<= 30m` past the last fix.
+         * - Tapered smoothly when decelerating/braking (`decel > 1.0 m/s`).
+         * - Clamped so the puck stops at least `15m` before the next turn vertex (zero overshoot).
+         */
+        internal fun computeForwardExtrapolationMeters(
+            speedMps: Float,
+            prevSpeedMps: Float? = null,
+            ageSec: Double,
+            dtExtraSec: Double = 0.0,
+            distToNextTurnMeters: Double? = null
+        ): Double {
+            if (!speedMps.isFinite() || speedMps < DR_MIN_SPEED_MPS) return 0.0
+            val safeAge = if (ageSec.isFinite()) ageSec.coerceAtLeast(0.0) else 0.0
+            val safeExtra = if (dtExtraSec.isFinite()) dtExtraSec.coerceAtLeast(0.0) else 0.0
+            val leadSec = (safeAge + safeExtra).coerceIn(0.0, DR_MAX_LEAD_SEC)
+            if (leadSec <= 0.0) return 0.0
+
+            var brakingFactor = 1.0
+            if (prevSpeedMps != null && prevSpeedMps.isFinite()) {
+                val deltaV = speedMps - prevSpeedMps
+                if (deltaV < -1.0f) {
+                    val decel = (-deltaV - 1.0f).toDouble()
+                    brakingFactor = (1.0 - decel / 3.0).coerceIn(0.0, 1.0)
+                }
+            }
+            if (brakingFactor <= 0.0) return 0.0
+
+            var meters = (speedMps.toDouble() * leadSec * brakingFactor).coerceIn(0.0, DR_MAX_LEAD_METERS)
+            if (distToNextTurnMeters != null && distToNextTurnMeters.isFinite()) {
+                if (distToNextTurnMeters <= DR_TURN_STOP_MARGIN_M) return 0.0
+                val maxBeforeTurn = (distToNextTurnMeters - DR_TURN_STOP_MARGIN_M).coerceAtLeast(0.0)
+                if (meters > maxBeforeTurn) meters = maxBeforeTurn
+            }
+            return meters
+        }
+
+        /**
+         * Instant post-turn lock-on: when the vehicle is within `<= 25m` of an upcoming turn vertex
+         * and its bearing has rotated within `±35°` of the post-turn leg, immediately commits the
+         * snapped position onto the post-turn segment so it never sticks to the old road.
+         */
+        internal fun findPostTurnLockSnap(
+            point: GeoPoint,
+            geom: PrecomputedRouteGeometry,
+            activeStep: NavStep?,
+            currentBearingDeg: Float,
+            hasValidBearing: Boolean,
+            speedMps: Float
+        ): PolylineSnap? {
+            if (activeStep == null || !hasValidBearing || !currentBearingDeg.isFinite()) return null
+            if (!speedMps.isFinite() || speedMps < DR_MIN_SPEED_MPS) return null
+            if (activeStep.maneuver == ManeuverKind.STRAIGHT ||
+                activeStep.maneuver == ManeuverKind.DEPART ||
+                activeStep.maneuver == ManeuverKind.ARRIVE
+            ) return null
+            if (geom.points.size < 2) return null
+
+            val distToVertex = GeoMath.distanceMeters(point, activeStep.point)
+            if (distToVertex > POST_TURN_LOCK_MAX_DIST_M) return null
+
+            val vertexSnap = GeoMath.snapToPolyline(activeStep.point, geom.points)
+            val segCount = geom.points.size - 1
+            val vIdx = vertexSnap.segmentIndex.coerceIn(0, segCount - 1)
+            val vSegStart = geom.cumulativeDistances[vIdx]
+            val vSegEnd = geom.cumulativeDistances[vIdx + 1]
+            val nearEndOfVIdx = (vSegEnd - vertexSnap.distanceAlongRouteMeters) <= 2.0
+            val postStartIdx = if (nearEndOfVIdx && vIdx < segCount - 1) vIdx + 1 else vIdx
+            val preIdx = if (postStartIdx > 0) postStartIdx - 1 else -1
+            val preBearing = if (preIdx >= 0) geom.segmentBearings.getOrNull(preIdx)?.takeIf { it.isFinite() } else null
+            // Never trigger on the incoming leg if the route doesn't have a segment past the turn vertex
+            if (postStartIdx == preIdx || (nearEndOfVIdx && vIdx >= segCount - 1)) return null
+
+            // Scan up to 4 segments starting at the post-turn leg
+            val endIdx = (postStartIdx + 4).coerceAtMost(segCount - 1)
+            val cosLat = cos(Math.toRadians(point.lat))
+            for (segIdx in postStartIdx..endIdx) {
+                val segBearing = geom.segmentBearings.getOrNull(segIdx)?.takeIf { it.isFinite() } ?: continue
+                val bearingDelta = abs(GeoMath.shortestAngleDelta(currentBearingDeg, segBearing))
+                if (bearingDelta > POST_TURN_LOCK_BEARING_TOL_DEG) continue
+                // Require the turn to actually be distinct from the incoming leg and closer to the post-turn bearing
+                if (preBearing != null) {
+                    val turnAngle = abs(GeoMath.shortestAngleDelta(preBearing, segBearing))
+                    if (turnAngle >= 25f) {
+                        val preDelta = abs(GeoMath.shortestAngleDelta(currentBearingDeg, preBearing))
+                        if (bearingDelta >= preDelta) continue
+                    } else {
+                        continue
+                    }
+                }
+
+                val a = geom.points[segIdx]
+                val b = geom.points[segIdx + 1]
+                val ax = a.lon * cosLat
+                val ay = a.lat
+                val bx = b.lon * cosLat
+                val by = b.lat
+                val dx = bx - ax
+                val dy = by - ay
+                val lenSq = dx * dx + dy * dy
+                val px = point.lon * cosLat
+                val py = point.lat
+                val t = if (lenSq > 0.0) (((px - ax) * dx + (py - ay) * dy) / lenSq).coerceIn(0.0, 1.0) else 0.0
+                val proj = GeoPoint(a.lat + t * (b.lat - a.lat), a.lon + t * (b.lon - a.lon))
+                val offDist = GeoMath.distanceMeters(point, proj)
+                if (offDist > POST_TURN_LOCK_MAX_DIST_M) continue
+                val segLen = geom.cumulativeDistances[segIdx + 1] - geom.cumulativeDistances[segIdx]
+                val along = geom.cumulativeDistances[segIdx] + segLen * t
+                return PolylineSnap(
+                    snappedPoint = proj,
+                    segmentIndex = segIdx,
+                    distanceOffRouteMeters = offDist,
+                    distanceAlongRouteMeters = along,
+                    totalRouteLengthMeters = geom.totalLengthMeters
+                )
+            }
+            return null
         }
 
         const val MAX_BACKWARD_PROGRESS_RESET_M = 35.0

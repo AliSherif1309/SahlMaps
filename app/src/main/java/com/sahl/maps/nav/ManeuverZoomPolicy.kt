@@ -56,8 +56,13 @@ object ManeuverZoomPolicy {
     const val FAR_PITCH_BOOST = 2.0
     const val NEAR_ZOOM_IN = 1.15
     const val ROUNDABOUT_NEAR_ZOOM_IN = 1.35
-    const val NEAR_TARGET_PITCH = 41.0
-    const val ROUNDABOUT_NEAR_TARGET_PITCH = 38.0
+    const val APPROACH_BIRDSEYE_START_M = 300
+    const val APPROACH_BIRDSEYE_RAMP_START_M = 250
+    const val APPROACH_BIRDSEYE_FULL_M = 80
+    const val APPROACH_BIRDSEYE_MIN_ZOOM = 17.6
+    const val APPROACH_BIRDSEYE_MAX_ZOOM = 18.2
+    const val NEAR_TARGET_PITCH = 25.0
+    const val ROUNDABOUT_NEAR_TARGET_PITCH = 22.0
     const val MIN_ZOOM = 14.6
     const val MAX_ZOOM = 18.6
     const val MAX_PITCH = 60.0
@@ -193,6 +198,29 @@ object ManeuverZoomPolicy {
         return smoothstep((enter - d) / enter)
     }
 
+    /**
+     * Bird's-eye approach-turn focus `0..1`:
+     * - `> 300m`: `0.0` (normal 3D cruise tilt/zoom)
+     * - `300m -> 250m`: gentle ease-in `0.0 -> 0.25`
+     * - `250m -> 80m`: intensifies smoothly `0.25 -> 1.0` (top-down ~22–26° pitch, 17.6–18.2 zoom)
+     * - `< 80m`: holds `1.0` cleanly through the intersection
+     */
+    internal fun birdseyeFocus(distanceToNextStepMeters: Int): Double {
+        val d = distanceToNextStepMeters.coerceAtLeast(0)
+        return when {
+            d > APPROACH_BIRDSEYE_START_M -> 0.0
+            d > APPROACH_BIRDSEYE_RAMP_START_M -> {
+                val span = (APPROACH_BIRDSEYE_START_M - APPROACH_BIRDSEYE_RAMP_START_M).toDouble()
+                0.25 * smoothstep((APPROACH_BIRDSEYE_START_M - d) / span)
+            }
+            d > APPROACH_BIRDSEYE_FULL_M -> {
+                val span = (APPROACH_BIRDSEYE_RAMP_START_M - APPROACH_BIRDSEYE_FULL_M).toDouble()
+                0.25 + 0.75 * smoothstep((APPROACH_BIRDSEYE_RAMP_START_M - d) / span)
+            }
+            else -> 1.0
+        }
+    }
+
     /** Continuous FAR weight `0..1` (0 at the band exit edge, ramps to 1 over [FAR_RAMP_M]). */
     internal fun farWeight(distanceToNextStepMeters: Int): Double {
         val d = distanceToNextStepMeters.toDouble()
@@ -260,16 +288,29 @@ object ManeuverZoomPolicy {
             Band.NEAR -> {
                 val isRoundabout = upcomingManeuver == ManeuverKind.ROUNDABOUT
                 val focus = nearFocus(distanceToNextStepMeters, upcomingManeuver)
+                val birdsEye = birdseyeFocus(distanceToNextStepMeters)
                 val zoomIn = if (isRoundabout) ROUNDABOUT_NEAR_ZOOM_IN else NEAR_ZOOM_IN
                 val nearPitch = if (isRoundabout) ROUNDABOUT_NEAR_TARGET_PITCH else NEAR_TARGET_PITCH
-                val pitch = if (basePitch > nearPitch) basePitch + (nearPitch - basePitch) * focus else basePitch
+                val effectivePitchFocus = maxOf(birdsEye, focus * 0.20)
+                val pitch = if (basePitch > nearPitch) {
+                    basePitch + (nearPitch - basePitch) * effectivePitchFocus
+                } else {
+                    basePitch
+                }
+                val birdsEyeZoomTarget = (baseZoom + zoomIn).coerceIn(
+                    APPROACH_BIRDSEYE_MIN_ZOOM,
+                    APPROACH_BIRDSEYE_MAX_ZOOM
+                )
+                val preApproachZoom = (baseZoom + 0.45 * focus).coerceIn(MIN_ZOOM, MAX_ZOOM)
+                val zoom = (preApproachZoom + (birdsEyeZoomTarget - preApproachZoom) * birdsEye)
+                    .coerceIn(MIN_ZOOM, MAX_ZOOM)
                 val defaultLook = defaultLookAheadMeters(safeSpeed)
                 val anchor = (distanceToNextStepMeters.coerceAtLeast(0) * NEAR_ANCHOR_FRACTION)
                     .coerceIn(NEAR_ANCHOR_MIN_M, NEAR_ANCHOR_MAX_M)
                 NavCameraTarget(
-                    zoom = (baseZoom + zoomIn * focus).coerceIn(MIN_ZOOM, MAX_ZOOM),
+                    zoom = zoom,
                     pitch = pitch,
-                    lookAheadMeters = defaultLook + (anchor - defaultLook) * focus,
+                    lookAheadMeters = defaultLook + (anchor - defaultLook) * maxOf(focus, birdsEye),
                     zoomTauSec = NEAR_ZOOM_TAU_SEC,
                     pitchTauSec = NEAR_PITCH_TAU_SEC
                 )

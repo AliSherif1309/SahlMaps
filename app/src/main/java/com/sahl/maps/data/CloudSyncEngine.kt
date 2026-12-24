@@ -228,8 +228,9 @@ object CloudSyncEngine {
 
     fun extractSpeedLimitKmh(label: String?): Int? {
         if (label.isNullOrBlank()) return null
+        if (label.contains('-') || label.contains('–')) return null
         val match = SPEED_NUM_RE.find(label)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: return null
-        return match.takeIf { it in 20..180 }
+        return match.takeIf { it in 20..160 }
     }
 
     private fun isValidLatLng(lat: Double, lng: Double): Boolean =
@@ -354,7 +355,13 @@ object CloudSyncEngine {
 
     fun cameraToFirestoreMap(docId: String, pin: CameraPin): Map<String, Any?> {
         val updated = effectiveCameraUpdatedAt(pin).coerceAtLeast(1L)
-        val speedLimit = pin.speedLimitKmh?.takeIf { it in 20..180 } ?: extractSpeedLimitKmh(pin.label)
+        val isSpeedType = pin.type == CameraType.SPEED || pin.type == CameraType.AVERAGE_SPEED
+        val speedLimit = if (isSpeedType) {
+            com.sahl.maps.nav.SpeedHudPolicy.sanitizeSpeedLimitForLocation(pin.speedLimitKmh, pin.lat, pin.lon)
+                ?: com.sahl.maps.nav.SpeedHudPolicy.sanitizeSpeedLimitForLocation(
+                    extractSpeedLimitKmh(pin.label), pin.lat, pin.lon
+                )
+        } else null
         val monitorsBeltPhone = pin.monitorsBeltPhone || pin.type == CameraType.SEATBELT_PHONE
         return linkedMapOf(
             "id" to docId,
@@ -541,7 +548,13 @@ object CloudSyncEngine {
             (((bearingRaw.toFloat() % 360f) + 360f) % 360f)
         } else null
         val note = ((data["note"] ?: data["label"]) as? String)?.trim().orEmpty()
-        val speedLimit = parseInt(data["speedLimit"])?.takeIf { it in 20..180 } ?: extractSpeedLimitKmh(note)
+        val isSpeedType = type == CameraType.SPEED || type == CameraType.AVERAGE_SPEED
+        val speedLimit = if (isSpeedType) {
+            com.sahl.maps.nav.SpeedHudPolicy.sanitizeSpeedLimitForLocation(parseInt(data["speedLimit"]), lat, lng)
+                ?: com.sahl.maps.nav.SpeedHudPolicy.sanitizeSpeedLimitForLocation(
+                    extractSpeedLimitKmh(note), lat, lng
+                )
+        } else null
         val monitorsBeltPhone = parseBool(data["monitorsBeltPhone"], type == CameraType.SEATBELT_PHONE)
         val createdAtMs = parseEpochMs(data["createdAtMs"]).takeIf { it > 0L } ?: updatedAt
         return RemoteCamera(

@@ -426,8 +426,8 @@ class RoadTestPolishV234Test {
         loop.onLocationFix(fix2, targetBearing = 0f, speedKmh = 90f, routePoints = route1, hintSegmentIndex = 0, isActiveNav = true)
         frames.clear()
 
-        // Mid-glide at 400ms (~40% between fix1 and fix2)
-        ShadowSystemClock.advanceBy(Duration.ofMillis(400))
+        // Mid-glide at 80ms (~40% of 200ms short-horizon convergence between fix1 and fix2)
+        ShadowSystemClock.advanceBy(Duration.ofMillis(80))
         loop.doFrame(SystemClock.elapsedRealtimeNanos())
         val midBeforeRefresh = frames.last()
         val alongBefore = GeoMath.distanceMeters(p0, midBeforeRefresh.puckPoint)
@@ -436,8 +436,8 @@ class RoadTestPolishV234Test {
         // Background checkFasterRouteIfDue emits identical fix2 with refreshed route list copy -> MUST NOT reset glide!
         loop.onLocationFix(fix2, targetBearing = 0f, speedKmh = 90f, routePoints = route2Copy, hintSegmentIndex = 0, isActiveNav = true)
 
-        // Advance another 300ms (total 700ms -> ~70% of original 1000ms glide, NOT restarted at 0%)
-        ShadowSystemClock.advanceBy(Duration.ofMillis(300))
+        // Advance another 60ms (total 140ms -> ~70% of 200ms glide, NOT restarted at 0%)
+        ShadowSystemClock.advanceBy(Duration.ofMillis(60))
         loop.doFrame(SystemClock.elapsedRealtimeNanos())
         val afterRefresh = frames.last()
         val alongAfter = GeoMath.distanceMeters(p0, afterRefresh.puckPoint)

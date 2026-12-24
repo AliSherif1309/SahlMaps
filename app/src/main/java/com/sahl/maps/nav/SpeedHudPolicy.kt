@@ -2,6 +2,7 @@ package com.sahl.maps.nav
 
 import com.sahl.maps.data.CameraPin
 import com.sahl.maps.data.CameraType
+import com.sahl.maps.data.GeoPoint
 import com.sahl.maps.ui.CameraIconRenderer
 import java.util.Locale
 import kotlin.math.abs
@@ -84,26 +85,73 @@ object SpeedHudPolicy {
     const val SIDE_STREET_GUARD_LIMIT_KMH = 60
     const val MOTORWAY_SPEED_KMH = 85
     const val MOTORWAY_LIMIT_FLOOR_KMH = 100
-    const val MAX_ROAD_HEADING_DELTA_DEG = 55f
+    const val MAX_ROAD_HEADING_DELTA_DEG = 35f
+    const val MAX_ROAD_LATERAL_DIST_M = 18.0
     const val MAX_CAMERA_HEADING_DELTA_DEG = 45f
     const val CAMERA_LIMIT_APPROACH_MAX_M = 650
     const val CAMERA_LIMIT_CARRYOVER_MS = 60_000L
     const val EXPRESSWAY_MATCH_MAX_DIST_M = 45.0
 
+    const val QATAR_MIN_LAT = 24.4
+    const val QATAR_MAX_LAT = 26.3
+    const val QATAR_MIN_LON = 50.7
+    const val QATAR_MAX_LON = 51.7
+    const val QATAR_MIN_SPEED_LIMIT_KMH = 20
+    const val QATAR_MAX_SPEED_LIMIT_KMH = 120
+    const val GLOBAL_MIN_SPEED_LIMIT_KMH = 20
+    const val GLOBAL_MAX_SPEED_LIMIT_KMH = 160
+
+    fun isInQatar(point: GeoPoint?): Boolean =
+        point != null && isInQatar(point.lat, point.lon)
+
+    fun isInQatar(lat: Double, lon: Double): Boolean =
+        lat.isFinite() && lon.isFinite() &&
+            lat in QATAR_MIN_LAT..QATAR_MAX_LAT &&
+            lon in QATAR_MIN_LON..QATAR_MAX_LON
+
+    fun isValidSpeedLimitForLocation(limitKmh: Int?, lat: Double, lon: Double): Boolean {
+        if (limitKmh == null) return false
+        return if (isInQatar(lat, lon)) {
+            limitKmh in QATAR_MIN_SPEED_LIMIT_KMH..QATAR_MAX_SPEED_LIMIT_KMH
+        } else {
+            limitKmh in GLOBAL_MIN_SPEED_LIMIT_KMH..GLOBAL_MAX_SPEED_LIMIT_KMH
+        }
+    }
+
+    fun isValidSpeedLimitForLocation(limitKmh: Int?, location: GeoPoint?): Boolean {
+        if (limitKmh == null) return false
+        return if (location != null && location.lat.isFinite() && location.lon.isFinite()) {
+            isValidSpeedLimitForLocation(limitKmh, location.lat, location.lon)
+        } else {
+            limitKmh in GLOBAL_MIN_SPEED_LIMIT_KMH..GLOBAL_MAX_SPEED_LIMIT_KMH
+        }
+    }
+
+    fun sanitizeSpeedLimitForLocation(limitKmh: Int?, lat: Double, lon: Double): Int? =
+        limitKmh?.takeIf { isValidSpeedLimitForLocation(it, lat, lon) }
+
+    fun sanitizeSpeedLimitForLocation(limitKmh: Int?, location: GeoPoint?): Int? =
+        limitKmh?.takeIf { isValidSpeedLimitForLocation(it, location) }
+
     /**
      * Selects the best road-matched speed limit candidate enforcing:
-     * 1. Heading alignment (rejects cross-streets and opposite carriageways > 55° off heading).
-     * 2. Highway-class preference (when travelling at motorway speed >= 85 km/h, prefers
-     *    matching `MOTORWAY`/`TRUNK` ways over parallel `SERVICE_OR_RAMP`/`LOCAL` ways).
-     * 3. Authoritative TomTom preference over stale OSM `maxspeed` when both match the road.
+     * 1. Tight heading alignment (<= ±35°) and tight lateral distance (<= 18m) so an 80 km/h
+     *    service road never inherits a parallel expressway's limit.
+     * 2. Regional legal speed bounds (inside Qatar: 20..120 km/h — never 140).
+     * 3. Highway-class preference and authoritative TomTom preference.
      */
     fun selectBestRoadSpeedLimit(
         candidates: List<RoadSpeedCandidate>,
         vehicleSpeedKmh: Int,
         vehicleBearingDeg: Float,
-        hasValidBearing: Boolean
+        hasValidBearing: Boolean,
+        location: GeoPoint? = null
     ): RoadSpeedCandidate? {
-        val valid = candidates.filter { it.speedLimitKmh in 20..160 && it.distanceMeters.isFinite() }
+        val valid = candidates.filter {
+            isValidSpeedLimitForLocation(it.speedLimitKmh, location) &&
+                it.distanceMeters.isFinite() &&
+                it.distanceMeters <= MAX_ROAD_LATERAL_DIST_M
+        }
         if (valid.isEmpty()) return null
 
         val headingFiltered = if (hasValidBearing && vehicleBearingDeg.isFinite()) {
@@ -182,7 +230,10 @@ object SpeedHudPolicy {
         if (distanceMeters != null && (distanceMeters < 0 || distanceMeters > CAMERA_LIMIT_APPROACH_MAX_M)) {
             return null
         }
-        val limit = CameraIconRenderer.extractSpeedLimitKmh(camera.label) ?: return null
+        val rawLimit = camera.speedLimitKmh
+            ?: CameraIconRenderer.extractSpeedLimitKmh(camera.label, camera.lat, camera.lon)
+            ?: return null
+        val limit = sanitizeSpeedLimitForLocation(rawLimit, camera.lat, camera.lon) ?: return null
         val camBearing = camera.bearingDeg
         if (hasValidBearing && vehicleBearingDeg.isFinite() && camBearing != null && camBearing.isFinite()) {
             val delta = abs(GeoMath.shortestAngleDelta(vehicleBearingDeg, camBearing))
@@ -193,6 +244,7 @@ object SpeedHudPolicy {
 
     /**
      * Reconciles live speed limit sources during navigation and free-drive:
+     * - Enforces Qatar legal bounds (`20..120 km/h` inside Qatar — never displays `140`).
      * - Protects expressway limits from being overridden by stale OSM `maxspeed` or adjacent
      *   lower-speed service roads / ramps when travelling at motorway speed.
      * - Lets an approaching (or recently confirmed) same-heading motorway speed camera (e.g. 120 km/h
@@ -208,14 +260,15 @@ object SpeedHudPolicy {
         osmMaxSpeedKmh: Int? = null,
         osmRoadClass: RoadClass = RoadClass.UNKNOWN,
         currentSpeedKmh: Int = 0,
-        previousLimitKmh: Int? = null
+        previousLimitKmh: Int? = null,
+        location: GeoPoint? = null
     ): Int? {
-        val routeLimit = tomtomRouteLimitKmh?.takeIf { it in 20..160 }
-        val camLimit = approachingCameraLimitKmh?.takeIf { it in 20..160 }
-        val carriedCamLimit = recentCameraConfirmedLimitKmh?.takeIf { it in 20..160 }
-        val revLimit = reverseGeocodeLimitKmh?.takeIf { it in 20..160 }
-        val osmLimit = osmMaxSpeedKmh?.takeIf { it in 20..160 }
-        val prevLimit = previousLimitKmh?.takeIf { it in 20..160 }
+        val routeLimit = sanitizeSpeedLimitForLocation(tomtomRouteLimitKmh, location)
+        val camLimit = sanitizeSpeedLimitForLocation(approachingCameraLimitKmh, location)
+        val carriedCamLimit = sanitizeSpeedLimitForLocation(recentCameraConfirmedLimitKmh, location)
+        val revLimit = sanitizeSpeedLimitForLocation(reverseGeocodeLimitKmh, location)
+        val osmLimit = sanitizeSpeedLimitForLocation(osmMaxSpeedKmh, location)
+        val prevLimit = sanitizeSpeedLimitForLocation(previousLimitKmh, location)
 
         val aboveExpresswayGuardSpeed = currentSpeedKmh > EXPRESSWAY_GUARD_SPEED_KMH
         val onExpressway = currentSpeedKmh >= MOTORWAY_SPEED_KMH ||

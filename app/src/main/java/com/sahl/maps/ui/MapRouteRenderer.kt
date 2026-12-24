@@ -1090,14 +1090,29 @@ object MapRouteRenderer {
         val isTurn = upcomingManeuver != null &&
             upcomingManeuver != ManeuverKind.STRAIGHT &&
             upcomingManeuver != ManeuverKind.DEPART
-        if (!isTurn || distanceToNextStepMeters !in 1..JUNCTION_ZOOM_VISIBILITY_M) {
+        if (!isTurn || distanceToNextStepMeters !in 1..com.sahl.maps.nav.ManeuverZoomPolicy.APPROACH_BIRDSEYE_START_M) {
             return baseZoom to basePitch
         }
-        val t = (1.0 - distanceToNextStepMeters / JUNCTION_ZOOM_VISIBILITY_M.toDouble()).coerceIn(0.0, 1.0)
-        val focus = t * t * (3.0 - 2.0 * t)
-        val zoomBoost = if (upcomingManeuver == ManeuverKind.ROUNDABOUT) 1.25 else 1.05
-        val zoom = (baseZoom + zoomBoost * focus).coerceAtMost(18.4)
-        val pitch = (basePitch - 7.5 * focus).coerceAtLeast(42.0)
+        val birdsEye = com.sahl.maps.nav.ManeuverZoomPolicy.birdseyeFocus(distanceToNextStepMeters)
+        val isRoundabout = upcomingManeuver == ManeuverKind.ROUNDABOUT
+        val targetZoom = (baseZoom + if (isRoundabout) 1.35 else 1.15).coerceIn(
+            com.sahl.maps.nav.ManeuverZoomPolicy.APPROACH_BIRDSEYE_MIN_ZOOM,
+            com.sahl.maps.nav.ManeuverZoomPolicy.APPROACH_BIRDSEYE_MAX_ZOOM
+        )
+        val targetPitch = if (isRoundabout) {
+            com.sahl.maps.nav.ManeuverZoomPolicy.ROUNDABOUT_NEAR_TARGET_PITCH
+        } else {
+            com.sahl.maps.nav.ManeuverZoomPolicy.NEAR_TARGET_PITCH
+        }
+        val zoom = (baseZoom + (targetZoom - baseZoom) * birdsEye).coerceIn(
+            com.sahl.maps.nav.ManeuverZoomPolicy.MIN_ZOOM,
+            com.sahl.maps.nav.ManeuverZoomPolicy.MAX_ZOOM
+        )
+        val pitch = if (basePitch > targetPitch) {
+            basePitch + (targetPitch - basePitch) * birdsEye
+        } else {
+            basePitch
+        }
         return zoom to pitch
     }
 
@@ -2901,7 +2916,7 @@ object MapRouteRenderer {
             for (cam in cameras) {
                 if (!cam.lat.isFinite() || !cam.lon.isFinite()) continue
                 val speedKmh = if (cam.type == CameraType.SPEED || cam.type == CameraType.AVERAGE_SPEED) {
-                    CameraIconRenderer.extractSpeedLimitKmh(cam.label)
+                    CameraIconRenderer.extractSpeedLimitKmh(cam.label, cam.lat, cam.lon)
                 } else {
                     null
                 }
@@ -4074,18 +4089,24 @@ class SmoothPuckAnimator(
 }
 
 /**
- * Pure-JVM battery & frame-rate throttle policy shared between Phone (30 FPS cruise / 60 FPS turns & swoops)
- * and Android Auto (24 FPS cruise / 30 FPS turns & swoops) ChoreographerNavLoop instances.
+ * Pure-JVM battery & adaptive frame-rate throttle policy shared between Phone and Android Auto
+ * ChoreographerNavLoop instances:
+ * - Stopped/parked (`speed < 1.5 m/s`, ~5.4 km/h): 0 FPS idle (render on-demand only).
+ * - Straight cruise: 24 FPS (`41ms` interval — cuts GPU power ~55% vs 60fps while staying smooth).
+ * - Active turn, `< 150m` to maneuver, or camera swoop: temporarily boosts to 30 FPS (`33ms`),
+ *   then drops cleanly back to 24 FPS cruise.
  */
 object NavFrameThrottlePolicy {
-    const val PHONE_MIN_FRAME_INTERVAL_MS = 33L // 30 FPS straight cruise
+    const val PHONE_MIN_FRAME_INTERVAL_MS = 41L // 24 FPS straight cruise
     const val CAR_MIN_FRAME_INTERVAL_MS = 41L   // 24 FPS straight cruise
-    const val PHONE_ACTIVE_MOTION_INTERVAL_MS = 16L // ~60 FPS during swoop / active turns
-    const val CAR_ACTIVE_MOTION_INTERVAL_MS = 33L   // ~30 FPS during swoop / active turns
+    const val PHONE_ACTIVE_MOTION_INTERVAL_MS = 33L // 30 FPS active turn / < 150m / swoop
+    const val CAR_ACTIVE_MOTION_INTERVAL_MS = 33L   // 30 FPS active turn / < 150m / swoop
     const val TURN_BOOST_BEARING_RATE_DEG_PER_SEC = 4.0f
     const val TURN_BOOST_BEARING_DELTA_DEG = 2.0f
+    const val TURN_BOOST_DISTANCE_TO_STEP_M = 150
     const val TURN_BOOST_HOLDOVER_MS = 350L
-    const val STATIONARY_SPEED_KMH = 2f
+    const val STATIONARY_SPEED_MPS = 1.5f
+    const val STATIONARY_SPEED_KMH = 5.4f
     const val STATIONARY_MOVE_THRESHOLD_M = 1.5
     const val STATIONARY_HEADING_THRESHOLD_DEG = 2f
 
@@ -4093,7 +4114,8 @@ object NavFrameThrottlePolicy {
         baseMinIntervalMs: Long,
         isSwooping: Boolean,
         bearingDeltaDeg: Float,
-        dtSec: Float
+        dtSec: Float,
+        distanceToNextStepMeters: Int = Int.MAX_VALUE
     ): Long {
         val safeBase = baseMinIntervalMs.coerceAtLeast(PHONE_ACTIVE_MOTION_INTERVAL_MS)
         val absDelta = if (bearingDeltaDeg.isFinite()) kotlin.math.abs(bearingDeltaDeg) else 0f
@@ -4101,13 +4123,14 @@ object NavFrameThrottlePolicy {
         val bearingRate = absDelta / safeDt
         val isTurning = absDelta >= TURN_BOOST_BEARING_DELTA_DEG ||
             bearingRate >= TURN_BOOST_BEARING_RATE_DEG_PER_SEC
-        if (!isSwooping && !isTurning) return safeBase
-        val boosted = if (safeBase <= PHONE_MIN_FRAME_INTERVAL_MS) {
-            PHONE_ACTIVE_MOTION_INTERVAL_MS
-        } else {
-            CAR_ACTIVE_MOTION_INTERVAL_MS
-        }
-        return minOf(safeBase, boosted)
+        val isNearManeuver = distanceToNextStepMeters in 1..TURN_BOOST_DISTANCE_TO_STEP_M
+        if (!isSwooping && !isTurning && !isNearManeuver) return safeBase
+        return minOf(safeBase, CAR_ACTIVE_MOTION_INTERVAL_MS)
+    }
+
+    fun shouldIdleStopped(speedMps: Float, isSwooping: Boolean, interpFrac: Float): Boolean {
+        if (isSwooping || interpFrac < 1f) return false
+        return !speedMps.isFinite() || speedMps < STATIONARY_SPEED_MPS
     }
 
     fun shouldDispatchFrame(elapsedMsSinceLastDispatch: Long, minIntervalMs: Long): Boolean {
@@ -4177,7 +4200,7 @@ class ChoreographerNavLoop(
 
     private var fixStartElapsedMs = 0L
     private var lastFixArrivalElapsedMs = 0L
-    private var interpDurationMs = 900L
+    private var interpDurationMs = 200L
 
     private var speedKmh = 0f
     private var routePoints: List<GeoPoint> = emptyList()
@@ -4336,9 +4359,13 @@ class ChoreographerNavLoop(
             return
         }
 
-        val adaptiveDuration = if (lastFixArrivalElapsedMs > 0L) {
-            (now - lastFixArrivalElapsedMs).coerceIn(320L, 1100L)
-        } else 900L
+        val adaptiveDuration = if (isActiveNav) {
+            com.sahl.maps.nav.NavigationEngine.DR_CONVERGENCE_MS
+        } else if (lastFixArrivalElapsedMs > 0L) {
+            (now - lastFixArrivalElapsedMs).coerceIn(200L, 450L)
+        } else {
+            com.sahl.maps.nav.NavigationEngine.DR_CONVERGENCE_MS
+        }
         lastFixArrivalElapsedMs = now
 
         startPoint = prev
@@ -4527,7 +4554,8 @@ class ChoreographerNavLoop(
             baseMinIntervalMs = minFrameIntervalMs,
             isSwooping = swoopActive || inTurnBoostWindow,
             bearingDeltaDeg = lastMotionBearingDeltaDeg,
-            dtSec = lastMotionDtSec
+            dtSec = lastMotionDtSec,
+            distanceToNextStepMeters = if (isActiveNav) distanceToNextStepMeters else Int.MAX_VALUE
         )
 
         // Adaptive frame-rate cap: 60/30 FPS during swoops & turns, 30/24 FPS straight cruising.

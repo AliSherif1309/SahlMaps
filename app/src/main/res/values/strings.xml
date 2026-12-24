@@ -434,6 +434,8 @@
     <string name="arrival_side_spoken_fmt">%1$s, %2$s</string>
     <string name="voice_now_fmt">Now, %1$s</string>
     <string name="camera_ahead_now_spoken">%1$s ahead now</string>
+    <string name="camera_ahead_with_speed_spoken">%1$s ahead, %2$d</string>
+    <string name="camera_ahead_now_with_speed_spoken">%1$s ahead now, %2$d</string>
     <string name="report_ahead_now_spoken">%1$s reported ahead now</string>
     <string name="faster_route_spoken_duration_fmt">Faster route found, saving %1$s</string>
     <string name="car_add_camera_action">Add Camera</string>

@@ -559,7 +559,7 @@ class RoadTestPolishV232Test {
         val picked78 = SpeedHudPolicy.selectBestRoadSpeedLimit(
             candidates = listOf(
                 RoadSpeedCandidate(60, RoadClass.LOCAL, distanceMeters = 8.0, wayBearingDeg = 0f),
-                RoadSpeedCandidate(100, RoadClass.TRUNK, distanceMeters = 20.0, wayBearingDeg = 2f)
+                RoadSpeedCandidate(100, RoadClass.TRUNK, distanceMeters = 16.0, wayBearingDeg = 2f)
             ),
             vehicleSpeedKmh = 78,
             vehicleBearingDeg = 0f,

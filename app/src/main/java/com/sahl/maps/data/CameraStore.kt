@@ -188,7 +188,12 @@ class CameraStore(private val context: Context) {
         val cleanBearing = bearingDeg?.takeIf { it.isFinite() }?.let { ((it % 360f) + 360f) % 360f }
         val now = System.currentTimeMillis()
         val cleanLabel = label.trim()
-        val resolvedSpeed = speedLimitKmh?.takeIf { it in 20..180 } ?: CloudSyncEngine.extractSpeedLimitKmh(cleanLabel)
+        val resolvedSpeed = com.sahl.maps.nav.SpeedHudPolicy.sanitizeSpeedLimitForLocation(speedLimitKmh, point.lat, point.lon)
+            ?: com.sahl.maps.nav.SpeedHudPolicy.sanitizeSpeedLimitForLocation(
+                CloudSyncEngine.extractSpeedLimitKmh(cleanLabel),
+                point.lat,
+                point.lon
+            )
         val pin = CameraPin(
             id = "cam_${UUID.randomUUID().toString().take(8)}",
             type = type,
@@ -513,6 +518,14 @@ class CameraStore(private val context: Context) {
                 val bearing = if (row.length() > 5 && !row.isNull(5)) {
                     row.optDouble(5, Double.NaN).toFloat().takeIf { it.isFinite() }?.let { normalizeBearing(it) }
                 } else null
+                val sanitizedLabel = if (type == CameraType.SPEED || type == CameraType.AVERAGE_SPEED) {
+                    sanitizeCameraSpeedLabel(rawSpeed, lat, lon)
+                } else {
+                    ""
+                }
+                val parsedSpeed = if (type == CameraType.SPEED || type == CameraType.AVERAGE_SPEED) {
+                    com.sahl.maps.ui.CameraIconRenderer.extractSpeedLimitKmh(sanitizedLabel, lat, lon)
+                } else null
                 out.add(
                     CameraPin(
                         id = id,
@@ -521,8 +534,9 @@ class CameraStore(private val context: Context) {
                         lon = lon,
                         bearingDeg = bearing,
                         isCustom = false,
-                        label = formatMaxSpeedLabel(rawSpeed),
-                        createdAtMs = 0L
+                        label = sanitizedLabel,
+                        createdAtMs = 0L,
+                        speedLimitKmh = parsedSpeed
                     )
                 )
             }
@@ -576,8 +590,42 @@ class CameraStore(private val context: Context) {
 
         private fun hasSpeedLimit(label: String): Boolean {
             if (label.isBlank()) return false
+            if (label.contains('-') || label.contains('–')) return false
             val num = SPEED_NUM_REGEX.find(label)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: return false
-            return num in 20..180
+            return num in 20..160
+        }
+
+        private fun isSpeedEnforcementType(type: CameraType): Boolean =
+            type == CameraType.SPEED || type == CameraType.AVERAGE_SPEED
+
+        /**
+         * Returns the camera's verified, location-sanitized speed limit (km/h) ONLY for
+         * speed / average-speed enforcement cameras (never red-light, seatbelt, or surveillance).
+         * Rejects bogus out-of-bounds values (e.g. `140` or `20-140` inside Qatar where legal max is `120`).
+         */
+        fun verifiedSpeedLimitKmh(cam: CameraPin?): Int? {
+            if (cam == null || !isSpeedEnforcementType(cam.type)) return null
+            val direct = com.sahl.maps.nav.SpeedHudPolicy.sanitizeSpeedLimitForLocation(
+                cam.speedLimitKmh,
+                cam.lat,
+                cam.lon
+            )
+            if (direct != null) return direct
+            return com.sahl.maps.ui.CameraIconRenderer.extractSpeedLimitKmh(cam.label, cam.lat, cam.lon)
+        }
+
+        /**
+         * Drops invalid/variable/out-of-bounds speed labels (e.g. `140` or `20-140` in Qatar).
+         */
+        internal fun sanitizeCameraSpeedLabel(rawSpeed: String, lat: Double, lon: Double, unitHint: String = ""): String {
+            val formatted = formatMaxSpeedLabel(rawSpeed, unitHint)
+            if (formatted.isEmpty()) return ""
+            if (formatted.contains('-') || formatted.contains('–')) return ""
+            val num = com.sahl.maps.ui.CameraIconRenderer.extractSpeedLimitKmh(formatted)
+            if (num != null && !com.sahl.maps.nav.SpeedHudPolicy.isValidSpeedLimitForLocation(num, lat, lon)) {
+                return ""
+            }
+            return formatted
         }
 
         private fun classifyCameraTypeText(raw: String): CameraType {
@@ -680,6 +728,12 @@ class CameraStore(private val context: Context) {
                     if (!isValidLatLon(lat, lon)) continue
                     val id = "osm_${elType}_${el.optLong("id", i.toLong())}"
                     val type = classifyEnforcementType(highwayTag, enforcement, manMade)
+                    val safeLabel = if (isSpeedEnforcementType(type)) {
+                        sanitizeCameraSpeedLabel(maxSpeed, lat, lon)
+                    } else ""
+                    val safeSpeed = if (isSpeedEnforcementType(type)) {
+                        com.sahl.maps.ui.CameraIconRenderer.extractSpeedLimitKmh(safeLabel, lat, lon)
+                    } else null
                     add(
                         CameraPin(
                             id = id,
@@ -688,8 +742,9 @@ class CameraStore(private val context: Context) {
                             lon = lon,
                             bearingDeg = bearing,
                             isCustom = false,
-                            label = formatMaxSpeedLabel(maxSpeed),
-                            createdAtMs = 0L
+                            label = safeLabel,
+                            createdAtMs = 0L,
+                            speedLimitKmh = safeSpeed
                         )
                     )
                 }
@@ -782,13 +837,16 @@ class CameraStore(private val context: Context) {
                 }
 
                 if (matchedResultIdx >= 0) {
-                    // Enrich kept entry if it lacks speed limit or bearing that the duplicate has
+                    // Enrich kept entry ONLY with verified same-family speed limits (never copy from red-light/surv)
                     val kept = result[matchedResultIdx]
-                    val needLabel = !hasSpeedLimit(kept.label) && hasSpeedLimit(pin.label)
+                    val keptVerified = verifiedSpeedLimitKmh(kept)
+                    val pinVerified = verifiedSpeedLimitKmh(pin)
+                    val needLabel = isSpeedEnforcementType(kept.type) && keptVerified == null && pinVerified != null
                     val needBearing = kept.bearingDeg == null && pin.bearingDeg != null
                     if (needLabel || needBearing) {
                         result[matchedResultIdx] = kept.copy(
                             label = if (needLabel) pin.label else kept.label,
+                            speedLimitKmh = if (needLabel) pinVerified else kept.speedLimitKmh,
                             bearingDeg = if (needBearing) pin.bearingDeg else kept.bearingDeg
                         )
                     }
@@ -1405,9 +1463,29 @@ class CameraStore(private val context: Context) {
                 val id = obj.optString("id").ifBlank { "cam_${i}_${lat}_${lon}" }
                 val createdAtMs = obj.optLong("createdAtMs", 0L)
                 val updatedAtMs = obj.optLong("updatedAtMs", createdAtMs)
-                val speedLimitKmh = if (obj.has("speedLimitKmh") && !obj.isNull("speedLimitKmh")) {
-                    obj.optInt("speedLimitKmh", -1).takeIf { it in 20..180 }
+                val rawSpeedLimitKmh = if (obj.has("speedLimitKmh") && !obj.isNull("speedLimitKmh")) {
+                    obj.optInt("speedLimitKmh", -1)
                 } else null
+                val rawLabel = obj.optString("label", "")
+                val safeSpeedLimitKmh = if (isSpeedEnforcementType(type)) {
+                    com.sahl.maps.nav.SpeedHudPolicy.sanitizeSpeedLimitForLocation(rawSpeedLimitKmh, lat, lon)
+                        ?: com.sahl.maps.ui.CameraIconRenderer.extractSpeedLimitKmh(rawLabel, lat, lon)
+                } else null
+                val safeLabel = if (isSpeedEnforcementType(type)) {
+                    val extracted = com.sahl.maps.ui.CameraIconRenderer.extractSpeedLimitKmh(rawLabel)
+                    if (extracted != null && !com.sahl.maps.nav.SpeedHudPolicy.isValidSpeedLimitForLocation(extracted, lat, lon)) {
+                        ""
+                    } else if (rawLabel.contains('-') || rawLabel.contains('–')) {
+                        ""
+                    } else {
+                        rawLabel
+                    }
+                } else {
+                    rawLabel.takeUnless {
+                        val ex = com.sahl.maps.ui.CameraIconRenderer.extractSpeedLimitKmh(it)
+                        ex != null && !com.sahl.maps.nav.SpeedHudPolicy.isValidSpeedLimitForLocation(ex, lat, lon)
+                    }.orEmpty()
+                }
                 val monitorsBeltPhone = obj.optBoolean("monitorsBeltPhone", type == CameraType.SEATBELT_PHONE)
                 add(
                     CameraPin(
@@ -1417,10 +1495,10 @@ class CameraStore(private val context: Context) {
                         lon = lon,
                         bearingDeg = bearing,
                         isCustom = obj.optBoolean("isCustom", isCustomDefault),
-                        label = obj.optString("label", ""),
+                        label = safeLabel,
                         createdAtMs = createdAtMs,
                         updatedAtMs = updatedAtMs,
-                        speedLimitKmh = speedLimitKmh,
+                        speedLimitKmh = safeSpeedLimitKmh,
                         monitorsBeltPhone = monitorsBeltPhone
                     )
                 )

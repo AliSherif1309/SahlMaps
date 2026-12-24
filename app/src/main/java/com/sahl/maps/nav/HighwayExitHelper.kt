@@ -12,12 +12,12 @@ import java.util.Locale
 object HighwayExitHelper {
 
     private val EN_EXIT_CLAUSE_REGEX = Regex(
-        """\b(?:take\s+)?exit\s+(?:no\.?\s*|number\s+|#\s*)?(\d{1,4}(?:-[A-Za-z]{1,2}|[A-Za-z]{1,2})?)\b""",
+        """\b(?:(?:keep\s+(?:right|left)\s+(?:at|for|onto|to\s+take)|take|follow|use|at|for|onto|via|towards?)\s+)?(?:off[- ]?ramp\s+(?:to\s+)?)?exit\s*(?::\s*)?(?:no\.?\s*|number\s+|#\s*)?(\d{1,4}(?:\s*-\s*[A-Za-z]{1,2}|[A-Za-z]{1,2}|\s+[A-Za-z](?=\b))?)\b""",
         RegexOption.IGNORE_CASE
     )
 
     private val AR_EXIT_CLAUSE_REGEX = Regex(
-        """(?:اسلك\s+|خذ\s+|اتجه\s+(?:إلى|الى)\s+)?(?:ال)?مخرج\s*(?:رقم\s*)?(\d{1,4}(?:-[A-Za-z]{1,2}|[A-Za-z]{1,2})?)"""
+        """(?:اسلك\s+|خذ\s+|اتجه\s+(?:إلى|الى|نحو)\s+|الزم\s+(?:اليمين|اليسار)\s+(?:عند|باتجاه|نحو|إلى|الى)\s+)?(?:ال)?مخرج\s*(?::\s*)?(?:رقم\s*(?::\s*)?)?(\d{1,4}(?:\s*-\s*[A-Za-z]{1,2}|[A-Za-z]{1,2})?)"""
     )
 
     private val CLEAN_EXIT_TOKEN_REGEX = Regex(
@@ -25,7 +25,7 @@ object HighwayExitHelper {
     )
 
     private val LEADING_EXIT_PREFIX_REGEX = Regex(
-        """^(?:exit\s*(?:no\.?|number|#)?\s*|(?:ال)?مخرج\s*(?:رقم\s*)?|#\s*)""",
+        """^(?:exit\s*(?:no\.?|number|#|:)?\s*|(?:ال)?مخرج\s*(?:رقم\s*)?(?::\s*)?|#\s*)""",
         RegexOption.IGNORE_CASE
     )
 
@@ -51,12 +51,14 @@ object HighwayExitHelper {
     )
 
     /**
-     * Normalizes an explicit exit token (e.g. `" 14b "`, `"Exit 14A"`, `"١٤"`) into a clean
-     * canonical badge token (`"14B"`, `"14A"`, `"14"`), or `""` if invalid.
+     * Normalizes an explicit exit token (e.g. `" 14b "`, `"Exit 14A"`, `"١٤"`, `"29 B"`) into a clean
+     * canonical badge token (`"14B"`, `"14A"`, `"14"`, `"29B"`), or `""` if invalid.
      */
     fun normalizeExitToken(raw: String?): String {
         if (raw.isNullOrBlank()) return ""
-        val digitsNormalized = SearchCoordinateHelper.normalizeDigitsAndSeparators(raw.trim())
+        val digitsNormalized = normalizeArabicIndicDigits(
+            SearchCoordinateHelper.normalizeDigitsAndSeparators(raw.trim())
+        )
         val stripped = digitsNormalized.replace(LEADING_EXIT_PREFIX_REGEX, "").trim()
         val compact = stripped.replace(Regex("""\s+"""), "")
         val match = CLEAN_EXIT_TOKEN_REGEX.matchEntire(compact) ?: return ""
@@ -64,7 +66,24 @@ object HighwayExitHelper {
     }
 
     /**
+     * Guarantees Western ASCII digits for both Arabic-Indic (`٠-٩`) and Extended Arabic-Indic (`۰-۹`).
+     */
+    internal fun normalizeArabicIndicDigits(input: String): String {
+        if (input.isEmpty()) return input
+        val sb = StringBuilder(input.length)
+        for (ch in input) {
+            when (ch) {
+                in '\u0660'..'\u0669' -> sb.append(('0'.code + (ch.code - '\u0660'.code)).toChar())
+                in '\u06F0'..'\u06F9' -> sb.append(('0'.code + (ch.code - '\u06F0'.code)).toChar())
+                else -> sb.append(ch)
+            }
+        }
+        return sb.toString()
+    }
+
+    /**
      * Extracts a highway exit number from a localized instruction string (EN & AR).
+     * Supports Western digits `0-9`, Arabic-Indic digits `٠-٩`, and lettered exits like `14`, `29B`.
      * Never matches roundabout exits (`ROUNDABOUT` maneuvers or instructions mentioning roundabout/الدوار).
      */
     fun extractFromInstruction(
@@ -73,7 +92,9 @@ object HighwayExitHelper {
     ): String {
         if (maneuver == ManeuverKind.ROUNDABOUT) return ""
         if (instruction.isNullOrBlank()) return ""
-        val normalized = SearchCoordinateHelper.normalizeDigitsAndSeparators(instruction.trim())
+        val normalized = normalizeArabicIndicDigits(
+            SearchCoordinateHelper.normalizeDigitsAndSeparators(instruction.trim())
+        )
         if (normalized.contains("roundabout", ignoreCase = true) || normalized.contains("الدوار") || normalized.contains("دوار")) {
             return ""
         }

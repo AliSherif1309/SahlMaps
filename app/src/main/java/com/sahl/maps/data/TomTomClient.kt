@@ -486,6 +486,9 @@ class TomTomClient {
                         }
                         val speedLimitKmh = parseSpeedLimitKmh(addr?.optString("speedLimit"))
                             ?: parseSpeedLimitKmh(item.optString("speedLimit"))
+        val safeSpeedLimitKmh = com.sahl.maps.nav.SpeedHudPolicy.sanitizeSpeedLimitForLocation(
+            speedLimitKmh, lat, lon
+        )
                         val countryCode = addr?.optString("countryCode")?.trim()?.uppercase(java.util.Locale.ROOT)
                             ?.takeIf { it.length == 2 && it.all(Char::isLetter) }
                         val roadUseArr = item.optJSONArray("roadUse") ?: addr?.optJSONArray("roadUse")
@@ -505,7 +508,7 @@ class TomTomClient {
                                     address = freeform,
                                     point = GeoPoint(lat, lon)
                                 ),
-                                speedLimitKmh = speedLimitKmh,
+                                speedLimitKmh = safeSpeedLimitKmh,
                                 countryCode = countryCode,
                                 roadClass = roadClass
                             )
@@ -766,8 +769,14 @@ class TomTomClient {
                             )
                         }
                     } else if (type.equals("SPEED_LIMIT", ignoreCase = true)) {
-                        val maxSpeed = sec.optInt("maxSpeedLimitInKmh", 0)
-                        if (maxSpeed > 0) {
+                        val rawMaxSpeed = sec.optInt("maxSpeedLimitInKmh", 0)
+                        val pt = points.getOrNull(sIdx.coerceIn(0, (points.size - 1).coerceAtLeast(0)))
+                        val maxSpeed = if (pt != null) {
+                            com.sahl.maps.nav.SpeedHudPolicy.sanitizeSpeedLimitForLocation(rawMaxSpeed, pt.lat, pt.lon)
+                        } else {
+                            rawMaxSpeed.takeIf { it in 20..160 }
+                        }
+                        if (maxSpeed != null && maxSpeed > 0) {
                             speedLimitSections.add(
                                 SpeedLimitSection(
                                     startPointIndex = sIdx,
