@@ -1,6 +1,7 @@
 package com.sahl.maps.data
 
 import com.sahl.maps.R
+import kotlin.math.abs
 import kotlin.math.pow
 
 /**
@@ -17,14 +18,28 @@ enum class NavAvatarStyle(val labelRes: Int, val drawableRes3d: Int) {
 }
 
 /**
+ * Camera-pitch perspective bands for multi-angle 2.5D vehicle turntables:
+ * - [CHASE_3D]: MapLibre tilt >= 35 deg (rear 3D chase perspective, 36 yaw frames).
+ * - [BIRDSEYE_APPROACH]: MapLibre tilt in [15, 35) deg (turn-approach bird's-eye, 18 yaw frames).
+ * - [TOP_DOWN_2D]: MapLibre tilt < 15 deg (overhead 2D explore/overview, 1 frame rotated on map plane).
+ */
+enum class VehiclePitchBand {
+    CHASE_3D,
+    BIRDSEYE_APPROACH,
+    TOP_DOWN_2D
+}
+
+/**
  * Curated Navigation Arrows (6 high-contrast vector arrows) and 3D OEM Vehicles
- * (6 photorealistic transparent 256x256 PNG sprites) shared across Phone and Android Auto.
+ * shared across Phone and Android Auto. Vehicles with a non-null [turntableAssetDir]
+ * use the multi-angle perspective-aware 2.5D turntable + grounded contact shadow pipeline.
  */
 enum class VehiclePuckStyle(
     val storageId: String,
     val labelRes: Int,
     val drawableRes: Int,
-    val isVehicle: Boolean
+    val isVehicle: Boolean,
+    val turntableAssetDir: String? = null
 ) {
     // 6 High-Contrast Curated Arrows (designed to pop over #1FD199 emerald route)
     PEARL_WHITE("pearl_white", R.string.puck_style_pearl_white, R.drawable.puck_oem_white_arrow, isVehicle = false),
@@ -34,13 +49,22 @@ enum class VehiclePuckStyle(
     GLACIER_BLUE("glacier_blue", R.string.puck_style_glacier_blue, R.drawable.puck_ceramic_blue_puck, isVehicle = false),
     STEALTH_GOLD("stealth_gold", R.string.puck_style_stealth_gold, R.drawable.puck_carbon_gold_arrow, isVehicle = false),
 
-    // 6 Photorealistic Transparent OEM 3D Vehicle Sprites (drawable-nodpi)
-    CAR_WHITE_4X4("car_white_4x4", R.string.puck_style_car_white_4x4, R.drawable.nav_car_white_4x4, isVehicle = true),
+    // 3D Vehicles (CAR_WHITE_4X4 uses the multi-angle 2.5D perspective turntable + grounded shadow)
+    CAR_WHITE_4X4(
+        "car_white_4x4",
+        R.string.puck_style_car_white_4x4,
+        R.drawable.nav_car_white_4x4,
+        isVehicle = true,
+        turntableAssetDir = "vehicles/white_4x4"
+    ),
     CAR_PEARL_SEDAN("car_pearl_sedan", R.string.puck_style_car_pearl_sedan, R.drawable.nav_car_pearl_sedan, isVehicle = true),
     CAR_QATAR_MAROON("car_qatar_maroon", R.string.puck_style_car_qatar_maroon, R.drawable.nav_car_qatar_maroon, isVehicle = true),
     CAR_DESERT_GOLD("car_desert_gold", R.string.puck_style_car_desert_gold, R.drawable.nav_car_desert_gold, isVehicle = true),
     CAR_APEX_GT("car_apex_gt", R.string.puck_style_car_apex_gt, R.drawable.nav_car_apex_gt, isVehicle = true),
     CAR_STEALTH_GOLD("car_stealth_gold", R.string.puck_style_car_stealth_gold, R.drawable.nav_car_stealth_gold, isVehicle = true);
+
+    val hasTurntable3D: Boolean
+        get() = isVehicle && !turntableAssetDir.isNullOrBlank()
 
     fun toNavAvatarStyle(): NavAvatarStyle = when (this) {
         PEARL_WHITE -> NavAvatarStyle.FLOATING_ARROW_3D
@@ -146,5 +170,231 @@ object NavPuckScale {
             }
         }
         return STOPS.last().second
+    }
+}
+
+/**
+ * Pure turntable geometry & atlas-ID catalog shared between Phone, Android Auto,
+ * and unit tests for perspective-aware 2.5D vehicles.
+ *
+ * Frame layout matches `tools/render_vehicle_turntables.py`:
+ * - Chase 3D (`cameraPitch >= 35°`): 36 yaw frames (`5°` steps across `-45°..+45°`,
+ *   `15°` steps across the remainder of the `360°` circle).
+ * - Bird's-Eye Approach (`15° <= cameraPitch < 35°`): 18 yaw frames (`20°` steps).
+ * - 2D Top-Down (`cameraPitch < 15°`): 1 overhead frame rotated on the map plane.
+ * - Grounded Contact Shadow: 1 north-up elliptical shadow rotated on the map plane.
+ */
+object VehicleTurntableCatalog {
+    const val CHASE_MIN_PITCH_DEG = 35.0
+    const val BIRDSEYE_MIN_PITCH_DEG = 15.0
+
+    const val SPRITE_SIZE_PX = 144
+    const val GROUND_CENTER_Y_3D_PX = 92
+
+    /**
+     * All turntable WebP bitmaps are normalized to `DENSITY_XHIGH` (`pixelRatio = 2.0`),
+     * so the `144x144` sprite has a DPI-invariant logical size of `72x72` MapLibre points.
+     * With `ICON_ANCHOR_BOTTOM`, shifting down by `(144 - 92) / 2 = 26f` locks pixel `y=92`
+     * (the exact 4-tire ground contact center) squarely onto `(lat, lon)` and `LYR_USER_SHADOW`.
+     */
+    const val ICON_OFFSET_Y_3D_DP = (SPRITE_SIZE_PX - GROUND_CENTER_Y_3D_PX) / 2f // 26f
+
+    val CHASE_YAW_ANGLES: IntArray = intArrayOf(
+        -165, -150, -135, -120, -105, -90, -75, -60,
+        -45, -40, -35, -30, -25, -20, -15, -10, -5,
+        0,
+        5, 10, 15, 20, 25, 30, 35, 40, 45,
+        60, 75, 90, 105, 120, 135, 150, 165, 180
+    )
+
+    val BIRDSEYE_YAW_ANGLES: IntArray = intArrayOf(
+        -160, -140, -120, -100, -80, -60, -40, -20,
+        0,
+        20, 40, 60, 80, 100, 120, 140, 160, 180
+    )
+
+    data class TurntableAtlasEntry(
+        val imageId: String,
+        val assetPath: String
+    )
+
+    /**
+     * Shortest signed angular delta in `(-180, +180]` from [cameraBearingDeg] to [puckBearingDeg].
+     * Positive means the vehicle nose is rotated clockwise (right) relative to the camera view.
+     */
+    fun computeRelativeYawDeg(cameraBearingDeg: Float, puckBearingDeg: Float): Float {
+        if (!cameraBearingDeg.isFinite() || !puckBearingDeg.isFinite()) return 0f
+        var diff = ((puckBearingDeg - cameraBearingDeg) % 360f + 540f) % 360f - 180f
+        if (diff <= -180f) diff += 360f
+        return diff
+    }
+
+    fun pitchBandFor(cameraPitchDeg: Double): VehiclePitchBand {
+        val pitch = if (cameraPitchDeg.isFinite()) cameraPitchDeg else 0.0
+        return when {
+            pitch >= CHASE_MIN_PITCH_DEG -> VehiclePitchBand.CHASE_3D
+            pitch >= BIRDSEYE_MIN_PITCH_DEG -> VehiclePitchBand.BIRDSEYE_APPROACH
+            else -> VehiclePitchBand.TOP_DOWN_2D
+        }
+    }
+
+    fun is3DPerspectivePitch(cameraPitchDeg: Double): Boolean =
+        pitchBandFor(cameraPitchDeg) != VehiclePitchBand.TOP_DOWN_2D
+
+    /**
+     * Quantizes any signed relative yaw in `[-180, +180]` (or arbitrary degrees) onto the
+     * nearest circular angle in the specified [band]'s turntable table.
+     */
+    fun quantizeYawDeg(relativeYawDeg: Float, band: VehiclePitchBand): Int {
+        if (band == VehiclePitchBand.TOP_DOWN_2D) return 0
+        val table = when (band) {
+            VehiclePitchBand.CHASE_3D -> CHASE_YAW_ANGLES
+            VehiclePitchBand.BIRDSEYE_APPROACH -> BIRDSEYE_YAW_ANGLES
+            VehiclePitchBand.TOP_DOWN_2D -> return 0
+        }
+        val norm = if (relativeYawDeg.isFinite()) {
+            var d = ((relativeYawDeg % 360f) + 540f) % 360f - 180f
+            if (d <= -180f) d += 360f
+            d
+        } else {
+            0f
+        }
+        var bestAngle = 0
+        var bestDist = Float.POSITIVE_INFINITY
+        for (candidate in table) {
+            var delta = abs(norm - candidate.toFloat())
+            if (delta > 180f) delta = 360f - delta
+            if (delta < bestDist || (delta == bestDist && abs(candidate) < abs(bestAngle))) {
+                bestDist = delta
+                bestAngle = candidate
+            }
+        }
+        return bestAngle
+    }
+
+    fun yawFileTag(quantizedYawDeg: Int): String = when {
+        quantizedYawDeg == 0 -> "0"
+        quantizedYawDeg > 0 -> "p$quantizedYawDeg"
+        else -> "m${abs(quantizedYawDeg)}"
+    }
+
+    fun assetFileName(band: VehiclePitchBand, quantizedYawDeg: Int): String = when (band) {
+        VehiclePitchBand.CHASE_3D -> "chase_${yawFileTag(quantizedYawDeg)}.webp"
+        VehiclePitchBand.BIRDSEYE_APPROACH -> "birdseye_${yawFileTag(quantizedYawDeg)}.webp"
+        VehiclePitchBand.TOP_DOWN_2D -> "topdown.webp"
+    }
+
+    fun shadowFileName(): String = "shadow.webp"
+
+    fun atlasImageId(style: VehiclePuckStyle, band: VehiclePitchBand, quantizedYawDeg: Int): String =
+        atlasImageId(style.storageId, band, quantizedYawDeg)
+
+    fun atlasImageId(vehicleKey: String, band: VehiclePitchBand, quantizedYawDeg: Int): String = when (band) {
+        VehiclePitchBand.CHASE_3D -> "sahl-veh-$vehicleKey-chase-${yawFileTag(quantizedYawDeg)}"
+        VehiclePitchBand.BIRDSEYE_APPROACH -> "sahl-veh-$vehicleKey-be-${yawFileTag(quantizedYawDeg)}"
+        VehiclePitchBand.TOP_DOWN_2D -> "sahl-veh-$vehicleKey-topdown"
+    }
+
+    fun shadowAtlasImageId(style: VehiclePuckStyle): String = shadowAtlasImageId(style.storageId)
+
+    fun shadowAtlasImageId(vehicleKey: String): String = "sahl-veh-$vehicleKey-shadow"
+
+    fun resolveAtlasImageId(
+        style: VehiclePuckStyle,
+        relativeYawDeg: Float,
+        cameraPitchDeg: Double
+    ): String {
+        val band = pitchBandFor(cameraPitchDeg)
+        val qYaw = quantizeYawDeg(relativeYawDeg, band)
+        return atlasImageId(style, band, qYaw)
+    }
+
+    /**
+     * Enumerates all 56 atlas entries (36 chase + 18 bird's-eye + 1 top-down + 1 shadow)
+     * for a turntable-enabled [VehiclePuckStyle].
+     */
+    fun allAtlasEntries(style: VehiclePuckStyle): List<TurntableAtlasEntry> {
+        val dir = style.turntableAssetDir?.trimEnd('/') ?: return emptyList()
+        val entries = ArrayList<TurntableAtlasEntry>(CHASE_YAW_ANGLES.size + BIRDSEYE_YAW_ANGLES.size + 2)
+        for (yaw in CHASE_YAW_ANGLES) {
+            entries.add(
+                TurntableAtlasEntry(
+                    imageId = atlasImageId(style, VehiclePitchBand.CHASE_3D, yaw),
+                    assetPath = "$dir/${assetFileName(VehiclePitchBand.CHASE_3D, yaw)}"
+                )
+            )
+        }
+        for (yaw in BIRDSEYE_YAW_ANGLES) {
+            entries.add(
+                TurntableAtlasEntry(
+                    imageId = atlasImageId(style, VehiclePitchBand.BIRDSEYE_APPROACH, yaw),
+                    assetPath = "$dir/${assetFileName(VehiclePitchBand.BIRDSEYE_APPROACH, yaw)}"
+                )
+            )
+        }
+        entries.add(
+            TurntableAtlasEntry(
+                imageId = atlasImageId(style, VehiclePitchBand.TOP_DOWN_2D, 0),
+                assetPath = "$dir/${assetFileName(VehiclePitchBand.TOP_DOWN_2D, 0)}"
+            )
+        )
+        entries.add(
+            TurntableAtlasEntry(
+                imageId = shadowAtlasImageId(style),
+                assetPath = "$dir/${shadowFileName()}"
+            )
+        )
+        return entries
+    }
+}
+
+/**
+ * Per-MapLibre-Style atlas lifecycle tracker ensuring ONLY the currently selected
+ * turntable vehicle's frames are resident in GPU VRAM, and removing all previous
+ * vehicle images cleanly on avatar switch.
+ */
+class VehicleAtlasTracker {
+    var activeVehicleKey: String? = null
+        private set
+    private val registeredIds: MutableSet<String> = LinkedHashSet()
+
+    val registeredImageIds: Set<String>
+        get() = registeredIds.toSet()
+
+    /**
+     * Synchronizes the atlas to [targetStyle]. Returns the number of newly uploaded
+     * images (0 when already registered or when switching to a non-turntable puck).
+     */
+    fun syncToVehicle(
+        targetStyle: VehiclePuckStyle,
+        loadImageIds: (VehiclePuckStyle) -> Collection<String>,
+        onUpload: (Collection<String>) -> Unit,
+        onRemove: (String) -> Unit
+    ): Int {
+        val targetKey = if (targetStyle.hasTurntable3D) targetStyle.storageId else null
+        if (targetKey == activeVehicleKey && (targetKey == null || registeredIds.isNotEmpty())) {
+            return 0
+        }
+        // Evict every image belonging to the previously loaded turntable vehicle first.
+        if (registeredIds.isNotEmpty()) {
+            for (oldId in registeredIds) {
+                onRemove(oldId)
+            }
+            registeredIds.clear()
+        }
+        activeVehicleKey = null
+        if (targetKey == null) return 0
+
+        val newIds = loadImageIds(targetStyle)
+        if (newIds.isEmpty()) return 0
+        onUpload(newIds)
+        registeredIds.addAll(newIds)
+        activeVehicleKey = targetKey
+        return newIds.size
+    }
+
+    fun clear() {
+        registeredIds.clear()
+        activeVehicleKey = null
     }
 }

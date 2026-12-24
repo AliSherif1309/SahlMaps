@@ -8,9 +8,12 @@ import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.Shader
+import android.util.DisplayMetrics
 import com.sahl.maps.data.NavAvatarColor
 import com.sahl.maps.data.NavAvatarStyle
+import com.sahl.maps.data.VehiclePitchBand
 import com.sahl.maps.data.VehiclePuckStyle
+import com.sahl.maps.data.VehicleTurntableCatalog
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -57,11 +60,107 @@ object NavAvatarRenderer {
 
     private val puckCache = ConcurrentHashMap<VehiclePuckStyle, Bitmap>()
     private val styleCache = ConcurrentHashMap<NavAvatarStyle, Bitmap>()
+    private val turntableLock = Any()
+    private var cachedTurntableStyle: VehiclePuckStyle? = null
+    private var cachedTurntableBitmaps: Map<String, Bitmap> = emptyMap()
 
     fun init(context: Context) {
         appContext = context.applicationContext
         puckCache.clear()
         styleCache.clear()
+        synchronized(turntableLock) {
+            cachedTurntableStyle = null
+            cachedTurntableBitmaps = emptyMap()
+        }
+    }
+
+    /**
+     * Decodes a single 144x144 transparent WebP frame from `assets/` at `DENSITY_XHIGH`
+     * (`pixelRatio = 2.0`) so MapLibre renders an identical physical size across all Phone
+     * and Android Auto display densities.
+     */
+    internal fun decodeTurntableAsset(assetPath: String): Bitmap? {
+        val ctx = appContext ?: return null
+        val opts = BitmapFactory.Options().apply {
+            inScaled = false
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+            inPremultiplied = true
+        }
+        val decoded = runCatching {
+            ctx.assets.open(assetPath).use { stream ->
+                BitmapFactory.decodeStream(stream, null, opts)
+            }
+        }.getOrNull() ?: return null
+        val argb = if (decoded.config == Bitmap.Config.ARGB_8888) {
+            decoded
+        } else {
+            decoded.copy(Bitmap.Config.ARGB_8888, false) ?: decoded
+        }
+        runCatching { argb.density = DisplayMetrics.DENSITY_XHIGH }
+        return argb
+    }
+
+    /**
+     * Loads ONLY the currently selected turntable vehicle's 56-frame pack (36 chase +
+     * 18 bird's-eye + 1 top-down + 1 contact shadow) into memory. Switching away clears
+     * any previous vehicle's cached bitmaps so memory footprint stays ~2-4 MB.
+     */
+    fun loadVehicleTurntablePack(style: VehiclePuckStyle): Map<String, Bitmap> {
+        if (!style.hasTurntable3D) {
+            synchronized(turntableLock) {
+                cachedTurntableStyle = null
+                cachedTurntableBitmaps = emptyMap()
+            }
+            return emptyMap()
+        }
+        synchronized(turntableLock) {
+            if (cachedTurntableStyle == style && cachedTurntableBitmaps.isNotEmpty() &&
+                cachedTurntableBitmaps.values.none { it.isRecycled }
+            ) {
+                return cachedTurntableBitmaps
+            }
+        }
+        val entries = VehicleTurntableCatalog.allAtlasEntries(style)
+        val loaded = LinkedHashMap<String, Bitmap>(entries.size)
+        for (entry in entries) {
+            val bmp = decodeTurntableAsset(entry.assetPath)
+            if (bmp != null && !bmp.isRecycled && bmp.width > 0 && bmp.height > 0) {
+                loaded[entry.imageId] = bmp
+            }
+        }
+        if (loaded.isEmpty()) return emptyMap()
+        synchronized(turntableLock) {
+            cachedTurntableStyle = style
+            cachedTurntableBitmaps = loaded
+        }
+        return loaded
+    }
+
+    /**
+     * Decodes a 3D chase preview bitmap (`chase_0.webp` -> 256x256 ARGB_8888) for the
+     * Settings / map puck picker cards so users see the actual 3D vehicle on the road stage.
+     */
+    internal fun decodeTurntablePreview(style: VehiclePuckStyle): Bitmap? {
+        val dir = style.turntableAssetDir?.trimEnd('/') ?: return null
+        val chase = decodeTurntableAsset(
+            "$dir/${VehicleTurntableCatalog.assetFileName(VehiclePitchBand.CHASE_3D, 0)}"
+        ) ?: return null
+        val out = Bitmap.createBitmap(BITMAP_SIZE, BITMAP_SIZE, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(out)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG or Paint.DITHER_FLAG)
+        // Draw grounded contact shadow slightly beneath tires in preview card
+        decodeTurntableAsset("$dir/${VehicleTurntableCatalog.shadowFileName()}")?.let { sh ->
+            val shW = BITMAP_SIZE * 0.72f
+            val shH = BITMAP_SIZE * 0.42f
+            val shLeft = (BITMAP_SIZE - shW) / 2f
+            val shTop = BITMAP_SIZE * 0.46f
+            canvas.drawBitmap(sh, null, android.graphics.RectF(shLeft, shTop, shLeft + shW, shTop + shH), paint)
+        }
+        val dstSize = BITMAP_SIZE * 0.94f
+        val left = (BITMAP_SIZE - dstSize) / 2f
+        val top = (BITMAP_SIZE - dstSize) / 2f
+        canvas.drawBitmap(chase, null, android.graphics.RectF(left, top, left + dstSize, top + dstSize), paint)
+        return out
     }
 
     /**
@@ -81,7 +180,11 @@ object NavAvatarRenderer {
         val cached = puckCache[style]
         if (cached != null && !cached.isRecycled) return cached
 
-        val bmp = if (style.isVehicle) {
+        val bmp = if (style.hasTurntable3D) {
+            decodeTurntablePreview(style)
+                ?: decodeVehicleSprite(style.drawableRes)
+                ?: renderArrowPuck(VehiclePuckStyle.PEARL_WHITE)
+        } else if (style.isVehicle) {
             decodeVehicleSprite(style.drawableRes) ?: renderArrowPuck(VehiclePuckStyle.PEARL_WHITE)
         } else {
             renderArrowPuck(style)
