@@ -42,19 +42,26 @@ object AlternativeRoutePolicy {
         val gate: ForkGateGeometry
     )
 
+    enum class AltRouteDeltaTone { FASTER, SAME_ETA, SLOWER }
+
+    /** Slightly thinner scale for faster green alternatives so the primary active emerald route stays unmistakable. */
+    const val FASTER_ALT_WIDTH_SCALE = 0.88f
+
     data class AltRouteEmphasis(
         val isInferior: Boolean,
         val isFaster: Boolean,
         val lineOpacity: Float,
         val casingOpacity: Float,
         val widthScale: Float,
-        val pillOpacity: Float
+        val pillOpacity: Float,
+        val deltaTone: AltRouteDeltaTone = if (isFaster) AltRouteDeltaTone.FASTER else AltRouteDeltaTone.SLOWER
     )
 
     /**
      * Classifies an alternative route relative to the active route:
-     * - Competitive (`<= 8 min` slower, equal, or faster): full boldness (`opacity = 1.0f`, `widthScale = 1.0f`).
-     * - Inferior (`> 8 min` slower): slightly thinner and softer opacity so clearly worse detours recede.
+     * - Faster (`deltaMin < 0`): Green (`FASTER`), slightly thinner (`0.88f`) than active route.
+     * - Same ETA (`deltaMin == 0`): Cool Sky/Slate Blue (`SAME_ETA`).
+     * - Slower (`deltaMin > 0`): Orange/Amber (`SLOWER`), de-emphasized when `> 8 min` slower.
      */
     fun classifyAltRouteEmphasis(
         altTravelSeconds: Int,
@@ -62,7 +69,12 @@ object AlternativeRoutePolicy {
     ): AltRouteEmphasis {
         val deltaSec = altTravelSeconds - activeTravelSeconds
         val deltaMin = (deltaSec / 60.0).roundToInt()
-        val isFaster = deltaMin < 0
+        val deltaTone = when {
+            deltaMin < 0 -> AltRouteDeltaTone.FASTER
+            deltaMin == 0 -> AltRouteDeltaTone.SAME_ETA
+            else -> AltRouteDeltaTone.SLOWER
+        }
+        val isFaster = deltaTone == AltRouteDeltaTone.FASTER
         val isInferior = deltaSec > INFERIOR_ALT_THRESHOLD_SEC
         return if (isInferior) {
             AltRouteEmphasis(
@@ -71,7 +83,8 @@ object AlternativeRoutePolicy {
                 lineOpacity = INFERIOR_ALT_OPACITY,
                 casingOpacity = INFERIOR_ALT_CASING_OPACITY,
                 widthScale = INFERIOR_ALT_WIDTH_SCALE,
-                pillOpacity = INFERIOR_PILL_OPACITY
+                pillOpacity = INFERIOR_PILL_OPACITY,
+                deltaTone = AltRouteDeltaTone.SLOWER
             )
         } else {
             AltRouteEmphasis(
@@ -79,8 +92,9 @@ object AlternativeRoutePolicy {
                 isFaster = isFaster,
                 lineOpacity = COMPETITIVE_ALT_OPACITY,
                 casingOpacity = COMPETITIVE_ALT_CASING_OPACITY,
-                widthScale = COMPETITIVE_ALT_WIDTH_SCALE,
-                pillOpacity = 1.0f
+                widthScale = if (isFaster) FASTER_ALT_WIDTH_SCALE else COMPETITIVE_ALT_WIDTH_SCALE,
+                pillOpacity = 1.0f,
+                deltaTone = deltaTone
             )
         }
     }

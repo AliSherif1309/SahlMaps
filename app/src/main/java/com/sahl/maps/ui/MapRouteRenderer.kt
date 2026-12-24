@@ -103,6 +103,8 @@ object MapRouteRenderer {
     private const val IMG_FORK_DOT_GOLD_DAY = "sahl-fork-dot-gold-day"
     private const val IMG_FORK_DOT_FASTER_DARK = "sahl-fork-dot-faster-dark"
     private const val IMG_FORK_DOT_FASTER_DAY = "sahl-fork-dot-faster-day"
+    private const val IMG_FORK_DOT_SAME_DARK = "sahl-fork-dot-same-dark"
+    private const val IMG_FORK_DOT_SAME_DAY = "sahl-fork-dot-same-day"
     internal const val IMG_TRAFFIC_SIGNAL = "sahl-traffic-signal-img"
 
     private const val SRC_ALT_ROUTES = "sahl-alt-routes-src"
@@ -1346,15 +1348,18 @@ object MapRouteRenderer {
         upcomingManeuver: ManeuverKind?
     ): Pair<Double, Double> {
         val (baseZoom, basePitch) = navAdaptiveCamera(speedKmh)
-        val isTurn = upcomingManeuver != null &&
-            upcomingManeuver != ManeuverKind.STRAIGHT &&
-            upcomingManeuver != ManeuverKind.DEPART
-        if (!isTurn || distanceToNextStepMeters !in 1..com.sahl.maps.nav.ManeuverZoomPolicy.APPROACH_BIRDSEYE_START_M) {
+        val isTurn = com.sahl.maps.nav.ManeuverZoomPolicy.isJunctionManeuver(upcomingManeuver)
+        if (!isTurn || distanceToNextStepMeters !in 0..com.sahl.maps.nav.ManeuverZoomPolicy.APPROACH_BIRDSEYE_START_M) {
             return baseZoom to basePitch
         }
         val birdsEye = com.sahl.maps.nav.ManeuverZoomPolicy.birdseyeFocus(distanceToNextStepMeters)
         val isRoundabout = upcomingManeuver == ManeuverKind.ROUNDABOUT
-        val targetZoom = (baseZoom + if (isRoundabout) 1.35 else 1.15).coerceIn(
+        val zoomIn = if (isRoundabout) {
+            com.sahl.maps.nav.ManeuverZoomPolicy.ROUNDABOUT_NEAR_ZOOM_IN
+        } else {
+            com.sahl.maps.nav.ManeuverZoomPolicy.NEAR_ZOOM_IN
+        }
+        val targetZoom = (baseZoom + zoomIn).coerceIn(
             com.sahl.maps.nav.ManeuverZoomPolicy.APPROACH_BIRDSEYE_MIN_ZOOM,
             com.sahl.maps.nav.ManeuverZoomPolicy.APPROACH_BIRDSEYE_MAX_ZOOM
         )
@@ -1679,70 +1684,101 @@ object MapRouteRenderer {
     internal const val FORK_GATE_NIGHT_BG = "#1A170C"
     internal const val FORK_GATE_NIGHT_TEXT = "#FFF7E0"
     internal const val FORK_GATE_NIGHT_BORDER = "#E5BC54"
-    internal const val FORK_GATE_FASTER_ACCENT = "#1FD199"
+    internal const val FORK_GATE_FASTER_ACCENT = "#4CC9A0"
+    internal const val FORK_GATE_FASTER_DAY_ACCENT = "#1E9E76"
+    internal const val FORK_GATE_FASTER_NIGHT_BG = "#0B241D"
+    internal const val FORK_GATE_FASTER_DAY_BG = "#EFFBF6"
+    internal const val FORK_GATE_SAME_ACCENT = "#64B5F6"
+    internal const val FORK_GATE_SAME_DAY_ACCENT = "#1E88E5"
+    internal const val FORK_GATE_SAME_NIGHT_BG = "#0D1F2E"
+    internal const val FORK_GATE_SAME_DAY_BG = "#EFF7FF"
 
     internal fun resolveForkGatePalette(
         isSelected: Boolean,
         isDark: Boolean,
-        isFaster: Boolean
+        isFaster: Boolean,
+        deltaTone: AlternativeRoutePolicy.AltRouteDeltaTone = if (isFaster) AlternativeRoutePolicy.AltRouteDeltaTone.FASTER else AlternativeRoutePolicy.AltRouteDeltaTone.SLOWER
     ): ForkGatePalette = when {
         isSelected -> ForkGatePalette(
             bgHex = "#0E2A22",
             textHex = "#F8F5EE",
+            borderHex = NIGHT_ROUTE_CLEAR_COLOR,
+            arrowHex = NIGHT_ROUTE_CLEAR_COLOR
+        )
+        deltaTone == AlternativeRoutePolicy.AltRouteDeltaTone.FASTER && isDark -> ForkGatePalette(
+            bgHex = FORK_GATE_FASTER_NIGHT_BG,
+            textHex = "#E8FFF6",
             borderHex = FORK_GATE_FASTER_ACCENT,
             arrowHex = FORK_GATE_FASTER_ACCENT
+        )
+        deltaTone == AlternativeRoutePolicy.AltRouteDeltaTone.FASTER -> ForkGatePalette(
+            bgHex = FORK_GATE_FASTER_DAY_BG,
+            textHex = "#083326",
+            borderHex = FORK_GATE_FASTER_DAY_ACCENT,
+            arrowHex = FORK_GATE_FASTER_DAY_ACCENT
+        )
+        deltaTone == AlternativeRoutePolicy.AltRouteDeltaTone.SAME_ETA && isDark -> ForkGatePalette(
+            bgHex = FORK_GATE_SAME_NIGHT_BG,
+            textHex = "#EAF5FF",
+            borderHex = FORK_GATE_SAME_ACCENT,
+            arrowHex = FORK_GATE_SAME_ACCENT
+        )
+        deltaTone == AlternativeRoutePolicy.AltRouteDeltaTone.SAME_ETA -> ForkGatePalette(
+            bgHex = FORK_GATE_SAME_DAY_BG,
+            textHex = "#0B2C4A",
+            borderHex = FORK_GATE_SAME_DAY_ACCENT,
+            arrowHex = FORK_GATE_SAME_DAY_ACCENT
         )
         isDark -> ForkGatePalette(
             bgHex = FORK_GATE_NIGHT_BG,
             textHex = FORK_GATE_NIGHT_TEXT,
-            borderHex = if (isFaster) FORK_GATE_FASTER_ACCENT else FORK_GATE_NIGHT_BORDER,
-            arrowHex = if (isFaster) FORK_GATE_FASTER_ACCENT else FORK_GATE_NIGHT_BORDER
+            borderHex = FORK_GATE_NIGHT_BORDER,
+            arrowHex = FORK_GATE_NIGHT_BORDER
         )
         else -> ForkGatePalette(
             bgHex = FORK_GATE_DAY_BG,
             textHex = FORK_GATE_DAY_TEXT,
-            borderHex = if (isFaster) FORK_GATE_FASTER_ACCENT else FORK_GATE_DAY_BORDER,
-            arrowHex = if (isFaster) FORK_GATE_FASTER_ACCENT else FORK_GATE_DAY_BORDER
+            borderHex = FORK_GATE_DAY_BORDER,
+            arrowHex = FORK_GATE_DAY_BORDER
         )
     }
 
-    private fun forkDotImageId(isFaster: Boolean, isDark: Boolean): String = when {
-        isFaster && isDark -> IMG_FORK_DOT_FASTER_DARK
-        isFaster -> IMG_FORK_DOT_FASTER_DAY
-        isDark -> IMG_FORK_DOT_GOLD_DARK
-        else -> IMG_FORK_DOT_GOLD_DAY
+    private fun forkDotImageId(deltaTone: AlternativeRoutePolicy.AltRouteDeltaTone, isDark: Boolean): String = when (deltaTone) {
+        AlternativeRoutePolicy.AltRouteDeltaTone.FASTER -> if (isDark) IMG_FORK_DOT_FASTER_DARK else IMG_FORK_DOT_FASTER_DAY
+        AlternativeRoutePolicy.AltRouteDeltaTone.SAME_ETA -> if (isDark) IMG_FORK_DOT_SAME_DARK else IMG_FORK_DOT_SAME_DAY
+        AlternativeRoutePolicy.AltRouteDeltaTone.SLOWER -> if (isDark) IMG_FORK_DOT_GOLD_DARK else IMG_FORK_DOT_GOLD_DAY
     }
 
-    private fun forkDotBitmap(isFaster: Boolean, isDark: Boolean): Bitmap {
-        val key = forkDotImageId(isFaster, isDark)
+    private fun forkDotBitmap(deltaTone: AlternativeRoutePolicy.AltRouteDeltaTone, isDark: Boolean): Bitmap {
+        val key = forkDotImageId(deltaTone, isDark)
         val cached = badgeCache[key]
         if (cached != null && !cached.isRecycled) return cached
-        val fresh = createForkDotBitmap(isFaster = isFaster, isDark = isDark)
+        val fresh = createForkDotBitmap(isFaster = deltaTone == AlternativeRoutePolicy.AltRouteDeltaTone.FASTER, isDark = isDark, deltaTone = deltaTone)
         badgeCache[key] = fresh
         return fresh
     }
 
     /**
      * Renders a crisp glowing divergence-node dot via Android Canvas (zero emojis):
-     * warm Sahl Gold for standard alternatives, vivid Emerald (#1FD199) for faster alternatives.
+     * soft Emerald for faster alternatives, Sky Blue for same-ETA alternatives, warm Gold/Amber for slower alternatives.
      */
-    internal fun createForkDotBitmap(isFaster: Boolean, isDark: Boolean): Bitmap {
+    internal fun createForkDotBitmap(
+        isFaster: Boolean,
+        isDark: Boolean,
+        deltaTone: AlternativeRoutePolicy.AltRouteDeltaTone = if (isFaster) AlternativeRoutePolicy.AltRouteDeltaTone.FASTER else AlternativeRoutePolicy.AltRouteDeltaTone.SLOWER
+    ): Bitmap {
         val size = 56
         val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
         val cx = size / 2f
         val cy = size / 2f
 
-        val coreHex = when {
-            isFaster -> FORK_GATE_FASTER_ACCENT
-            isDark -> NIGHT_ALT_ROUTE_COLOR
-            else -> DAY_ALT_ROUTE_COLOR
-        }
+        val coreHex = resolveAltRouteLineColor(deltaTone, isDark)
         val glowRgb = Color.parseColor(coreHex) and 0x00FFFFFF
-        val casingHex = when {
-            isFaster -> "#06291F"
-            isDark -> NIGHT_ALT_ROUTE_CASING_COLOR
-            else -> DAY_ALT_ROUTE_CASING_COLOR
+        val casingHex = when (deltaTone) {
+            AlternativeRoutePolicy.AltRouteDeltaTone.FASTER -> "#06291F"
+            AlternativeRoutePolicy.AltRouteDeltaTone.SAME_ETA -> "#0B253A"
+            AlternativeRoutePolicy.AltRouteDeltaTone.SLOWER -> if (isDark) NIGHT_ALT_ROUTE_CASING_COLOR else DAY_ALT_ROUTE_CASING_COLOR
         }
 
         // Outer soft radial glow
@@ -1789,9 +1825,10 @@ object MapRouteRenderer {
         isSelected: Boolean,
         isDark: Boolean,
         isFaster: Boolean = false,
-        branchSide: AlternativeRoutePolicy.ForkBranchSide? = null
+        branchSide: AlternativeRoutePolicy.ForkBranchSide? = null,
+        deltaTone: AlternativeRoutePolicy.AltRouteDeltaTone = if (isFaster) AlternativeRoutePolicy.AltRouteDeltaTone.FASTER else AlternativeRoutePolicy.AltRouteDeltaTone.SLOWER
     ): Bitmap {
-        val palette = resolveForkGatePalette(isSelected = isSelected, isDark = isDark, isFaster = isFaster)
+        val palette = resolveForkGatePalette(isSelected = isSelected, isDark = isDark, isFaster = isFaster, deltaTone = deltaTone)
         val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             textSize = 34f
             typeface = runCatching { com.aly.typography.ArabicFonts.boldTypeface() }
@@ -2504,9 +2541,16 @@ object MapRouteRenderer {
             lineJoin(Property.LINE_JOIN_ROUND)
         )
 
+    private fun altRouteLineColorExpr(isDark: Boolean): Expression = Expression.match(
+        Expression.coalesce(Expression.get("deltaTone"), Expression.literal("SLOWER")),
+        Expression.color(Color.parseColor(if (isDark) NIGHT_ALT_ROUTE_COLOR else DAY_ALT_ROUTE_COLOR)),
+        Expression.stop("FASTER", Expression.color(Color.parseColor(if (isDark) NIGHT_ALT_FASTER_COLOR else DAY_ALT_FASTER_COLOR))),
+        Expression.stop("SAME_ETA", Expression.color(Color.parseColor(if (isDark) NIGHT_ALT_SAME_ETA_COLOR else DAY_ALT_SAME_ETA_COLOR)))
+    )
+
     private fun buildAltLineLayer(isDark: Boolean): LineLayer =
         LineLayer(LYR_ALT_ROUTES, SRC_ALT_ROUTES).withProperties(
-            lineColor(if (isDark) NIGHT_ALT_ROUTE_COLOR else DAY_ALT_ROUTE_COLOR),
+            lineColor(altRouteLineColorExpr(isDark)),
             lineOpacity(Expression.coalesce(Expression.get("opacity"), Expression.literal(1.0))),
             lineDasharray(ALT_ROUTE_DASH_ARRAY),
             lineWidth(scaledZoomWidthExpr(1.5f, 8 to ALT_LINE_WIDTH_Z8, 13 to ALT_LINE_WIDTH_Z13, 17 to ALT_LINE_WIDTH_Z17)),
@@ -3065,10 +3109,12 @@ object MapRouteRenderer {
             addImageIfValid(style, IMG_PIN_CAR, incidentBadgeBitmap(IMG_PIN_CAR, "#D4A359", "P"))
             addImageIfValid(style, IMG_ROUTE_CHEVRON, routeChevronBitmap())
             addImageIfValid(style, IMG_TURN_ARROW_HEAD, turnArrowHeadBitmap())
-            addImageIfValid(style, IMG_FORK_DOT_GOLD_DARK, forkDotBitmap(isFaster = false, isDark = true))
-            addImageIfValid(style, IMG_FORK_DOT_GOLD_DAY, forkDotBitmap(isFaster = false, isDark = false))
-            addImageIfValid(style, IMG_FORK_DOT_FASTER_DARK, forkDotBitmap(isFaster = true, isDark = true))
-            addImageIfValid(style, IMG_FORK_DOT_FASTER_DAY, forkDotBitmap(isFaster = true, isDark = false))
+            addImageIfValid(style, IMG_FORK_DOT_GOLD_DARK, forkDotBitmap(deltaTone = AlternativeRoutePolicy.AltRouteDeltaTone.SLOWER, isDark = true))
+            addImageIfValid(style, IMG_FORK_DOT_GOLD_DAY, forkDotBitmap(deltaTone = AlternativeRoutePolicy.AltRouteDeltaTone.SLOWER, isDark = false))
+            addImageIfValid(style, IMG_FORK_DOT_FASTER_DARK, forkDotBitmap(deltaTone = AlternativeRoutePolicy.AltRouteDeltaTone.FASTER, isDark = true))
+            addImageIfValid(style, IMG_FORK_DOT_FASTER_DAY, forkDotBitmap(deltaTone = AlternativeRoutePolicy.AltRouteDeltaTone.FASTER, isDark = false))
+            addImageIfValid(style, IMG_FORK_DOT_SAME_DARK, forkDotBitmap(deltaTone = AlternativeRoutePolicy.AltRouteDeltaTone.SAME_ETA, isDark = true))
+            addImageIfValid(style, IMG_FORK_DOT_SAME_DAY, forkDotBitmap(deltaTone = AlternativeRoutePolicy.AltRouteDeltaTone.SAME_ETA, isDark = false))
             addImageIfValid(style, IMG_TRAFFIC_SIGNAL, createTrafficSignalBitmap())
 
             addSourceIfMissing(style, GeoJsonSource(SRC_ALT_ROUTES))
@@ -3809,6 +3855,19 @@ object MapRouteRenderer {
     internal const val ALT_ROUTE_CASING_COLOR = NIGHT_ALT_ROUTE_CASING_COLOR
     internal const val NIGHT_ALT_ROUTE_COLOR = "#F0CE74"
     internal const val DAY_ALT_ROUTE_COLOR = "#D4A11E"
+    internal const val NIGHT_ALT_FASTER_COLOR = "#4CC9A0"
+    internal const val DAY_ALT_FASTER_COLOR = "#1E9E76"
+    internal const val NIGHT_ALT_SAME_ETA_COLOR = "#64B5F6"
+    internal const val DAY_ALT_SAME_ETA_COLOR = "#1E88E5"
+
+    internal fun resolveAltRouteLineColor(
+        deltaTone: AlternativeRoutePolicy.AltRouteDeltaTone,
+        isDark: Boolean
+    ): String = when (deltaTone) {
+        AlternativeRoutePolicy.AltRouteDeltaTone.FASTER -> if (isDark) NIGHT_ALT_FASTER_COLOR else DAY_ALT_FASTER_COLOR
+        AlternativeRoutePolicy.AltRouteDeltaTone.SAME_ETA -> if (isDark) NIGHT_ALT_SAME_ETA_COLOR else DAY_ALT_SAME_ETA_COLOR
+        AlternativeRoutePolicy.AltRouteDeltaTone.SLOWER -> if (isDark) NIGHT_ALT_ROUTE_COLOR else DAY_ALT_ROUTE_COLOR
+    }
     internal val ALT_ROUTE_DASH_ARRAY: Array<Float> = arrayOf(3.0f, 2.0f)
     internal const val ALT_ROUTE_WIDTH_RATIO = 0.70f
     internal const val ALT_CASING_WIDTH_Z8 = 5.7f
@@ -3959,11 +4018,13 @@ object MapRouteRenderer {
                 .append(renderPts.size).append(':')
                 .append((firstPt.lat * 1e5).toLong()).append(',')
                 .append((firstPt.lon * 1e5).toLong()).append(':')
-                .append(emphasis.isInferior).append(';')
+                .append(emphasis.isInferior).append(':')
+                .append(emphasis.deltaTone.name).append(';')
             Feature.fromGeometry(LineString.fromLngLats(renderPts.map { Point.fromLngLat(it.lon, it.lat) })).apply {
                 addNumberProperty("routeIndex", idx)
                 addBooleanProperty("isInferior", emphasis.isInferior)
                 addBooleanProperty("isFaster", emphasis.isFaster)
+                addStringProperty("deltaTone", emphasis.deltaTone.name)
                 addNumberProperty("opacity", emphasis.lineOpacity.toDouble())
                 addNumberProperty("casingOpacity", emphasis.casingOpacity.toDouble())
                 addNumberProperty("widthScale", emphasis.widthScale.toDouble())
@@ -3983,14 +4044,13 @@ object MapRouteRenderer {
         st.lastRouteThemeIsDark = isDark
         runCatching {
             val (modColor, slowColor, heavyColor) = routeTrafficColors(isDark)
-            val altColor = if (isDark) NIGHT_ALT_ROUTE_COLOR else DAY_ALT_ROUTE_COLOR
             val altCasingColor = if (isDark) NIGHT_ALT_ROUTE_CASING_COLOR else DAY_ALT_ROUTE_CASING_COLOR
             style.getLayerAs<LineLayer>(LYR_ALT_ROUTES_CASING)?.setProperties(
                 lineColor(altCasingColor),
                 lineOpacity(Expression.coalesce(Expression.get("casingOpacity"), Expression.literal(1.0)))
             )
             style.getLayerAs<LineLayer>(LYR_ALT_ROUTES)?.setProperties(
-                lineColor(altColor),
+                lineColor(altRouteLineColorExpr(isDark)),
                 lineOpacity(Expression.coalesce(Expression.get("opacity"), Expression.literal(1.0))),
                 lineDasharray(ALT_ROUTE_DASH_ARRAY)
             )
@@ -4646,6 +4706,7 @@ object MapRouteRenderer {
                 val label: String,
                 val branchSide: AlternativeRoutePolicy.ForkBranchSide?,
                 val isFaster: Boolean,
+                val deltaTone: AlternativeRoutePolicy.AltRouteDeltaTone,
                 val pillOpacity: Float,
                 val dotOpacity: Float
             )
@@ -4673,6 +4734,7 @@ object MapRouteRenderer {
                             label = labels[idx],
                             branchSide = gate.branchSide,
                             isFaster = emphasis.isFaster,
+                            deltaTone = emphasis.deltaTone,
                             pillOpacity = emphasis.pillOpacity,
                             dotOpacity = emphasis.lineOpacity
                         )
@@ -4690,6 +4752,7 @@ object MapRouteRenderer {
                             label = labels[idx],
                             branchSide = null,
                             isFaster = false,
+                            deltaTone = AlternativeRoutePolicy.AltRouteDeltaTone.SLOWER,
                             pillOpacity = 1.0f,
                             dotOpacity = 1.0f
                         )
@@ -4706,14 +4769,15 @@ object MapRouteRenderer {
                     val isSelected = entry.idx == selectedIndex
                     val imgId = "sahl-eta-pill-${entry.idx}"
                     val sideTag = entry.branchSide?.name ?: "NONE"
-                    val cacheKey = "fg:${entry.label}:$isSelected:$isDark:${entry.isFaster}:$sideTag"
+                    val cacheKey = "fg:${entry.label}:$isSelected:$isDark:${entry.deltaTone.name}:$sideTag"
                     val bmp = etaPillCache.get(cacheKey)?.takeUnless { it.isRecycled }
                         ?: createForkGatePillBitmap(
                             label = entry.label,
                             isSelected = isSelected,
                             isDark = isDark,
                             isFaster = entry.isFaster,
-                            branchSide = entry.branchSide
+                            branchSide = entry.branchSide,
+                            deltaTone = entry.deltaTone
                         ).also { etaPillCache.put(cacheKey, it) }
                     addImageIfValid(style, imgId, bmp)
                     pillFeatures.add(
@@ -4725,8 +4789,8 @@ object MapRouteRenderer {
                     )
                     val forkPt = entry.forkPoint
                     if (!isSelected && forkPt != null) {
-                        val dotImgId = forkDotImageId(isFaster = entry.isFaster, isDark = isDark)
-                        addImageIfValid(style, dotImgId, forkDotBitmap(isFaster = entry.isFaster, isDark = isDark))
+                        val dotImgId = forkDotImageId(deltaTone = entry.deltaTone, isDark = isDark)
+                        addImageIfValid(style, dotImgId, forkDotBitmap(deltaTone = entry.deltaTone, isDark = isDark))
                         dotFeatures.add(
                             Feature.fromGeometry(Point.fromLngLat(forkPt.lon, forkPt.lat)).apply {
                                 addStringProperty("icon", dotImgId)

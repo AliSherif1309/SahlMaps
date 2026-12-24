@@ -503,35 +503,36 @@ class RoadTestPolishV234Test {
         val actionsUnsaved = tplUnsaved.actionStrip!!.actions
         assertEquals(4, actionsUnsaved.size)
         actionsUnsaved.forEach { assertEquals(CarColor.DEFAULT, it.backgroundColor) }
-        assertEquals(
-            listOf("Save Parking", "Parking", "Favorite", "Done"),
-            actionsUnsaved.map { it.title.toString() }
-        )
+        // Done is ALWAYS first with title+icon so AA never clips it; secondary actions are icon-only
+        assertEquals("Done", actionsUnsaved[0].title?.toString())
+        assertNull(actionsUnsaved[1].title)
+        assertNull(actionsUnsaved[2].title)
+        assertNull(actionsUnsaved[3].title)
 
         val msgInfo = tplUnsaved.navigationInfo as MessageInfo
         assertEquals("Arrived", msgInfo.title.toString())
         val msgText = msgInfo.text.toString()
-        assertTrue("Expected concise non-truncated address + duration, got: $msgText", msgText.contains("Building 3, St 991"))
-        assertTrue("Expected duration in arrival text, got: $msgText", msgText.contains("9 min"))
+        assertTrue("Expected concise non-truncated address, got: $msgText", msgText.contains("Building 3, St 991"))
+        assertFalse("Arrived card must strip stale minute suffix, got: $msgText", msgText.contains("min"))
         assertFalse("Arrival card must never contain mid-word ellipsis", msgText.contains("..."))
 
         val noOpDone = object : androidx.car.app.OnDoneCallback {}
 
-        // 1-tap Save Parking saves to My Car immediately
+        // 1-tap Save Parking (index 1) saves to My Car immediately
         assertNull(app.savedPlaces.parkedCar)
-        actionsUnsaved[0].onClickDelegate!!.sendClick(noOpDone)
+        actionsUnsaved[1].onClickDelegate!!.sendClick(noOpDone)
         assertNotNull("Save Parking action must save parkedCar immediately", app.savedPlaces.parkedCar)
 
-        // 1-tap Favorite saves destination to Favorites immediately
+        // 1-tap Favorite (index 3) saves destination to Favorites immediately
         assertFalse(app.savedPlaces.isFavorite(unsavedDest))
-        actionsUnsaved[2].onClickDelegate!!.sendClick(noOpDone)
+        actionsUnsaved[3].onClickDelegate!!.sendClick(noOpDone)
         assertTrue("Favorite action must save destination immediately", app.savedPlaces.isFavorite(unsavedDest))
 
-        // After saving to Favorites, Favorite action disappears cleanly -> 3 actions (Save Parking, Parking, Done)
+        // After saving to Favorites, Favorite action disappears cleanly -> 3 actions (Done, Save Parking, Parking)
         val tplAfterFav = screenEn.onGetTemplate() as NavigationTemplate
         ActionsConstraints.ACTIONS_CONSTRAINTS_NAVIGATION.validateOrThrow(tplAfterFav.actionStrip!!.actions)
         assertEquals(3, tplAfterFav.actionStrip!!.actions.size)
-        assertEquals(listOf("Save Parking", "Parking", "Done"), tplAfterFav.actionStrip!!.actions.map { it.title.toString() })
+        assertEquals("Done", tplAfterFav.actionStrip!!.actions[0].title?.toString())
 
         // B. Saved Home destination -> clean "Arrived · Home" header & Arabic localization
         app.savedPlaces.home = homeDest
@@ -541,7 +542,7 @@ class RoadTestPolishV234Test {
         val tplHomeEn = screenEn.onGetTemplate() as NavigationTemplate
         val msgHomeEn = tplHomeEn.navigationInfo as MessageInfo
         assertEquals("Arrived · Home", msgHomeEn.title.toString())
-        assertEquals("Building 3, St 991 · 9 min", msgHomeEn.text.toString())
+        assertEquals("Building 3, St 991", msgHomeEn.text.toString())
         assertEquals(3, tplHomeEn.actionStrip!!.actions.size)
 
         // Arabic locale Arrival state
@@ -557,10 +558,8 @@ class RoadTestPolishV234Test {
         val tplAr = screenAr.onGetTemplate() as NavigationTemplate
         ActionsConstraints.ACTIONS_CONSTRAINTS_NAVIGATION.validateOrThrow(tplAr.actionStrip!!.actions)
         assertNotNull(Bundleable.create(tplAr))
-        assertEquals(
-            listOf("حفظ الركنة", "مواقف", "مفضلة", "إنهاء"),
-            tplAr.actionStrip!!.actions.map { it.title.toString() }
-        )
+        assertEquals(4, tplAr.actionStrip!!.actions.size)
+        assertEquals("إنهاء", tplAr.actionStrip!!.actions[0].title?.toString())
         val msgAr = tplAr.navigationInfo as MessageInfo
         assertTrue("Expected Arabic arrived header, got: ${msgAr.title}", msgAr.title.toString().startsWith("وصلت"))
     }

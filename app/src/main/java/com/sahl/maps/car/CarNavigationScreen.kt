@@ -183,13 +183,7 @@ class CarNavigationScreen(
             .addAction(
                 Action.Builder()
                     .setIcon(CarIconCache.get(carContext, R.drawable.ic_recenter))
-                    .setOnClickListener {
-                        if (currentState.mode == NavMode.NAVIGATING) {
-                            mapRenderer.toggleOverviewMode()
-                        } else {
-                            mapRenderer.recenter()
-                        }
-                    }
+                    .setOnClickListener { mapRenderer.recenter() }
                     .build()
             )
             .build()
@@ -435,9 +429,16 @@ class CarNavigationScreen(
             }
             NavMode.ARRIVED -> {
                 val dest = st.route?.destination
+                // Put Done/Close FIRST with title+icon so Android Auto NEVER clips or drops it.
                 builder.addAction(
                     Action.Builder()
-                        .setTitle(carContext.getString(R.string.car_action_save_parking))
+                        .setTitle(carContext.getString(R.string.car_action_done))
+                        .setIcon(CarIconCache.get(carContext, R.drawable.ic_close))
+                        .setOnClickListener { app.navEngine.stopNavigation() }
+                        .build()
+                )
+                builder.addAction(
+                    Action.Builder()
                         .setIcon(CarIconCache.get(carContext, R.drawable.ic_pin))
                         .setOnClickListener {
                             val label = st.tripSummary?.destinationName
@@ -450,7 +451,6 @@ class CarNavigationScreen(
                 )
                 builder.addAction(
                     Action.Builder()
-                        .setTitle(carContext.getString(R.string.car_action_parking))
                         .setIcon(CarIconCache.get(carContext, R.drawable.ic_parking))
                         .setOnClickListener {
                             screenManager.push(
@@ -467,7 +467,6 @@ class CarNavigationScreen(
                 if (dest != null && !isDestinationAlreadySaved(dest, app.savedPlaces)) {
                     builder.addAction(
                         Action.Builder()
-                            .setTitle(carContext.getString(R.string.car_action_favorite))
                             .setIcon(CarIconCache.get(carContext, R.drawable.ic_star))
                             .setOnClickListener {
                                 app.savedPlaces.saveOrUpdateFavorite(dest)
@@ -477,13 +476,6 @@ class CarNavigationScreen(
                             .build()
                     )
                 }
-                builder.addAction(
-                    Action.Builder()
-                        .setTitle(carContext.getString(R.string.car_action_done))
-                        .setIcon(CarIconCache.get(carContext, R.drawable.ic_close))
-                        .setOnClickListener { app.navEngine.stopNavigation() }
-                        .build()
-                )
             }
             NavMode.EXPLORE -> {
                 builder.addAction(
@@ -813,7 +805,6 @@ class CarNavigationScreen(
                 context.getString(R.string.car_arrived_header)
             }
 
-            val durationText = st.tripSummary?.let { Formatters.formatDuration(context, it.elapsedSeconds) }.orEmpty()
             val distanceText = st.tripSummary?.let { Formatters.formatDistance(context, it.distanceMeters) }.orEmpty()
 
             val locationCandidate = when {
@@ -824,11 +815,9 @@ class CarNavigationScreen(
                 else -> ""
             }
 
+            // Keep the Arrived banner clean without stale trip/remaining minute suffixes (e.g. "· 5 min").
             val text = when {
-                locationCandidate.isNotEmpty() && durationText.isNotEmpty() -> "$locationCandidate · $durationText"
                 locationCandidate.isNotEmpty() -> locationCandidate
-                distanceText.isNotEmpty() && durationText.isNotEmpty() -> "$distanceText · $durationText"
-                durationText.isNotEmpty() -> durationText
                 distanceText.isNotEmpty() -> distanceText
                 else -> ""
             }

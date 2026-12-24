@@ -54,14 +54,17 @@ object ManeuverZoomPolicy {
 
     const val FAR_ZOOM_OUT = 0.8
     const val FAR_PITCH_BOOST = 2.0
-    const val NEAR_ZOOM_IN = 1.15
-    const val ROUNDABOUT_NEAR_ZOOM_IN = 1.35
-    const val APPROACH_BIRDSEYE_START_M = 300
-    const val APPROACH_BIRDSEYE_RAMP_START_M = 250
-    const val APPROACH_BIRDSEYE_FULL_M = 80
-    const val APPROACH_BIRDSEYE_MIN_ZOOM = 17.6
-    const val APPROACH_BIRDSEYE_MAX_ZOOM = 18.2
-    const val NEAR_TARGET_PITCH = 25.0
+    const val NEAR_ZOOM_IN = 0.75
+    const val ROUNDABOUT_NEAR_ZOOM_IN = 0.95
+    const val APPROACH_BIRDSEYE_START_M = 240
+    const val APPROACH_BIRDSEYE_RAMP_START_M = 210
+    const val APPROACH_BIRDSEYE_FULL_M = 110
+    const val APPROACH_BIRDSEYE_MIN_ZOOM = 16.8
+    const val APPROACH_BIRDSEYE_MAX_ZOOM = 17.4
+    const val POST_TURN_HOLD_M = 25.0
+    const val POST_TURN_TRIGGER_MAX_M = 55
+    const val POST_TURN_MAX_HOLD_MS = 6_000L
+    const val NEAR_TARGET_PITCH = 24.0
     const val ROUNDABOUT_NEAR_TARGET_PITCH = 22.0
     const val MIN_ZOOM = 14.6
     const val MAX_ZOOM = 18.6
@@ -139,7 +142,10 @@ object ManeuverZoomPolicy {
     const val TURN_APPROACH_ZOOM_CAP = 16.45
 
     internal fun isJunctionManeuver(maneuver: ManeuverKind?): Boolean =
-        maneuver != null && maneuver != ManeuverKind.STRAIGHT && maneuver != ManeuverKind.DEPART
+        maneuver != null &&
+            maneuver != ManeuverKind.STRAIGHT &&
+            maneuver != ManeuverKind.DEPART &&
+            maneuver != ManeuverKind.ARRIVE
 
     private fun nearEnter(maneuver: ManeuverKind?): Int =
         if (maneuver == ManeuverKind.ROUNDABOUT) ROUNDABOUT_NEAR_ENTER_M else NEAR_ENTER_M
@@ -200,22 +206,17 @@ object ManeuverZoomPolicy {
 
     /**
      * Bird's-eye approach-turn focus `0..1`:
-     * - `> 300m`: `0.0` (normal 3D cruise tilt/zoom)
-     * - `300m -> 250m`: gentle ease-in `0.0 -> 0.25`
-     * - `250m -> 80m`: intensifies smoothly `0.25 -> 1.0` (top-down ~22–26° pitch, 17.6–18.2 zoom)
-     * - `< 80m`: holds `1.0` cleanly through the intersection
+     * - `> 240m`: `0.0` (normal 3D cruise tilt/zoom)
+     * - `240m -> 110m`: smooth predictable ramp `0.0 -> 1.0` (top-down ~22–24° pitch, 16.8–17.4 zoom)
+     * - `<= 110m`: holds `1.0` cleanly through the intersection
      */
     internal fun birdseyeFocus(distanceToNextStepMeters: Int): Double {
         val d = distanceToNextStepMeters.coerceAtLeast(0)
         return when {
             d > APPROACH_BIRDSEYE_START_M -> 0.0
-            d > APPROACH_BIRDSEYE_RAMP_START_M -> {
-                val span = (APPROACH_BIRDSEYE_START_M - APPROACH_BIRDSEYE_RAMP_START_M).toDouble()
-                0.25 * smoothstep((APPROACH_BIRDSEYE_START_M - d) / span)
-            }
             d > APPROACH_BIRDSEYE_FULL_M -> {
-                val span = (APPROACH_BIRDSEYE_RAMP_START_M - APPROACH_BIRDSEYE_FULL_M).toDouble()
-                0.25 + 0.75 * smoothstep((APPROACH_BIRDSEYE_RAMP_START_M - d) / span)
+                val span = (APPROACH_BIRDSEYE_START_M - APPROACH_BIRDSEYE_FULL_M).toDouble()
+                smoothstep((APPROACH_BIRDSEYE_START_M - d) / span)
             }
             else -> 1.0
         }
@@ -344,6 +345,12 @@ object ManeuverZoomPolicy {
         private var transitionFromZoom: Double = 0.0
         private var transitionFromPitch: Double = 0.0
         private var transitionActive: Boolean = false
+        private var lastJunctionDistanceM: Int? = null
+        private var postTurnHoldRemainingM: Double = 0.0
+        private var postTurnHoldStartedMs: Long = 0L
+        private var postTurnHoldZoom: Double = 0.0
+        private var postTurnHoldPitch: Double = 0.0
+        private var lastTargetAtMs: Long = 0L
 
         fun updateViewport(maxPuckOffsetPx: Double, density: Float, latitudeDeg: Double? = null) {
             if (!maxPuckOffsetPx.isFinite() || !density.isFinite() || density <= 0f) return
@@ -367,6 +374,10 @@ object ManeuverZoomPolicy {
             lastEmittedPitch = null
             transitionStartMs = 0L
             transitionActive = false
+            lastJunctionDistanceM = null
+            postTurnHoldRemainingM = 0.0
+            postTurnHoldStartedMs = 0L
+            lastTargetAtMs = 0L
         }
 
         fun targetAt(
@@ -375,10 +386,70 @@ object ManeuverZoomPolicy {
             upcomingManeuver: ManeuverKind?,
             nowMs: Long
         ): NavCameraTarget {
+            val dtSec = if (lastTargetAtMs > 0L) ((nowMs - lastTargetAtMs).coerceAtLeast(0L) / 1000.0).coerceAtMost(2.0) else 0.0
+            lastTargetAtMs = nowMs
+
             val prev = band
             val next = classifyBand(prev, distanceToNextStepMeters, upcomingManeuver)
             band = next
             val raw = target(next, speedKmh, distanceToNextStepMeters, upcomingManeuver)
+
+            val isJunction = isJunctionManeuver(upcomingManeuver)
+            val prevJunctionDist = lastJunctionDistanceM
+            val stepAdvancedAfterTurn = prev == Band.NEAR &&
+                prevJunctionDist != null &&
+                prevJunctionDist <= POST_TURN_TRIGGER_MAX_M &&
+                (!isJunction || distanceToNextStepMeters > prevJunctionDist + 40)
+            if (stepAdvancedAfterTurn && lastEmittedPitch != null && lastEmittedPitch!! <= 32.0) {
+                postTurnHoldRemainingM = POST_TURN_HOLD_M
+                postTurnHoldStartedMs = nowMs
+                postTurnHoldZoom = lastEmittedZoom ?: raw.zoom
+                postTurnHoldPitch = lastEmittedPitch ?: raw.pitch
+                transitionActive = false
+            }
+            lastJunctionDistanceM = if (isJunction && distanceToNextStepMeters in 0..APPROACH_BIRDSEYE_START_M) {
+                distanceToNextStepMeters
+            } else {
+                null
+            }
+
+            if (postTurnHoldRemainingM > 0.0) {
+                val safeSpeedMps = ((speedKmh.takeIf { it.isFinite() } ?: 0f).coerceAtLeast(0f) / 3.6).coerceAtLeast(2.0)
+                postTurnHoldRemainingM = (postTurnHoldRemainingM - safeSpeedMps * dtSec).coerceAtLeast(0.0)
+                val holdTimedOut = (nowMs - postTurnHoldStartedMs).coerceAtLeast(0L) >= POST_TURN_MAX_HOLD_MS
+                if (postTurnHoldRemainingM > 0.0 && !holdTimedOut && !(isJunction && distanceToNextStepMeters in 1..APPROACH_BIRDSEYE_FULL_M)) {
+                    lastEmittedZoom = postTurnHoldZoom
+                    lastEmittedPitch = postTurnHoldPitch
+                    val spec = viewportSpec
+                    val finalLookAhead = if (spec != null) {
+                        val desiredLook = raw.lookAheadMeters ?: defaultLookAheadMeters(speedKmh)
+                        clampLookAheadForSafeBottom(
+                            desiredLookAheadMeters = desiredLook,
+                            zoom = postTurnHoldZoom,
+                            pitchDeg = postTurnHoldPitch,
+                            latitudeDeg = spec.latitudeDeg,
+                            maxPuckOffsetPx = spec.maxPuckOffsetPx,
+                            density = spec.density
+                        )
+                    } else {
+                        raw.lookAheadMeters
+                    }
+                    return NavCameraTarget(
+                        zoom = postTurnHoldZoom,
+                        pitch = postTurnHoldPitch,
+                        lookAheadMeters = finalLookAhead,
+                        zoomTauSec = NEAR_ZOOM_TAU_SEC,
+                        pitchTauSec = NEAR_PITCH_TAU_SEC,
+                        zoomDeadband = 0.0
+                    )
+                } else {
+                    postTurnHoldRemainingM = 0.0
+                    transitionFromZoom = postTurnHoldZoom
+                    transitionFromPitch = postTurnHoldPitch
+                    transitionStartMs = nowMs
+                    transitionActive = true
+                }
+            }
 
             if (prev != null && next != prev) {
                 transitionFromZoom = lastEmittedZoom ?: raw.zoom

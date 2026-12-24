@@ -54,21 +54,21 @@ class CarSpeedHudTrafficTest {
     }
 
     @Test
-    fun clearRouteDuringNav_showsTrackOnlyAndHidesDelayRow() {
+    fun clearRouteDuringNav_keepsSpeedCardClean_withoutEmbeddedTrackOrDelayRow() {
         val state = CarSpeedHudView.evaluateTrafficHud(
             speedAlertLevel = SpeedAlertLevel.NORMAL,
             isNavigating = true,
             route = sampleRoute(delaySec = 30),
             traversedPointIndex = 0
         )
-        assertTrue(state.showTrafficTrack)
+        assertFalse(state.showTrafficTrack)
         assertFalse(state.showDelayRow)
         assertEquals(HudTrafficSeverity.CLEAR, state.severity)
         assertEquals(HudBorderStyle.DEFAULT, state.borderStyle)
     }
 
     @Test
-    fun moderateTraffic_showsAmberDelayRowAndAmberBorder() {
+    fun moderateTraffic_keepsSpeedCardClean_whilePreservingSeverityMetadata() {
         val route = sampleRoute(
             delaySec = 240,
             sections = listOf(TrafficSection(1, 2, CongestionLevel.MODERATE, 240))
@@ -79,18 +79,18 @@ class CarSpeedHudTrafficTest {
             route = route,
             traversedPointIndex = 0
         )
-        assertTrue(state.showTrafficTrack)
-        assertTrue(state.showDelayRow)
+        assertFalse(state.showTrafficTrack)
+        assertFalse(state.showDelayRow)
         assertEquals(HudTrafficSeverity.MODERATE, state.severity)
         assertEquals(4, state.delayMinutes)
         assertEquals(CarSpeedHudView.COLOR_TRAFFIC_MOD, state.accentColor)
-        assertEquals(HudBorderStyle.MODERATE_TRAFFIC, state.borderStyle)
+        assertEquals(HudBorderStyle.DEFAULT, state.borderStyle)
         assertEquals("+4 min", CarSpeedHudView.formatDelayLabel(state.delayMinutes, isArabic = false))
         assertEquals("+4 د", CarSpeedHudView.formatDelayLabel(state.delayMinutes, isArabic = true))
     }
 
     @Test
-    fun heavyJam_showsRedDelayRowAndJamBorder() {
+    fun heavyJam_keepsSpeedCardMinimal_withoutClutteringSpeedCardBorder() {
         val route = sampleRoute(
             delaySec = 360,
             sections = listOf(TrafficSection(1, 2, CongestionLevel.HEAVY, 360))
@@ -101,14 +101,15 @@ class CarSpeedHudTrafficTest {
             route = route,
             traversedPointIndex = 0
         )
-        assertTrue(state.showDelayRow)
+        assertFalse(state.showTrafficTrack)
+        assertFalse(state.showDelayRow)
         assertEquals(HudTrafficSeverity.HEAVY, state.severity)
         assertEquals(CarSpeedHudView.COLOR_TRAFFIC_HEAVY, state.accentColor)
-        assertEquals(HudBorderStyle.HEAVY_JAM, state.borderStyle)
+        assertEquals(HudBorderStyle.DEFAULT, state.borderStyle)
     }
 
     @Test
-    fun overspeeding_overridesHeavyJamBorder() {
+    fun overspeeding_alwaysAppliesOverspeedBorder() {
         val route = sampleRoute(
             delaySec = 480,
             sections = listOf(TrafficSection(0, 2, CongestionLevel.HEAVY, 480))
@@ -119,14 +120,15 @@ class CarSpeedHudTrafficTest {
             route = route,
             traversedPointIndex = 0
         )
-        assertTrue(state.showDelayRow)
+        assertFalse(state.showTrafficTrack)
+        assertFalse(state.showDelayRow)
         assertEquals(HudTrafficSeverity.HEAVY, state.severity)
         assertEquals(HudBorderStyle.OVERSPEED, state.borderStyle)
         assertEquals(2.0f, state.borderStyle.strokeWidthDp, 0.01f)
     }
 
     @Test
-    fun hudWidth_remainsCompactAndConstant_whenSpeedLimitAndTrafficChange() {
+    fun hudWidth_remainsCompactAndConstant_andHeightDoesNotGrowForTraffic() {
         val context = org.robolectric.RuntimeEnvironment.getApplication()
         val density = context.resources.displayMetrics.density.coerceAtLeast(1f)
         val view = CarSpeedHudView(context)
@@ -146,14 +148,14 @@ class CarSpeedHudTrafficTest {
         assertTrue("Height should grow vertically when speed limit appears", view.measuredHeight > hNoLimit)
         val hWithLimit = view.measuredHeight
 
-        // Active navigation with 3-digit speed limit and heavy traffic delay row + traffic strip
+        // Active navigation with 3-digit speed limit and heavy traffic: Speed card stays minimal (no embedded traffic bar)
         val jamRoute = sampleRoute(
             delaySec = 420,
             sections = listOf(TrafficSection(0, 2, CongestionLevel.HEAVY, 420))
         )
         view.update(speedKmh = 110, speedLimitKmh = 120, route = jamRoute, traversedPointIndex = 0, isNavigating = true)
         view.measure(unspec, unspec)
-        assertEquals("Width must not expand for 3-digit speed limit + delay row + traffic strip", wNoLimit, view.measuredWidth)
-        assertTrue("Height should grow vertically for delay row + traffic strip", view.measuredHeight > hWithLimit)
+        assertEquals("Width must not expand for 3-digit speed limit", wNoLimit, view.measuredWidth)
+        assertEquals("Height must stay clean and identical when traffic is relocated", hWithLimit, view.measuredHeight)
     }
 }

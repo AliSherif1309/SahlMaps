@@ -158,6 +158,8 @@ class NavigationEngine(
     @Volatile private var lastCameraConfirmedLimitMs: Long = 0L
     @Volatile private var lastCountryDetectPoint: GeoPoint? = null
     @Volatile private var lastCountryDetectFailMs: Long = 0L
+    @Volatile private var arrivedDestinationPoint: GeoPoint? = null
+    @Volatile private var arrivedDriveAwaySinceMs: Long = 0L
 
     @Volatile
     var currentCountryCode: String? = null
@@ -911,6 +913,8 @@ class NavigationEngine(
         fasterRouteOfferedAtMs = 0L
         lastCameraConfirmedLimitKmh = null
         lastCameraConfirmedLimitMs = 0L
+        arrivedDestinationPoint = null
+        arrivedDriveAwaySinceMs = 0L
         _state.update {
             it.copy(
                 mode = NavMode.EXPLORE,
@@ -1001,6 +1005,20 @@ class NavigationEngine(
             val effectiveFreeBearing = if (hasValidBearing) safeBearing else cur.bearingDegrees
             val hasFreeBearing = hasValidBearing || cur.hasValidBearing
             val nowMs = System.currentTimeMillis()
+            if (cur.mode == NavMode.ARRIVED && !fromSimulation) {
+                val destPt = arrivedDestinationPoint ?: cur.route?.destination?.point
+                val (shouldDismiss, nextSince) = evaluateArrivedDriveAway(
+                    currentPoint = point,
+                    arrivedDestination = destPt,
+                    speedKmh = speedKmh,
+                    nowMs = nowMs,
+                    driveAwaySinceMs = arrivedDriveAwaySinceMs
+                )
+                arrivedDriveAwaySinceMs = nextSince
+                if (shouldDismiss) {
+                    stopNavigation()
+                }
+            }
             val camEval = if (isCarMode && !fromSimulation && prefs.speedAlertsEnabled &&
                 (CameraAlertEngine.isFreeDriveCoPilotSpeed(speedKmh) || activeCameraId != null)
             ) {
@@ -1070,83 +1088,7 @@ class NavigationEngine(
             pendingStops = pendingStops.drop(1)
             if (!cur.voiceMuted) speakSafely(appContext.getString(R.string.arrived_at_stop), VoiceGuidance.Priority.HIGH)
         }
-        val distToDestCentroid = GeoMath.distanceMeters(point, route.destination.point)
-        val distToRouteEnd = route.points.lastOrNull()?.let { GeoMath.distanceMeters(point, it) } ?: distToDestCentroid
-        val effectiveDestDist = min(distToDestCentroid, distToRouteEnd)
         val destSide = computeDestinationSide(route.points, route.destination.point)
-        if (effectiveDestDist <= ARRIVAL_THRESHOLD_M ||
-            (cur.remainingDistanceMeters in 1..35 && cur.currentStepIndex >= max(0, route.steps.lastIndex))
-        ) {
-            routingGeneration.incrementAndGet()
-            routingJob?.cancel()
-            routingJob = null
-            fasterRouteJob?.cancel()
-            fasterRouteJob = null
-            stopSimulation()
-            tunnelDrJob?.cancel()
-            tunnelDrJob = null
-            isTunnelDeadReckoning = false
-            wasSnappedOnRoute = false
-            prevNavFixPoint = null
-            prevNavFixBearingDeg = null
-            prevNavFixOffRouteMeters = 0.0
-            prevNavFixWallMs = 0L
-            consecutiveSuppressedSpikes = 0
-            val now = System.currentTimeMillis()
-            val elapsedSec = if (navigationStartTimeMs > 0L) {
-                ((now - navigationStartTimeMs) / 1000L).toInt().coerceAtLeast(1)
-            } else route.travelTimeSeconds
-            if (cur.travelMode == TravelMode.CAR && !fromSimulation && !cur.isSimulating) {
-                savedPlaces.parkedCar = ParkedCar(
-                    point = point,
-                    savedAtMillis = now,
-                    address = route.destination.name
-                )
-            }
-            val arrivalCue = localizedArrivalSideCue(destSide)
-            _state.update {
-                if (it.mode != NavMode.NAVIGATING || it.routeId != curRouteId) return@update it
-                it.copy(
-                    mode = NavMode.ARRIVED,
-                    currentLocation = point,
-                    snappedLocation = route.points.lastOrNull() ?: route.destination.point,
-                    accuracyMeters = safeAccuracy,
-                    hasLocationFix = if (fromSimulation) it.hasLocationFix else true,
-                    traversedPointIndex = route.points.lastIndex.coerceAtLeast(0),
-                    speedKmh = speedKmh,
-                    isOverSpeedLimit = false,
-                    speedAlertLevel = SpeedAlertLevel.NORMAL,
-                    upcomingIncident = null,
-                    upcomingReport = null,
-                    distanceToUpcomingReportMeters = null,
-                    upcomingCamera = null,
-                    distanceToUpcomingCameraMeters = null,
-                    fasterRoute = null,
-                    isSimulating = false,
-                    destinationSide = destSide,
-                    arrivalSideCue = arrivalCue,
-                    tripSummary = TripSummary(
-                        destinationName = route.destination.name,
-                        distanceMeters = route.lengthMeters,
-                        elapsedSeconds = elapsedSec,
-                        arrivedAtMillis = now
-                    ),
-                    distanceToNextStepMeters = 0,
-                    remainingDistanceMeters = 0,
-                    remainingTimeSeconds = 0
-                )
-            }
-            if (!cur.voiceMuted) {
-                val arrivedSpoken = VoiceGuidance.appendArrivalSideCue(
-                    appContext.getString(R.string.arrived),
-                    arrivalCue,
-                    isArabicLocale()
-                )
-                speakSafely(arrivedSpoken, VoiceGuidance.Priority.HIGH)
-            }
-            NavigationService.stopIfIdle(appContext, NavMode.ARRIVED)
-            return
-        }
 
         val wasTunnelDr = isTunnelDeadReckoning
         if (!fromSimulation) {
@@ -1284,6 +1226,89 @@ class NavigationEngine(
                     break
                 }
             }
+        }
+
+        val remainingRouteM = (totalLen - alongDist).coerceAtLeast(0.0)
+        if (shouldTriggerArrival(
+                remainingRouteMeters = remainingRouteM,
+                steps = route.steps,
+                currentStepIndex = stepIdx,
+                vehicleHeadingDeg = safeBearing,
+                hasValidBearing = hasValidBearing,
+                speedMps = effectiveSpeedMps,
+                finalLegBearingDeg = finalLegBearingDeg(route.points)
+            )
+        ) {
+            routingGeneration.incrementAndGet()
+            routingJob?.cancel()
+            routingJob = null
+            fasterRouteJob?.cancel()
+            fasterRouteJob = null
+            stopSimulation()
+            tunnelDrJob?.cancel()
+            tunnelDrJob = null
+            isTunnelDeadReckoning = false
+            wasSnappedOnRoute = false
+            prevNavFixPoint = null
+            prevNavFixBearingDeg = null
+            prevNavFixOffRouteMeters = 0.0
+            prevNavFixWallMs = 0L
+            consecutiveSuppressedSpikes = 0
+            arrivedDestinationPoint = route.destination.point
+            arrivedDriveAwaySinceMs = 0L
+            val elapsedSec = if (navigationStartTimeMs > 0L) {
+                ((now - navigationStartTimeMs) / 1000L).toInt().coerceAtLeast(1)
+            } else route.travelTimeSeconds
+            if (cur.travelMode == TravelMode.CAR && !fromSimulation && !cur.isSimulating) {
+                savedPlaces.parkedCar = ParkedCar(
+                    point = point,
+                    savedAtMillis = now,
+                    address = route.destination.name
+                )
+            }
+            val arrivalCue = localizedArrivalSideCue(destSide)
+            _state.update {
+                if (it.mode != NavMode.NAVIGATING || it.routeId != curRouteId) return@update it
+                it.copy(
+                    mode = NavMode.ARRIVED,
+                    currentLocation = point,
+                    snappedLocation = route.points.lastOrNull() ?: route.destination.point,
+                    accuracyMeters = safeAccuracy,
+                    hasLocationFix = if (fromSimulation) it.hasLocationFix else true,
+                    traversedPointIndex = route.points.lastIndex.coerceAtLeast(0),
+                    speedKmh = speedKmh,
+                    isOverSpeedLimit = false,
+                    speedAlertLevel = SpeedAlertLevel.NORMAL,
+                    upcomingIncident = null,
+                    upcomingReport = null,
+                    distanceToUpcomingReportMeters = null,
+                    upcomingCamera = null,
+                    distanceToUpcomingCameraMeters = null,
+                    fasterRoute = null,
+                    isSimulating = false,
+                    destinationSide = destSide,
+                    arrivalSideCue = arrivalCue,
+                    tripSummary = TripSummary(
+                        destinationName = route.destination.name,
+                        distanceMeters = route.lengthMeters,
+                        elapsedSeconds = elapsedSec,
+                        arrivedAtMillis = now
+                    ),
+                    distanceToNextStepMeters = 0,
+                    remainingDistanceMeters = 0,
+                    remainingTimeSeconds = 0
+                )
+            }
+            if (!cur.voiceMuted) {
+                val arrivedSpoken = VoiceGuidance.appendArrivalSideCue(
+                    appContext.getString(R.string.arrived),
+                    arrivalCue,
+                    isArabicLocale()
+                )
+                speakSafely(arrivedSpoken, VoiceGuidance.Priority.HIGH)
+            }
+            NavigationService.stopIfIdle(appContext, NavMode.ARRIVED)
+            return
         }
 
         val activeStep = route.steps.getOrNull(stepIdx)
@@ -2446,7 +2471,96 @@ class NavigationEngine(
         }
 
         const val ARRIVAL_THRESHOLD_M = 40.0
+        const val ARRIVAL_REMAINING_ROUTE_MAX_M = 45.0
+        const val ARRIVAL_OPPOSITE_HEADING_MAX_DEG = 115f
+        const val ARRIVAL_OPPOSITE_HEADING_MIN_SPEED_MPS = 2.5f
+        const val ARRIVED_DRIVE_AWAY_DIST_M = 120.0
+        const val ARRIVED_DRIVE_AWAY_MIN_SPEED_KMH = 15
+        const val ARRIVED_DRIVE_AWAY_HOLD_MS = 4_000L
         const val STEP_ADVANCE_THRESHOLD_M = 28.0
+
+        internal fun isBlockingArrivalManeuver(maneuver: ManeuverKind): Boolean = when (maneuver) {
+            ManeuverKind.UTURN,
+            ManeuverKind.ROUNDABOUT,
+            ManeuverKind.TURN_LEFT,
+            ManeuverKind.TURN_RIGHT,
+            ManeuverKind.SHARP_LEFT,
+            ManeuverKind.SHARP_RIGHT,
+            ManeuverKind.EXIT_LEFT,
+            ManeuverKind.EXIT_RIGHT -> true
+            ManeuverKind.STRAIGHT,
+            ManeuverKind.SLIGHT_LEFT,
+            ManeuverKind.SLIGHT_RIGHT,
+            ManeuverKind.DEPART,
+            ManeuverKind.ARRIVE -> false
+        }
+
+        internal fun finalLegBearingDeg(routePoints: List<GeoPoint>): Float? {
+            if (routePoints.size < 2) return null
+            val end = routePoints.last()
+            for (i in routePoints.lastIndex - 1 downTo 0) {
+                val p = routePoints[i]
+                if (GeoMath.distanceMeters(p, end) >= 12.0) {
+                    return GeoMath.bearingDegrees(p, end).toFloat()
+                }
+            }
+            val prev = routePoints[routePoints.lastIndex - 1]
+            return if (GeoMath.distanceMeters(prev, end) >= 1.0) {
+                GeoMath.bearingDegrees(prev, end).toFloat()
+            } else null
+        }
+
+        internal fun shouldTriggerArrival(
+            remainingRouteMeters: Double,
+            steps: List<NavStep>,
+            currentStepIndex: Int,
+            vehicleHeadingDeg: Float,
+            hasValidBearing: Boolean,
+            speedMps: Float,
+            finalLegBearingDeg: Float?
+        ): Boolean {
+            if (!remainingRouteMeters.isFinite() || remainingRouteMeters > ARRIVAL_REMAINING_ROUTE_MAX_M) {
+                return false
+            }
+            if (steps.isNotEmpty()) {
+                val startIdx = currentStepIndex.coerceIn(0, steps.lastIndex)
+                for (i in startIdx..steps.lastIndex) {
+                    if (isBlockingArrivalManeuver(steps[i].maneuver)) {
+                        return false
+                    }
+                }
+            }
+            if (speedMps.isFinite() &&
+                speedMps >= ARRIVAL_OPPOSITE_HEADING_MIN_SPEED_MPS &&
+                hasValidBearing &&
+                vehicleHeadingDeg.isFinite() &&
+                finalLegBearingDeg != null &&
+                finalLegBearingDeg.isFinite()
+            ) {
+                val delta = abs(GeoMath.shortestAngleDelta(vehicleHeadingDeg, finalLegBearingDeg))
+                if (delta > ARRIVAL_OPPOSITE_HEADING_MAX_DEG) {
+                    return false
+                }
+            }
+            return true
+        }
+
+        internal fun evaluateArrivedDriveAway(
+            currentPoint: GeoPoint,
+            arrivedDestination: GeoPoint?,
+            speedKmh: Int,
+            nowMs: Long,
+            driveAwaySinceMs: Long
+        ): Pair<Boolean, Long> {
+            if (arrivedDestination == null) return false to 0L
+            val distM = GeoMath.distanceMeters(currentPoint, arrivedDestination)
+            if (distM > ARRIVED_DRIVE_AWAY_DIST_M && speedKmh >= ARRIVED_DRIVE_AWAY_MIN_SPEED_KMH) {
+                val since = if (driveAwaySinceMs > 0L) driveAwaySinceMs else nowMs
+                val elapsed = (nowMs - since).coerceAtLeast(0L)
+                return (elapsed >= ARRIVED_DRIVE_AWAY_HOLD_MS) to since
+            }
+            return false to 0L
+        }
         const val STEP_ADVANCE_AFTER_M = 12.0
         const val STEP_PROXIMITY_ADVANCE_M = 22.0
         const val OFF_ROUTE_THRESHOLD_M = 30.0

@@ -65,6 +65,7 @@ class CarMapSurfaceRenderer(
     private var mapView: MapView? = null
     private var horizonHazeView: View? = null
     private var speedHudView: CarSpeedHudView? = null
+    private var trafficBarView: CarRouteTrafficBarView? = null
     private var map: MapLibreMap? = null
     private var lastStableArea: Rect? = null
     private var lastVisibleArea: Rect? = null
@@ -219,6 +220,14 @@ class CarMapSurfaceRenderer(
             Gravity.BOTTOM or Gravity.RIGHT
         )
         container.addView(hud, hudLp)
+
+        val trafficBar = CarRouteTrafficBarView(pCtx)
+        val trafficBarLp = FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+            Gravity.BOTTOM or Gravity.LEFT
+        )
+        container.addView(trafficBar, trafficBarLp)
         container.addOnLayoutChangeListener { _, l, t, r, b, oldL, oldT, oldR, oldB ->
             if ((r - l) != (oldR - oldL) || (b - t) != (oldB - oldT)) {
                 updateCarHorizonHazeSize(b - t)
@@ -238,15 +247,22 @@ class CarMapSurfaceRenderer(
         mapView = mv
         horizonHazeView = haze
         speedHudView = hud
+        trafficBarView = trafficBar
 
         val curState = app.navEngine.state.value
         val useDark = useDarkEmeraldOnCar()
         hazeIsDark = useDark
         haze.background = HorizonHazePolicy.createDrawable(useDark, isCarSurface = true)
         hud.setDarkTheme(useDark)
+        trafficBar.setDarkTheme(useDark)
         hud.update(
             speedKmh = curState.speedKmh,
             speedLimitKmh = curState.currentSpeedLimitKmh,
+            route = curState.route,
+            traversedPointIndex = curState.traversedPointIndex,
+            isNavigating = curState.mode == NavMode.NAVIGATING
+        )
+        trafficBar.update(
             route = curState.route,
             traversedPointIndex = curState.traversedPointIndex,
             isNavigating = curState.mode == NavMode.NAVIGATING
@@ -304,6 +320,11 @@ class CarMapSurfaceRenderer(
             speedHudView?.update(
                 speedKmh = cur.speedKmh,
                 speedLimitKmh = cur.currentSpeedLimitKmh,
+                route = cur.route,
+                traversedPointIndex = cur.traversedPointIndex,
+                isNavigating = cur.mode == NavMode.NAVIGATING
+            )
+            trafficBarView?.update(
                 route = cur.route,
                 traversedPointIndex = cur.traversedPointIndex,
                 isNavigating = cur.mode == NavMode.NAVIGATING
@@ -407,6 +428,31 @@ class CarMapSurfaceRenderer(
                     lp.rightMargin = nextRight
                     lp.bottomMargin = nextBottom
                     hud.layoutParams = lp
+                }
+            }
+        }
+
+        val bar = trafficBarView
+        val barLp = bar?.layoutParams as? FrameLayout.LayoutParams
+        if (bar != null && barLp != null) {
+            val showBar = lastMode == NavMode.NAVIGATING &&
+                bar.hasActiveRoute &&
+                safe.width() >= (280f * density)
+            bar.visibility = if (showBar) View.VISIBLE else View.GONE
+            if (showBar) {
+                val (nextLeft, nextBottom) = computeTrafficBarMargins(safe, w, h, marginPx)
+                if (barLp.gravity != (Gravity.BOTTOM or Gravity.LEFT) ||
+                    barLp.leftMargin != nextLeft ||
+                    barLp.topMargin != 0 ||
+                    barLp.rightMargin != 0 ||
+                    barLp.bottomMargin != nextBottom
+                ) {
+                    barLp.gravity = Gravity.BOTTOM or Gravity.LEFT
+                    barLp.leftMargin = nextLeft
+                    barLp.topMargin = 0
+                    barLp.rightMargin = 0
+                    barLp.bottomMargin = nextBottom
+                    bar.layoutParams = barLp
                 }
             }
         }
@@ -622,6 +668,7 @@ class CarMapSurfaceRenderer(
         horizonHazeView?.background = HorizonHazePolicy.createDrawable(useDark, isCarSurface = true)
         updateCarHorizonHaze(mlMap.cameraPosition.tilt)
         speedHudView?.setDarkTheme(useDark)
+        trafficBarView?.setDarkTheme(useDark)
         loadCarStyleCandidate(mlMap, mv, activeStyleLoadGen)
     }
 
@@ -733,8 +780,9 @@ class CarMapSurfaceRenderer(
         isOverviewMode = false
         isPanMode = false
         followController.onRecenter()
+        navFrameLoop.cancelCameraSwoop()
         val st = app.navEngine.state.value
-        animateCarCamera(st)
+        animateCarCamera(st, forceImmediateSnap = true)
     }
 
     fun zoomBy(delta: Double) {
@@ -759,12 +807,21 @@ class CarMapSurfaceRenderer(
             traversedPointIndex = st.traversedPointIndex,
             isNavigating = st.mode == NavMode.NAVIGATING
         )
-        if (modeChanged) {
-            if (st.mode == NavMode.NAVIGATING) maneuverZoom.reset()
+        val hadBarRoute = trafficBarView?.hasActiveRoute == true
+        trafficBarView?.update(
+            route = st.route,
+            traversedPointIndex = st.traversedPointIndex,
+            isNavigating = st.mode == NavMode.NAVIGATING
+        )
+        val hasBarRouteNow = trafficBarView?.hasActiveRoute == true
+        if (modeChanged || hadBarRoute != hasBarRouteNow) {
+            if (modeChanged && st.mode == NavMode.NAVIGATING) maneuverZoom.reset()
             positionSpeedHudInsideSafeArea(rootFrame?.width ?: 0, rootFrame?.height ?: 0)
-            val mv = mapView
-            val ml = map
-            if (mv != null && ml != null) applyVisibleAreaPadding(ml, mv)
+            if (modeChanged) {
+                val mv = mapView
+                val ml = map
+                if (mv != null && ml != null) applyVisibleAreaPadding(ml, mv)
+            }
         }
         val mlMap = map ?: return
         val isNav = st.mode == NavMode.NAVIGATING
@@ -921,47 +978,56 @@ class CarMapSurfaceRenderer(
         return true
     }
 
-    private fun animateCarCamera(st: NavState) {
+    private fun animateCarCamera(st: NavState, forceImmediateSnap: Boolean = false) {
         val mlMap = map
         val isNav = st.mode == NavMode.NAVIGATING
         val isFreeDrive = st.mode == NavMode.EXPLORE
-        if (isNav || isFreeDrive) {
-            navFrameLoop.onLocationFix(
-                target = st.displayLocation,
-                targetBearing = st.bearingDegrees,
-                targetAccuracy = st.accuracyMeters,
-                speedKmh = st.speedKmh.toFloat(),
-                routePoints = st.route?.points,
-                hintSegmentIndex = st.traversedPointIndex,
-                isActiveNav = isNav,
-                distanceToNextStepMeters = st.distanceToNextStepMeters,
-                upcomingManeuver = st.currentStep?.maneuver,
-                speedMps = st.speedMps,
-                fixElapsedNanos = st.lastFixElapsedNanos,
-                isFreeDriveFollow = isFreeDrive
-            )
-        }
+        val liveTarget = resolveRecenterPoint(st)
+        navFrameLoop.onLocationFix(
+            target = liveTarget,
+            targetBearing = st.bearingDegrees,
+            targetAccuracy = st.accuracyMeters,
+            speedKmh = st.speedKmh.toFloat(),
+            routePoints = if (isNav) st.route?.points else null,
+            hintSegmentIndex = st.traversedPointIndex,
+            isActiveNav = isNav,
+            distanceToNextStepMeters = st.distanceToNextStepMeters,
+            upcomingManeuver = st.currentStep?.maneuver,
+            speedMps = st.speedMps,
+            fixElapsedNanos = st.lastFixElapsedNanos,
+            isFreeDriveFollow = isFreeDrive
+        )
         if (isNav) {
-            if (mlMap != null && triggerCarCameraSwoop(mlMap, durationMs = 680L, resetLiveCameraTarget = true)) {
-                return
-            }
             val target = maneuverZoom.target(
                 speedKmh = st.speedKmh.toFloat(),
                 distanceToNextStepMeters = st.distanceToNextStepMeters,
                 upcomingManeuver = st.currentStep?.maneuver
             )
+            if (!forceImmediateSnap && mlMap != null && triggerCarCameraSwoop(mlMap, durationMs = 680L, resetLiveCameraTarget = true)) {
+                return
+            }
             navFrameLoop.snapCameraTo(
-                point = st.displayLocation,
+                point = liveTarget,
                 bearing = st.bearingDegrees,
                 zoom = target.zoom,
                 pitch = target.pitch
             )
+            if (mlMap != null) {
+                runCatching { mlMap.cancelTransitions() }
+                val pos = CameraPosition.Builder()
+                    .target(LatLng(liveTarget.lat, liveTarget.lon))
+                    .zoom(target.zoom)
+                    .bearing(st.bearingDegrees.toDouble())
+                    .tilt(target.pitch)
+                    .build()
+                mlMap.moveCamera(CameraUpdateFactory.newCameraPosition(pos))
+            }
             return
         }
-        // Free-drive recenter / initial seed routed cleanly through ChoreographerNavLoop
+        // Free-drive / preview / arrived recenter: always center immediately onto live GPS on tap 1
         val profile = FreeDriveCameraPolicy.cameraForSpeed(st.speedKmh.toFloat())
         navFrameLoop.snapCameraTo(
-            point = st.displayLocation,
+            point = liveTarget,
             bearing = st.bearingDegrees,
             zoom = profile.zoom,
             pitch = profile.tilt
@@ -969,7 +1035,7 @@ class CarMapSurfaceRenderer(
         if (mlMap != null) {
             runCatching { mlMap.cancelTransitions() }
             val pos = CameraPosition.Builder()
-                .target(LatLng(st.displayLocation.lat, st.displayLocation.lon))
+                .target(LatLng(liveTarget.lat, liveTarget.lon))
                 .zoom(profile.zoom)
                 .bearing(st.bearingDegrees.toDouble())
                 .tilt(profile.tilt)
@@ -1006,6 +1072,7 @@ class CarMapSurfaceRenderer(
         mapView = null
         horizonHazeView = null
         speedHudView = null
+        trafficBarView = null
         rootFrame = null
         map = null
         lastStableArea = null
@@ -1148,5 +1215,28 @@ class CarMapSurfaceRenderer(
             val bottomInset = (surfaceHeight - safe.bottom).coerceAtLeast(0)
             return (rightInset + marginPx) to (bottomInset + marginPx)
         }
+
+        /**
+         * Computes physical `(leftMargin, bottomMargin)` inside [safe] for the relocated
+         * horizontal route traffic bar positioned safely just above the bottom-left ETA card.
+         */
+        fun computeTrafficBarMargins(
+            safe: Rect,
+            surfaceWidth: Int,
+            surfaceHeight: Int,
+            marginPx: Int
+        ): Pair<Int, Int> {
+            val leftInset = safe.left.coerceIn(0, surfaceWidth)
+            val bottomInset = (surfaceHeight - safe.bottom).coerceAtLeast(0)
+            return (leftInset + marginPx) to (bottomInset + marginPx)
+        }
+
+        /**
+         * Resolves the authoritative live GPS target for My Location / Recenter (`🎯`) taps:
+         * during active navigation uses route-snapped live location, otherwise ALWAYS uses
+         * `currentLocation` so ARRIVED/PREVIEW/PAN never jumps to a stale destination.
+         */
+        fun resolveRecenterPoint(st: NavState): com.sahl.maps.data.GeoPoint =
+            if (st.mode == NavMode.NAVIGATING) st.displayLocation else st.currentLocation
     }
 }

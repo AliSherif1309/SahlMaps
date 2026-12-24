@@ -146,13 +146,13 @@ class RoadTestFixesV236Test {
 
         assertTrue("Cruise pitch should stay 3D (> 45°), got ${far.pitch}", far.pitch > 45.0)
         assertTrue("Turn pitch at 80m should be 22..26°, got ${near80.pitch}", near80.pitch in 22.0..26.0)
-        assertTrue("Turn zoom at 80m should be 17.6..18.2, got ${near80.zoom}", near80.zoom in 17.6..18.2)
+        assertTrue("Turn zoom at 80m should be 16.8..17.4, got ${near80.zoom}", near80.zoom in 16.8..17.4)
         assertTrue("Roundabout pitch at 80m should be 22..26°, got ${roundabout80.pitch}", roundabout80.pitch in 22.0..26.0)
-        assertTrue("Roundabout zoom at 80m should be 17.6..18.2, got ${roundabout80.zoom}", roundabout80.zoom in 17.6..18.2)
+        assertTrue("Roundabout zoom at 80m should be 16.8..17.4, got ${roundabout80.zoom}", roundabout80.zoom in 16.8..17.4)
 
         // Phone helper matches same bird's-eye envelope
         val (phoneZoom, phonePitch) = MapRouteRenderer.navAdaptiveCamera(80f, 80, ManeuverKind.EXIT_RIGHT)
-        assertTrue("Phone zoom at 80m should be 17.6..18.2, got $phoneZoom", phoneZoom in 17.6..18.2)
+        assertTrue("Phone zoom at 80m should be 16.8..17.4, got $phoneZoom", phoneZoom in 16.8..17.4)
         assertTrue("Phone pitch at 80m should be 22..26°, got $phonePitch", phonePitch in 22.0..26.0)
     }
 
