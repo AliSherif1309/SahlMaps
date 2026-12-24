@@ -1140,12 +1140,22 @@ class NavigationEngine(
         // Distance-bounded, bearing-aware polyline snap prevents U-turn/roundabout/return-leg jumps
         val now = System.currentTimeMillis()
         val effectiveSpeedMps = if (speedMps.isFinite() && speedMps >= 0f) speedMps else (speedKmh / 3.6f)
+        val activeStepBeforeSnap = route.steps.getOrNull(cur.currentStepIndex.coerceIn(0, max(0, route.steps.lastIndex)))
+        val prevStepBeforeSnap = route.steps.getOrNull((cur.currentStepIndex - 1).coerceAtLeast(0))
+        val inRoundaboutZone = isInsideRoundaboutZone(
+            point = point,
+            activeStep = activeStepBeforeSnap,
+            prevStep = prevStepBeforeSnap,
+            distanceToNextStepMeters = cur.distanceToNextStepMeters,
+            steps = route.steps
+        )
         val rawSnap = GeoMath.snapToPolylineBearingAware(
             point = point,
             geom = geom,
             hintSegmentIndex = cur.traversedPointIndex,
             bearingDeg = safeBearing,
-            hasValidBearing = hasValidBearing
+            hasValidBearing = hasValidBearing,
+            maxForwardWindowMeters = if (inRoundaboutZone) ROUNDABOUT_SNAP_FORWARD_WINDOW_M else 260.0
         )
         val rawSegBearing = geom.segmentBearings.getOrNull(rawSnap.segmentIndex)?.takeIf { it.isFinite() }
         val dtSec = if (prevNavFixWallMs > 0L) ((now - prevNavFixWallMs) / 1000.0).coerceAtLeast(0.0) else 0.0
@@ -1172,8 +1182,8 @@ class NavigationEngine(
         // Instant post-turn lock-on: within <= 25m of a turn vertex with bearing rotated within ±35°
         // of the post-turn leg, commit immediately onto the post-turn segment so the puck tracks
         // cleanly through corners without sticking to the old road and snapping late.
-        val activeStepBeforeSnap = route.steps.getOrNull(cur.currentStepIndex.coerceIn(0, max(0, route.steps.lastIndex)))
-        val postTurnLock = if (!spikeEval.isSuppressedSpike && !fromSimulation && route.points.size >= 2) {
+        // Disabled inside roundabouts so the puck glides smoothly around the roundabout arc.
+        val postTurnLock = if (!spikeEval.isSuppressedSpike && !fromSimulation && !inRoundaboutZone && route.points.size >= 2) {
             findPostTurnLockSnap(
                 point = point,
                 geom = geom,
@@ -1186,12 +1196,17 @@ class NavigationEngine(
         val snap = postTurnLock ?: rawSnap
         val segBearing = geom.segmentBearings.getOrNull(snap.segmentIndex)?.takeIf { it.isFinite() } ?: rawSegBearing
 
-        val offRouteLimit = (safeAccuracy * 1.5).coerceIn(OFF_ROUTE_THRESHOLD_M, MAX_OFF_ROUTE_THRESHOLD_M)
+        val baseOffRouteLimit = (safeAccuracy * 1.5).coerceIn(OFF_ROUTE_THRESHOLD_M, MAX_OFF_ROUTE_THRESHOLD_M)
+        val offRouteLimit = if (inRoundaboutZone) {
+            maxOf(baseOffRouteLimit, ROUNDABOUT_OFF_ROUTE_THRESHOLD_M)
+        } else {
+            baseOffRouteLimit
+        }
         val isOnRoute = postTurnLock != null || spikeEval.keepSnapped || snap.distanceOffRouteMeters <= offRouteLimit
-        val isWrongWay = !spikeEval.isSuppressedSpike && isOnRoute && hasValidBearing && speedKmh >= 15 && segBearing != null &&
+        val isWrongWay = !spikeEval.isSuppressedSpike && !inRoundaboutZone && isOnRoute && hasValidBearing && speedKmh >= 15 && segBearing != null &&
             abs(GeoMath.shortestAngleDelta(safeBearing, segBearing)) > WRONG_WAY_ANGLE_DEG
 
-        val snapAligned = if (postTurnLock != null || spikeEval.keepSnapped) {
+        val snapAligned = if (postTurnLock != null || spikeEval.keepSnapped || (inRoundaboutZone && snap.distanceOffRouteMeters <= offRouteLimit)) {
             true
         } else {
             GeoMath.isSnapAligned(
@@ -1319,7 +1334,7 @@ class NavigationEngine(
         }
         val offRouteSustainedMs = if (offRouteSinceMs > 0L) (now - offRouteSinceMs).coerceAtLeast(0L) else 0L
         val rerouteCooldownMs = (REROUTE_COOLDOWN_MS * (1L shl rerouteFailureCount.coerceAtMost(2))).coerceAtMost(60_000L)
-        val offRouteTriggered = if (wasTunnelDr && consecutiveOffRouteFixes <= 1 && consecutiveWrongWayFixes <= 1) {
+        val offRouteTriggered = if (fromSimulation || (wasTunnelDr && consecutiveOffRouteFixes <= 1 && consecutiveWrongWayFixes <= 1)) {
             false
         } else {
             shouldTriggerOffRouteReroute(
@@ -1330,10 +1345,12 @@ class NavigationEngine(
                 segBearingDeg = segBearing,
                 consecutiveOffRouteFixes = consecutiveOffRouteFixes,
                 offRouteSustainedMs = offRouteSustainedMs,
-                consecutiveWrongWayFixes = consecutiveWrongWayFixes
+                consecutiveWrongWayFixes = consecutiveWrongWayFixes,
+                inRoundaboutZone = inRoundaboutZone
             )
         }
-        val shouldReroute = offRouteTriggered &&
+        val shouldReroute = !fromSimulation &&
+            offRouteTriggered &&
             !cur.isRerouting &&
             (now - lastRerouteTimeMs) > rerouteCooldownMs
 
@@ -2439,6 +2456,36 @@ class NavigationEngine(
         private const val TUNNEL_DR_DECAY_RATE_PER_SEC = 0.035
         const val ARRIVAL_SIDE_MIN_LATERAL_M = 4.0
         const val ARRIVAL_SIDE_CALLOUT_MAX_M = 80
+        const val ROUNDABOUT_GUARD_RADIUS_M = 65.0
+        const val ROUNDABOUT_OFF_ROUTE_THRESHOLD_M = 55.0
+        const val ROUNDABOUT_OFF_ROUTE_CONSECUTIVE_FIXES = 3
+        const val ROUNDABOUT_SNAP_FORWARD_WINDOW_M = 70.0
+
+        internal fun isInsideRoundaboutZone(
+            point: GeoPoint,
+            activeStep: NavStep?,
+            prevStep: NavStep?,
+            distanceToNextStepMeters: Int,
+            steps: List<NavStep>
+        ): Boolean {
+            if (activeStep?.maneuver == ManeuverKind.ROUNDABOUT) {
+                if (distanceToNextStepMeters in 0..ROUNDABOUT_GUARD_RADIUS_M.toInt()) return true
+                if (GeoMath.distanceMeters(point, activeStep.point) <= ROUNDABOUT_GUARD_RADIUS_M) return true
+            }
+            if (prevStep?.maneuver == ManeuverKind.ROUNDABOUT &&
+                GeoMath.distanceMeters(point, prevStep.point) <= ROUNDABOUT_GUARD_RADIUS_M
+            ) {
+                return true
+            }
+            for (s in steps) {
+                if (s.maneuver == ManeuverKind.ROUNDABOUT &&
+                    GeoMath.distanceMeters(point, s.point) <= 50.0
+                ) {
+                    return true
+                }
+            }
+            return false
+        }
 
         internal fun shouldTriggerImmediateOffRoute(
             distOffRouteMeters: Double,
@@ -2454,11 +2501,13 @@ class NavigationEngine(
         }
 
         /**
-         * Heading-weighted off-route hysteresis for overpasses and parallel service roads:
+         * Heading-weighted off-route hysteresis for overpasses, parallel service roads, and roundabouts:
+         * - Inside a roundabout zone: suppresses single-fix heading-divergence reroutes (roundabout arcs
+         *   naturally swing 90-270 deg) and requires sustained off-route (> 55m for >= 3 consecutive fixes).
          * - Moderate off-route (25-55m) with heading aligned <= 35 deg holds off rerouting until
          *   sustained >= 4s or >= 3 consecutive fixes.
          * - Genuine turns away (heading divergence > 45 deg and distance > 28m, or > 55 deg and > 22m)
-         *   reroute immediately.
+         *   reroute immediately outside roundabouts.
          * - Severe off-route (> 60m) or unaligned off-route reroutes promptly after 2 consecutive fixes.
          */
         internal fun shouldTriggerOffRouteReroute(
@@ -2469,9 +2518,15 @@ class NavigationEngine(
             segBearingDeg: Float?,
             consecutiveOffRouteFixes: Int,
             offRouteSustainedMs: Long = 0L,
-            consecutiveWrongWayFixes: Int = 0
+            consecutiveWrongWayFixes: Int = 0,
+            inRoundaboutZone: Boolean = false
         ): Boolean {
             if (!distOffRouteMeters.isFinite() || distOffRouteMeters < 0.0) return false
+            if (inRoundaboutZone) {
+                val rbLimit = maxOf(offRouteLimitMeters, ROUNDABOUT_OFF_ROUTE_THRESHOLD_M)
+                return distOffRouteMeters > rbLimit &&
+                    consecutiveOffRouteFixes >= ROUNDABOUT_OFF_ROUTE_CONSECUTIVE_FIXES
+            }
             if (consecutiveWrongWayFixes >= OFF_ROUTE_CONSECUTIVE_FIXES) return true
 
             val headingDeltaDeg: Float? = if (
@@ -2821,7 +2876,8 @@ class NavigationEngine(
             if (!speedMps.isFinite() || speedMps < DR_MIN_SPEED_MPS) return null
             if (activeStep.maneuver == ManeuverKind.STRAIGHT ||
                 activeStep.maneuver == ManeuverKind.DEPART ||
-                activeStep.maneuver == ManeuverKind.ARRIVE
+                activeStep.maneuver == ManeuverKind.ARRIVE ||
+                activeStep.maneuver == ManeuverKind.ROUNDABOUT
             ) return null
             if (geom.points.size < 2) return null
 

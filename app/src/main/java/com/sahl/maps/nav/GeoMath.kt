@@ -248,7 +248,8 @@ object GeoMath {
         geom: PrecomputedRouteGeometry,
         hintSegmentIndex: Int?,
         bearingDeg: Float,
-        hasValidBearing: Boolean
+        hasValidBearing: Boolean,
+        maxForwardWindowMeters: Double = 260.0
     ): PolylineSnap {
         val polyline = geom.points
         if (polyline.isEmpty()) return PolylineSnap(point, 0, Double.MAX_VALUE, 0.0, 0.0)
@@ -257,6 +258,7 @@ object GeoMath {
         val segCount = polyline.size - 1
         val cumDist = geom.cumulativeDistances
         val totalLen = geom.totalLengthMeters
+        val fwdWindowM = maxForwardWindowMeters.coerceIn(30.0, 400.0)
 
         if (hintSegmentIndex != null) {
             val clampedHint = hintSegmentIndex.coerceIn(0, segCount - 1)
@@ -264,7 +266,7 @@ object GeoMath {
             var startSeg = clampedHint
             while (startSeg > 0 && hintAlong - cumDist[startSeg] < 35.0) startSeg--
             var endSeg = clampedHint
-            while (endSeg < segCount - 1 && cumDist[endSeg + 1] - hintAlong < 260.0) endSeg++
+            while (endSeg < segCount - 1 && cumDist[endSeg + 1] - hintAlong < fwdWindowM) endSeg++
 
             val localSnap = scanRangeWeighted(point, geom, startSeg, endSeg, hintAlong, bearingDeg, hasValidBearing)
             if (localSnap.distanceOffRouteMeters <= 65.0) {
@@ -334,8 +336,14 @@ object GeoMath {
                 }
             }
             val along = cumDist[i] + segLen * t
-            if (hintAlongMeters != null && along < hintAlongMeters - 8.0) {
-                cost += ((hintAlongMeters - along) * 0.25).coerceAtMost(35.0)
+            if (hintAlongMeters != null) {
+                if (along < hintAlongMeters - 8.0) {
+                    cost += ((hintAlongMeters - along) * 0.25).coerceAtMost(35.0)
+                } else if (along > hintAlongMeters + 35.0) {
+                    // Prevent leaping across tight roundabout arcs or hairpin loops straight onto
+                    // the exit leg when the exit chord lies physically close to the entry leg.
+                    cost += ((along - hintAlongMeters - 35.0) * 0.40).coerceAtMost(55.0)
+                }
             }
 
             if (cost < bestCost) {
