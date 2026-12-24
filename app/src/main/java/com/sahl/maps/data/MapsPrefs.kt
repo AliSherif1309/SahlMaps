@@ -301,7 +301,7 @@ class MapsPrefs(context: Context) {
         }
 
     var vehiclePuckStyle: VehiclePuckStyle
-        get() = VehiclePuckStyle.fromStorage(prefs.getString(KEY_VEHICLE_PUCK_STYLE, VehiclePuckStyle.OEM_WHITE_ARROW.name))
+        get() = VehiclePuckStyle.fromStorage(prefs.getString(KEY_VEHICLE_PUCK_STYLE, VehiclePuckStyle.PEARL_WHITE.name))
         set(value) {
             prefs.edit()
                 .putString(KEY_VEHICLE_PUCK_STYLE, value.name)
@@ -403,8 +403,8 @@ class MapsPrefs(context: Context) {
         private const val KEY_SPEED_ALERTS = "speed_alerts"
         private const val KEY_AVATAR_STYLE = "nav_avatar_style"
         private const val KEY_AVATAR_COLOR = "nav_avatar_color"
-        private const val KEY_VEHICLE_PUCK_STYLE = "vehicle_puck_style"
-        private const val KEY_PUCK_SIZE_SCALE = "puck_size_scale"
+        const val KEY_VEHICLE_PUCK_STYLE = "vehicle_puck_style"
+        const val KEY_PUCK_SIZE_SCALE = "puck_size_scale"
         const val KEY_CAMERA_ICON_SCALE = "camera_icon_scale"
         private const val KEY_PREFS_UPDATED_AT = "prefs_updated_at"
 

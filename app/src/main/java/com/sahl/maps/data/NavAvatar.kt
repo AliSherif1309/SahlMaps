@@ -4,65 +4,88 @@ import com.sahl.maps.R
 import kotlin.math.pow
 
 /**
- * Legacy compatibility enum mapped strictly onto the 9 studio-rendered 256x256 arrow PNG sprites.
+ * Legacy compatibility enum retained for CloudSync/Settings backward compatibility.
  */
 enum class NavAvatarStyle(val labelRes: Int, val drawableRes3d: Int) {
-    FLOATING_ARROW_3D(R.string.avatar_style_floating_arrow, R.drawable.puck_emerald_arrow),
+    FLOATING_ARROW_3D(R.string.avatar_style_floating_arrow, R.drawable.puck_oem_white_arrow),
     SHARP_GOLD_ARROW(R.string.avatar_style_sharp_gold, R.drawable.puck_gold_chevron),
-    CLASSIC_RING(R.string.avatar_style_classic_ring, R.drawable.puck_compass_disc_arrow),
-    SUV_4X4(R.string.avatar_style_suv, R.drawable.puck_oem_white_arrow),
-    SEDAN(R.string.avatar_style_sedan, R.drawable.puck_ceramic_blue_puck),
-    SPORT_COUPE(R.string.avatar_style_sport, R.drawable.puck_apex_orange_arrow),
-    PICKUP_4X4(R.string.avatar_style_pickup, R.drawable.puck_carbon_gold_arrow)
+    CLASSIC_RING(R.string.avatar_style_classic_ring, R.drawable.puck_ceramic_blue_puck),
+    SUV_4X4(R.string.avatar_style_suv, R.drawable.nav_car_white_4x4),
+    SEDAN(R.string.avatar_style_sedan, R.drawable.nav_car_pearl_sedan),
+    SPORT_COUPE(R.string.avatar_style_sport, R.drawable.nav_car_apex_gt),
+    PICKUP_4X4(R.string.avatar_style_pickup, R.drawable.nav_car_desert_gold)
 }
 
 /**
- * 9-pack Pro Navigation Arrows of studio-rendered 256x256 transparent RGBA PNG sprites
- * shared across Phone and Android Auto.
+ * Curated Navigation Arrows (6 high-contrast vector arrows) and 3D OEM Vehicles
+ * (6 photorealistic transparent 256x256 PNG sprites) shared across Phone and Android Auto.
  */
 enum class VehiclePuckStyle(
+    val storageId: String,
     val labelRes: Int,
     val drawableRes: Int,
     val isVehicle: Boolean
 ) {
-    OEM_WHITE_ARROW(R.string.puck_style_oem_white_arrow, R.drawable.puck_oem_white_arrow, isVehicle = false),
-    CERAMIC_BLUE_PUCK(R.string.puck_style_ceramic_blue_puck, R.drawable.puck_ceramic_blue_puck, isVehicle = false),
-    COMPASS_DISC_ARROW(R.string.puck_style_compass_disc_arrow, R.drawable.puck_compass_disc_arrow, isVehicle = false),
-    GOLD_CHEVRON(R.string.puck_style_gold_chevron, R.drawable.puck_gold_chevron, isVehicle = false),
-    EMERALD_ARROW(R.string.puck_style_emerald_arrow, R.drawable.puck_emerald_arrow, isVehicle = false),
-    CARBON_GOLD_ARROW(R.string.puck_style_carbon_gold_arrow, R.drawable.puck_carbon_gold_arrow, isVehicle = false),
-    GOLD_IVORY_CHEVRON(R.string.puck_style_gold_ivory_chevron, R.drawable.puck_gold_ivory_chevron, isVehicle = false),
-    CRIMSON_TITANIUM_ARROW(R.string.puck_style_crimson_titanium_arrow, R.drawable.puck_crimson_titanium_arrow, isVehicle = false),
-    APEX_ORANGE_ARROW(R.string.puck_style_apex_orange_arrow, R.drawable.puck_apex_orange_arrow, isVehicle = false);
+    // 6 High-Contrast Curated Arrows (designed to pop over #1FD199 emerald route)
+    PEARL_WHITE("pearl_white", R.string.puck_style_pearl_white, R.drawable.puck_oem_white_arrow, isVehicle = false),
+    SAHL_GOLD("sahl_gold", R.string.puck_style_sahl_gold, R.drawable.puck_gold_chevron, isVehicle = false),
+    QATAR_MAROON("qatar_maroon", R.string.puck_style_qatar_maroon, R.drawable.puck_crimson_titanium_arrow, isVehicle = false),
+    APEX_ORANGE("apex_orange", R.string.puck_style_apex_orange, R.drawable.puck_apex_orange_arrow, isVehicle = false),
+    GLACIER_BLUE("glacier_blue", R.string.puck_style_glacier_blue, R.drawable.puck_ceramic_blue_puck, isVehicle = false),
+    STEALTH_GOLD("stealth_gold", R.string.puck_style_stealth_gold, R.drawable.puck_carbon_gold_arrow, isVehicle = false),
+
+    // 6 Photorealistic Transparent OEM 3D Vehicle Sprites (drawable-nodpi)
+    CAR_WHITE_4X4("car_white_4x4", R.string.puck_style_car_white_4x4, R.drawable.nav_car_white_4x4, isVehicle = true),
+    CAR_PEARL_SEDAN("car_pearl_sedan", R.string.puck_style_car_pearl_sedan, R.drawable.nav_car_pearl_sedan, isVehicle = true),
+    CAR_QATAR_MAROON("car_qatar_maroon", R.string.puck_style_car_qatar_maroon, R.drawable.nav_car_qatar_maroon, isVehicle = true),
+    CAR_DESERT_GOLD("car_desert_gold", R.string.puck_style_car_desert_gold, R.drawable.nav_car_desert_gold, isVehicle = true),
+    CAR_APEX_GT("car_apex_gt", R.string.puck_style_car_apex_gt, R.drawable.nav_car_apex_gt, isVehicle = true),
+    CAR_STEALTH_GOLD("car_stealth_gold", R.string.puck_style_car_stealth_gold, R.drawable.nav_car_stealth_gold, isVehicle = true);
 
     fun toNavAvatarStyle(): NavAvatarStyle = when (this) {
-        OEM_WHITE_ARROW -> NavAvatarStyle.SUV_4X4
-        CERAMIC_BLUE_PUCK -> NavAvatarStyle.SEDAN
-        COMPASS_DISC_ARROW -> NavAvatarStyle.CLASSIC_RING
-        GOLD_CHEVRON -> NavAvatarStyle.SHARP_GOLD_ARROW
-        EMERALD_ARROW -> NavAvatarStyle.FLOATING_ARROW_3D
-        CARBON_GOLD_ARROW -> NavAvatarStyle.PICKUP_4X4
-        GOLD_IVORY_CHEVRON -> NavAvatarStyle.SHARP_GOLD_ARROW
-        CRIMSON_TITANIUM_ARROW -> NavAvatarStyle.SEDAN
-        APEX_ORANGE_ARROW -> NavAvatarStyle.SPORT_COUPE
+        PEARL_WHITE -> NavAvatarStyle.FLOATING_ARROW_3D
+        SAHL_GOLD -> NavAvatarStyle.SHARP_GOLD_ARROW
+        QATAR_MAROON -> NavAvatarStyle.SPORT_COUPE
+        APEX_ORANGE -> NavAvatarStyle.SPORT_COUPE
+        GLACIER_BLUE -> NavAvatarStyle.CLASSIC_RING
+        STEALTH_GOLD -> NavAvatarStyle.SHARP_GOLD_ARROW
+        CAR_WHITE_4X4 -> NavAvatarStyle.SUV_4X4
+        CAR_PEARL_SEDAN -> NavAvatarStyle.SEDAN
+        CAR_QATAR_MAROON -> NavAvatarStyle.SPORT_COUPE
+        CAR_DESERT_GOLD -> NavAvatarStyle.PICKUP_4X4
+        CAR_APEX_GT -> NavAvatarStyle.SPORT_COUPE
+        CAR_STEALTH_GOLD -> NavAvatarStyle.SUV_4X4
     }
 
     fun toNavAvatarColor(): NavAvatarColor = when (this) {
-        OEM_WHITE_ARROW -> NavAvatarColor.PEARL_WHITE
-        CERAMIC_BLUE_PUCK -> NavAvatarColor.METALLIC_SILVER
-        COMPASS_DISC_ARROW -> NavAvatarColor.SAHL_EMERALD
-        GOLD_CHEVRON -> NavAvatarColor.WARM_GOLD
-        EMERALD_ARROW -> NavAvatarColor.SAHL_EMERALD
-        CARBON_GOLD_ARROW -> NavAvatarColor.MIDNIGHT_BLACK
-        GOLD_IVORY_CHEVRON -> NavAvatarColor.WARM_GOLD
-        CRIMSON_TITANIUM_ARROW -> NavAvatarColor.MIDNIGHT_BLACK
-        APEX_ORANGE_ARROW -> NavAvatarColor.WARM_GOLD
+        PEARL_WHITE -> NavAvatarColor.PEARL_WHITE
+        SAHL_GOLD -> NavAvatarColor.WARM_GOLD
+        QATAR_MAROON -> NavAvatarColor.MIDNIGHT_BLACK
+        APEX_ORANGE -> NavAvatarColor.WARM_GOLD
+        GLACIER_BLUE -> NavAvatarColor.METALLIC_SILVER
+        STEALTH_GOLD -> NavAvatarColor.MIDNIGHT_BLACK
+        CAR_WHITE_4X4 -> NavAvatarColor.PEARL_WHITE
+        CAR_PEARL_SEDAN -> NavAvatarColor.PEARL_WHITE
+        CAR_QATAR_MAROON -> NavAvatarColor.MIDNIGHT_BLACK
+        CAR_DESERT_GOLD -> NavAvatarColor.WARM_GOLD
+        CAR_APEX_GT -> NavAvatarColor.WARM_GOLD
+        CAR_STEALTH_GOLD -> NavAvatarColor.MIDNIGHT_BLACK
     }
 
     companion object {
+        val arrows: List<VehiclePuckStyle>
+            get() = entries.filter { !it.isVehicle }
+
+        val vehicles: List<VehiclePuckStyle>
+            get() = entries.filter { it.isVehicle }
+
         fun fromStorage(raw: String?): VehiclePuckStyle {
-            if (raw.isNullOrBlank()) return OEM_WHITE_ARROW
-            return entries.firstOrNull { it.name.equals(raw.trim(), ignoreCase = true) } ?: OEM_WHITE_ARROW
+            if (raw.isNullOrBlank()) return PEARL_WHITE
+            val normalized = raw.trim()
+            return entries.firstOrNull {
+                it.name.equals(normalized, ignoreCase = true) ||
+                    it.storageId.equals(normalized, ignoreCase = true)
+            } ?: PEARL_WHITE
         }
     }
 }

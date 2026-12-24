@@ -33,8 +33,11 @@ import com.sahl.maps.data.VehiclePuckStyle
 object NavAvatarPickerUi {
 
     /**
-     * 3-column x 3-row Pro Navigation Arrows picker for all 9 studio-rendered 256x256 transparent PNG sprites
-     * shared across Phone and Android Auto, with a live top preview banner and arrow size slider (70%..160%).
+     * Two-section picker: 6 High-Contrast Curated Navigation Arrows (3x2) and
+     * 6 Photorealistic Transparent OEM 3D Vehicle Sprites (3x2), shared across
+     * Phone and Android Auto. Every card and the top preview banner display a
+     * live `#1FD199` emerald route stripe behind the sprite so the user sees exact
+     * contrast before selecting.
      */
     fun buildVehiclePuckPickerContent(
         context: Context,
@@ -105,13 +108,10 @@ object NavAvatarPickerUi {
             textSize = 12f
             setTypeface(typeface, Typeface.BOLD)
             textAlignment = View.TEXT_ALIGNMENT_VIEW_START
-            setPadding(0, 0, 0, dp(context, 8f))
+            setPadding(0, 0, 0, dp(context, 6f))
         }
         root.addView(labelTitle)
 
-        val gridContainer = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-        }
         val cards = mutableListOf<Triple<VehiclePuckStyle, MaterialCardView, Pair<ImageView, TextView>>>()
 
         fun refreshPucks() {
@@ -130,59 +130,102 @@ object NavAvatarPickerUi {
             }
         }
 
-        // Clean 3-column x 3-row Pro Navigation Arrows Grid
-        val rows = VehiclePuckStyle.entries.chunked(3)
-        rows.forEachIndexed { rowIdx, rowItems ->
-            val row = LinearLayout(context).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
+        fun addSection(titleRes: Int, items: List<VehiclePuckStyle>, topMarginDp: Float) {
+            val sectionHeader = TextView(context).apply {
+                text = context.getString(titleRes)
+                setTextColor(if (pal.isDark) pal.gold else pal.emerald)
+                textSize = 11.5f
+                setTypeface(typeface, Typeface.BOLD)
+                textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+                setPadding(0, dp(context, topMarginDp), 0, dp(context, 6f))
             }
-            rowItems.forEachIndexed { colIdx, puck ->
-                val icon = ImageView(context).apply {
-                    scaleType = ImageView.ScaleType.FIT_CENTER
+            root.addView(sectionHeader)
+
+            val gridContainer = LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+            }
+            val rows = items.chunked(3)
+            rows.forEachIndexed { rowIdx, rowItems ->
+                val row = LinearLayout(context).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
                 }
-                val label = TextView(context).apply {
-                    text = context.getString(puck.labelRes)
-                    textSize = 11f
-                    gravity = Gravity.CENTER
-                    maxLines = 2
-                    minLines = 2
-                }
-                val card = MaterialCardView(context).apply {
-                    radius = dp(context, 14f).toFloat()
-                    cardElevation = 0f
-                    attachSahlPressSpring()
-                    setOnClickListener {
-                        it.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
-                        selectedPuck = puck
-                        refreshPucks()
-                        onPuckSelected(selectedPuck)
+                rowItems.forEachIndexed { colIdx, puck ->
+                    val spriteStage = FrameLayout(context).apply {
+                        clipToOutline = true
+                        background = roundedDrawable(
+                            fillColor = if (pal.isDark) 0xFF0A1B16.toInt() else 0xFFEAE6DC.toInt(),
+                            radiusDp = 10f,
+                            context = context
+                        )
                     }
+                    spriteStage.addView(
+                        RouteStripeCardBackdropView(context, pal.isDark),
+                        FrameLayout.LayoutParams(
+                            FrameLayout.LayoutParams.MATCH_PARENT,
+                            FrameLayout.LayoutParams.MATCH_PARENT
+                        )
+                    )
+                    val icon = ImageView(context).apply {
+                        scaleType = ImageView.ScaleType.FIT_CENTER
+                    }
+                    spriteStage.addView(
+                        icon,
+                        FrameLayout.LayoutParams(
+                            dp(context, 48f),
+                            dp(context, 48f),
+                            Gravity.CENTER
+                        )
+                    )
+
+                    val label = TextView(context).apply {
+                        text = context.getString(puck.labelRes)
+                        textSize = 11f
+                        gravity = Gravity.CENTER
+                        maxLines = 2
+                        minLines = 2
+                    }
+                    val card = MaterialCardView(context).apply {
+                        radius = dp(context, 14f).toFloat()
+                        cardElevation = 0f
+                        attachSahlPressSpring()
+                        setOnClickListener {
+                            it.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+                            selectedPuck = puck
+                            refreshPucks()
+                            onPuckSelected(selectedPuck)
+                        }
+                    }
+                    card.addView(LinearLayout(context).apply {
+                        orientation = LinearLayout.VERTICAL
+                        gravity = Gravity.CENTER_HORIZONTAL
+                        setPadding(dp(context, 6f), dp(context, 8f), dp(context, 6f), dp(context, 8f))
+                        addView(spriteStage, LinearLayout.LayoutParams(
+                            LinearLayout.LayoutParams.MATCH_PARENT,
+                            dp(context, 58f)
+                        ))
+                        addView(label, LinearLayout.LayoutParams(
+                            LinearLayout.LayoutParams.MATCH_PARENT,
+                            LinearLayout.LayoutParams.WRAP_CONTENT
+                        ).apply { topMargin = dp(context, 6f) })
+                    })
+                    cards.add(Triple(puck, card, icon to label))
+                    row.addView(card, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                        if (colIdx < 2) marginEnd = dp(context, 8f)
+                    })
                 }
-                card.addView(LinearLayout(context).apply {
-                    orientation = LinearLayout.VERTICAL
-                    gravity = Gravity.CENTER_HORIZONTAL
-                    setPadding(dp(context, 6f), dp(context, 10f), dp(context, 6f), dp(context, 8f))
-                    addView(icon, LinearLayout.LayoutParams(dp(context, 52f), dp(context, 52f)))
-                    addView(label, LinearLayout.LayoutParams(
-                        LinearLayout.LayoutParams.MATCH_PARENT,
-                        LinearLayout.LayoutParams.WRAP_CONTENT
-                    ).apply { topMargin = dp(context, 6f) })
-                })
-                cards.add(Triple(puck, card, icon to label))
-                row.addView(card, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                    if (colIdx < 2) marginEnd = dp(context, 8f)
+                gridContainer.addView(row, LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    if (rowIdx < rows.lastIndex) bottomMargin = dp(context, 8f)
                 })
             }
-            gridContainer.addView(row, LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply {
-                if (rowIdx < rows.lastIndex) bottomMargin = dp(context, 8f)
-            })
+            root.addView(gridContainer)
         }
 
-        root.addView(gridContainer)
+        addSection(R.string.puck_section_arrows, VehiclePuckStyle.arrows, topMarginDp = 4f)
+        addSection(R.string.puck_section_vehicles, VehiclePuckStyle.vehicles, topMarginDp = 12f)
 
         // Sahl-styled Puck Size Slider (70%..160%, step 10%, default 100%)
         val sliderHeader = LinearLayout(context).apply {
@@ -476,6 +519,36 @@ object NavAvatarPickerUi {
             )
             canvas.drawPath(roadPath, roadPaint)
 
+            // Live #1FD199 emerald route stripe running down the perspective road
+            val routeTopHalf = w * 0.025f
+            val routeBotHalf = w * 0.068f
+            val routePath = Path().apply {
+                moveTo(cx - routeTopHalf, 0f)
+                lineTo(cx + routeTopHalf, 0f)
+                lineTo(cx + routeBotHalf, h)
+                lineTo(cx - routeBotHalf, h)
+                close()
+            }
+            val routeCasingPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = 0xFF0A4D39.toInt()
+                style = Paint.Style.FILL
+            }
+            val routeFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = 0xFF1FD199.toInt()
+                style = Paint.Style.FILL
+            }
+            val casingPadTop = w * 0.008f
+            val casingPadBot = w * 0.015f
+            val casingPath = Path().apply {
+                moveTo(cx - routeTopHalf - casingPadTop, 0f)
+                lineTo(cx + routeTopHalf + casingPadTop, 0f)
+                lineTo(cx + routeBotHalf + casingPadBot, h)
+                lineTo(cx - routeBotHalf - casingPadBot, h)
+                close()
+            }
+            canvas.drawPath(casingPath, routeCasingPaint)
+            canvas.drawPath(routePath, routeFillPaint)
+
             // Shoulder lines
             val shoulderBottom = if (isDark) 0x662B8A65 else 0x551F6F50
             shoulderPaint.shader = LinearGradient(
@@ -486,8 +559,8 @@ object NavAvatarPickerUi {
             canvas.drawLine(cx - topHalf, 0f, cx - botHalf, h, shoulderPaint)
             canvas.drawLine(cx + topHalf, 0f, cx + botHalf, h, shoulderPaint)
 
-            // Dashed champagne-gold center line
-            val dashBottom = if (isDark) 0x88D8B46A.toInt() else 0x88A97E2C.toInt()
+            // Subtle dashed center sheen over the #1FD199 route line
+            val dashBottom = 0x66FFFFFF
             centerDashPaint.shader = LinearGradient(
                 0f, h * 0.1f, 0f, h,
                 Color.TRANSPARENT, dashBottom,
@@ -496,6 +569,46 @@ object NavAvatarPickerUi {
             canvas.drawLine(cx, h * 0.1f, cx, h, centerDashPaint)
 
             canvas.restore()
+        }
+    }
+
+    /**
+     * Compact road-surface card backdrop featuring a crisp live `#1FD199` emerald
+     * route stripe down the center so users can judge contrast for every arrow and car.
+     */
+    private class RouteStripeCardBackdropView(
+        context: Context,
+        private val isDark: Boolean
+    ) : View(context) {
+        private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val roadPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val casingPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xFF0A4D39.toInt()
+            style = Paint.Style.FILL
+        }
+        private val routePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xFF1FD199.toInt()
+            style = Paint.Style.FILL
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            val w = width.toFloat()
+            val h = height.toFloat()
+            if (w <= 0f || h <= 0f) return
+
+            bgPaint.color = if (isDark) 0xFF0B1F19.toInt() else 0xFFE6E1D5.toInt()
+            canvas.drawRect(0f, 0f, w, h, bgPaint)
+
+            val cx = w * 0.5f
+            val roadHalf = w * 0.28f
+            roadPaint.color = if (isDark) 0xFF152E25.toInt() else 0xFFD4CFC2.toInt()
+            canvas.drawRect(cx - roadHalf, 0f, cx + roadHalf, h, roadPaint)
+
+            val casingHalf = dp(context, 9.5f).toFloat()
+            val stripeHalf = dp(context, 7.5f).toFloat()
+            canvas.drawRect(cx - casingHalf, 0f, cx + casingHalf, h, casingPaint)
+            canvas.drawRect(cx - stripeHalf, 0f, cx + stripeHalf, h, routePaint)
         }
     }
 }

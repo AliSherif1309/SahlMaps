@@ -509,6 +509,18 @@ class CarMapSurfaceRenderer(
                     MapRouteRenderer.updateCameraIconScale(style, app.prefs.cameraIconScale)
                 }
             }
+            MapsPrefs.KEY_VEHICLE_PUCK_STYLE,
+            MapsPrefs.KEY_PUCK_SIZE_SCALE -> {
+                map?.getStyle { style ->
+                    MapRouteRenderer.updateVehiclePuck(
+                        style = style,
+                        puckStyle = app.prefs.vehiclePuckStyle,
+                        isCarSurface = true,
+                        isNavigating = lastMode == NavMode.NAVIGATING,
+                        sizeScale = app.prefs.puckSizeScale
+                    )
+                }
+            }
         }
     }
 
