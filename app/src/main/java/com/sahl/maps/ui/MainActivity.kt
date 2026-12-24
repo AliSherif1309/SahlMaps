@@ -1008,6 +1008,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
         mlMap.addOnMoveListener(object : MapLibreMap.OnMoveListener {
             override fun onMoveBegin(detector: org.maplibre.android.gestures.MoveGestureDetector) {
                 autoRecenterJob?.cancel()
+                navFrameLoop.cancelCameraSwoop()
                 if (followUser) {
                     followUser = false
                     updateRecenterPillVisibility()
@@ -1028,6 +1029,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
         mlMap.addOnScaleListener(object : MapLibreMap.OnScaleListener {
             override fun onScaleBegin(detector: org.maplibre.android.gestures.StandardScaleGestureDetector) {
                 autoRecenterJob?.cancel()
+                navFrameLoop.cancelCameraSwoop()
                 if (followUser) {
                     followUser = false
                     updateRecenterPillVisibility()
@@ -1048,6 +1050,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
         mlMap.addOnRotateListener(object : MapLibreMap.OnRotateListener {
             override fun onRotateBegin(detector: org.maplibre.android.gestures.RotateGestureDetector) {
                 autoRecenterJob?.cancel()
+                navFrameLoop.cancelCameraSwoop()
                 if (followUser) {
                     followUser = false
                     updateRecenterPillVisibility()
@@ -1062,6 +1065,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
         mlMap.addOnShoveListener(object : MapLibreMap.OnShoveListener {
             override fun onShoveBegin(detector: org.maplibre.android.gestures.ShoveGestureDetector) {
                 autoRecenterJob?.cancel()
+                navFrameLoop.cancelCameraSwoop()
                 if (followUser) {
                     followUser = false
                     updateRecenterPillVisibility()
@@ -1592,7 +1596,14 @@ class MainActivity : AppCompatActivity(), LocationListener {
         }
         btnFasterRouteSwitch.setOnClickListener { app.navEngine.acceptFasterRoute() }
         btnFasterRouteKeep.setOnClickListener { app.navEngine.dismissFasterRoute() }
-        btnSimulateRoute.setOnClickListener { app.navEngine.startSimulatedDrive() }
+        btnSimulateRoute.setOnClickListener {
+            autoRecenterJob?.cancel()
+            previewStepOffset = 0
+            isOverviewMode = false
+            followUser = true
+            updateRecenterPillVisibility()
+            app.navEngine.startSimulatedDrive()
+        }
         btnSimPill.setOnClickListener {
             app.navEngine.endSimulationAndReturnToMyLocation()
             recenterActiveCamera()
@@ -1615,6 +1626,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
                 NavMode.PREVIEW -> {
                     isOverviewMode = false
                     followUser = true
+                    updateRecenterPillVisibility()
                     runCatching { app.navEngine.startNavigation() }
                     if (!NavigationService.hasLocationPermission(this)) {
                         runCatching { requestLocationIfNeeded() }
@@ -1642,15 +1654,21 @@ class MainActivity : AppCompatActivity(), LocationListener {
         ).forEach { it.attachSahlPressSpring() }
     }
 
-    private fun triggerNavCameraSwoop(durationMs: Long = MapRouteRenderer.DEFAULT_SWOOP_DURATION_MS): Boolean {
-        val cp = map?.cameraPosition ?: return false
+    private fun triggerNavCameraSwoop(
+        durationMs: Long = MapRouteRenderer.DEFAULT_SWOOP_DURATION_MS,
+        resetLiveCameraTarget: Boolean = false
+    ): Boolean {
+        val mlMap = map ?: return false
+        val cp = mlMap.cameraPosition
         val target = cp.target ?: return false
+        runCatching { mlMap.cancelTransitions() }
         navFrameLoop.startCameraSwoopFrom(
             currentTarget = GeoPoint(target.latitude, target.longitude),
             currentBearing = cp.bearing.toFloat(),
             currentZoom = cp.zoom,
             currentPitch = cp.tilt,
-            durationMs = durationMs
+            durationMs = durationMs,
+            resetLiveCameraTarget = resetLiveCameraTarget
         )
         return true
     }
@@ -1663,7 +1681,28 @@ class MainActivity : AppCompatActivity(), LocationListener {
         updateRecenterPillVisibility()
         val st = app.navEngine.state.value
         if (st.mode == NavMode.NAVIGATING) {
-            if (!triggerNavCameraSwoop(durationMs = 680L)) {
+            // Ensure ChoreographerNavLoop is seeded with the current live vehicle position & active nav
+            // mode even if waking from stationary 0 FPS sleep or returning from Overview / background.
+            val useCompass = bearingSelector.shouldUseCompass(st.speedKmh, st.isSimulating, compassFollowMode)
+            val effectiveBearing = if (useCompass && lastCompassBearing != null) {
+                lastCompassBearing!!
+            } else {
+                st.bearingDegrees
+            }
+            navFrameLoop.onLocationFix(
+                target = st.displayLocation,
+                targetBearing = effectiveBearing,
+                targetAccuracy = st.accuracyMeters,
+                speedKmh = st.speedKmh.toFloat(),
+                routePoints = st.route?.points,
+                hintSegmentIndex = st.traversedPointIndex,
+                isActiveNav = true,
+                distanceToNextStepMeters = st.distanceToNextStepMeters,
+                upcomingManeuver = st.currentStep?.maneuver,
+                speedMps = st.speedMps,
+                fixElapsedNanos = st.lastFixElapsedNanos
+            )
+            if (!triggerNavCameraSwoop(durationMs = 680L, resetLiveCameraTarget = true)) {
                 val (zoom, tilt) = MapRouteRenderer.navAdaptiveCamera(
                     speedKmh = st.speedKmh.toFloat(),
                     distanceToNextStepMeters = st.distanceToNextStepMeters,
@@ -1671,12 +1710,14 @@ class MainActivity : AppCompatActivity(), LocationListener {
                 )
                 navFrameLoop.snapCameraTo(
                     point = st.displayLocation,
-                    bearing = st.bearingDegrees,
+                    bearing = effectiveBearing,
                     zoom = zoom,
                     pitch = tilt
                 )
             }
         } else {
+            navFrameLoop.cancelCameraSwoop()
+            runCatching { map?.cancelTransitions() }
             centerOn(st.displayLocation, zoom = 15.0, bearing = 0f)
         }
     }
@@ -4388,9 +4429,6 @@ class MainActivity : AppCompatActivity(), LocationListener {
         } else null
         HorizonHazePolicy.applyTilt(horizonHazeView, map?.cameraPosition?.tilt ?: 0.0)
 
-        if (modeChanged && isActivelyNavigating) {
-            triggerNavCameraSwoop(durationMs = MapRouteRenderer.DEFAULT_SWOOP_DURATION_MS)
-        }
         navFrameLoop.onLocationFix(
             target = st.displayLocation,
             targetBearing = effectiveBearing,
@@ -4404,6 +4442,15 @@ class MainActivity : AppCompatActivity(), LocationListener {
             speedMps = st.speedMps,
             fixElapsedNanos = st.lastFixElapsedNanos
         )
+        if (modeChanged && isActivelyNavigating) {
+            isOverviewMode = false
+            followUser = true
+            updateRecenterPillVisibility()
+            triggerNavCameraSwoop(
+                durationMs = MapRouteRenderer.DEFAULT_SWOOP_DURATION_MS,
+                resetLiveCameraTarget = true
+            )
+        }
         runCatching {
             map?.getStyle { style ->
                 if (isFinishing || isDestroyed) return@getStyle

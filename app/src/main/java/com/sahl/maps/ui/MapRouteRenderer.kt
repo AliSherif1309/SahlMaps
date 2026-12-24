@@ -4769,8 +4769,10 @@ class ChoreographerNavLoop(
     private var hasArcGlide = false
     private var currentAlongM = Double.NaN
     private var anchorFixAlongM = Double.NaN
-    private var anchorFixNanos = 0L
-    private var fixStartNanos = 0L
+    private var anchorFixMonoNanos = UNINITIALIZED_NANOS
+    private var anchorFixRealtimeNanos = UNINITIALIZED_NANOS
+    private var fixStartMonoNanos = UNINITIALIZED_NANOS
+    private var fixStartRealtimeNanos = UNINITIALIZED_NANOS
 
     private var currentPuckPoint: GeoPoint? = null
     private var currentPuckBearing = 0f
@@ -4802,9 +4804,11 @@ class ChoreographerNavLoop(
     private var smoothedLookAheadM = 0.0
 
     private var swoopFromPose: MapRouteRenderer.CameraPose? = null
-    private var swoopStartNanos = 0L
+    private var swoopStartMonoNanos = UNINITIALIZED_NANOS
+    private var swoopStartRealtimeNanos = UNINITIALIZED_NANOS
     private var swoopDurationNanos = MapRouteRenderer.DEFAULT_SWOOP_DURATION_MS * 1_000_000L
-    private var turnBoostUntilNanos = 0L
+    private var turnBoostUntilMonoNanos = UNINITIALIZED_NANOS
+    private var turnBoostUntilRealtimeNanos = UNINITIALIZED_NANOS
     private var lastMotionBearingDeltaDeg = 0f
     private var lastMotionDtSec = 1f / 60f
 
@@ -4813,6 +4817,19 @@ class ChoreographerNavLoop(
 
     internal val isLoopRunning: Boolean
         get() = running
+
+    internal val hasActiveTarget: Boolean
+        get() = currentPuckPoint != null && targetPoint != null
+
+    fun cancelCameraSwoop() {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            mainHandler.post { cancelCameraSwoop() }
+            return
+        }
+        swoopFromPose = null
+        swoopStartMonoNanos = UNINITIALIZED_NANOS
+        swoopStartRealtimeNanos = UNINITIALIZED_NANOS
+    }
 
     private fun mappedSmoothedHint(rawHint: Int): Int {
         val geom = cachedGeom ?: return rawHint.coerceAtLeast(0)
@@ -4920,12 +4937,13 @@ class ChoreographerNavLoop(
             return
         }
 
-        val nowNanos = SystemClock.elapsedRealtimeNanos()
-        val effectiveAnchorNanos = if (fixElapsedNanos > 0L) {
-            val ageNs = nowNanos - fixElapsedNanos
-            if (ageNs in 0L..MAX_FIX_AGE_COMP_NS) fixElapsedNanos else nowNanos
+        val nowRealtimeNanos = SystemClock.elapsedRealtimeNanos()
+        val nowMonoNanos = System.nanoTime()
+        val fixAgeNs = if (fixElapsedNanos > 0L) {
+            val ageNs = nowRealtimeNanos - fixElapsedNanos
+            if (ageNs in 0L..MAX_FIX_AGE_COMP_NS) ageNs else 0L
         } else {
-            nowNanos
+            0L
         }
 
         prevFixSpeedMps = if (currentPuckPoint != null) lastFixSpeedMps else null
@@ -4972,8 +4990,10 @@ class ChoreographerNavLoop(
             targetPoint = target
             this.targetBearing = safeBearing
             this.targetAccuracy = safeAcc
-            anchorFixNanos = effectiveAnchorNanos
-            fixStartNanos = nowNanos
+            anchorFixMonoNanos = nowMonoNanos - fixAgeNs
+            anchorFixRealtimeNanos = nowRealtimeNanos - fixAgeNs
+            fixStartMonoNanos = nowMonoNanos
+            fixStartRealtimeNanos = nowRealtimeNanos
 
             val (z, p) = if (this.isFreeDriveFollow) {
                 val prof = FreeDriveCameraPolicy.cameraForSpeed(this.speedKmh)
@@ -4994,7 +5014,13 @@ class ChoreographerNavLoop(
             cameraTargetLat = camTarget.lat
             cameraTargetLon = camTarget.lon
             val initialPose = swoopFromPose?.let { from ->
-                val elapsedNs = (nowNanos - swoopStartNanos).coerceAtLeast(0L)
+                val elapsedNs = computeClockSafeElapsedNanos(
+                    frameTimeNanos = nowMonoNanos,
+                    nowMonoNanos = nowMonoNanos,
+                    nowRealtimeNanos = nowRealtimeNanos,
+                    startMonoNanos = swoopStartMonoNanos,
+                    startRealtimeNanos = swoopStartRealtimeNanos
+                )
                 val t = (elapsedNs.toDouble() / swoopDurationNanos.toDouble()).coerceIn(0.0, 1.0)
                 MapRouteRenderer.interpolateCameraSwoop(
                     from = from,
@@ -5028,15 +5054,19 @@ class ChoreographerNavLoop(
 
         val bearingDelta = GeoMath.shortestAngleDelta(currentPuckBearing, safeBearing)
         if (kotlin.math.abs(bearingDelta) >= NavFrameThrottlePolicy.TURN_BOOST_BEARING_DELTA_DEG) {
-            turnBoostUntilNanos = nowNanos + NavFrameThrottlePolicy.TURN_BOOST_HOLDOVER_MS * 1_000_000L
+            val holdNs = NavFrameThrottlePolicy.TURN_BOOST_HOLDOVER_MS * 1_000_000L
+            turnBoostUntilMonoNanos = nowMonoNanos + holdNs
+            turnBoostUntilRealtimeNanos = nowRealtimeNanos + holdNs
             lastMotionBearingDeltaDeg = bearingDelta
         }
 
         targetPoint = target
         this.targetBearing = safeBearing
         this.targetAccuracy = safeAcc
-        anchorFixNanos = effectiveAnchorNanos
-        fixStartNanos = nowNanos
+        anchorFixMonoNanos = nowMonoNanos - fixAgeNs
+        anchorFixRealtimeNanos = nowRealtimeNanos - fixAgeNs
+        fixStartMonoNanos = nowMonoNanos
+        fixStartRealtimeNanos = nowRealtimeNanos
 
         // Snap incoming GPS anchor onto the SAME 2-pass Chaikin-smoothed polyline used for rendering.
         val geom = cachedGeom
@@ -5100,17 +5130,32 @@ class ChoreographerNavLoop(
     /**
      * Begins a cinematic cubic ease-out camera swoop from the live map camera pose into the
      * active driving camera target (tracking any moving vehicle seamlessly during the swoop).
+     *
+     * Records BOTH `CLOCK_MONOTONIC` (`System.nanoTime()`) and `CLOCK_BOOTTIME`
+     * (`SystemClock.elapsedRealtimeNanos()`) start anchors so `doFrame(frameTimeNanos)` never
+     * freezes at `t = 0.0` on Android devices whose deep-sleep offset separates those clocks.
+     * When [resetLiveCameraTarget] is true (e.g. Recenter / Start Navigation), snaps internal
+     * target zoom/pitch/bearing immediately to the crisp driving pose so the swoop lands
+     * directly on the vehicle without trailing lag.
      */
     fun startCameraSwoopFrom(
         currentTarget: GeoPoint,
         currentBearing: Float,
         currentZoom: Double,
         currentPitch: Double,
-        durationMs: Long = MapRouteRenderer.DEFAULT_SWOOP_DURATION_MS
+        durationMs: Long = MapRouteRenderer.DEFAULT_SWOOP_DURATION_MS,
+        resetLiveCameraTarget: Boolean = false
     ) {
         if (Looper.myLooper() != Looper.getMainLooper()) {
             mainHandler.post {
-                startCameraSwoopFrom(currentTarget, currentBearing, currentZoom, currentPitch, durationMs)
+                startCameraSwoopFrom(
+                    currentTarget,
+                    currentBearing,
+                    currentZoom,
+                    currentPitch,
+                    durationMs,
+                    resetLiveCameraTarget
+                )
             }
             return
         }
@@ -5125,11 +5170,46 @@ class ChoreographerNavLoop(
             zoom = currentZoom,
             pitch = currentPitch
         )
-        swoopStartNanos = SystemClock.elapsedRealtimeNanos()
+        swoopStartMonoNanos = System.nanoTime()
+        swoopStartRealtimeNanos = SystemClock.elapsedRealtimeNanos()
         swoopDurationNanos = durationMs.coerceIn(200L, 1500L) * 1_000_000L
+
+        if (resetLiveCameraTarget) {
+            val desiredBearing = if (currentPuckBearing.isFinite()) currentPuckBearing else targetBearing
+            if (desiredBearing.isFinite()) {
+                cameraBearing = ((desiredBearing % 360f) + 360f) % 360f
+            }
+            if (isActiveNav) {
+                val provided = cameraTargetProvider?.target(
+                    speedKmh = speedKmh,
+                    distanceToNextStepMeters = distanceToNextStepMeters,
+                    upcomingManeuver = upcomingManeuver
+                )
+                val (targetZ, targetP) = if (provided != null) {
+                    provided.zoom to provided.pitch
+                } else {
+                    MapRouteRenderer.navAdaptiveCamera(
+                        speedKmh = speedKmh,
+                        distanceToNextStepMeters = distanceToNextStepMeters,
+                        upcomingManeuver = upcomingManeuver
+                    )
+                }
+                cameraZoom = targetZ
+                cameraPitch = targetP
+                smoothedLookAheadM = provided?.lookAheadMeters
+                    ?: (18.0 + speedKmh * 0.35).coerceIn(18.0, 56.0)
+            } else if (isFreeDriveFollow) {
+                val prof = FreeDriveCameraPolicy.cameraForSpeed(speedKmh)
+                cameraZoom = prof.zoom
+                cameraPitch = prof.tilt
+                smoothedLookAheadM = 0.0
+            }
+        }
         cameraInitialized = true
-        // Reset last dispatched timestamp so frame 1 of the swoop renders immediately.
+        // Reset last dispatched timestamp so frame 1 of the swoop renders immediately, even when
+        // waking from 0 FPS stationary sleep.
         lastDispatchedFrameNanos = 0L
+        lastFrameNanos = 0L
         startLoopIfNeeded()
     }
 
@@ -5210,9 +5290,18 @@ class ChoreographerNavLoop(
     override fun doFrame(frameTimeNanos: Long) {
         if (!running) return
 
+        val nowMonoNanos = System.nanoTime()
+        val nowRealtimeNanos = SystemClock.elapsedRealtimeNanos()
+        val useRealtimeDomain = isFrameTimeInRealtimeDomain(frameTimeNanos, nowMonoNanos, nowRealtimeNanos)
+        val activeTurnBoostUntil = if (useRealtimeDomain) turnBoostUntilRealtimeNanos else turnBoostUntilMonoNanos
+        val activeFixStartNanos = if (useRealtimeDomain) fixStartRealtimeNanos else fixStartMonoNanos
+        val activeAnchorFixNanos = if (useRealtimeDomain) anchorFixRealtimeNanos else anchorFixMonoNanos
+
         val swoopFrom = swoopFromPose
         val swoopActive = swoopFrom != null
-        val inTurnBoostWindow = frameTimeNanos <= turnBoostUntilNanos
+        val inTurnBoostWindow = activeTurnBoostUntil != UNINITIALIZED_NANOS &&
+            frameTimeNanos <= activeTurnBoostUntil &&
+            (activeTurnBoostUntil - frameTimeNanos) <= NavFrameThrottlePolicy.TURN_BOOST_HOLDOVER_MS * 2_000_000L
         val effectiveIntervalMs = NavFrameThrottlePolicy.effectiveMinFrameIntervalMs(
             baseMinIntervalMs = minFrameIntervalMs,
             isSwooping = swoopActive || inTurnBoostWindow,
@@ -5230,11 +5319,12 @@ class ChoreographerNavLoop(
             }
         }
 
-        // Strict frameTimeNanos delta (never SystemClock.elapsedRealtime() -> zero wall-clock jitter).
+        // Strict frameTimeNanos delta (never mixes CLOCK_BOOTTIME and CLOCK_MONOTONIC).
         val dtSec = when {
-            lastFrameNanos > 0L -> ((frameTimeNanos - lastFrameNanos) / 1_000_000_000.0).coerceIn(0.001, 0.1).toFloat()
-            fixStartNanos > 0L && frameTimeNanos > fixStartNanos ->
-                ((frameTimeNanos - fixStartNanos) / 1_000_000_000.0).coerceIn(0.001, 0.1).toFloat()
+            lastFrameNanos > 0L && frameTimeNanos > lastFrameNanos ->
+                ((frameTimeNanos - lastFrameNanos) / 1_000_000_000.0).coerceIn(0.001, 0.1).toFloat()
+            activeFixStartNanos != UNINITIALIZED_NANOS && frameTimeNanos > activeFixStartNanos ->
+                ((frameTimeNanos - activeFixStartNanos) / 1_000_000_000.0).coerceIn(0.001, 0.1).toFloat()
             else -> (effectiveIntervalMs / 1000f).coerceIn(0.008f, 0.05f)
         }
         lastFrameNanos = frameTimeNanos
@@ -5247,8 +5337,8 @@ class ChoreographerNavLoop(
         }
 
         val isMoving = smoothedSpeedMps >= NavFrameThrottlePolicy.STATIONARY_SPEED_MPS
-        val elapsedSinceFixSec = if (anchorFixNanos > 0L && frameTimeNanos >= anchorFixNanos) {
-            ((frameTimeNanos - anchorFixNanos) / 1_000_000_000.0).coerceIn(0.0, MAX_PREDICTION_HORIZON_SEC)
+        val elapsedSinceFixSec = if (activeAnchorFixNanos != UNINITIALIZED_NANOS && frameTimeNanos >= activeAnchorFixNanos) {
+            ((frameTimeNanos - activeAnchorFixNanos) / 1_000_000_000.0).coerceIn(0.0, MAX_PREDICTION_HORIZON_SEC)
         } else 0.0
 
         val brakingFactor = computeBrakingFactor(lastFixSpeedMps, prevFixSpeedMps)
@@ -5384,7 +5474,12 @@ class ChoreographerNavLoop(
         if (kotlin.math.abs(frameHeadingDelta) / dtSec >= NavFrameThrottlePolicy.TURN_BOOST_BEARING_RATE_DEG_PER_SEC ||
             kotlin.math.abs(GeoMath.shortestAngleDelta(puckB, targetPuckB)) >= NavFrameThrottlePolicy.TURN_BOOST_BEARING_DELTA_DEG
         ) {
-            turnBoostUntilNanos = frameTimeNanos + NavFrameThrottlePolicy.TURN_BOOST_HOLDOVER_MS * 1_000_000L
+            val holdNs = NavFrameThrottlePolicy.TURN_BOOST_HOLDOVER_MS * 1_000_000L
+            if (useRealtimeDomain) {
+                turnBoostUntilRealtimeNanos = frameTimeNanos + holdNs
+            } else {
+                turnBoostUntilMonoNanos = frameTimeNanos + holdNs
+            }
         }
 
         // True 0 FPS stationary sleep when stopped, settled, and not swooping.
@@ -5441,7 +5536,12 @@ class ChoreographerNavLoop(
             )
             val camTurnDelta = kotlin.math.abs(GeoMath.shortestAngleDelta(prevCamBearing, cameraBearing))
             if (camTurnDelta / dtSec >= NavFrameThrottlePolicy.TURN_BOOST_BEARING_RATE_DEG_PER_SEC) {
-                turnBoostUntilNanos = frameTimeNanos + NavFrameThrottlePolicy.TURN_BOOST_HOLDOVER_MS * 1_000_000L
+                val holdNs = NavFrameThrottlePolicy.TURN_BOOST_HOLDOVER_MS * 1_000_000L
+                if (useRealtimeDomain) {
+                    turnBoostUntilRealtimeNanos = frameTimeNanos + holdNs
+                } else {
+                    turnBoostUntilMonoNanos = frameTimeNanos + holdNs
+                }
             }
 
             val providedTarget = cameraTargetProvider?.target(
@@ -5521,7 +5621,22 @@ class ChoreographerNavLoop(
         val outPitch: Double
         var stillSwooping = false
         if (swoopFrom != null && (isActiveNav || isFreeDriveFollow)) {
-            val swoopElapsedNs = (frameTimeNanos - swoopStartNanos).coerceAtLeast(0L)
+            val activeSwoopStart = if (useRealtimeDomain) swoopStartRealtimeNanos else swoopStartMonoNanos
+            // Guard against synthetic test clocks or any unexpected clock skew: re-latch to frameTimeNanos
+            // if the start anchor is in the future or unreasonably far (> 60s) from frameTimeNanos.
+            val skewNs = if (activeSwoopStart == UNINITIALIZED_NANOS) Long.MAX_VALUE
+            else kotlin.math.abs(frameTimeNanos - activeSwoopStart)
+            val resolvedSwoopStart = if (activeSwoopStart == UNINITIALIZED_NANOS ||
+                frameTimeNanos < activeSwoopStart ||
+                skewNs > CLOCK_DOMAIN_MAX_SKEW_NS
+            ) {
+                if (useRealtimeDomain) swoopStartRealtimeNanos = frameTimeNanos
+                else swoopStartMonoNanos = frameTimeNanos
+                frameTimeNanos
+            } else {
+                activeSwoopStart
+            }
+            val swoopElapsedNs = (frameTimeNanos - resolvedSwoopStart).coerceAtLeast(0L)
             val swoopT = (swoopElapsedNs.toDouble() / swoopDurationNanos.toDouble()).coerceIn(0.0, 1.0)
             val livePose = MapRouteRenderer.CameraPose(
                 target = desiredCamTarget,
@@ -5536,13 +5651,19 @@ class ChoreographerNavLoop(
             outPitch = blended.pitch
             if (swoopT >= 1.0) {
                 swoopFromPose = null
+                swoopStartMonoNanos = UNINITIALIZED_NANOS
+                swoopStartRealtimeNanos = UNINITIALIZED_NANOS
                 cameraTargetLat = livePose.target.lat
                 cameraTargetLon = livePose.target.lon
             } else {
                 stillSwooping = true
             }
         } else {
-            if (!isActiveNav && !isFreeDriveFollow) swoopFromPose = null
+            if (!isActiveNav && !isFreeDriveFollow) {
+                swoopFromPose = null
+                swoopStartMonoNanos = UNINITIALIZED_NANOS
+                swoopStartRealtimeNanos = UNINITIALIZED_NANOS
+            }
             outTarget = desiredCamTarget
             outBearing = cameraBearing
             outZoom = cameraZoom
@@ -5599,11 +5720,16 @@ class ChoreographerNavLoop(
         hasArcGlide = false
         currentAlongM = Double.NaN
         anchorFixAlongM = Double.NaN
-        anchorFixNanos = 0L
-        fixStartNanos = 0L
+        anchorFixMonoNanos = UNINITIALIZED_NANOS
+        anchorFixRealtimeNanos = UNINITIALIZED_NANOS
+        fixStartMonoNanos = UNINITIALIZED_NANOS
+        fixStartRealtimeNanos = UNINITIALIZED_NANOS
         wasSnappedOnRoute = false
         swoopFromPose = null
-        turnBoostUntilNanos = 0L
+        swoopStartMonoNanos = UNINITIALIZED_NANOS
+        swoopStartRealtimeNanos = UNINITIALIZED_NANOS
+        turnBoostUntilMonoNanos = UNINITIALIZED_NANOS
+        turnBoostUntilRealtimeNanos = UNINITIALIZED_NANOS
         lastMotionBearingDeltaDeg = 0f
         cameraTargetLat = Double.NaN
         cameraTargetLon = Double.NaN
@@ -5612,7 +5738,38 @@ class ChoreographerNavLoop(
     }
 
     internal companion object {
+        internal const val UNINITIALIZED_NANOS = Long.MIN_VALUE
+        internal const val CLOCK_DOMAIN_MAX_SKEW_NS = 60_000_000_000L
         internal const val ERROR_CONVERGENCE_TAU_SEC = 0.40
+
+        /**
+         * Detects whether [frameTimeNanos] matches `CLOCK_BOOTTIME` (`elapsedRealtimeNanos`) or
+         * `CLOCK_MONOTONIC` (`System.nanoTime()`). On real Android devices `Choreographer` passes
+         * `CLOCK_MONOTONIC`, which lags `CLOCK_BOOTTIME` by total deep-sleep duration (often hours).
+         * Returning the closest domain prevents cross-clock negative deltas from freezing swoops.
+         */
+        internal fun isFrameTimeInRealtimeDomain(
+            frameTimeNanos: Long,
+            nowMonoNanos: Long,
+            nowRealtimeNanos: Long
+        ): Boolean {
+            val monoDiff = kotlin.math.abs(frameTimeNanos - nowMonoNanos)
+            val realDiff = kotlin.math.abs(frameTimeNanos - nowRealtimeNanos)
+            return realDiff < monoDiff
+        }
+
+        internal fun computeClockSafeElapsedNanos(
+            frameTimeNanos: Long,
+            nowMonoNanos: Long,
+            nowRealtimeNanos: Long,
+            startMonoNanos: Long,
+            startRealtimeNanos: Long
+        ): Long {
+            val useRealtime = isFrameTimeInRealtimeDomain(frameTimeNanos, nowMonoNanos, nowRealtimeNanos)
+            val startNs = if (useRealtime) startRealtimeNanos else startMonoNanos
+            if (startNs == UNINITIALIZED_NANOS) return 0L
+            return (frameTimeNanos - startNs).coerceAtLeast(0L)
+        }
         internal const val MAX_PREDICTION_HORIZON_SEC = 1.25
         internal const val MAX_PREDICTION_LEAD_M = 30.0
         internal const val TURN_OVERSHOOT_STOP_MARGIN_M = 15.0
