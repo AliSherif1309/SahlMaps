@@ -362,11 +362,29 @@ class NavigationService : Service(), LocationListener {
 
         // Always register BOTH hardware GPS_PROVIDER and Android 12+ FUSED_PROVIDER independently
         // so MagicOS / Android 14-15 FUSED stalls can never freeze navigation fixes.
+        // On API 31+, enforce exact native 1 Hz (`intervalMillis = 1000L`, `minUpdateIntervalMillis = 1000L`,
+        // `maxUpdateDelayMillis = 0L`) for zero batching lag and zero wasted 500ms wakeups.
+        val navReq = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && isNavigating) {
+            runCatching {
+                android.location.LocationRequest.Builder(1000L)
+                    .setQuality(android.location.LocationRequest.QUALITY_HIGH_ACCURACY)
+                    .setMinUpdateIntervalMillis(1000L)
+                    .setMaxUpdateDelayMillis(0L)
+                    .setMinUpdateDistanceMeters(0f)
+                    .build()
+            }.getOrNull()
+        } else null
+        val mainExec = ContextCompat.getMainExecutor(this)
+
         var gpsRegistered = false
         if (hasFine) {
             gpsRegistered = runCatching {
                 if (lm.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
-                    lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, minTime, minDist, this, looper)
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && navReq != null) {
+                        lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, navReq, mainExec, this)
+                    } else {
+                        lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, minTime, minDist, this, looper)
+                    }
                     true
                 } else false
             }.onFailure {
@@ -378,7 +396,11 @@ class NavigationService : Service(), LocationListener {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && hasFine) {
             fusedRegistered = runCatching {
                 if (lm.isProviderEnabled(LocationManager.FUSED_PROVIDER)) {
-                    lm.requestLocationUpdates(LocationManager.FUSED_PROVIDER, minTime, minDist, this, looper)
+                    if (navReq != null) {
+                        lm.requestLocationUpdates(LocationManager.FUSED_PROVIDER, navReq, mainExec, this)
+                    } else {
+                        lm.requestLocationUpdates(LocationManager.FUSED_PROVIDER, minTime, minDist, this, looper)
+                    }
                     true
                 } else false
             }.onFailure {

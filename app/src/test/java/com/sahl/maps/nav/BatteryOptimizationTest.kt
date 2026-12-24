@@ -11,16 +11,18 @@ class BatteryOptimizationTest {
 
     @Test
     fun frameThrottlePolicy_enforcesPhoneAndCarFpsCaps() {
-        assertEquals(33L, NavFrameThrottlePolicy.PHONE_MIN_FRAME_INTERVAL_MS)
+        assertEquals(41L, NavFrameThrottlePolicy.PHONE_MIN_FRAME_INTERVAL_MS)
         assertEquals(41L, NavFrameThrottlePolicy.CAR_MIN_FRAME_INTERVAL_MS)
+        assertEquals(33L, NavFrameThrottlePolicy.PHONE_ACTIVE_MOTION_INTERVAL_MS)
+        assertEquals(33L, NavFrameThrottlePolicy.CAR_ACTIVE_MOTION_INTERVAL_MS)
 
-        // Phone 30 FPS (33ms min interval)
+        // Phone 24 FPS straight cruise (41ms min interval)
         assertFalse(NavFrameThrottlePolicy.shouldDispatchFrame(16L, NavFrameThrottlePolicy.PHONE_MIN_FRAME_INTERVAL_MS))
-        assertFalse(NavFrameThrottlePolicy.shouldDispatchFrame(32L, NavFrameThrottlePolicy.PHONE_MIN_FRAME_INTERVAL_MS))
-        assertTrue(NavFrameThrottlePolicy.shouldDispatchFrame(33L, NavFrameThrottlePolicy.PHONE_MIN_FRAME_INTERVAL_MS))
+        assertFalse(NavFrameThrottlePolicy.shouldDispatchFrame(40L, NavFrameThrottlePolicy.PHONE_MIN_FRAME_INTERVAL_MS))
+        assertTrue(NavFrameThrottlePolicy.shouldDispatchFrame(41L, NavFrameThrottlePolicy.PHONE_MIN_FRAME_INTERVAL_MS))
         assertTrue(NavFrameThrottlePolicy.shouldDispatchFrame(50L, NavFrameThrottlePolicy.PHONE_MIN_FRAME_INTERVAL_MS))
 
-        // Android Auto 24 FPS (41ms min interval)
+        // Android Auto 24 FPS straight cruise (41ms min interval)
         assertFalse(NavFrameThrottlePolicy.shouldDispatchFrame(33L, NavFrameThrottlePolicy.CAR_MIN_FRAME_INTERVAL_MS))
         assertFalse(NavFrameThrottlePolicy.shouldDispatchFrame(40L, NavFrameThrottlePolicy.CAR_MIN_FRAME_INTERVAL_MS))
         assertTrue(NavFrameThrottlePolicy.shouldDispatchFrame(41L, NavFrameThrottlePolicy.CAR_MIN_FRAME_INTERVAL_MS))
@@ -46,10 +48,10 @@ class BatteryOptimizationTest {
                 headingDeltaDeg = 0.5f
             )
         )
-        // Moving >= 2 km/h -> must NOT skip
+        // Moving >= 5.4 km/h (1.5 m/s) -> must NOT skip
         assertFalse(
             NavFrameThrottlePolicy.shouldSkipStationaryRedraw(
-                speedKmh = 2.0f,
+                speedKmh = 5.4f,
                 interpFrac = 1f,
                 distanceMovedM = 0.0,
                 headingDeltaDeg = 0.0f

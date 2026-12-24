@@ -310,7 +310,8 @@ class AltForkClipSpeedCardAndAaCameraV226Test {
         assertEquals(gpsPoint.lat, savedSeatbelt.lat, 1e-6)
         assertEquals(gpsPoint.lon, savedSeatbelt.lon, 1e-6)
         assertEquals(135f, savedSeatbelt.bearingDeg!!, 0.01f)
-        assertEquals("100 km/h", savedSeatbelt.label)
+        // Non-speed cameras (SEATBELT_PHONE) must NOT copy the road's speed limit onto the camera pin
+        assertEquals("", savedSeatbelt.label)
         assertTrue(savedSeatbelt.isCustom)
         assertTrue(
             "Saving a camera must immediately bump camerasRevision for Phone + AA refresh",
@@ -330,7 +331,7 @@ class AltForkClipSpeedCardAndAaCameraV226Test {
         // Survives app updates / process restarts (persisted in filesDir/cameras_custom_pins.json)
         val reloadedStore = CameraStore(baseContext)
         val persisted = reloadedStore.getCustomCameras()
-        assertTrue(persisted.any { it.id == savedSeatbelt.id && it.type == CameraType.SEATBELT_PHONE && it.label == "100 km/h" })
+        assertTrue(persisted.any { it.id == savedSeatbelt.id && it.type == CameraType.SEATBELT_PHONE && it.label == "" })
         assertTrue(persisted.any { it.id == savedSpeed.id && it.type == CameraType.SPEED && it.bearingDeg == 135f })
         assertTrue(persisted.any { it.id == savedRedLight.id && it.type == CameraType.RED_LIGHT })
     }

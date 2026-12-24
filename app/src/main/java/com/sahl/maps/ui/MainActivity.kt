@@ -374,6 +374,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
     private lateinit var cameraAlertCard: MaterialCardView
     private lateinit var tvCameraAlertTitle: TextView
     private lateinit var tvCameraAlertDist: TextView
+    private lateinit var tvCameraAlertSpeedBadge: TextView
     private lateinit var highwayExitRow: LinearLayout
     private lateinit var tvHighwayExitBadge: TextView
     private lateinit var tvHighwayExitSignpost: TextView
@@ -604,6 +605,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
         cameraAlertCard = findViewById(R.id.cameraAlertCard)
         tvCameraAlertTitle = findViewById(R.id.tvCameraAlertTitle)
         tvCameraAlertDist = findViewById(R.id.tvCameraAlertDist)
+        tvCameraAlertSpeedBadge = findViewById(R.id.tvCameraAlertSpeedBadge)
         tvPrayerEtaPill = findViewById(R.id.tvPrayerEtaPill)
         incidentBannerCard = findViewById(R.id.incidentBannerCard)
         tvIncidentBanner = findViewById(R.id.tvIncidentBanner)
@@ -3954,14 +3956,24 @@ class MainActivity : AppCompatActivity(), LocationListener {
             val steppedCamDist = com.sahl.maps.nav.CameraAlertEngine.stepDistanceMeters(camDist!!)
             tvCameraAlertTitle.text = app.navEngine.cameraTypeLabel(cam!!.type)
             tvCameraAlertDist.text = Formatters.formatDistance(this, steppedCamDist)
+            val verifiedLimit = com.sahl.maps.data.CameraStore.verifiedSpeedLimitKmh(cam)
+            if (verifiedLimit != null) {
+                tvCameraAlertSpeedBadge.text = verifiedLimit.toString()
+                tvCameraAlertSpeedBadge.visibility = View.VISIBLE
+            } else {
+                tvCameraAlertSpeedBadge.visibility = View.GONE
+            }
             HudCraftAnimator.setAlertBannerVisible(cameraAlertCard, visible = true, slideOffsetPx = alertSlidePx)
             cameraAlertPulseController?.setPulsing(
                 HudCraftAnimator.shouldPulseCameraAlert(camDist, speedAlert)
             )
         } else {
+            tvCameraAlertSpeedBadge.visibility = View.GONE
             cameraAlertPulseController?.setPulsing(false)
             HudCraftAnimator.setAlertBannerVisible(cameraAlertCard, visible = false, slideOffsetPx = alertSlidePx)
         }
+        // Auto-disable compass sensor while driving (>= 1.5 m/s) to save battery
+        compassProvider.updateSpeedMps(st.speedKmh / 3.6f)
 
         divDock1.visibility = if (btnTraffic.visibility == View.VISIBLE) View.VISIBLE else View.GONE
         divDock2.visibility = if (btnVoice.visibility == View.VISIBLE) View.VISIBLE else View.GONE
@@ -4993,6 +5005,9 @@ class MainActivity : AppCompatActivity(), LocationListener {
         val hasB = location.hasBearing() && location.bearing.isFinite()
         val hasS = location.hasSpeed() && location.speed.isFinite()
         compassProvider.updateLocation(location.latitude, location.longitude)
+        if (hasS) {
+            compassProvider.updateSpeedMps(location.speed)
+        }
         app.navEngine.submitLocationUpdate(
             point = GeoPoint(location.latitude, location.longitude),
             bearingDeg = if (hasB) location.bearing else 0f,
@@ -5084,8 +5099,17 @@ class MainActivity : AppCompatActivity(), LocationListener {
 
     override fun onResume() {
         super.onResume()
-        mapView.onResume()
-        compassProvider.start()
+        val pm = getSystemService(android.os.PowerManager::class.java)
+        val screenInteractive = pm?.isInteractive ?: true
+        // Zero double-rendering on Android Auto: never resume Phone MapView while screen is off during AA
+        val skipPhoneMapRender = NavigationService.carSessionActive && !screenInteractive
+        if (!skipPhoneMapRender) {
+            mapView.onResume()
+            compassProvider.start()
+        } else {
+            navFrameLoop.cancel()
+            compassProvider.stop()
+        }
         chipPreviewAvoidTolls.isChecked = app.prefs.avoidTolls
         chipPreviewAvoidHighways.isChecked = app.prefs.avoidHighways
         syncTravelModeChips(app.prefs.travelMode)

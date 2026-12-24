@@ -31,16 +31,62 @@ object CameraIconRenderer {
 
     private const val ICON_PX = 120
     private val SPEED_LIMIT_REGEX = Regex("\\b(\\d{2,3})\\b")
+    private val SPEED_RANGE_REGEX = Regex("\\b\\d{2,3}\\s*[-–—]\\s*\\d{2,3}\\b")
 
     /**
      * Extracts a clean numeric speed limit (e.g. 60, 80, 100, 120) from a camera label such as
-     * `"80 km/h"`, `"100"`, or `"Speed camera 120 km/h"`. Returns null if no valid limit in 20..160.
+     * `"80 km/h"`, `"100"`, or `"Speed camera 120 km/h"`. Rejects ambiguous variable ranges like
+     * `"20-140"` and enforces regional legal bounds (e.g., Qatar: `20..120 km/h`).
      */
     fun extractSpeedLimitKmh(label: String?): Int? {
         if (label.isNullOrBlank()) return null
+        if (SPEED_RANGE_REGEX.containsMatchIn(label)) return null
         val match = SPEED_LIMIT_REGEX.find(label) ?: return null
         val v = match.groupValues[1].toIntOrNull() ?: return null
         return v.takeIf { it in 20..160 }
+    }
+
+    fun extractSpeedLimitKmh(label: String?, lat: Double, lon: Double): Int? {
+        val v = extractSpeedLimitKmh(label) ?: return null
+        return com.sahl.maps.nav.SpeedHudPolicy.sanitizeSpeedLimitForLocation(v, lat, lon)
+    }
+
+    /**
+     * Renders a crisp red-bordered circular white speed-limit sign badge (e.g. `80`, `100`, `120`)
+     * for Android Auto speed camera alert banners.
+     */
+    fun renderSpeedLimitSignIcon(speedLimitKmh: Int, sizePx: Int = 128): Bitmap {
+        val safeSize = sizePx.coerceAtLeast(48)
+        val bmp = Bitmap.createBitmap(safeSize, safeSize, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+        val cx = safeSize / 2f
+        val cy = safeSize / 2f
+        val outerR = safeSize * 0.44f
+        val ringStroke = (safeSize * 0.11f).coerceAtLeast(6f)
+
+        canvas.drawCircle(cx, cy + 2f, outerR + 1.5f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0x55000000
+            style = Paint.Style.FILL
+        })
+        canvas.drawCircle(cx, cy, outerR, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            style = Paint.Style.FILL
+        })
+        canvas.drawCircle(cx, cy, outerR - ringStroke / 2f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#D92D20")
+            style = Paint.Style.STROKE
+            strokeWidth = ringStroke
+        })
+        val label = speedLimitKmh.toString()
+        val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#0F172A")
+            textAlign = Paint.Align.CENTER
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+            textSize = if (label.length >= 3) safeSize * 0.31f else safeSize * 0.38f
+        }
+        val fm = textPaint.fontMetrics
+        canvas.drawText(label, cx, cy - (fm.ascent + fm.descent) / 2f, textPaint)
+        return bmp
     }
 
     /**
@@ -48,7 +94,13 @@ object CameraIconRenderer {
      * Fixed speed and average-speed cameras with a numeric speed limit receive a dedicated
      * badged image key (e.g. `sahl-cam-speed-80`, `sahl-cam-average-100`).
      */
-    fun iconIdFor(cam: CameraPin): String = iconIdFor(cam.type, extractSpeedLimitKmh(cam.label))
+    fun iconIdFor(cam: CameraPin): String {
+        val validLimit = if (cam.type == CameraType.SPEED || cam.type == CameraType.AVERAGE_SPEED) {
+            extractSpeedLimitKmh(cam.label, cam.lat, cam.lon)
+                ?: com.sahl.maps.nav.SpeedHudPolicy.sanitizeSpeedLimitForLocation(cam.speedLimitKmh, cam.lat, cam.lon)
+        } else null
+        return iconIdFor(cam.type, validLimit)
+    }
 
     fun iconIdFor(type: CameraType, speedLimitKmh: Int?): String = when (type) {
         CameraType.SPEED -> if (speedLimitKmh != null) "${IMG_CAM_SPEED}_$speedLimitKmh" else IMG_CAM_SPEED

@@ -156,8 +156,8 @@ class MotionPackTest {
         loop.onLocationFix(fix2, targetBearing = 90f, speedKmh = 36f, routePoints = route, hintSegmentIndex = 0, isActiveNav = true)
         emitted.clear()
 
-        // Midpoint of 500ms interpolation (frac ~ 0.5) should be right near corner p1, NOT on the diagonal chord!
-        ShadowSystemClock.advanceBy(Duration.ofMillis(250))
+        // Midpoint of 200ms short-horizon convergence (frac ~ 0.5) should be right near corner p1, NOT on the diagonal chord!
+        ShadowSystemClock.advanceBy(Duration.ofMillis(100))
         loop.doFrame(SystemClock.elapsedRealtimeNanos())
         assertTrue(emitted.isNotEmpty())
         val midPt = emitted.last().puckPoint
