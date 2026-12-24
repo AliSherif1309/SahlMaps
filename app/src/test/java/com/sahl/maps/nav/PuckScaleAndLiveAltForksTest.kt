@@ -53,15 +53,15 @@ class PuckScaleAndLiveAltForksTest {
 
     @Test
     fun studioPuckIconSize_scalesPhoneAndCarAcrossExploreAndNav() {
-        assertEquals(0.48f, MapRouteRenderer.studioPuckIconSize(isCarSurface = false, isNavigating = false, userScale = 1.0f), 0.0001f)
-        assertEquals(0.62f, MapRouteRenderer.studioPuckIconSize(isCarSurface = false, isNavigating = true, userScale = 1.0f), 0.0001f)
-        assertEquals(0.58f, MapRouteRenderer.studioPuckIconSize(isCarSurface = true, isNavigating = false, userScale = 1.0f), 0.0001f)
-        assertEquals(0.70f, MapRouteRenderer.studioPuckIconSize(isCarSurface = true, isNavigating = true, userScale = 1.0f), 0.0001f)
+        assertEquals(MapRouteRenderer.PUCK_ICON_SIZE_PHONE_EXPLORE, MapRouteRenderer.studioPuckIconSize(isCarSurface = false, isNavigating = false, userScale = 1.0f), 0.0001f)
+        assertEquals(MapRouteRenderer.PUCK_ICON_SIZE_PHONE_NAV, MapRouteRenderer.studioPuckIconSize(isCarSurface = false, isNavigating = true, userScale = 1.0f), 0.0001f)
+        assertEquals(MapRouteRenderer.PUCK_ICON_SIZE_CAR_EXPLORE, MapRouteRenderer.studioPuckIconSize(isCarSurface = true, isNavigating = false, userScale = 1.0f), 0.0001f)
+        assertEquals(MapRouteRenderer.PUCK_ICON_SIZE_CAR_NAV, MapRouteRenderer.studioPuckIconSize(isCarSurface = true, isNavigating = true, userScale = 1.0f), 0.0001f)
 
         // Scaled by 1.2x
-        assertEquals(0.62f * 1.2f, MapRouteRenderer.studioPuckIconSize(isCarSurface = false, isNavigating = true, userScale = 1.2f), 0.0001f)
+        assertEquals(MapRouteRenderer.PUCK_ICON_SIZE_PHONE_NAV * 1.2f, MapRouteRenderer.studioPuckIconSize(isCarSurface = false, isNavigating = true, userScale = 1.2f), 0.0001f)
         // Clamped at max 1.6x
-        assertEquals(0.70f * 1.6f, MapRouteRenderer.studioPuckIconSize(isCarSurface = true, isNavigating = true, userScale = 9.0f), 0.0001f)
+        assertEquals(MapRouteRenderer.PUCK_ICON_SIZE_CAR_NAV * 1.6f, MapRouteRenderer.studioPuckIconSize(isCarSurface = true, isNavigating = true, userScale = 9.0f), 0.0001f)
     }
 
     @Test

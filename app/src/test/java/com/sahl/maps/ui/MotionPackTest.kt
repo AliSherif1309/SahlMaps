@@ -143,7 +143,8 @@ class MotionPackTest {
         assertEquals(p1.lat, at90.first.lat, 1e-5)
         assertTrue("Expected point east of corner", at90.first.lon > p1.lon)
 
-        // Verify ChoreographerNavLoop glides strictly along the L-corner polyline between two fixes
+        // Verify ChoreographerNavLoop glides continuously along the Chaikin-smoothed L-corner
+        // polyline across 60Hz VSync frames without cutting a diagonal chord across the block.
         val emitted = ArrayList<ChoreographerNavLoop.FrameState>()
         val loop = ChoreographerNavLoop(
             minFrameIntervalMs = NavFrameThrottlePolicy.PHONE_MIN_FRAME_INTERVAL_MS
@@ -156,15 +157,24 @@ class MotionPackTest {
         loop.onLocationFix(fix2, targetBearing = 90f, speedKmh = 36f, routePoints = route, hintSegmentIndex = 0, isActiveNav = true)
         emitted.clear()
 
-        // Midpoint of 200ms short-horizon convergence (frac ~ 0.5) should be right near corner p1, NOT on the diagonal chord!
-        ShadowSystemClock.advanceBy(Duration.ofMillis(100))
-        loop.doFrame(SystemClock.elapsedRealtimeNanos())
-        assertTrue(emitted.isNotEmpty())
-        val midPt = emitted.last().puckPoint
-        val distToCorner = GeoMath.distanceMeters(midPt, p1)
-        val offRouteDist = GeoMath.distanceToPolylineMeters(midPt, route)
-        assertTrue("Expected arc-glide point near corner p1 (<= 3m), was ${distToCorner}m", distToCorner <= 3.0)
-        assertTrue("Expected zero chord-cutting off-route (< 0.5m), was ${offRouteDist}m", offRouteDist < 0.5)
+        // Step 16.67ms VSync frames over ~350ms through the corner; every emitted point must
+        // stay on the smoothed route spline (<= MAX_SMOOTH_DEVIATION_M from raw L-corner, never diagonal chord ~21m).
+        var minDistToCorner = Double.MAX_VALUE
+        repeat(22) {
+            ShadowSystemClock.advanceBy(Duration.ofNanos(16_666_667L))
+            loop.doFrame(SystemClock.elapsedRealtimeNanos())
+        }
+        assertTrue("Expected continuous 60Hz frames emitted", emitted.size >= 20)
+        for (frame in emitted) {
+            val dCorner = GeoMath.distanceMeters(frame.puckPoint, p1)
+            if (dCorner < minDistToCorner) minDistToCorner = dCorner
+            val offRouteDist = GeoMath.distanceToPolylineMeters(frame.puckPoint, route)
+            assertTrue(
+                "Expected zero chord-cutting off-route (<= 1.6m smooth radius), was ${offRouteDist}m",
+                offRouteDist <= MapRouteRenderer.MAX_SMOOTH_DEVIATION_M + 0.1
+            )
+        }
+        assertTrue("Expected arc-glide path to pass right by corner p1 (<= 2.0m), was ${minDistToCorner}m", minDistToCorner <= 2.0)
 
         loop.cancel()
     }

@@ -311,25 +311,35 @@ class RoadTestFixesV236Test {
         assertFalse(NavFrameThrottlePolicy.shouldIdleStopped(1.5f, isSwooping = false, interpFrac = 1f))
         assertFalse(NavFrameThrottlePolicy.shouldIdleStopped(0.0f, isSwooping = true, interpFrac = 1f))
 
-        // Straight cruise > 150m from turn -> 24 FPS (41ms)
+        // Phone VSync-aligned 60 FPS (16ms) cruise
         assertEquals(
-            41L,
+            16L,
             NavFrameThrottlePolicy.effectiveMinFrameIntervalMs(
                 baseMinIntervalMs = NavFrameThrottlePolicy.PHONE_MIN_FRAME_INTERVAL_MS,
                 isSwooping = false,
                 bearingDeltaDeg = 0.05f,
-                dtSec = 0.041f,
+                dtSec = 0.016f,
                 distanceToNextStepMeters = 400
             )
         )
-        // < 150m from turn -> temporarily boosts to 30 FPS (33ms)
+        // Android Auto VSync-aligned 30 FPS (33ms) straight cruise -> boosts to 60 FPS (16ms) < 150m from turn
         assertEquals(
             33L,
             NavFrameThrottlePolicy.effectiveMinFrameIntervalMs(
-                baseMinIntervalMs = NavFrameThrottlePolicy.PHONE_MIN_FRAME_INTERVAL_MS,
+                baseMinIntervalMs = NavFrameThrottlePolicy.CAR_MIN_FRAME_INTERVAL_MS,
+                isSwooping = false,
+                bearingDeltaDeg = 0.05f,
+                dtSec = 0.033f,
+                distanceToNextStepMeters = 400
+            )
+        )
+        assertEquals(
+            16L,
+            NavFrameThrottlePolicy.effectiveMinFrameIntervalMs(
+                baseMinIntervalMs = NavFrameThrottlePolicy.CAR_MIN_FRAME_INTERVAL_MS,
                 isSwooping = false,
                 bearingDeltaDeg = 0.2f,
-                dtSec = 0.041f,
+                dtSec = 0.033f,
                 distanceToNextStepMeters = 120
             )
         )

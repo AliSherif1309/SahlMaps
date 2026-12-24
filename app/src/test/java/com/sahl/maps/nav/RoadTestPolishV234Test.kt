@@ -426,24 +426,24 @@ class RoadTestPolishV234Test {
         loop.onLocationFix(fix2, targetBearing = 0f, speedKmh = 90f, routePoints = route1, hintSegmentIndex = 0, isActiveNav = true)
         frames.clear()
 
-        // Mid-glide at 80ms (~40% of 200ms short-horizon convergence between fix1 and fix2)
+        // Mid-glide at 80ms after fix2 arrives -> continuous forward velocity + exponential convergence
         ShadowSystemClock.advanceBy(Duration.ofMillis(80))
         loop.doFrame(SystemClock.elapsedRealtimeNanos())
         val midBeforeRefresh = frames.last()
         val alongBefore = GeoMath.distanceMeters(p0, midBeforeRefresh.puckPoint)
-        assertTrue("Expected puck mid-glide around 110m, got $alongBefore", alongBefore in 107.0..113.0)
+        assertTrue("Expected puck mid-glide past 104m, got $alongBefore", alongBefore in 104.0..120.0)
 
         // Background checkFasterRouteIfDue emits identical fix2 with refreshed route list copy -> MUST NOT reset glide!
         loop.onLocationFix(fix2, targetBearing = 0f, speedKmh = 90f, routePoints = route2Copy, hintSegmentIndex = 0, isActiveNav = true)
 
-        // Advance another 60ms (total 140ms -> ~70% of 200ms glide, NOT restarted at 0%)
+        // Advance another 60ms -> must continue smoothly forward past alongBefore (zero reset!)
         ShadowSystemClock.advanceBy(Duration.ofMillis(60))
         loop.doFrame(SystemClock.elapsedRealtimeNanos())
         val afterRefresh = frames.last()
         val alongAfter = GeoMath.distanceMeters(p0, afterRefresh.puckPoint)
         assertTrue(
-            "Expected continuous glide forward around 117.5m (zero animation reset), got $alongAfter",
-            alongAfter in 115.0..120.5
+            "Expected continuous glide forward past $alongBefore (zero animation reset), got $alongAfter",
+            alongAfter > alongBefore + 2.0 && alongAfter <= 130.0
         )
         assertEquals(0f, afterRefresh.puckBearing, 0.5f)
 

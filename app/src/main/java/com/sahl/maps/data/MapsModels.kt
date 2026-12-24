@@ -208,6 +208,8 @@ data class NavState(
     val hasValidBearing: Boolean = false,
     val hasLocationFix: Boolean = false,
     val speedKmh: Int = 0,
+    val speedMps: Float = 0f,
+    val lastFixElapsedNanos: Long = 0L,
     val currentSpeedLimitKmh: Int? = null,
     val isOverSpeedLimit: Boolean = false,
     val speedAlertLevel: com.sahl.maps.nav.SpeedAlertLevel = com.sahl.maps.nav.SpeedAlertLevel.NORMAL,

@@ -226,9 +226,10 @@ class MainActivity : AppCompatActivity(), LocationListener {
                 )
                 if (frame.isActiveNav) {
                     MapRouteRenderer.trimActiveRouteToPoint(
-                        style,
-                        frame.puckPoint,
-                        frame.hintSegmentIndex
+                        style = style,
+                        point = frame.puckPoint,
+                        hintSegmentIndex = frame.hintSegmentIndex,
+                        knownAlongMeters = frame.alongRouteMeters
                     )
                 }
             }
@@ -4374,7 +4375,9 @@ class MainActivity : AppCompatActivity(), LocationListener {
             hintSegmentIndex = st.traversedPointIndex,
             isActiveNav = isActivelyNavigating,
             distanceToNextStepMeters = st.distanceToNextStepMeters,
-            upcomingManeuver = st.currentStep?.maneuver
+            upcomingManeuver = st.currentStep?.maneuver,
+            speedMps = st.speedMps,
+            fixElapsedNanos = st.lastFixElapsedNanos
         )
         runCatching {
             map?.getStyle { style ->

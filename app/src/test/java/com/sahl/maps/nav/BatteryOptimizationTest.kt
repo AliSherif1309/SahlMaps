@@ -11,21 +11,20 @@ class BatteryOptimizationTest {
 
     @Test
     fun frameThrottlePolicy_enforcesPhoneAndCarFpsCaps() {
-        assertEquals(41L, NavFrameThrottlePolicy.PHONE_MIN_FRAME_INTERVAL_MS)
-        assertEquals(41L, NavFrameThrottlePolicy.CAR_MIN_FRAME_INTERVAL_MS)
-        assertEquals(33L, NavFrameThrottlePolicy.PHONE_ACTIVE_MOTION_INTERVAL_MS)
-        assertEquals(33L, NavFrameThrottlePolicy.CAR_ACTIVE_MOTION_INTERVAL_MS)
+        assertEquals(16L, NavFrameThrottlePolicy.PHONE_MIN_FRAME_INTERVAL_MS)
+        assertEquals(33L, NavFrameThrottlePolicy.CAR_MIN_FRAME_INTERVAL_MS)
+        assertEquals(16L, NavFrameThrottlePolicy.PHONE_ACTIVE_MOTION_INTERVAL_MS)
+        assertEquals(16L, NavFrameThrottlePolicy.CAR_ACTIVE_MOTION_INTERVAL_MS)
 
-        // Phone 24 FPS straight cruise (41ms min interval)
-        assertFalse(NavFrameThrottlePolicy.shouldDispatchFrame(16L, NavFrameThrottlePolicy.PHONE_MIN_FRAME_INTERVAL_MS))
-        assertFalse(NavFrameThrottlePolicy.shouldDispatchFrame(40L, NavFrameThrottlePolicy.PHONE_MIN_FRAME_INTERVAL_MS))
-        assertTrue(NavFrameThrottlePolicy.shouldDispatchFrame(41L, NavFrameThrottlePolicy.PHONE_MIN_FRAME_INTERVAL_MS))
-        assertTrue(NavFrameThrottlePolicy.shouldDispatchFrame(50L, NavFrameThrottlePolicy.PHONE_MIN_FRAME_INTERVAL_MS))
+        // Phone VSync-aligned 60 FPS (16ms nominal, 14.5ms nanos tolerance so 60/120Hz never skips)
+        assertFalse(NavFrameThrottlePolicy.shouldDispatchFrameNanos(8_333_333L, NavFrameThrottlePolicy.PHONE_MIN_FRAME_INTERVAL_MS))
+        assertTrue(NavFrameThrottlePolicy.shouldDispatchFrameNanos(14_500_000L, NavFrameThrottlePolicy.PHONE_MIN_FRAME_INTERVAL_MS))
+        assertTrue(NavFrameThrottlePolicy.shouldDispatchFrameNanos(16_666_667L, NavFrameThrottlePolicy.PHONE_MIN_FRAME_INTERVAL_MS))
 
-        // Android Auto 24 FPS straight cruise (41ms min interval)
-        assertFalse(NavFrameThrottlePolicy.shouldDispatchFrame(33L, NavFrameThrottlePolicy.CAR_MIN_FRAME_INTERVAL_MS))
-        assertFalse(NavFrameThrottlePolicy.shouldDispatchFrame(40L, NavFrameThrottlePolicy.CAR_MIN_FRAME_INTERVAL_MS))
-        assertTrue(NavFrameThrottlePolicy.shouldDispatchFrame(41L, NavFrameThrottlePolicy.CAR_MIN_FRAME_INTERVAL_MS))
+        // Android Auto VSync-aligned 30 FPS cruise (33ms nominal, 30ms nanos tolerance -> zero 3:2 judder)
+        assertFalse(NavFrameThrottlePolicy.shouldDispatchFrameNanos(16_666_667L, NavFrameThrottlePolicy.CAR_MIN_FRAME_INTERVAL_MS))
+        assertTrue(NavFrameThrottlePolicy.shouldDispatchFrameNanos(30_000_000L, NavFrameThrottlePolicy.CAR_MIN_FRAME_INTERVAL_MS))
+        assertTrue(NavFrameThrottlePolicy.shouldDispatchFrameNanos(33_333_333L, NavFrameThrottlePolicy.CAR_MIN_FRAME_INTERVAL_MS))
     }
 
     @Test

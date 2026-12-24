@@ -89,7 +89,7 @@ class CarMapSurfaceRenderer(
         val mlMap = map ?: return@ChoreographerNavLoop
         if (!hostVisible) return@ChoreographerNavLoop
         val justAutoRecentered = followController.checkAutoRecenter(System.currentTimeMillis())
-        if (justAutoRecentered && lastMode == NavMode.NAVIGATING && !isOverviewMode && !isPanMode) {
+        if (justAutoRecentered && (lastMode == NavMode.NAVIGATING || lastMode == NavMode.EXPLORE) && !isOverviewMode && !isPanMode) {
             triggerCarCameraSwoop(mlMap, durationMs = 680L)
         }
         runCatching {
@@ -104,15 +104,19 @@ class CarMapSurfaceRenderer(
                 )
                 if (frame.isActiveNav) {
                     MapRouteRenderer.trimActiveRouteToPoint(
-                        style,
-                        frame.puckPoint,
-                        frame.hintSegmentIndex
+                        style = style,
+                        point = frame.puckPoint,
+                        hintSegmentIndex = frame.hintSegmentIndex,
+                        knownAlongMeters = frame.alongRouteMeters
                     )
                 }
             }
-            // Strictly gate Choreographer moveCamera to active navigation so it never fights
-            // PREVIEW fitBounds() or EXPLORE FreeDriveCameraPolicy animateCamera()!
-            if (followController.isFollowing && lastMode == NavMode.NAVIGATING && !isOverviewMode && !isPanMode) {
+            // Drive both active navigation and Android Auto free-drive camera through the single
+            // VSync ChoreographerNavLoop so puck and camera stay locked on one clock (never fights
+            // PREVIEW fitBounds() or ARRIVED state).
+            val shouldDriveCamera = (frame.isActiveNav && lastMode == NavMode.NAVIGATING) ||
+                (frame.isFreeDriveFollow && lastMode == NavMode.EXPLORE)
+            if (followController.isFollowing && shouldDriveCamera && !isOverviewMode && !isPanMode) {
                 val pos = CameraPosition.Builder()
                     .target(LatLng(frame.cameraTarget.lat, frame.cameraTarget.lon))
                     .zoom(frame.cameraZoom)
@@ -746,7 +750,8 @@ class CarMapSurfaceRenderer(
             app.navEngine.refreshIncidentsIfDue(c.lon - 0.12, c.lat - 0.12, c.lon + 0.12, c.lat + 0.12)
         }
 
-        if (isNav && (modeChanged || (autoRecentered && !isOverviewMode && !isPanMode))) {
+        val isFreeDrive = st.mode == NavMode.EXPLORE
+        if ((isNav || isFreeDrive) && (modeChanged || (autoRecentered && !isOverviewMode && !isPanMode))) {
             triggerCarCameraSwoop(
                 mlMap,
                 durationMs = if (modeChanged) MapRouteRenderer.DEFAULT_SWOOP_DURATION_MS else 680L
@@ -764,7 +769,10 @@ class CarMapSurfaceRenderer(
             hintSegmentIndex = st.traversedPointIndex,
             isActiveNav = isNav,
             distanceToNextStepMeters = st.distanceToNextStepMeters,
-            upcomingManeuver = st.currentStep?.maneuver
+            upcomingManeuver = st.currentStep?.maneuver,
+            speedMps = st.speedMps,
+            fixElapsedNanos = st.lastFixElapsedNanos,
+            isFreeDriveFollow = isFreeDrive
         )
         mlMap.getStyle { style ->
             if (modeChanged) {
@@ -814,8 +822,6 @@ class CarMapSurfaceRenderer(
         if (isPreview && st.route != null && st.routeId != lastFramedPreviewRouteId) {
             lastFramedPreviewRouteId = st.routeId
             fitPreviewBounds(mlMap, st.route.points)
-        } else if (followController.isFollowing && !isPreview && !isNav && !isPanMode && st.mode != NavMode.ARRIVED) {
-            animateCarCamera(st)
         }
     }
 
@@ -868,8 +874,8 @@ class CarMapSurfaceRenderer(
     }
 
     private fun animateCarCamera(st: NavState) {
+        val mlMap = map
         if (st.mode == NavMode.NAVIGATING) {
-            val mlMap = map
             if (mlMap != null && triggerCarCameraSwoop(mlMap, durationMs = 680L)) {
                 return
             }
@@ -886,15 +892,23 @@ class CarMapSurfaceRenderer(
             )
             return
         }
-        // Free-drive 3D heading-up follow with speed-adaptive zoom & mild tilt
+        // Free-drive recenter / initial seed routed cleanly through ChoreographerNavLoop
         val profile = FreeDriveCameraPolicy.cameraForSpeed(st.speedKmh.toFloat())
-        val pos = CameraPosition.Builder()
-            .target(LatLng(st.displayLocation.lat, st.displayLocation.lon))
-            .zoom(profile.zoom)
-            .bearing(st.bearingDegrees.toDouble())
-            .tilt(profile.tilt)
-            .build()
-        map?.animateCamera(CameraUpdateFactory.newCameraPosition(pos), 450)
+        navFrameLoop.snapCameraTo(
+            point = st.displayLocation,
+            bearing = st.bearingDegrees,
+            zoom = profile.zoom,
+            pitch = profile.tilt
+        )
+        if (mlMap != null) {
+            val pos = CameraPosition.Builder()
+                .target(LatLng(st.displayLocation.lat, st.displayLocation.lon))
+                .zoom(profile.zoom)
+                .bearing(st.bearingDegrees.toDouble())
+                .tilt(profile.tilt)
+                .build()
+            mlMap.moveCamera(CameraUpdateFactory.newCameraPosition(pos))
+        }
     }
 
     private fun updateCarHorizonHaze(tiltDegrees: Double) {
