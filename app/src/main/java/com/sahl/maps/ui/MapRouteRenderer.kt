@@ -103,6 +103,7 @@ object MapRouteRenderer {
     private const val IMG_FORK_DOT_GOLD_DAY = "sahl-fork-dot-gold-day"
     private const val IMG_FORK_DOT_FASTER_DARK = "sahl-fork-dot-faster-dark"
     private const val IMG_FORK_DOT_FASTER_DAY = "sahl-fork-dot-faster-day"
+    internal const val IMG_TRAFFIC_SIGNAL = "sahl-traffic-signal-img"
 
     private const val SRC_ALT_ROUTES = "sahl-alt-routes-src"
     private const val SRC_ALT_FORK_DOTS = "sahl-alt-fork-dots-src"
@@ -117,6 +118,7 @@ object MapRouteRenderer {
     private const val SRC_INCIDENTS = "sahl-incidents-src"
     private const val SRC_REPORTS = "sahl-reports-src"
     private const val SRC_CAMERAS = "sahl-cameras-src"
+    private const val SRC_TRAFFIC_SIGNALS = "sahl-traffic-signals-src"
     private const val SRC_SAVED_PINS = "sahl-saved-pins-src"
     private const val SRC_USER = "sahl-user-src"
     private const val SRC_DEST = "sahl-dest-src"
@@ -142,6 +144,8 @@ object MapRouteRenderer {
     const val LYR_INCIDENTS = "sahl-incidents"
     const val LYR_REPORTS = "sahl-reports"
     const val LYR_CAMERAS = "sahl-cameras"
+    const val LYR_TRAFFIC_SIGNALS = "sahl-traffic-signals"
+    internal const val TRAFFIC_SIGNAL_MIN_ZOOM = 15.2f
     private const val LYR_SAVED_PINS = "sahl-saved-pins"
     private const val LYR_DEST_GLOW = "sahl-dest-glow"
     private const val LYR_DEST_RING = "sahl-dest-ring"
@@ -554,6 +558,7 @@ object MapRouteRenderer {
         var lastIncidentsSig: Int = 0
         var lastReportsSig: Int = 0
         var lastCamerasSig: Long = Long.MIN_VALUE
+        var lastTrafficSignalsSig: Long = Long.MIN_VALUE
         var camerasVisible: Boolean = true
         var cameraIconScale: Float = currentCameraIconScale
         val registeredCameraIcons: MutableSet<String> = HashSet()
@@ -983,12 +988,18 @@ object MapRouteRenderer {
             val b2 = GeoMath.bearingDegrees(cur, next)
             val turnAbs = kotlin.math.abs(GeoMath.shortestAngleDelta(b1, b2))
             if (d1 >= 4.0 && d2 >= 4.0 && turnAbs in 10f..160f) {
-                // Preserve tight roundabout radii cleanly without pulling circular arcs inward
+                // Preserve tight roundabout radii AND sharp turns/ramps/slip roads without cutting off-road
                 val isTightCurve = minOf(d1, d2) < 12.0 && turnAbs > 22f
-                val effectiveMaxDev = if (isTightCurve) minOf(maxDeviationM, 0.45) else maxDeviationM
+                val isSharpTurnOrRamp = turnAbs >= 45f
+                val effectiveMaxDev = when {
+                    isTightCurve -> minOf(maxDeviationM, 0.45)
+                    isSharpTurnOrRamp -> minOf(maxDeviationM, 0.65)
+                    else -> maxDeviationM
+                }
+                val maxCutCap = if (isSharpTurnOrRamp) 2.5 else 4.5
                 val sinHalf = kotlin.math.sin(Math.toRadians(turnAbs / 2.0)).coerceAtLeast(0.05)
                 val maxCutForDev = effectiveMaxDev / sinHalf
-                val cutM = minOf(4.5, maxCutForDev, d1 * 0.25, d2 * 0.25)
+                val cutM = minOf(maxCutCap, maxCutForDev, d1 * 0.25, d2 * 0.25)
                 val t1 = cutM / d1
                 val t2 = cutM / d2
                 val pIn = GeoPoint(
@@ -1015,7 +1026,8 @@ object MapRouteRenderer {
     /**
      * Display-only 2-pass clamped corner-rounding (Chaikin-style bevel smoothing) applied to sharp
      * interior vertices so the rendered route ribbon glides cleanly around curves and exits
-     * without ever drifting more than [MAX_SMOOTH_DEVIATION_M] (1.5m) off the raw route geometry.
+     * while strictly guaranteeing every smoothed vertex stays within [MAX_SMOOTH_DEVIATION_M] (1.5m)
+     * of the raw route polyline.
      */
     internal fun smoothRouteCorners(points: List<GeoPoint>): SmoothedRoute {
         if (points.size < 3) {
@@ -1026,7 +1038,34 @@ object MapRouteRenderer {
         val combinedMapping = IntArray(points.size) { i ->
             pass2.originalToSmoothedIndex[pass1.originalToSmoothedIndex[i]]
         }
-        return SmoothedRoute(pass2.points, combinedMapping)
+        val guarded = ArrayList<GeoPoint>(pass2.points.size)
+        var hintSeg = 0
+        for (i in pass2.points.indices) {
+            val pt = pass2.points[i]
+            if (i == 0 || i == pass2.points.lastIndex) {
+                guarded.add(pt)
+                continue
+            }
+            val proj = projectOntoPolyline(points, pt, hintSeg)
+            if (proj != null) {
+                hintSeg = proj.segmentIndex
+                val distM = kotlin.math.sqrt(proj.distSqMeters)
+                if (distM > MAX_SMOOTH_DEVIATION_M && distM > 0.001) {
+                    val ratio = MAX_SMOOTH_DEVIATION_M / distM
+                    guarded.add(
+                        GeoPoint(
+                            lat = proj.projected.lat + (pt.lat - proj.projected.lat) * ratio,
+                            lon = proj.projected.lon + (pt.lon - proj.projected.lon) * ratio
+                        )
+                    )
+                } else {
+                    guarded.add(pt)
+                }
+            } else {
+                guarded.add(pt)
+            }
+        }
+        return SmoothedRoute(guarded, combinedMapping)
     }
 
     internal fun sliceRouteAtPoint(
@@ -2119,13 +2158,13 @@ object MapRouteRenderer {
     }
 
     internal val VEHICLE_TURNTABLE_ZOOM_BASE_STOPS: List<Pair<Float, Float>> = listOf(
-        10.0f to 0.42f,
-        13.0f to 0.50f,
-        15.0f to 0.64f,
-        16.5f to 0.80f,
-        17.5f to 0.96f,
-        18.5f to 1.14f,
-        20.0f to 1.26f
+        10.0f to 0.46f,
+        13.0f to 0.55f,
+        15.0f to 0.70f,
+        16.5f to 0.88f,
+        17.5f to 1.06f,
+        18.5f to 1.25f,
+        20.0f to 1.39f
     )
     internal const val VEHICLE_CAR_SURFACE_SIZE_MULTIPLIER = 1.12f
     internal const val VEHICLE_SHADOW_SIZE_MULTIPLIER = 1.04f
@@ -3030,6 +3069,7 @@ object MapRouteRenderer {
             addImageIfValid(style, IMG_FORK_DOT_GOLD_DAY, forkDotBitmap(isFaster = false, isDark = false))
             addImageIfValid(style, IMG_FORK_DOT_FASTER_DARK, forkDotBitmap(isFaster = true, isDark = true))
             addImageIfValid(style, IMG_FORK_DOT_FASTER_DAY, forkDotBitmap(isFaster = true, isDark = false))
+            addImageIfValid(style, IMG_TRAFFIC_SIGNAL, createTrafficSignalBitmap())
 
             addSourceIfMissing(style, GeoJsonSource(SRC_ALT_ROUTES))
             addSourceIfMissing(style, GeoJsonSource(SRC_ALT_FORK_DOTS))
@@ -3043,6 +3083,7 @@ object MapRouteRenderer {
             addSourceIfMissing(style, GeoJsonSource(SRC_ALT_ETA_PILLS))
             addSourceIfMissing(style, GeoJsonSource(SRC_INCIDENTS))
             addSourceIfMissing(style, GeoJsonSource(SRC_REPORTS))
+            addSourceIfMissing(style, GeoJsonSource(SRC_TRAFFIC_SIGNALS))
             addSourceIfMissing(style, GeoJsonSource(SRC_CAMERAS))
             addSourceIfMissing(style, GeoJsonSource(SRC_SAVED_PINS))
             addSourceIfMissing(style, GeoJsonSource(SRC_DEST))
@@ -3184,6 +3225,29 @@ object MapRouteRenderer {
                 CircleLayer(LYR_DROPPED_DOT, SRC_DROPPED_PIN).withProperties(
                     circleRadius(3f),
                     circleColor("#EDEBE4")
+                )
+            )
+
+            // Signalized intersections along the active route — zoom-gated (>= 15.2) so zoomed-out views stay clean.
+            addLayerIfMissing(
+                style,
+                SymbolLayer(LYR_TRAFFIC_SIGNALS, SRC_TRAFFIC_SIGNALS).apply {
+                    minZoom = TRAFFIC_SIGNAL_MIN_ZOOM
+                }.withProperties(
+                    iconImage(IMG_TRAFFIC_SIGNAL),
+                    iconSize(
+                        Expression.interpolate(
+                            Expression.linear(),
+                            Expression.zoom(),
+                            Expression.stop(15.2f, 0.56f),
+                            Expression.stop(16.8f, 0.70f),
+                            Expression.stop(18.5f, 0.84f)
+                        )
+                    ),
+                    iconAnchor(Property.ICON_ANCHOR_CENTER),
+                    iconAllowOverlap(false),
+                    iconIgnorePlacement(false),
+                    iconPitchAlignment(Property.ICON_PITCH_ALIGNMENT_VIEWPORT)
                 )
             )
 
@@ -3386,6 +3450,78 @@ object MapRouteRenderer {
                         addStringProperty("id", cam.id)
                     }
                 )
+            }
+            src.setGeoJson(FeatureCollection.fromFeatures(features))
+        }
+    }
+
+    /**
+     * Crisp compact vector traffic-light icon (red/amber/green vertical LEDs inside a subtle
+     * dark emerald rounded badge with warm-gold rim, zero emoji) for Phone & Android Auto.
+     */
+    internal fun createTrafficSignalBitmap(): Bitmap {
+        badgeCache[IMG_TRAFFIC_SIGNAL]?.let { if (!it.isRecycled) return it }
+        val size = 64
+        val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+        val cx = size / 2f
+        val cy = size / 2f
+        val badgeRect = RectF(10f, 6f, size - 10f, size - 6f)
+
+        val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0x55000000
+            style = Paint.Style.FILL
+        }
+        canvas.drawRoundRect(RectF(10f, 8f, size - 10f, size - 4f), 14f, 14f, shadowPaint)
+
+        val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xF20A221B.toInt()
+            style = Paint.Style.FILL
+        }
+        canvas.drawRoundRect(badgeRect, 14f, 14f, bgPaint)
+
+        val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xCCE5BC54.toInt()
+            style = Paint.Style.STROKE
+            strokeWidth = 2.5f
+        }
+        canvas.drawRoundRect(badgeRect, 14f, 14f, borderPaint)
+
+        val housingRect = RectF(cx - 10f, 13f, cx + 10f, size - 13f)
+        val housingPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xFF040E0B.toInt()
+            style = Paint.Style.FILL
+        }
+        canvas.drawRoundRect(housingRect, 7f, 7f, housingPaint)
+
+        val ledRadius = 4.6f
+        val ledPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+        ledPaint.color = 0xFFEF4444.toInt()
+        canvas.drawCircle(cx, cy - 11.5f, ledRadius, ledPaint)
+        ledPaint.color = 0xFFF59E0B.toInt()
+        canvas.drawCircle(cx, cy, ledRadius, ledPaint)
+        ledPaint.color = 0xFF22C55E.toInt()
+        canvas.drawCircle(cx, cy + 11.5f, ledRadius, ledPaint)
+
+        badgeCache[IMG_TRAFFIC_SIGNAL] = bmp
+        return bmp
+    }
+
+    fun updateTrafficSignals(style: Style, signals: List<GeoPoint>) {
+        runOnMainIfLoaded(style) {
+            ensureLayers(style)
+            val st = stateFor(style)
+            var rolling = signals.size.toLong() * 0x9E3779B97F4A7C15UL.toLong()
+            for (pt in signals) {
+                rolling = rolling * 31L + (pt.lat * 1e5).toLong() * 17L + (pt.lon * 1e5).toLong()
+            }
+            if (rolling == st.lastTrafficSignalsSig) return@runOnMainIfLoaded
+            st.lastTrafficSignalsSig = rolling
+            val src = style.getSourceAs<GeoJsonSource>(SRC_TRAFFIC_SIGNALS) ?: return@runOnMainIfLoaded
+            val features = ArrayList<Feature>(signals.size)
+            for (pt in signals) {
+                if (!pt.lat.isFinite() || !pt.lon.isFinite()) continue
+                features.add(Feature.fromGeometry(Point.fromLngLat(pt.lon, pt.lat)))
             }
             src.setGeoJson(FeatureCollection.fromFeatures(features))
         }

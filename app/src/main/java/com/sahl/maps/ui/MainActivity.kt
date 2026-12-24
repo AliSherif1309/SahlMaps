@@ -918,19 +918,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
         }
 
         speedUnitUpdate(pal)
-        tvEtaMain.setTextColor(pal.etaPrimary)
-        val curDelaySec = app.navEngine.state.value.trafficDelaySeconds
-        val curDelayed = curDelaySec >= 120
-        tvTrafficBadge.setTextColor(if (curDelayed) pal.trafficModText else pal.etaPrimary)
-        tvTrafficBadge.background = roundedDrawable(
-            fillColor = if (curDelayed) {
-                if (pal.isDark) 0x22F59E0B else 0x22B45309
-            } else {
-                if (pal.isDark) 0x221FD199 else 0x1F05664D
-            },
-            radiusDp = 10f,
-            context = this
-        )
+        applyEtaTrafficColors(app.navEngine.state.value, pal)
 
         exploreBottomSheet.background = topRoundedSheetDrawable(pal.cardSurface, pal.hairline, this)
         bottomCard.setCardBackgroundColor(pal.glassSurface)
@@ -979,6 +967,31 @@ class MainActivity : AppCompatActivity(), LocationListener {
         if (app.navEngine.state.value.mode == NavMode.EXPLORE) {
             refreshRecents()
         }
+    }
+
+    private fun applyEtaTrafficColors(st: NavState, pal: SahlUiPalette) {
+        val severity = Formatters.trafficEtaSeverity(
+            delaySeconds = st.trafficDelaySeconds,
+            route = st.route,
+            traversedPointIndex = st.traversedPointIndex
+        )
+        val etaColor = when (severity) {
+            Formatters.TrafficEtaSeverity.HEAVY -> if (pal.isDark) 0xFFFF5A52.toInt() else 0xFFDC2626.toInt()
+            Formatters.TrafficEtaSeverity.MODERATE -> pal.trafficModText
+            Formatters.TrafficEtaSeverity.CLEAR -> pal.etaPrimary
+        }
+        val badgeFill = when (severity) {
+            Formatters.TrafficEtaSeverity.HEAVY -> if (pal.isDark) 0x26FF3B30 else 0x22DC2626
+            Formatters.TrafficEtaSeverity.MODERATE -> if (pal.isDark) 0x22F59E0B else 0x22B45309
+            Formatters.TrafficEtaSeverity.CLEAR -> if (pal.isDark) 0x221FD199 else 0x1F05664D
+        }
+        tvEtaMain.setTextColor(etaColor)
+        tvTrafficBadge.setTextColor(etaColor)
+        tvTrafficBadge.background = roundedDrawable(
+            fillColor = badgeFill,
+            radiusDp = 10f,
+            context = this
+        )
     }
 
     private fun speedUnitUpdate(pal: SahlUiPalette) {
@@ -4089,21 +4102,8 @@ class MainActivity : AppCompatActivity(), LocationListener {
             val route = st.route
             tvDestinationTitle.text = route?.destination?.name.orEmpty()
             tvEtaMain.text = Formatters.formatDuration(this, st.remainingTimeSeconds)
-            tvEtaMain.setTextColor(pal.etaPrimary)
             tvTrafficBadge.text = Formatters.formatTrafficBadge(this, st.trafficDelaySeconds)
-            val isDelayed = st.trafficDelaySeconds >= 120
-            val delayColor = if (isDelayed) pal.trafficModText else pal.etaPrimary
-            tvTrafficBadge.setTextColor(delayColor)
-            val badgeFill = if (isDelayed) {
-                if (pal.isDark) 0x22F59E0B else 0x22B45309
-            } else {
-                if (pal.isDark) 0x221FD199 else 0x1F05664D
-            }
-            tvTrafficBadge.background = roundedDrawable(
-                fillColor = badgeFill,
-                radiusDp = 10f,
-                context = this
-            )
+            applyEtaTrafficColors(st, pal)
             tvEtaSub.text = "${Formatters.formatDistance(this, st.remainingDistanceMeters)} · ${Formatters.formatArrivalClock(st.remainingTimeSeconds)}"
 
             btnStartOrEnd.text = getString(if (isPreview) R.string.start_navigation else R.string.end_navigation)
@@ -4463,6 +4463,10 @@ class MainActivity : AppCompatActivity(), LocationListener {
                 if (isFinishing || isDestroyed) return@getStyle
                 MapRouteRenderer.updateIncidents(style, st.incidents)
                 MapRouteRenderer.updateRoadReports(style, st.roadReports)
+                MapRouteRenderer.updateTrafficSignals(
+                    style,
+                    if (isPreview || isNav) st.routeTrafficSignals else emptyList()
+                )
                 MapRouteRenderer.updateRoute(
                     style = style,
                     route = st.route,
@@ -4730,6 +4734,10 @@ class MainActivity : AppCompatActivity(), LocationListener {
                             st.bearingDegrees
                         ),
                         cameraPitch = camPos.tilt
+                    )
+                    MapRouteRenderer.updateTrafficSignals(
+                        style,
+                        if (st.mode == NavMode.PREVIEW || st.mode == NavMode.NAVIGATING) st.routeTrafficSignals else emptyList()
                     )
                     MapRouteRenderer.updateRoute(
                         style = style,

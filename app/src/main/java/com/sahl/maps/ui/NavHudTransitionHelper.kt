@@ -142,11 +142,13 @@ object NavHudTransitionHelper {
                 (dp96 + navBarBottomInset).coerceAtLeast(0)
             }
         }
-        val extraLookAhead = if (isNav && mapHeight > 0) (mapHeight * 0.22f).toInt() else 0
+        // Lower puck gently (~20-24% above bottom card) for noticeably more forward road view
+        // while keeping strict safe bottom clearance above the bottom overlay.
+        val extraLookAhead = if (isNav && mapHeight > 0) (mapHeight * 0.30f).toInt() else 0
         var topTotal = topPad + extraLookAhead
 
         if (mapHeight > 0) {
-            val maxCombined = (mapHeight * 0.72f).toInt().coerceAtLeast(0)
+            val maxCombined = (mapHeight * 0.78f).toInt().coerceAtLeast(0)
             val combined = topTotal + bottomPad
             if (combined > maxCombined && combined > 0) {
                 val scale = maxCombined.toFloat() / combined.toFloat()

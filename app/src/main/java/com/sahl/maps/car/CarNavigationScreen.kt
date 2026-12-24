@@ -218,7 +218,10 @@ class CarNavigationScreen(
             val tripHint = if (carContext.carAppApiLevel >= 5 && app.prefs.prayerEtaEnabled && st.route != null) {
                 Formatters.formatPrayerHint(carContext, st.route.destination.point, st.remainingTimeSeconds)
             } else null
-            builder.setDestinationTravelEstimate(CarNavModelMapper.buildDestinationEstimate(st, tripText = tripHint))
+            val estimateCtx = if (carContext.carAppApiLevel >= 5) carContext else null
+            builder.setDestinationTravelEstimate(
+                CarNavModelMapper.buildDestinationEstimate(st, tripText = tripHint, context = estimateCtx)
+            )
         } else if (st.mode == NavMode.ARRIVED) {
             val arrival = buildArrivalCardContent(carContext, st, app.savedPlaces)
             val msgInfo = MessageInfo.Builder(arrival.title)

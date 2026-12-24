@@ -789,6 +789,10 @@ class NavigationEngine(
                 isRerouting = false,
                 destinationSide = destSide,
                 arrivalSideCue = null,
+                routeTrafficSignals = RouteTrafficSignalEnricher.extractRedLightCameraSignals(
+                    plan.points,
+                    cameraStore?.getAllCameras().orEmpty()
+                ),
                 errorMessage = null
             )
         }
@@ -808,6 +812,17 @@ class NavigationEngine(
                     }
                     st.copy(route = enriched, alternatives = updatedAlts)
                 }
+            }
+        }
+        // Non-blocking cached Overpass batch query for traffic signals along active route
+        val bundledCams = cameraStore?.getAllCameras().orEmpty()
+        computeScope.launch {
+            val signals = runCatching {
+                RouteTrafficSignalEnricher.fetchSignalsForRouteAsync(plan, bundledCams)
+            }.getOrNull() ?: return@launch
+            _state.update { st ->
+                if (st.routeId != newRouteId || st.route == null) return@update st
+                st.copy(routeTrafficSignals = signals)
             }
         }
     }
@@ -924,6 +939,7 @@ class NavigationEngine(
                 isRerouting = false,
                 destinationSide = DestinationSide.AHEAD,
                 arrivalSideCue = null,
+                routeTrafficSignals = emptyList(),
                 errorMessage = null
             )
         }

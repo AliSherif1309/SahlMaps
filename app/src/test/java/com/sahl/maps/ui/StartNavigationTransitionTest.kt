@@ -224,7 +224,7 @@ class StartNavigationTransitionTest {
             navBarBottomInset = 48,
             dp96 = 288
         )
-        assertTrue(navPad[1] + navPad[3] <= 720)
+        assertTrue(navPad[1] + navPad[3] <= 780)
 
         val topOverlay = LinearLayout(ctx)
         val bottomOverlay = LinearLayout(ctx)

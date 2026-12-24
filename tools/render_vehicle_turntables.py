@@ -10,7 +10,7 @@ black roof rails, panoramic sunroof, dark-bezel white LED headlights, rich ruby-
 taillights, and studio HDRI rim lighting.
 
 Outputs into app/src/main/assets/vehicles/white_4x4/:
-  - Chase 3D band (MapLibre tilt 55 deg -> 35 deg elevation): 36 WebP frames (144x144)
+  - Chase 3D band (lowered 38 deg perspective -> 26 deg elevation): 36 WebP frames (144x144)
       5-degree steps across -45..+45 deg, 15-degree steps across the rest of 360 deg.
   - Bird's-Eye Approach band (MapLibre tilt 25 deg -> 65 deg elevation): 18 WebP frames (144x144)
       20-degree steps across 360 deg.
@@ -143,9 +143,9 @@ def evaluate_suv_sdf(
     body_half_w = 0.99 - plan_curve - rear_curve - side_barrel - upper_tumble - door_sculpt
     body_z_top = 1.13 - hood_drop + hood_crown - hood_valley - rear_shoulder
     body_z_bot = (
-        0.29
+        0.31
         + np.clip((py - 1.72) / 0.56, 0.0, 1.0) ** 1.4 * 0.11
-        + np.clip((-py - 1.76) / 0.52, 0.0, 1.0) ** 1.4 * 0.10
+        + np.clip((-py - 1.62) / 0.62, 0.0, 1.0) ** 1.25 * 0.22
     )
 
     body_cz = 0.5 * (body_z_top + body_z_bot)
@@ -214,9 +214,9 @@ def evaluate_suv_sdf(
     # Side running boards / dark lower sill
     d_steps = sd_round_box(ax - 0.94, py, pz - 0.29, 0.085, 0.82, 0.028, 0.020)
 
-    # Front & rear satin-titanium skid plates
+    # Front & rear satin-titanium skid plates (rear lifted slightly to expose both rear tires)
     d_skid_f = sd_round_box(px, py - 2.18, pz - 0.36, 0.48, 0.08, 0.075, 0.032)
-    d_skid_r = sd_round_box(px, py + 2.15, pz - 0.35, 0.52, 0.08, 0.075, 0.032)
+    d_skid_r = sd_round_box(px, py + 2.15, pz - 0.46, 0.48, 0.08, 0.068, 0.030)
     d_skid = np.minimum(d_skid_f, d_skid_r)
 
     # --- 5. Aerodynamic Side Mirrors ---
@@ -230,14 +230,14 @@ def evaluate_suv_sdf(
     d_body = smin(d_body, d_fin, 0.014)
 
     # --- 7. 4 Detailed 3D Wheels (Rounded Rubber Tires + Visible Flush Alloy Rims!) ---
-    # Tire outer face reaches ax = 0.84 + 0.115 + 0.045 = 1.00
-    d_tire_f = sd_cylinder_x(ax - 0.84, py - 1.34, pz - 0.405, 0.355, 0.115, 0.045)
-    d_tire_r = sd_cylinder_x(ax - 0.84, py + 1.32, pz - 0.405, 0.355, 0.115, 0.045)
+    # Widen rear tire track slightly so both dark rubber rear tires are clearly visible at yaw=0
+    d_tire_f = sd_cylinder_x(ax - 0.85, py - 1.34, pz - 0.405, 0.355, 0.120, 0.045)
+    d_tire_r = sd_cylinder_x(ax - 0.885, py + 1.32, pz - 0.405, 0.360, 0.140, 0.045)
     d_tires = np.minimum(d_tire_f, d_tire_r)
 
-    # Alloy wheel rim face sits cleanly at ax = 0.995 so multi-spoke silver rims gleam on side/3-4 views!
-    d_rim_f = sd_cylinder_x(ax - 0.91, py - 1.34, pz - 0.405, 0.245, 0.085, 0.012)
-    d_rim_r = sd_cylinder_x(ax - 0.91, py + 1.32, pz - 0.405, 0.245, 0.085, 0.012)
+    # Alloy wheel rim face sits cleanly flush with tire sidewall
+    d_rim_f = sd_cylinder_x(ax - 0.92, py - 1.34, pz - 0.405, 0.245, 0.085, 0.012)
+    d_rim_r = sd_cylinder_x(ax - 0.96, py + 1.32, pz - 0.405, 0.248, 0.090, 0.012)
     d_rims = np.minimum(d_rim_f, d_rim_r)
 
     # Recessed front grille housing + dark headlight bezels
@@ -349,7 +349,7 @@ def evaluate_suv_sdf(
     mat = np.where(in_pillar, MAT_TRIM_DARK, mat)
 
     # Rear dark bumper diffuser valance & subtle chrome tailgate badge strip
-    in_rear_diffuser = on_body & (py < -2.10) & (pz < 0.49) & (ax < 0.74)
+    in_rear_diffuser = on_body & (py < -2.08) & (pz < 0.56) & (ax < 0.72)
     mat = np.where(in_rear_diffuser, MAT_TRIM_DARK, mat)
 
     in_rear_chrome = on_body & (py < -2.14) & (pz > 0.84) & (pz < 0.88) & (ax < 0.42)
@@ -484,9 +484,9 @@ def render_frame(
         fov_scale = 0.265
         center_px_y = (GROUND_CENTER_Y_3D / float(SPRITE_SIZE)) * h
     else:
-        # Chase 3D (MapLibre tilt 55 deg -> 35 deg elevation)
-        dist = 10.2
-        fov_scale = 0.275
+        # Chase 3D (lowered 38 deg rear stance -> 26 deg camera elevation so rear tires touch ground cleanly)
+        dist = 10.0
+        fov_scale = 0.272
         center_px_y = (GROUND_CENTER_Y_3D / float(SPRITE_SIZE)) * h
 
     cam_pos = np.array([cam_dir_x * dist, cam_dir_y * dist, cam_dir_z * dist], dtype=np.float32)
@@ -741,18 +741,19 @@ def render_contact_shadow(size: int = SPRITE_SIZE) -> Image.Image:
     ys = (np.arange(size, dtype=np.float32) + 0.5 - 0.5 * size) / (0.5 * size)
     xx, yy = np.meshgrid(xs, ys)
 
-    r_outer = np.sqrt((xx / 0.46) ** 2 + (yy / 0.82) ** 2)
-    r_core = np.sqrt((xx / 0.34) ** 2 + (yy / 0.66) ** 2)
+    r_outer = np.sqrt((xx / 0.48) ** 2 + (yy / 0.84) ** 2)
+    r_core = np.sqrt((xx / 0.36) ** 2 + (yy / 0.68) ** 2)
 
-    penumbra = np.exp(-2.8 * (r_outer ** 2)) * 0.42
-    core = np.exp(-3.2 * (r_core ** 2)) * 0.50
+    # Deepened contact core (alpha ~0.60) feathering smoothly to 0 so the SUV looks firmly planted over #1FD199 route
+    penumbra = np.exp(-2.6 * (r_outer ** 2)) * 0.38
+    core = np.exp(-2.9 * (r_core ** 2)) * 0.60
     tire_ao = np.zeros_like(xx)
-    for wx in (-0.25, 0.25):
+    for wx in (-0.27, 0.27):
         for wy in (-0.39, 0.39):
-            d2 = ((xx - wx) / 0.11) ** 2 + ((yy - wy) / 0.15) ** 2
-            tire_ao += np.exp(-2.2 * d2) * 0.20
+            d2 = ((xx - wx) / 0.12) ** 2 + ((yy - wy) / 0.16) ** 2
+            tire_ao += np.exp(-2.1 * d2) * 0.24
 
-    alpha = np.clip(penumbra + core + tire_ao, 0.0, 0.80)
+    alpha = np.clip(penumbra + core + tire_ao, 0.0, 0.86)
     edge_fade = np.clip(1.0 - np.maximum(np.abs(xx), np.abs(yy)) ** 6, 0.0, 1.0)
     alpha *= edge_fade
 
@@ -869,7 +870,7 @@ def main() -> None:
     done = 0
 
     for yaw in CHASE_YAW_ANGLES:
-        img = render_frame(yaw_deg=float(yaw), elevation_deg=35.0, is_topdown=False, ssaa=args.ssaa)
+        img = render_frame(yaw_deg=float(yaw), elevation_deg=26.0, is_topdown=False, ssaa=args.ssaa)
         img.save(out_dir / f"chase_{yaw_file_tag(yaw)}.webp", "WEBP", quality=92, method=6)
         done += 1
 

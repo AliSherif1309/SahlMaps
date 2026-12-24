@@ -1,9 +1,13 @@
 package com.sahl.maps.car
 
 import android.content.Context
+import android.text.SpannableString
+import android.text.Spanned
 import androidx.car.app.model.CarColor
+import androidx.car.app.model.CarText
 import androidx.car.app.model.DateTimeWithZone
 import androidx.car.app.model.Distance
+import androidx.car.app.model.ForegroundCarColorSpan
 import androidx.car.app.navigation.model.Lane
 import androidx.car.app.navigation.model.LaneDirection
 import androidx.car.app.navigation.model.Maneuver
@@ -172,7 +176,11 @@ internal object CarNavModelMapper {
         return mb.build()
     }
 
-    fun buildDestinationEstimate(st: NavState, tripText: String? = null): TravelEstimate {
+    fun buildDestinationEstimate(
+        st: NavState,
+        tripText: String? = null,
+        context: Context? = null
+    ): TravelEstimate {
         val etaMs = System.currentTimeMillis() + st.remainingTimeSeconds.coerceAtLeast(0) * 1000L
         val tz = TimeZone.getDefault()
         val arrival = DateTimeWithZone.create(
@@ -180,21 +188,53 @@ internal object CarNavModelMapper {
             tz.getOffset(etaMs) / 1000,
             tz.getDisplayName(false, TimeZone.SHORT)
         )
-        val trafficColor = when {
-            st.trafficDelaySeconds >= 300 -> CarColor.RED
-            st.trafficDelaySeconds >= 120 -> CarColor.YELLOW
-            else -> CarColor.GREEN
+        val severity = Formatters.trafficEtaSeverity(
+            delaySeconds = st.trafficDelaySeconds,
+            route = st.route,
+            traversedPointIndex = st.traversedPointIndex
+        )
+        val trafficColor = when (severity) {
+            Formatters.TrafficEtaSeverity.HEAVY -> CarColor.RED
+            Formatters.TrafficEtaSeverity.MODERATE -> CarColor.YELLOW
+            Formatters.TrafficEtaSeverity.CLEAR -> CarColor.GREEN
         }
+        val resolvedTripText = buildDestinationTripText(st, tripText, context, severity)
         return TravelEstimate.Builder(toCarDistance(st.remainingDistanceMeters), arrival)
             .setRemainingTimeSeconds(st.remainingTimeSeconds.toLong().coerceAtLeast(0L))
             .setRemainingTimeColor(trafficColor)
             .setRemainingDistanceColor(CarColor.PRIMARY)
             .apply {
-                if (!tripText.isNullOrBlank()) {
-                    setTripText(androidx.car.app.model.CarText.create(tripText))
+                if (resolvedTripText != null) {
+                    setTripText(resolvedTripText)
                 }
             }
             .build()
+    }
+
+    internal fun buildDestinationTripText(
+        st: NavState,
+        prayerHint: String?,
+        context: Context?,
+        severity: Formatters.TrafficEtaSeverity
+    ): CarText? {
+        val delayToken = if (context != null) {
+            Formatters.formatShortTrafficDelay(context, st.trafficDelaySeconds)
+        } else null
+        val cleanHint = prayerHint?.trim()?.takeIf { it.isNotEmpty() }
+        if (delayToken == null) {
+            return cleanHint?.let { CarText.create(it) }
+        }
+        val fullText = if (cleanHint != null) "$delayToken · $cleanHint" else delayToken
+        val delayColor = if (severity == Formatters.TrafficEtaSeverity.HEAVY) CarColor.RED else CarColor.YELLOW
+        val spannable = SpannableString(fullText).apply {
+            setSpan(
+                ForegroundCarColorSpan.create(delayColor),
+                0,
+                delayToken.length,
+                Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+            )
+        }
+        return CarText.create(spannable)
     }
 
     fun buildStepEstimate(st: NavState): TravelEstimate {
