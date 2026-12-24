@@ -129,7 +129,7 @@ object CloudSyncEngine {
         val mapThemeMode: MapsPrefs.MapThemeMode = MapsPrefs.MapThemeMode.AUTO,
         val labelLanguage: MapsPrefs.LabelLanguage = MapsPrefs.LabelLanguage.AUTO,
         val puckSizeScale: Float = MapsPrefs.DEFAULT_PUCK_SIZE_SCALE,
-        val vehiclePuckStyle: VehiclePuckStyle = VehiclePuckStyle.OEM_WHITE_ARROW,
+        val vehiclePuckStyle: VehiclePuckStyle = VehiclePuckStyle.PEARL_WHITE,
         val showTraffic: Boolean = true,
         val showTrafficIncidents: Boolean = true,
         val showSpeedCameras: Boolean = true,

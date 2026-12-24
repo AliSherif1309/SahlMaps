@@ -43,7 +43,7 @@ class RoadTestFixesV236Test {
 
         val ctx = RuntimeEnvironment.getApplication()
         NavAvatarRenderer.init(ctx)
-        val bmp = NavAvatarRenderer.renderVehiclePuck(VehiclePuckStyle.OEM_WHITE_ARROW)
+        val bmp = NavAvatarRenderer.renderVehiclePuck(VehiclePuckStyle.PEARL_WHITE)
         assertEquals(256, bmp.width)
         assertEquals(256, bmp.height)
 

@@ -375,17 +375,17 @@ object MapRouteRenderer {
     private val mainHandler: Handler by lazy { Handler(Looper.getMainLooper()) }
     private val badgeCache = ConcurrentHashMap<String, Bitmap>()
     private val etaPillCache = object : LruCache<String, Bitmap>(64) {}
-    internal const val PUCK_ICON_SIZE_PHONE_EXPLORE = 0.48f
-    internal const val PUCK_ICON_SIZE_PHONE_NAV = 0.62f
-    internal const val PUCK_ICON_SIZE_CAR_EXPLORE = 0.58f
-    internal const val PUCK_ICON_SIZE_CAR_NAV = 0.70f
+    internal const val PUCK_ICON_SIZE_PHONE_EXPLORE = 0.38f
+    internal const val PUCK_ICON_SIZE_PHONE_NAV = 0.46f
+    internal const val PUCK_ICON_SIZE_CAR_EXPLORE = 0.46f
+    internal const val PUCK_ICON_SIZE_CAR_NAV = 0.54f
     internal val CAMERA_BASE_ZOOM_STOPS: List<Pair<Int, Float>> = listOf(
         9 to 0.36f,
         12 to 0.54f,
         14 to 0.70f,
         17 to 0.86f
     )
-    private var currentVehiclePuckStyle: com.sahl.maps.data.VehiclePuckStyle = com.sahl.maps.data.VehiclePuckStyle.OEM_WHITE_ARROW
+    private var currentVehiclePuckStyle: com.sahl.maps.data.VehiclePuckStyle = com.sahl.maps.data.VehiclePuckStyle.PEARL_WHITE
     private var currentPuckIsCarSurface: Boolean = false
     private var currentPuckIsNavigating: Boolean = false
     private var currentPuckSizeScale: Float = 1.0f
@@ -959,7 +959,7 @@ object MapRouteRenderer {
         return ((currentDeg + delta * alpha) % 360f + 360f) % 360f
     }
 
-    internal const val PUCK_BEARING_SMOOTH_TAU_SEC = 0.11f
+    internal const val PUCK_BEARING_SMOOTH_TAU_SEC = 0.14f
     internal const val CURVE_LOOKAHEAD_BLEND_WEIGHT = 0.30f
     internal const val DEFAULT_SWOOP_DURATION_MS = 800L
 
@@ -1898,12 +1898,8 @@ object MapRouteRenderer {
         }
     }
 
-    private fun studioPuckPitchAlignment(puckStyle: com.sahl.maps.data.VehiclePuckStyle): String =
-        if (puckStyle.isVehicle) {
-            Property.ICON_PITCH_ALIGNMENT_VIEWPORT
-        } else {
-            Property.ICON_PITCH_ALIGNMENT_MAP
-        }
+    internal fun studioPuckPitchAlignment(@Suppress("UNUSED_PARAMETER") puckStyle: com.sahl.maps.data.VehiclePuckStyle): String =
+        Property.ICON_PITCH_ALIGNMENT_MAP
 
     private fun addSourceIfMissing(style: Style, source: Source) {
         if (!style.isFullyLoaded) return
