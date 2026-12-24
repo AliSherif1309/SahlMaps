@@ -189,12 +189,12 @@ class SahlAltRouteAndCarCameraV225Test {
         assertEquals(0.70f, MapRouteRenderer.ALT_LINE_WIDTH_Z17 / 15.6f, 0.03f)
         assertEquals(0.70f, MapRouteRenderer.ALT_CASING_WIDTH_Z17 / 21.4f, 0.03f)
 
-        // Competitive routes (faster, equal, or <= 8 min slower) keep full boldness (opacity 1.0, widthScale 1.0)
+        // Faster routes keep full opacity with slightly thinner widthScale so active emerald stays primary
         val faster = AlternativeRoutePolicy.classifyAltRouteEmphasis(altTravelSeconds = 480, activeTravelSeconds = 600)
         assertTrue(faster.isFaster)
         assertFalse(faster.isInferior)
         assertEquals(1.0f, faster.lineOpacity, 0.001f)
-        assertEquals(1.0f, faster.widthScale, 0.001f)
+        assertEquals(AlternativeRoutePolicy.FASTER_ALT_WIDTH_SCALE, faster.widthScale, 0.001f)
 
         val atEightMin = AlternativeRoutePolicy.classifyAltRouteEmphasis(altTravelSeconds = 1080, activeTravelSeconds = 600)
         assertFalse(atEightMin.isInferior)
@@ -230,10 +230,10 @@ class SahlAltRouteAndCarCameraV225Test {
         assertEquals("#E5BC54", nightStd.borderHex)
 
         val nightFast = MapRouteRenderer.resolveForkGatePalette(isSelected = false, isDark = true, isFaster = true)
-        assertEquals("#1A170C", nightFast.bgHex)
-        assertEquals("#FFF7E0", nightFast.textHex)
-        assertEquals("#1FD199", nightFast.borderHex)
-        assertEquals("#1FD199", nightFast.arrowHex)
+        assertEquals(MapRouteRenderer.FORK_GATE_FASTER_NIGHT_BG, nightFast.bgHex)
+        assertEquals("#E8FFF6", nightFast.textHex)
+        assertEquals(MapRouteRenderer.FORK_GATE_FASTER_ACCENT, nightFast.borderHex)
+        assertEquals(MapRouteRenderer.FORK_GATE_FASTER_ACCENT, nightFast.arrowHex)
 
         // Fork Gate geometry detects RIGHT vs LEFT branch side and fork point vs 150-350m pill anchor
         val activeNorth = (0..40).map { i -> GeoPoint(25.2800 + i * 0.001, 51.5300) }

@@ -460,15 +460,7 @@ internal class CarSpeedHudView(context: Context) : View(context) {
         if (hasLimit) {
             contentH += signDiameterPx + signGapBottomPx
         }
-        contentH += speedRowHeightPx
-        if (trafficState.showDelayRow) {
-            contentH += delayTopMarginPx + delayRowHeightPx
-        }
-        if (trafficState.showTrafficTrack) {
-            contentH += trackTopMarginPx + trackHeightPx + trackBottomPadPx
-        } else {
-            contentH += bottomPadPx
-        }
+        contentH += speedRowHeightPx + bottomPadPx
         setMeasuredDimension(
             fixedWidthPx.toInt(),
             (contentH + shadowPadPx * 2f).toInt()
@@ -518,78 +510,6 @@ internal class CarSpeedHudView(context: Context) : View(context) {
         val unitBaselineY = cursorY + dp(49f)
         canvas.drawText(speedKmh.toString(), centerX, speedBaselineY, speedTextPaint)
         canvas.drawText(unitLabel, centerX, unitBaselineY, unitTextPaint)
-        cursorY += speedRowHeightPx
-
-        // Bottom (nav only, conditional): compact glowing status dot + "+X min"
-        if (trafficState.showDelayRow) {
-            cursorY += delayTopMarginPx
-            val rowCy = cursorY + delayRowHeightPx / 2f
-            val dotRadius = dp(2.5f) // 5dp dot
-            val delayText = runCatching {
-                context.getString(R.string.route_slower_fmt, trafficState.delayMinutes.coerceAtLeast(1))
-            }.getOrDefault("+${trafficState.delayMinutes.coerceAtLeast(1)} min")
-            val textW = delayTextPaint.measureText(delayText)
-            val groupGap = dp(3.5f)
-            val groupW = dotRadius * 2f + groupGap + textW
-            val startX = (w - groupW) / 2f
-
-            val dotCx = startX + dotRadius
-            canvas.drawCircle(dotCx, rowCy, dp(4f), delayDotHaloPaint)
-            canvas.drawCircle(dotCx, rowCy, dotRadius, delayDotPaint)
-
-            val fm = delayTextPaint.fontMetrics
-            val textY = rowCy - (fm.ascent + fm.descent) / 2f
-            canvas.drawText(delayText, dotCx + dotRadius + groupGap, textY, delayTextPaint)
-            cursorY += delayRowHeightPx
-        }
-
-        // Bottom (nav only): inset 5dp rounded capsule traffic track
-        if (trafficState.showTrafficTrack) {
-            cursorY += trackTopMarginPx
-            val r = route
-            val left = trackInsetHPx + shadowPadPx
-            val right = (w - trackInsetHPx - shadowPadPx).coerceAtLeast(left + 1f)
-            val top = cursorY
-            val bottom = top + trackHeightPx
-            val radius = trackHeightPx / 2f
-            val trackW = right - left
-
-            trackRect.set(left, top, right, bottom)
-            canvas.drawRoundRect(trackRect, radius, radius, trackBgPaint)
-
-            if (r != null) {
-                val totalPts = (r.points.size - 1).coerceAtLeast(1)
-                val progress = fracForIndex(traversedIndex, totalPts)
-                val curX = (left + progress * trackW).coerceIn(left, right)
-
-                if (curX < right) {
-                    trackRect.set(curX, top, right, bottom)
-                    canvas.drawRoundRect(trackRect, radius, radius, trackClearPaint)
-                }
-
-                for (sec in r.trafficSections) {
-                    val sIdx = sec.startPointIndex.coerceAtLeast(traversedIndex)
-                    val eIdx = sec.endPointIndex.coerceAtLeast(sIdx)
-                    if (eIdx <= sIdx) continue
-                    val paint = when (sec.level) {
-                        CongestionLevel.MODERATE, CongestionLevel.SLOW -> trackModPaint
-                        CongestionLevel.HEAVY -> if (sec.delaySeconds >= 300) trackSeverePaint else trackHeavyPaint
-                        CongestionLevel.CLEAR -> continue
-                    }
-                    val xL = (left + fracForIndex(sIdx, totalPts) * trackW).coerceIn(left, right)
-                    val xR = (left + fracForIndex(eIdx, totalPts) * trackW).coerceIn(left, right)
-                    if (xR > xL) {
-                        trackRect.set(xL, top, xR, bottom)
-                        canvas.drawRoundRect(trackRect, radius, radius, paint)
-                    }
-                }
-
-                val cy = top + trackHeightPx / 2f
-                val markerRadius = dp(3.5f) // 7dp warm-gold dot
-                canvas.drawCircle(curX, cy, markerRadius, progressDotPaint)
-                canvas.drawCircle(curX, cy, markerRadius, progressDotStrokePaint)
-            }
-        }
     }
 
     private fun drawLimitSign(canvas: Canvas, cx: Float, cy: Float, radius: Float, limit: Int) {
@@ -685,21 +605,21 @@ internal class CarSpeedHudView(context: Context) : View(context) {
                 effectiveDelaySec >= 60 -> HudTrafficSeverity.MODERATE
                 else -> HudTrafficSeverity.CLEAR
             }
-            val showDelayRow = effectiveDelaySec >= 60 || hasHeavyAhead
             val accentColor = when (severity) {
                 HudTrafficSeverity.HEAVY -> COLOR_TRAFFIC_HEAVY
                 HudTrafficSeverity.MODERATE -> COLOR_TRAFFIC_MOD
                 HudTrafficSeverity.CLEAR -> COLOR_TRAFFIC_CLEAR
             }
-            val borderStyle = when {
-                speedAlertLevel == SpeedAlertLevel.OVER_RED -> HudBorderStyle.OVERSPEED
-                severity == HudTrafficSeverity.HEAVY -> HudBorderStyle.HEAVY_JAM
-                severity == HudTrafficSeverity.MODERATE -> HudBorderStyle.MODERATE_TRAFFIC
-                else -> HudBorderStyle.DEFAULT
+            // Speed card stays clean & minimal: strictly speed + speed limit + overspeed border.
+            // Route traffic bar is rendered in CarRouteTrafficBarView above the bottom-left ETA card.
+            val borderStyle = if (speedAlertLevel == SpeedAlertLevel.OVER_RED) {
+                HudBorderStyle.OVERSPEED
+            } else {
+                HudBorderStyle.DEFAULT
             }
             return HudTrafficState(
-                showTrafficTrack = true,
-                showDelayRow = showDelayRow,
+                showTrafficTrack = false,
+                showDelayRow = false,
                 severity = severity,
                 delayMinutes = delayMinutes,
                 accentColor = accentColor,
