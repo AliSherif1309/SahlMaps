@@ -51,6 +51,9 @@ class NavigationService : Service(), LocationListener {
     private var isForegroundStarted = false
     private var lastNotifKey: String? = null
     private var networkBootstrapActive = false
+    private var useFallbackProvider = false
+    private var lastFallbackSwitchElapsedMs: Long = 0L
+    private var activeHighAccuracyProvider: String? = null
     private var pocketStationarySinceElapsedMs: Long = -1L
     private var pocketAnchorPoint: GeoPoint? = null
     private var heldWakeLock: WakeLockHandle? = null
@@ -140,8 +143,34 @@ class NavigationService : Service(), LocationListener {
                         staleMs = staleMs
                     )
                 ) {
+                    val lm = locationManager ?: getSystemService(LocationManager::class.java)
+                    val hasFused = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                        lm != null && runCatching { lm.isProviderEnabled(LocationManager.FUSED_PROVIDER) }.getOrDefault(false)
+                    val hasGps = lm != null &&
+                        runCatching { lm.isProviderEnabled(LocationManager.GPS_PROVIDER) }.getOrDefault(false)
+                    useFallbackProvider = nextFallbackStateAfterStall(
+                        currentlyUsingFallback = useFallbackProvider,
+                        fusedEnabled = hasFused,
+                        gpsEnabled = hasGps
+                    )
+                    lastFallbackSwitchElapsedMs = nowElapsed
                     lastCallbackElapsedMs = nowElapsed
                     runCatching { startLocationUpdates(gpsThrottle.current) }
+                } else if (shouldRecoverPrimaryProvider(
+                        currentlyUsingFallback = useFallbackProvider,
+                        elapsedSinceFallbackSwitchMs = (nowElapsed - lastFallbackSwitchElapsedMs).coerceAtLeast(0L),
+                        staleMs = staleMs
+                    )
+                ) {
+                    val lm = locationManager ?: getSystemService(LocationManager::class.java)
+                    val hasFused = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                        lm != null && runCatching { lm.isProviderEnabled(LocationManager.FUSED_PROVIDER) }.getOrDefault(false)
+                    if (hasFused) {
+                        useFallbackProvider = false
+                        lastFallbackSwitchElapsedMs = nowElapsed
+                        lastCallbackElapsedMs = nowElapsed
+                        runCatching { startLocationUpdates(gpsThrottle.current) }
+                    }
                 }
             }
         }
@@ -354,16 +383,17 @@ class NavigationService : Service(), LocationListener {
         locationManager = lm
         runCatching { lm.removeUpdates(this) }
         networkBootstrapActive = false
+        activeHighAccuracyProvider = null
         val isNavigating = (application as? SahlMapsApp)?.navEngine?.state?.value?.mode ==
             com.sahl.maps.data.NavMode.NAVIGATING
         val minTime = if (isNavigating) 1000L else profile.minTimeMs
         val minDist = if (isNavigating) 0f else profile.minDistanceM
         val looper = Looper.getMainLooper()
 
-        // Always register BOTH hardware GPS_PROVIDER and Android 12+ FUSED_PROVIDER independently
-        // so MagicOS / Android 14-15 FUSED stalls can never freeze navigation fixes.
-        // On API 31+, enforce exact native 1 Hz (`intervalMillis = 1000L`, `minUpdateIntervalMillis = 1000L`,
-        // `maxUpdateDelayMillis = 0L`) for zero batching lag and zero wasted 500ms wakeups.
+        // Single active primary high-accuracy provider (FUSED_PROVIDER on API 31+ when available,
+        // else GPS_PROVIDER) at native 1 Hz (`1000ms / 1000ms / 0ms delay / 0m`).
+        // Never register both simultaneously (eliminates paired double-beat bursts & extra GNSS wakeups).
+        // The secondary provider is activated strictly by the 4s stall watchdog.
         val navReq = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && isNavigating) {
             runCatching {
                 android.location.LocationRequest.Builder(1000L)
@@ -376,39 +406,43 @@ class NavigationService : Service(), LocationListener {
         } else null
         val mainExec = ContextCompat.getMainExecutor(this)
 
-        var gpsRegistered = false
-        if (hasFine) {
-            gpsRegistered = runCatching {
-                if (lm.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && navReq != null) {
-                        lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, navReq, mainExec, this)
-                    } else {
-                        lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, minTime, minDist, this, looper)
-                    }
-                    true
-                } else false
-            }.onFailure {
-                Log.w("NavigationService", "GPS_PROVIDER registration failed: ${it.message}")
-            }.getOrDefault(false)
+        val fusedEnabled = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && hasFine &&
+            runCatching { lm.isProviderEnabled(LocationManager.FUSED_PROVIDER) }.getOrDefault(false)
+        val gpsEnabled = hasFine &&
+            runCatching { lm.isProviderEnabled(LocationManager.GPS_PROVIDER) }.getOrDefault(false)
+
+        val chosenProvider = resolveActiveHighAccuracyProvider(
+            sdkInt = Build.VERSION.SDK_INT,
+            hasFinePermission = hasFine,
+            fusedEnabled = fusedEnabled,
+            gpsEnabled = gpsEnabled,
+            useFallbackProvider = useFallbackProvider
+        )
+
+        fun registerSingleProvider(provider: String): Boolean = runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && navReq != null) {
+                lm.requestLocationUpdates(provider, navReq, mainExec, this)
+            } else {
+                lm.requestLocationUpdates(provider, minTime, minDist, this, looper)
+            }
+            activeHighAccuracyProvider = provider
+            true
+        }.onFailure {
+            Log.w("NavigationService", "$provider registration failed: ${it.message}")
+        }.getOrDefault(false)
+
+        var registeredPrimary = chosenProvider?.let { registerSingleProvider(it) } ?: false
+        if (!registeredPrimary && hasFine) {
+            val backup = when {
+                chosenProvider == LocationManager.FUSED_PROVIDER && gpsEnabled -> LocationManager.GPS_PROVIDER
+                chosenProvider == LocationManager.GPS_PROVIDER && fusedEnabled -> LocationManager.FUSED_PROVIDER
+                else -> null
+            }
+            if (backup != null) {
+                registeredPrimary = registerSingleProvider(backup)
+            }
         }
 
-        var fusedRegistered = false
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && hasFine) {
-            fusedRegistered = runCatching {
-                if (lm.isProviderEnabled(LocationManager.FUSED_PROVIDER)) {
-                    if (navReq != null) {
-                        lm.requestLocationUpdates(LocationManager.FUSED_PROVIDER, navReq, mainExec, this)
-                    } else {
-                        lm.requestLocationUpdates(LocationManager.FUSED_PROVIDER, minTime, minDist, this, looper)
-                    }
-                    true
-                } else false
-            }.onFailure {
-                Log.w("NavigationService", "FUSED_PROVIDER registration failed: ${it.message}")
-            }.getOrDefault(false)
-        }
-
-        val registeredPrimary = gpsRegistered || fusedRegistered
         if (!registeredPrimary || !hasPriorValidFix) {
             runCatching {
                 if (lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
@@ -424,6 +458,9 @@ class NavigationService : Service(), LocationListener {
     }
 
     override fun onProviderEnabled(provider: String) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && provider == LocationManager.FUSED_PROVIDER) {
+            useFallbackProvider = false
+        }
         startLocationUpdates(gpsThrottle.current)
     }
 
@@ -567,8 +604,62 @@ class NavigationService : Service(), LocationListener {
         private const val WATCHDOG_INTERVAL_MS = 2_000L
         internal const val WATCHDOG_STALE_MS = 4_000L
         internal const val WATCHDOG_FREE_DRIVE_MOVING_STALE_MS = 20_000L
+        internal const val PRIMARY_RECOVERY_PROBE_MS = 60_000L
         internal const val POCKET_AUTO_STOP_MS = 10 * 60 * 1_000L
         internal const val POCKET_MOVE_RESET_METERS = 30.0
+
+        /**
+         * Single-provider selector preventing simultaneous `GPS_PROVIDER` + `FUSED_PROVIDER`
+         * double-beat bursts while keeping automatic fallback on a 4s stall.
+         */
+        internal fun resolveActiveHighAccuracyProvider(
+            sdkInt: Int,
+            hasFinePermission: Boolean,
+            fusedEnabled: Boolean,
+            gpsEnabled: Boolean,
+            useFallbackProvider: Boolean
+        ): String? {
+            if (!hasFinePermission) return null
+            val supportsFused = sdkInt >= Build.VERSION_CODES.S
+            if (supportsFused && fusedEnabled && gpsEnabled) {
+                return if (useFallbackProvider) {
+                    LocationManager.GPS_PROVIDER
+                } else {
+                    LocationManager.FUSED_PROVIDER
+                }
+            }
+            if (supportsFused && fusedEnabled) return LocationManager.FUSED_PROVIDER
+            if (gpsEnabled) return LocationManager.GPS_PROVIDER
+            return null
+        }
+
+        /**
+         * Toggles primary <-> fallback when the 4s watchdog detects a provider stall and both
+         * providers are enabled.
+         */
+        internal fun nextFallbackStateAfterStall(
+            currentlyUsingFallback: Boolean,
+            fusedEnabled: Boolean,
+            gpsEnabled: Boolean
+        ): Boolean {
+            if (!fusedEnabled || !gpsEnabled) return false
+            return !currentlyUsingFallback
+        }
+
+        /**
+         * Returns true when the service is on fallback (`GPS_PROVIDER`) and fixes are flowing
+         * cleanly long enough to probe returning to the primary (`FUSED_PROVIDER`).
+         */
+        internal fun shouldRecoverPrimaryProvider(
+            currentlyUsingFallback: Boolean,
+            elapsedSinceFallbackSwitchMs: Long,
+            staleMs: Long,
+            recoveryIntervalMs: Long = PRIMARY_RECOVERY_PROBE_MS
+        ): Boolean {
+            if (!currentlyUsingFallback) return false
+            if (staleMs > WATCHDOG_STALE_MS) return false
+            return elapsedSinceFallbackSwitchMs >= recoveryIntervalMs
+        }
 
         private val activeMainCarSessions = AtomicInteger(0)
 

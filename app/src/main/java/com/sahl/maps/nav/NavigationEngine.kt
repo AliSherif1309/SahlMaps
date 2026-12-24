@@ -970,6 +970,11 @@ class NavigationEngine(
             smoothedSpeedKmh = smoothed
             smoothed.roundToInt().coerceAtLeast(0)
         }
+        val effectiveFreeSpeedMps = if (fromSimulation) {
+            if (speedMps.isFinite() && speedMps >= 0f) speedMps else 0f
+        } else {
+            ((smoothedSpeedKmh ?: speedKmh.toFloat()) / 3.6f).coerceAtLeast(0f)
+        }
         val cur = _state.value
         val curRouteId = cur.routeId
         // Due-North (0.0f) is valid when the Location explicitly reports hasBearing == true
@@ -1024,6 +1029,8 @@ class NavigationEngine(
                     hasValidBearing = hasFreeBearing,
                     hasLocationFix = if (fromSimulation) it.hasLocationFix else true,
                     speedKmh = speedKmh,
+                    speedMps = effectiveFreeSpeedMps,
+                    lastFixElapsedNanos = fixElapsedNanos,
                     currentSpeedLimitKmh = freeLimit,
                     isOverSpeedLimit = freeOverLimit,
                     speedAlertLevel = freeLevel,
@@ -1211,52 +1218,14 @@ class NavigationEngine(
         val totalLen = snap.totalRouteLengthMeters.takeIf { it > 1.0 } ?: route.lengthMeters.toDouble().coerceAtLeast(1.0)
         val offsetScale = route.lengthMeters.toDouble() / totalLen
 
-        // GPS fix age compensation + route-snapped forward extrapolation (dead reckoning)
-        // capped cleanly at <= 1.2s / <= 30m and tapered/clamped near turns (< 15m), low speed (< 1.5 m/s), or braking.
-        val nowElapsedNanos = if (!fromSimulation) runCatching { android.os.SystemClock.elapsedRealtimeNanos() }.getOrDefault(0L) else 0L
-        val fixAgeSec = if (!fromSimulation) computeFixAgeSec(fixElapsedNanos, nowElapsedNanos) else 0.0
-        val nextStepForGuard = if (postTurnLock != null) {
-            route.steps.getOrNull((cur.currentStepIndex + 1).coerceIn(0, max(0, route.steps.lastIndex)))
-        } else {
-            activeStepBeforeSnap
-        }
-        val rawDistToNextTurnM = if (nextStepForGuard != null &&
-            nextStepForGuard.maneuver != ManeuverKind.STRAIGHT &&
-            nextStepForGuard.maneuver != ManeuverKind.DEPART
-        ) {
-            if (nextStepForGuard.routeOffsetMeters > 0) {
-                (nextStepForGuard.routeOffsetMeters - snap.distanceAlongRouteMeters * offsetScale).coerceAtLeast(0.0)
-            } else {
-                GeoMath.distanceMeters(snap.snappedPoint, nextStepForGuard.point)
-            }
-        } else null
-
-        val forwardLeadM = if (snapAligned && !fromSimulation && !spikeEval.isSuppressedSpike && fixAgeSec > 0.0) {
-            computeForwardExtrapolationMeters(
-                speedMps = effectiveSpeedMps,
-                prevSpeedMps = prevSpeedForTaper,
-                ageSec = fixAgeSec,
-                dtExtraSec = 0.0,
-                distToNextTurnMeters = rawDistToNextTurnM
-            )
-        } else 0.0
-
-        val baseAlongDist = snap.distanceAlongRouteMeters
-        val alongDist = if (forwardLeadM > 0.0) {
-            (baseAlongDist + forwardLeadM).coerceAtMost(totalLen)
-        } else {
-            baseAlongDist
-        }
-        val compensatedSample = if (forwardLeadM > 0.0) {
-            GeoMath.pointAtDistanceAlongRoute(geom, alongDist)
-        } else null
-        val snappedPos = when {
-            compensatedSample != null -> compensatedSample.first
-            snapAligned -> snap.snappedPoint
-            else -> spikeEval.effectivePoint
-        }
-        val effectiveSegIdx = compensatedSample?.second ?: snap.segmentIndex
-        val effectiveSegBearing = geom.segmentBearings.getOrNull(effectiveSegIdx)?.takeIf { it.isFinite() } ?: segBearing
+        // Keep snapped position directly on the true GPS-snapped anchor without a one-shot static
+        // fixAgeSec forward jump (which caused latency-driven overshoot & monotonic clamp stalls).
+        // Continuous velocity prediction & gentle error convergence now run per VSync frame inside
+        // ChoreographerNavLoop using (snappedPos, speedMps, lastFixElapsedNanos).
+        val alongDist = snap.distanceAlongRouteMeters
+        val snappedPos = if (snapAligned) snap.snappedPoint else spikeEval.effectivePoint
+        val effectiveSegIdx = snap.segmentIndex
+        val effectiveSegBearing = segBearing
         val scaledAlong = alongDist * offsetScale
         val remainingDist = (totalLen - alongDist).coerceAtLeast(0.0).roundToInt()
         val remainingSec = EtaMath.remainingSeconds(
@@ -1467,6 +1436,11 @@ class NavigationEngine(
             localizedArrivalSideCue(destSide)
         } else null
 
+        val emittedNavSpeedMps = if (fromSimulation) {
+            if (speedMps.isFinite() && speedMps >= 0f) speedMps else 0f
+        } else {
+            ((smoothedSpeedKmh ?: (effectiveSpeedMps * 3.6f)) / 3.6f).coerceAtLeast(0f)
+        }
         _state.update {
             // Guard against overwriting stopNavigation() or a newer route switch!
             if (it.mode != NavMode.NAVIGATING || it.routeId != curRouteId) return@update it
@@ -1478,6 +1452,8 @@ class NavigationEngine(
                 hasValidBearing = hasValidBearing || it.hasValidBearing,
                 hasLocationFix = if (fromSimulation) it.hasLocationFix else true,
                 speedKmh = speedKmh,
+                speedMps = emittedNavSpeedMps,
+                lastFixElapsedNanos = fixElapsedNanos,
                 currentSpeedLimitKmh = if (isCarMode) speedLimit else null,
                 isOverSpeedLimit = if (isCarMode) overLimit else false,
                 speedAlertLevel = if (isCarMode) speedLevel else SpeedAlertLevel.NORMAL,

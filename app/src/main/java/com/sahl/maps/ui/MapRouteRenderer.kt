@@ -34,6 +34,7 @@ import com.sahl.maps.data.RoutePlan
 import com.sahl.maps.data.SahlMapStyles
 import com.sahl.maps.data.TrafficSection
 import com.sahl.maps.nav.AlternativeRoutePolicy
+import com.sahl.maps.nav.FreeDriveCameraPolicy
 import com.sahl.maps.nav.GeoMath
 import org.maplibre.android.maps.Style
 import org.maplibre.android.style.expressions.Expression
@@ -47,6 +48,7 @@ import org.maplibre.android.style.layers.Property
 import org.maplibre.android.style.layers.PropertyFactory.*
 import org.maplibre.android.style.layers.SymbolLayer
 import org.maplibre.android.style.layers.TransitionOptions
+import org.maplibre.android.style.sources.GeoJsonOptions
 import org.maplibre.android.style.sources.GeoJsonSource
 import org.maplibre.android.style.sources.Source
 import org.maplibre.geojson.Feature
@@ -521,6 +523,12 @@ object MapRouteRenderer {
         var lastTrimmedSegIdx: Int = -1
         var lastTrimmedAlongM: Double = -1.0
         var lastTrimTimeMs: Long = 0L
+        var baseRouteStartAlongM: Double = 0.0
+        var baseRouteLengthM: Double = 0.0
+        var activeTrafficSpans: List<TrafficGradientSpan> = emptyList()
+        var lastGradientAlongM: Double = -1.0
+        var lastGradientProgressFrac: Double = 0.0
+        var lastStructuralTrimTimeMs: Long = 0L
         var lastTrafficSig: String = ""
         var lastPuckConfigSig: String = ""
         var lastIncidentsSig: Int = 0
@@ -638,21 +646,57 @@ object MapRouteRenderer {
     )
 
     /**
-     * Builds a MapLibre `line-gradient` expression with strictly ascending stops in [0.0, 1.0]
-     * rendering traversed route `[0..progressFrac]` transparent and remaining route colored
-     * by 4-band traffic severity.
+     * Converts smoothed-polyline [RouteTrafficSpan]s into normalized `[0..1]` fractions relative to
+     * the currently uploaded `SRC_ROUTE_BASE` slice starting at [baseStartAlongM].
+     */
+    internal fun buildTrafficGradientSpans(
+        cumulativeDistances: DoubleArray,
+        trafficSections: List<RouteTrafficSpan>,
+        baseStartAlongM: Double
+    ): List<TrafficGradientSpan> {
+        if (cumulativeDistances.size < 2 || trafficSections.isEmpty()) return emptyList()
+        val totalLen = cumulativeDistances.last()
+        val remainingLen = (totalLen - baseStartAlongM).coerceAtLeast(1.0)
+        val maxIdx = cumulativeDistances.lastIndex
+        val out = ArrayList<TrafficGradientSpan>(trafficSections.size)
+        for (sec in trafficSections) {
+            if (sec.level == CongestionLevel.CLEAR) continue
+            val sDist = cumulativeDistances[sec.startIdx.coerceIn(0, maxIdx)]
+            val eDist = cumulativeDistances[sec.endIdx.coerceIn(0, maxIdx)]
+            if (eDist <= baseStartAlongM) continue
+            val sFrac = ((sDist - baseStartAlongM) / remainingLen).coerceIn(0.0, 1.0)
+            val eFrac = ((eDist - baseStartAlongM) / remainingLen).coerceIn(sFrac, 1.0)
+            if (eFrac - sFrac >= 0.0002) {
+                out.add(TrafficGradientSpan(sFrac, eFrac, sec.level))
+            }
+        }
+        return out
+    }
+
+    /**
+     * Builds a MapLibre `line-gradient` expression with strictly ascending stops in 0.0..1.0
+     * rendering traversed route 0..progressFrac transparent and remaining route colored
+     * by 4-band traffic severity (preserving clear emerald + moderate/slow/heavy traffic bands).
      */
     internal fun buildRouteGradientExpression(
         progressFrac: Double,
         trafficSpans: List<TrafficGradientSpan>,
-        clearColorHex: String = "#10B981"
+        clearColorHex: String = NIGHT_ROUTE_CLEAR_COLOR,
+        isDark: Boolean = true
     ): Expression {
-        val p = progressFrac.coerceIn(0.0, 0.9999)
+        val p = progressFrac.coerceIn(0.0, 0.9998)
+        val (modHex, slowHex, heavyHex) = routeTrafficColors(isDark)
         val stops = ArrayList<Pair<Double, Expression>>()
         val transparent = Expression.rgba(0, 0, 0, 0.0)
         fun colorExpr(hex: String): Expression {
             val c = Color.parseColor(hex)
             return Expression.rgba(Color.red(c), Color.green(c), Color.blue(c), 1.0)
+        }
+        fun colorForLevel(level: CongestionLevel): Expression = when (level) {
+            CongestionLevel.MODERATE -> colorExpr(modHex)
+            CongestionLevel.SLOW -> colorExpr(slowHex)
+            CongestionLevel.HEAVY -> colorExpr(heavyHex)
+            CongestionLevel.CLEAR -> colorExpr(clearColorHex)
         }
         fun addStop(pos: Double, expr: Expression) {
             val clamped = pos.coerceIn(0.0, 1.0)
@@ -660,35 +704,109 @@ object MapRouteRenderer {
             val safe = if (clamped <= last) (last + 0.00001).coerceAtMost(1.0) else clamped
             if (safe > last) stops.add(safe to expr)
         }
+
         val clearExpr = colorExpr(clearColorHex)
+        val sortedSpans = trafficSpans
+            .filter { it.level != CongestionLevel.CLEAR && it.endFrac > p + 0.0001 }
+            .sortedBy { it.startFrac }
+
+        // If the current progress sits directly inside a traffic span, transition straight from
+        // transparent to that traffic band color with zero emerald flash at the vehicle bumper.
+        val activeAtP = sortedSpans.firstOrNull { it.startFrac <= p + 0.0001 && it.endFrac > p + 0.0001 }
+        val startExpr = activeAtP?.let { colorForLevel(it.level) } ?: clearExpr
+
         if (p > 0.0001) {
             addStop(0.0, transparent)
             addStop((p - 0.00005).coerceAtLeast(0.00001), transparent)
-            addStop(p, clearExpr)
+            addStop(p, startExpr)
         } else {
-            addStop(0.0, clearExpr)
+            addStop(0.0, startExpr)
         }
-        for (span in trafficSpans.sortedBy { it.startFrac }) {
-            if (span.level == CongestionLevel.CLEAR) continue
-            val s = span.startFrac.coerceAtLeast(p)
+
+        var cursor = p
+        for (span in sortedSpans) {
+            val s = maxOf(span.startFrac, cursor)
             val e = span.endFrac.coerceIn(s, 1.0)
             if (e - s < 0.0002) continue
-            val hex = when (span.level) {
-                CongestionLevel.MODERATE -> NIGHT_ROUTE_MOD_COLOR
-                CongestionLevel.SLOW -> NIGHT_ROUTE_SLOW_COLOR
-                CongestionLevel.HEAVY -> NIGHT_ROUTE_HEAVY_COLOR
-                CongestionLevel.CLEAR -> continue
+            val cExpr = colorForLevel(span.level)
+            if (s > cursor + 0.00015) {
+                addStop((s - 0.00005).coerceAtLeast(cursor + 0.00001), clearExpr)
             }
-            val cExpr = colorExpr(hex)
             addStop(s, cExpr)
             addStop(e, cExpr)
-            if (e < 0.9998) addStop((e + 0.0001).coerceAtMost(1.0), clearExpr)
+            cursor = e
+            if (e < 0.9997) {
+                addStop((e + 0.0001).coerceAtMost(1.0), clearExpr)
+            }
         }
         if (stops.size < 2 || stops.last().first < 1.0) {
             addStop(1.0, clearExpr)
         }
         val exprStops = stops.map { (pos, col) -> Expression.stop(pos, col) }.toTypedArray()
         return Expression.interpolate(Expression.linear(), Expression.lineProgress(), *exprStops)
+    }
+
+    /**
+     * Builds a single-color GPU trim `line-gradient` expression (0..progressFrac transparent,
+     * progressFrac..1.0 solid [colorHex] at [alpha]) for route casing, shadow, glow, and sheen.
+     */
+    internal fun buildSolidTrimGradientExpression(
+        progressFrac: Double,
+        colorHex: String,
+        alpha: Double = 1.0
+    ): Expression {
+        val p = progressFrac.coerceIn(0.0, 0.9998)
+        val c = Color.parseColor(colorHex)
+        val solid = Expression.rgba(Color.red(c), Color.green(c), Color.blue(c), alpha.coerceIn(0.0, 1.0))
+        val transparent = Expression.rgba(0, 0, 0, 0.0)
+        return if (p > 0.0001) {
+            val pre = (p - 0.00005).coerceAtLeast(0.00001)
+            Expression.interpolate(
+                Expression.linear(),
+                Expression.lineProgress(),
+                Expression.stop(0.0, transparent),
+                Expression.stop(pre, transparent),
+                Expression.stop(p, solid),
+                Expression.stop(1.0, solid)
+            )
+        } else {
+            Expression.interpolate(
+                Expression.linear(),
+                Expression.lineProgress(),
+                Expression.stop(0.0, solid),
+                Expression.stop(1.0, solid)
+            )
+        }
+    }
+
+    private fun applyRouteTrimGradients(
+        style: Style,
+        progressFrac: Double,
+        trafficSpans: List<TrafficGradientSpan>,
+        isDark: Boolean,
+        includeTrafficInCore: Boolean
+    ) {
+        val clearHex = if (isDark) NIGHT_ROUTE_CLEAR_COLOR else DAY_ROUTE_CLEAR_COLOR
+        val casingHex = if (isDark) NIGHT_ROUTE_CASING_COLOR else DAY_ROUTE_CASING_COLOR
+        val shadowHex = if (isDark) "#030C09" else "#053328"
+        val glowHex = if (isDark) "#10B981" else DAY_ROUTE_CLEAR_COLOR
+        val coreSpans = if (includeTrafficInCore) trafficSpans else emptyList()
+
+        style.getLayerAs<LineLayer>(LYR_ROUTE_CLEAR)?.setProperties(
+            lineGradient(buildRouteGradientExpression(progressFrac, coreSpans, clearHex, isDark))
+        )
+        style.getLayerAs<LineLayer>(LYR_ROUTE_CASING)?.setProperties(
+            lineGradient(buildSolidTrimGradientExpression(progressFrac, casingHex))
+        )
+        style.getLayerAs<LineLayer>(LYR_ROUTE_SHADOW)?.setProperties(
+            lineGradient(buildSolidTrimGradientExpression(progressFrac, shadowHex))
+        )
+        style.getLayerAs<LineLayer>(LYR_ROUTE_GLOW)?.setProperties(
+            lineGradient(buildSolidTrimGradientExpression(progressFrac, glowHex))
+        )
+        style.getLayerAs<LineLayer>(LYR_ROUTE_SHEEN)?.setProperties(
+            lineGradient(buildSolidTrimGradientExpression(progressFrac, "#FFFFFF"))
+        )
     }
 
     internal data class SmoothedRoute(
@@ -890,6 +1008,30 @@ object MapRouteRenderer {
         } else {
             points.subList(s, e + 1)
         }
+    }
+
+    /**
+     * Samples a continuous C1-smooth tangent bearing along [geom] at [distanceMeters] by taking
+     * a sliding symmetric chord (`±lookWindowM/2`) on the 2-pass Chaikin-smoothed polyline.
+     * Eliminates discrete `segmentBearings[segIdx]` heading kicks at polyline vertices.
+     */
+    internal fun sampleSplineTangentBearing(
+        geom: com.sahl.maps.nav.PrecomputedRouteGeometry,
+        distanceMeters: Double,
+        lookWindowM: Double = 6.0
+    ): Float? {
+        if (geom.points.size < 2 || geom.totalLengthMeters < 0.5 || !distanceMeters.isFinite()) return null
+        val d = distanceMeters.coerceIn(0.0, geom.totalLengthMeters)
+        val half = (lookWindowM * 0.5).coerceAtLeast(1.0)
+        val dBack = (d - half).coerceAtLeast(0.0)
+        val dFwd = (d + half).coerceAtMost(geom.totalLengthMeters)
+        val pBack = GeoMath.pointAtDistanceAlongRoute(geom, dBack)?.first ?: return null
+        val pFwd = GeoMath.pointAtDistanceAlongRoute(geom, dFwd)?.first ?: return null
+        if (GeoMath.distanceMeters(pBack, pFwd) < 0.25) {
+            val seg = GeoMath.pointAtDistanceAlongRoute(geom, d)?.second ?: 0
+            return geom.segmentBearings.getOrNull(seg)?.takeIf { it.isFinite() }
+        }
+        return GeoMath.bearingDegrees(pBack, pFwd)
     }
 
     internal fun computePredictiveBearing(
@@ -2603,7 +2745,7 @@ object MapRouteRenderer {
             addSourceIfMissing(style, GeoJsonSource(SRC_ALT_ROUTES))
             addSourceIfMissing(style, GeoJsonSource(SRC_ALT_FORK_DOTS))
             addSourceIfMissing(style, GeoJsonSource(SRC_ROUTE_TRAVERSED))
-            addSourceIfMissing(style, GeoJsonSource(SRC_ROUTE_BASE))
+            addSourceIfMissing(style, GeoJsonSource(SRC_ROUTE_BASE, GeoJsonOptions().withLineMetrics(true)))
             addSourceIfMissing(style, GeoJsonSource(SRC_ROUTE_TRAFFIC_MOD))
             addSourceIfMissing(style, GeoJsonSource(SRC_ROUTE_TRAFFIC_SLOW))
             addSourceIfMissing(style, GeoJsonSource(SRC_ROUTE_TRAFFIC_HEAVY))
@@ -3020,8 +3162,12 @@ object MapRouteRenderer {
     ) {
         if (!point.lat.isFinite() || !point.lon.isFinite()) return
         runOnMainIfLoaded(style) {
-            ensureLayers(style)
-            val src = style.getSourceAs<GeoJsonSource>(SRC_USER) ?: return@runOnMainIfLoaded
+            // Avoid redundant per-frame ensureLayers() layer-list scans at 60 FPS;
+            // only bootstrap if SRC_USER is genuinely missing (e.g. cold style load).
+            val src = style.getSourceAs<GeoJsonSource>(SRC_USER) ?: run {
+                ensureLayers(style)
+                style.getSourceAs<GeoJsonSource>(SRC_USER)
+            } ?: return@runOnMainIfLoaded
             val safeBearing = if (bearingDeg.isFinite()) bearingDeg else 0f
             val safeAcc = if (accuracyMeters.isFinite()) accuracyMeters else 15f
             val clampedAcc = safeAcc.coerceIn(6f, 45f)
@@ -3074,6 +3220,9 @@ object MapRouteRenderer {
     internal const val TRIM_MIN_MOVE_M = 2.0
     internal const val TRIM_FAST_MOVE_M = 4.0
     internal const val TRIM_MIN_INTERVAL_MS = 100L
+    internal const val GRADIENT_TRIM_MIN_MOVE_M = 0.75
+    internal const val STRUCTURAL_TRIM_MIN_MOVE_M = 50.0
+    internal const val STRUCTURAL_TRIM_MIN_INTERVAL_MS = 2_000L
     internal const val TURN_ARROW_HIDE_HYSTERESIS_M = 20
     internal const val TURN_ARROW_LARGE_ENTER_M = 120
     internal const val TURN_ARROW_LARGE_EXIT_M = 135
@@ -3317,6 +3466,15 @@ object MapRouteRenderer {
                 style.getLayerAs<LineLayer>(LYR_ROUTE_HEAVY)?.setProperties(lineColor(heavyColor))
                 style.getLayerAs<LineLayer>(LYR_ROUTE_SHEEN)?.setProperties(lineColor("#FFFFFF"), lineOpacity(0.42f))
             }
+            if (st.routeCache != null) {
+                applyRouteTrimGradients(
+                    style = style,
+                    progressFrac = st.lastGradientProgressFrac,
+                    trafficSpans = st.activeTrafficSpans,
+                    isDark = isDark,
+                    includeTrafficInCore = st.lastRouteIsNav
+                )
+            }
         }
     }
 
@@ -3352,6 +3510,12 @@ object MapRouteRenderer {
             st.lastTrimmedSegIdx = -1
             st.lastTrimmedAlongM = -1.0
             st.lastTrimTimeMs = 0L
+            st.baseRouteStartAlongM = 0.0
+            st.baseRouteLengthM = 0.0
+            st.activeTrafficSpans = emptyList()
+            st.lastGradientAlongM = -1.0
+            st.lastGradientProgressFrac = 0.0
+            st.lastStructuralTrimTimeMs = 0L
             st.lastTrafficSig = ""
             st.routeCache = null
             st.lastAltPillsSig = ""
@@ -3440,20 +3604,10 @@ object MapRouteRenderer {
                     splitSeg = proj?.segmentIndex ?: mappedIdx
                     splitGeo = proj?.projected
                 }
-                val bands = buildTrimmedTrafficBands(
-                    smoothedPoints = updatedCache.smoothedPoints,
+                val updatedSpans = buildTrafficGradientSpans(
+                    cumulativeDistances = updatedCache.smoothedCumulativeDistances,
                     trafficSections = updatedCache.trafficSections,
-                    splitSegmentIndex = splitSeg,
-                    splitPoint = splitGeo
-                )
-                val modCollection = FeatureCollection.fromFeatures(
-                    bands.moderate.map { pts -> Feature.fromGeometry(LineString.fromLngLats(pts.map { Point.fromLngLat(it.lon, it.lat) })) }
-                )
-                val slowCollection = FeatureCollection.fromFeatures(
-                    bands.slow.map { pts -> Feature.fromGeometry(LineString.fromLngLats(pts.map { Point.fromLngLat(it.lon, it.lat) })) }
-                )
-                val heavyCollection = FeatureCollection.fromFeatures(
-                    bands.heavy.map { pts -> Feature.fromGeometry(LineString.fromLngLats(pts.map { Point.fromLngLat(it.lon, it.lat) })) }
+                    baseStartAlongM = st.baseRouteStartAlongM
                 )
                 val altPair = if (shouldRefreshAlts) {
                     buildAltRouteFeatureCollection(
@@ -3472,10 +3626,20 @@ object MapRouteRenderer {
                         st.lastAltClippedSig = altPair.second
                         style.getSourceAs<GeoJsonSource>(SRC_ALT_ROUTES)?.setGeoJson(altPair.first)
                     }
-                    st.lastTrafficSig = bands.signature
-                    style.getSourceAs<GeoJsonSource>(SRC_ROUTE_TRAFFIC_MOD)?.setGeoJson(modCollection)
-                    style.getSourceAs<GeoJsonSource>(SRC_ROUTE_TRAFFIC_SLOW)?.setGeoJson(slowCollection)
-                    style.getSourceAs<GeoJsonSource>(SRC_ROUTE_TRAFFIC_HEAVY)?.setGeoJson(heavyCollection)
+                    st.activeTrafficSpans = updatedSpans
+                    st.lastTrafficSig = trafficKey
+                    // Merge fresh traffic colors directly into the GPU line-gradient on LYR_ROUTE_CLEAR
+                    // while preserving the current passed-route progress prefix.
+                    applyRouteTrimGradients(
+                        style = style,
+                        progressFrac = st.lastGradientProgressFrac,
+                        trafficSpans = updatedSpans,
+                        isDark = isDark,
+                        includeTrafficInCore = true
+                    )
+                    style.getSourceAs<GeoJsonSource>(SRC_ROUTE_TRAFFIC_MOD)?.setGeoJson(emptyFeatureCollection)
+                    style.getSourceAs<GeoJsonSource>(SRC_ROUTE_TRAFFIC_SLOW)?.setGeoJson(emptyFeatureCollection)
+                    style.getSourceAs<GeoJsonSource>(SRC_ROUTE_TRAFFIC_HEAVY)?.setGeoJson(emptyFeatureCollection)
                 }
             }
             return
@@ -3524,6 +3688,12 @@ object MapRouteRenderer {
             st.lastTrimmedSegIdx = -1
             st.lastTrimmedAlongM = -1.0
             st.lastTrimTimeMs = 0L
+            st.baseRouteStartAlongM = 0.0
+            st.baseRouteLengthM = 0.0
+            st.activeTrafficSpans = emptyList()
+            st.lastGradientAlongM = -1.0
+            st.lastGradientProgressFrac = 0.0
+            st.lastStructuralTrimTimeMs = 0L
             st.lastTrafficSig = ""
         }
 
@@ -3589,8 +3759,14 @@ object MapRouteRenderer {
             val initialAlongM = if (proj != null) {
                 computeAlongDistance(cache.smoothedPoints, cache.smoothedCumulativeDistances, proj.segmentIndex, proj.projected)
             } else {
-                -1.0
+                0.0
             }
+            val totalSmoothedLen = cache.smoothedCumulativeDistances.lastOrNull() ?: 0.0
+            val initialTrafficSpans = buildTrafficGradientSpans(
+                cumulativeDistances = cache.smoothedCumulativeDistances,
+                trafficSections = cache.trafficSections,
+                baseStartAlongM = initialAlongM
+            )
 
             runOnMainIfLoaded(style) {
                 ensureLayers(style)
@@ -3604,9 +3780,30 @@ object MapRouteRenderer {
                 } else {
                     baseSrc?.setGeoJson(emptyFeatureCollection)
                 }
-                style.getSourceAs<GeoJsonSource>(SRC_ROUTE_TRAFFIC_MOD)?.setGeoJson(modCollection)
-                style.getSourceAs<GeoJsonSource>(SRC_ROUTE_TRAFFIC_SLOW)?.setGeoJson(slowCollection)
-                style.getSourceAs<GeoJsonSource>(SRC_ROUTE_TRAFFIC_HEAVY)?.setGeoJson(heavyCollection)
+                st.baseRouteStartAlongM = initialAlongM
+                st.baseRouteLengthM = (totalSmoothedLen - initialAlongM).coerceAtLeast(1.0)
+                st.activeTrafficSpans = initialTrafficSpans
+                st.lastGradientAlongM = initialAlongM
+                st.lastGradientProgressFrac = 0.0
+                st.lastStructuralTrimTimeMs = SystemClock.uptimeMillis()
+                applyRouteTrimGradients(
+                    style = style,
+                    progressFrac = 0.0,
+                    trafficSpans = initialTrafficSpans,
+                    isDark = isDark,
+                    includeTrafficInCore = isNav
+                )
+                if (isNav) {
+                    // Active nav renders clear + moderate/slow/heavy traffic bands via GPU line-gradient
+                    // on LYR_ROUTE_CLEAR so passed traffic never leaves an untrimmed tail behind the car.
+                    style.getSourceAs<GeoJsonSource>(SRC_ROUTE_TRAFFIC_MOD)?.setGeoJson(emptyFeatureCollection)
+                    style.getSourceAs<GeoJsonSource>(SRC_ROUTE_TRAFFIC_SLOW)?.setGeoJson(emptyFeatureCollection)
+                    style.getSourceAs<GeoJsonSource>(SRC_ROUTE_TRAFFIC_HEAVY)?.setGeoJson(emptyFeatureCollection)
+                } else {
+                    style.getSourceAs<GeoJsonSource>(SRC_ROUTE_TRAFFIC_MOD)?.setGeoJson(modCollection)
+                    style.getSourceAs<GeoJsonSource>(SRC_ROUTE_TRAFFIC_SLOW)?.setGeoJson(slowCollection)
+                    style.getSourceAs<GeoJsonSource>(SRC_ROUTE_TRAFFIC_HEAVY)?.setGeoJson(heavyCollection)
+                }
                 style.getSourceAs<GeoJsonSource>(SRC_DEST)?.setGeoJson(destFeature)
                 if (proj != null) {
                     st.lastTrimmedLat = proj.projected.lat
@@ -3623,7 +3820,8 @@ object MapRouteRenderer {
     fun trimActiveRouteToPoint(
         style: Style,
         point: GeoPoint,
-        hintSegmentIndex: Int = 0
+        hintSegmentIndex: Int = 0,
+        knownAlongMeters: Double = Double.NaN
     ) {
         if (!point.lat.isFinite() || !point.lon.isFinite() || !style.isFullyLoaded) return
         val st = stateFor(style)
@@ -3631,38 +3829,68 @@ object MapRouteRenderer {
         if (cache.smoothedPoints.size < 2) return
 
         val nowMs = SystemClock.uptimeMillis()
-        if (st.lastTrimmedLat.isFinite() && st.lastTrimmedLon.isFinite()) {
-            val movedM = GeoMath.distanceMeters(GeoPoint(st.lastTrimmedLat, st.lastTrimmedLon), point)
-            if (movedM < TRIM_MIN_MOVE_M || (movedM < TRIM_FAST_MOVE_M && (nowMs - st.lastTrimTimeMs) < TRIM_MIN_INTERVAL_MS)) {
-                return
-            }
+        val mappedHint = if (cache.origToSmoothed.isNotEmpty()) {
+            val clamped = hintSegmentIndex.coerceIn(0, cache.origToSmoothed.lastIndex)
+            cache.origToSmoothed[clamped]
+        } else {
+            hintSegmentIndex
+        }
+        val effectiveHint = if (st.lastTrimmedSegIdx >= 0) {
+            maxOf(mappedHint, st.lastTrimmedSegIdx)
+        } else {
+            mappedHint
+        }
+
+        // Fast GPU line-gradient path: zero LineString allocations and zero background GeoJSON
+        // worker-thread churn. Preserves all clear/moderate/slow/heavy traffic bands seamlessly.
+        val nextAlongM: Double
+        var cachedProj: SegmentProjection? = null
+        if (knownAlongMeters.isFinite() && knownAlongMeters >= 0.0) {
+            nextAlongM = knownAlongMeters.coerceIn(0.0, cache.smoothedCumulativeDistances.lastOrNull() ?: knownAlongMeters)
+        } else {
+            val proj = projectOntoPolyline(cache.smoothedPoints, point, effectiveHint) ?: return
+            cachedProj = proj
+            nextAlongM = computeAlongDistance(cache.smoothedPoints, cache.smoothedCumulativeDistances, proj.segmentIndex, proj.projected)
+        }
+
+        if (st.lastGradientAlongM >= 0.0 && nextAlongM < st.lastGradientAlongM) {
+            return
+        }
+        val movedSinceGradM = if (st.lastGradientAlongM >= 0.0) nextAlongM - st.lastGradientAlongM else Double.MAX_VALUE
+        if (movedSinceGradM >= GRADIENT_TRIM_MIN_MOVE_M && st.baseRouteLengthM > 1.0) {
+            val progressFrac = ((nextAlongM - st.baseRouteStartAlongM) / st.baseRouteLengthM).coerceIn(0.0, 0.9998)
+            st.lastGradientAlongM = nextAlongM
+            st.lastGradientProgressFrac = progressFrac
+            val isDark = st.lastRouteThemeIsDark ?: true
+            applyRouteTrimGradients(
+                style = style,
+                progressFrac = progressFrac,
+                trafficSpans = st.activeTrafficSpans,
+                isDark = isDark,
+                includeTrafficInCore = true
+            )
+        }
+
+        // Infrequent structural GeoJSON trim (>= 50m AND >= 2s) keeps chevron symbols clean behind
+        // the car and maintains high line-progress precision on long highway trips without 100ms churn.
+        val movedSinceBaseM = nextAlongM - st.baseRouteStartAlongM
+        val elapsedSinceStructMs = nowMs - st.lastStructuralTrimTimeMs
+        if (movedSinceBaseM < STRUCTURAL_TRIM_MIN_MOVE_M || elapsedSinceStructMs < STRUCTURAL_TRIM_MIN_INTERVAL_MS) {
+            return
         }
 
         val jobRouteKey = cache.key
         st.trimJob?.cancel()
         st.trimJob = computeScope.launch {
-            val mappedHint = if (cache.origToSmoothed.isNotEmpty()) {
-                val clamped = hintSegmentIndex.coerceIn(0, cache.origToSmoothed.lastIndex)
-                cache.origToSmoothed[clamped]
-            } else {
-                hintSegmentIndex
-            }
-            val effectiveHint = if (st.lastTrimmedSegIdx >= 0) {
-                maxOf(mappedHint, st.lastTrimmedSegIdx)
-            } else {
-                mappedHint
-            }
-
-            val proj = projectOntoPolyline(cache.smoothedPoints, point, effectiveHint) ?: return@launch
+            val proj = cachedProj ?: projectOntoPolyline(cache.smoothedPoints, point, effectiveHint) ?: return@launch
             val segIdx = proj.segmentIndex
             val splitGeo = proj.projected
-            val nextAlongM = computeAlongDistance(cache.smoothedPoints, cache.smoothedCumulativeDistances, segIdx, splitGeo)
+            val structAlongM = computeAlongDistance(cache.smoothedPoints, cache.smoothedCumulativeDistances, segIdx, splitGeo)
             val elapsedMs = nowMs - st.lastTrimTimeMs
 
-            // Strictly monotonic forward trim: never pull route vertex-0 backward on GPS jitter.
             if (!shouldAdvanceTrim(
                     elapsedMs = elapsedMs,
-                    nextAlongM = nextAlongM,
+                    nextAlongM = structAlongM,
                     lastAlongM = st.lastTrimmedAlongM,
                     nextSegIdx = segIdx,
                     lastSegIdx = st.lastTrimmedSegIdx
@@ -3676,63 +3904,38 @@ object MapRouteRenderer {
             val aheadFeature = Feature.fromGeometry(
                 LineString.fromLngLats(remaining.map { Point.fromLngLat(it.lon, it.lat) })
             )
-
-            // Only rebuild/resubmit traffic overlays when the split point actually intersects a
-            // traffic section, the set of active sections ahead changes, or stale traffic needs clearing.
-            var modCollection: FeatureCollection? = null
-            var slowCollection: FeatureCollection? = null
-            var heavyCollection: FeatureCollection? = null
-            var nextTrafficSig = st.lastTrafficSig
-            if (cache.trafficSections.isNotEmpty()) {
-                val sigBuilder = StringBuilder()
-                var splitInsideTraffic = false
-                for (sec in cache.trafficSections) {
-                    if (sec.endIdx <= segIdx) continue
-                    if (sec.startIdx <= segIdx) splitInsideTraffic = true
-                    val activeStart = if (sec.startIdx <= segIdx) segIdx else sec.startIdx
-                    sigBuilder.append(sec.level.ordinal).append(':').append(activeStart).append('-').append(sec.endIdx).append(';')
-                }
-                nextTrafficSig = sigBuilder.toString()
-                if (splitInsideTraffic || nextTrafficSig != st.lastTrafficSig) {
-                    val bands = buildTrimmedTrafficBands(
-                        smoothedPoints = cache.smoothedPoints,
-                        trafficSections = cache.trafficSections,
-                        splitSegmentIndex = segIdx,
-                        splitPoint = splitGeo
-                    )
-                    nextTrafficSig = bands.signature
-                    modCollection = FeatureCollection.fromFeatures(
-                        bands.moderate.map { pts -> Feature.fromGeometry(LineString.fromLngLats(pts.map { Point.fromLngLat(it.lon, it.lat) })) }
-                    )
-                    slowCollection = FeatureCollection.fromFeatures(
-                        bands.slow.map { pts -> Feature.fromGeometry(LineString.fromLngLats(pts.map { Point.fromLngLat(it.lon, it.lat) })) }
-                    )
-                    heavyCollection = FeatureCollection.fromFeatures(
-                        bands.heavy.map { pts -> Feature.fromGeometry(LineString.fromLngLats(pts.map { Point.fromLngLat(it.lon, it.lat) })) }
-                    )
-                }
-            } else if (st.lastTrafficSig.isNotEmpty()) {
-                nextTrafficSig = ""
-                modCollection = emptyFeatureCollection
-                slowCollection = emptyFeatureCollection
-                heavyCollection = emptyFeatureCollection
-            }
+            val totalSmoothedLen = cache.smoothedCumulativeDistances.lastOrNull() ?: structAlongM
+            val newBaseLen = (totalSmoothedLen - structAlongM).coerceAtLeast(1.0)
+            val nextSpans = buildTrafficGradientSpans(
+                cumulativeDistances = cache.smoothedCumulativeDistances,
+                trafficSections = cache.trafficSections,
+                baseStartAlongM = structAlongM
+            )
 
             runOnMainIfLoaded(style) {
                 if (st.lastRouteKey != jobRouteKey) return@runOnMainIfLoaded
-                if (st.lastTrimmedAlongM >= 0.0 && nextAlongM < st.lastTrimmedAlongM) return@runOnMainIfLoaded
+                if (st.lastTrimmedAlongM >= 0.0 && structAlongM < st.lastTrimmedAlongM) return@runOnMainIfLoaded
+                val applyNow = SystemClock.uptimeMillis()
                 st.lastTrimmedLat = splitGeo.lat
                 st.lastTrimmedLon = splitGeo.lon
                 st.lastTrimmedSegIdx = segIdx
-                st.lastTrimmedAlongM = nextAlongM
-                st.lastTrimTimeMs = SystemClock.uptimeMillis()
+                st.lastTrimmedAlongM = structAlongM
+                st.lastTrimTimeMs = applyNow
+                st.lastStructuralTrimTimeMs = applyNow
+                st.baseRouteStartAlongM = structAlongM
+                st.baseRouteLengthM = newBaseLen
+                st.activeTrafficSpans = nextSpans
+                val curAlong = maxOf(structAlongM, st.lastGradientAlongM)
+                val recalcFrac = ((curAlong - structAlongM) / newBaseLen).coerceIn(0.0, 0.9998)
+                st.lastGradientProgressFrac = recalcFrac
                 style.getSourceAs<GeoJsonSource>(SRC_ROUTE_BASE)?.setGeoJson(aheadFeature)
-                if (modCollection != null && slowCollection != null && heavyCollection != null) {
-                    st.lastTrafficSig = nextTrafficSig
-                    style.getSourceAs<GeoJsonSource>(SRC_ROUTE_TRAFFIC_MOD)?.setGeoJson(modCollection)
-                    style.getSourceAs<GeoJsonSource>(SRC_ROUTE_TRAFFIC_SLOW)?.setGeoJson(slowCollection)
-                    style.getSourceAs<GeoJsonSource>(SRC_ROUTE_TRAFFIC_HEAVY)?.setGeoJson(heavyCollection)
-                }
+                applyRouteTrimGradients(
+                    style = style,
+                    progressFrac = recalcFrac,
+                    trafficSpans = nextSpans,
+                    isDark = st.lastRouteThemeIsDark ?: true,
+                    includeTrafficInCore = true
+                )
             }
         }
     }
@@ -4085,18 +4288,22 @@ class SmoothPuckAnimator(
 }
 
 /**
- * Pure-JVM battery & adaptive frame-rate throttle policy shared between Phone and Android Auto
- * ChoreographerNavLoop instances:
- * - Stopped/parked (`speed < 1.5 m/s`, ~5.4 km/h): 0 FPS idle (render on-demand only).
- * - Straight cruise: 24 FPS (`41ms` interval — cuts GPU power ~55% vs 60fps while staying smooth).
- * - Active turn, `< 150m` to maneuver, or camera swoop: temporarily boosts to 30 FPS (`33ms`),
- *   then drops cleanly back to 24 FPS cruise.
+ * Pure-JVM VSync-aligned frame pacing & stationary battery-sleep policy shared between Phone
+ * and Android Auto ChoreographerNavLoop instances:
+ * - Stopped/parked (`speed < 1.5 m/s`, ~5.4 km/h) and settled: 0 FPS idle (render on-demand only).
+ * - Phone moving: VSync-aligned 60 FPS (`16ms` nominal, `14.5ms` nanos tolerance so 60Hz/120Hz
+ *   displays never skip a VSync frame).
+ * - Android Auto moving: VSync-aligned 30 FPS straight cruise (`33ms` nominal, `30ms` nanos
+ *   tolerance — zero 3:2 pull-down judder against AA's 30/60Hz H.264 encoder), boosting cleanly
+ *   to VSync-aligned 60 FPS (`16ms`) during active turns, `< 150m` maneuvers, or camera swoops.
  */
 object NavFrameThrottlePolicy {
-    const val PHONE_MIN_FRAME_INTERVAL_MS = 41L // 24 FPS straight cruise
-    const val CAR_MIN_FRAME_INTERVAL_MS = 41L   // 24 FPS straight cruise
-    const val PHONE_ACTIVE_MOTION_INTERVAL_MS = 33L // 30 FPS active turn / < 150m / swoop
-    const val CAR_ACTIVE_MOTION_INTERVAL_MS = 33L   // 30 FPS active turn / < 150m / swoop
+    const val PHONE_MIN_FRAME_INTERVAL_MS = 16L // 60 FPS VSync-aligned on Phone
+    const val CAR_MIN_FRAME_INTERVAL_MS = 33L   // 30 FPS VSync-aligned cruise on Android Auto
+    const val PHONE_ACTIVE_MOTION_INTERVAL_MS = 16L // 60 FPS active motion on Phone
+    const val CAR_ACTIVE_MOTION_INTERVAL_MS = 16L   // 60 FPS active turn / < 150m / swoop on AA
+    const val VSYNC_TOLERANCE_60FPS_NS = 14_500_000L // 14.5 ms -> never skips 16.67ms VSync
+    const val VSYNC_TOLERANCE_30FPS_NS = 30_000_000L // 30.0 ms -> never slips 33.33ms to 50ms
     const val TURN_BOOST_BEARING_RATE_DEG_PER_SEC = 4.0f
     const val TURN_BOOST_BEARING_DELTA_DEG = 2.0f
     const val TURN_BOOST_DISTANCE_TO_STEP_M = 150
@@ -4134,6 +4341,20 @@ object NavFrameThrottlePolicy {
         return elapsedMsSinceLastDispatch >= minIntervalMs
     }
 
+    /**
+     * VSync-aligned nanosecond dispatch gate eliminating integer-millisecond phase truncation
+     * and 3:2 pull-down judder on 60Hz/120Hz phones and Android Auto surfaces.
+     */
+    fun shouldDispatchFrameNanos(elapsedNanosSinceLastDispatch: Long, minIntervalMs: Long): Boolean {
+        if (elapsedNanosSinceLastDispatch < 0L) return true
+        val thresholdNs = when {
+            minIntervalMs <= PHONE_MIN_FRAME_INTERVAL_MS -> VSYNC_TOLERANCE_60FPS_NS
+            minIntervalMs <= CAR_MIN_FRAME_INTERVAL_MS -> VSYNC_TOLERANCE_30FPS_NS
+            else -> (minIntervalMs * 1_000_000L - 1_500_000L).coerceAtLeast(VSYNC_TOLERANCE_60FPS_NS)
+        }
+        return elapsedNanosSinceLastDispatch >= thresholdNs
+    }
+
     fun shouldSkipStationaryRedraw(
         speedKmh: Float,
         interpFrac: Float,
@@ -4148,9 +4369,10 @@ object NavFrameThrottlePolicy {
 }
 
 /**
- * Throttled Choreographer loop driving puck interpolation (with arc-length polyline glide and
- * circular heading smoothing), fractional route trimming, cinematic camera swoops,
- * adaptive turn/swoop frame-rate boost, and predictive look-ahead camera movement.
+ * VSync-locked Choreographer loop driving continuous velocity-integrated along-route spline glide
+ * (on the same 2-pass Chaikin-smoothed polyline rendered on the map), exponential 1 Hz GPS error
+ * convergence (`tau = 0.40s`), continuous C1 tangent bearing, GPU route-trim progress, cinematic
+ * camera swoops, unified Android Auto free-drive follow, and true 0 FPS stationary sleep.
  */
 class ChoreographerNavLoop(
     private val minFrameIntervalMs: Long = NavFrameThrottlePolicy.PHONE_MIN_FRAME_INTERVAL_MS,
@@ -4168,7 +4390,9 @@ class ChoreographerNavLoop(
         val cameraPitch: Double,
         val isActiveNav: Boolean,
         val hintSegmentIndex: Int,
-        val haloPulseScale: Float = 1f
+        val haloPulseScale: Float = 1f,
+        val alongRouteMeters: Double = Double.NaN,
+        val isFreeDriveFollow: Boolean = false
     )
 
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -4178,34 +4402,34 @@ class ChoreographerNavLoop(
     private var lastDispatchedPoint: GeoPoint? = null
     private var lastDispatchedBearing = Float.NaN
 
-    private var startPoint: GeoPoint? = null
     private var targetPoint: GeoPoint? = null
-    private var startBearing = 0f
     private var targetBearing = 0f
-    private var bearingDelta = 0f
-    private var startAccuracy = 15f
     private var targetAccuracy = 15f
 
     private var hasArcGlide = false
-    private var startAlongM = 0.0
-    private var targetAlongM = 0.0
+    private var currentAlongM = Double.NaN
+    private var anchorFixAlongM = Double.NaN
+    private var anchorFixNanos = 0L
+    private var fixStartNanos = 0L
 
     private var currentPuckPoint: GeoPoint? = null
     private var currentPuckBearing = 0f
     private var currentPuckAccuracy = 15f
 
-    private var fixStartElapsedMs = 0L
-    private var lastFixArrivalElapsedMs = 0L
-    private var interpDurationMs = 200L
-
     private var speedKmh = 0f
+    private var smoothedSpeedMps = 0f
+    private var lastFixSpeedMps = 0f
+    private var prevFixSpeedMps: Float? = null
     private var routePoints: List<GeoPoint> = emptyList()
+    private var cachedSmoothedPoints: List<GeoPoint> = emptyList()
+    private var cachedOrigToSmoothed: IntArray = IntArray(0)
     private var cachedGeom: com.sahl.maps.nav.PrecomputedRouteGeometry? = null
     private var cachedRouteRef: List<GeoPoint>? = null
     private var cachedRouteGeomSig: String? = null
     private var wasSnappedOnRoute: Boolean = false
     private var hintSegmentIndex = 0
     private var isActiveNav = false
+    private var isFreeDriveFollow = false
     private var distanceToNextStepMeters = Int.MAX_VALUE
     private var upcomingManeuver: ManeuverKind? = null
 
@@ -4218,14 +4442,25 @@ class ChoreographerNavLoop(
     private var smoothedLookAheadM = 0.0
 
     private var swoopFromPose: MapRouteRenderer.CameraPose? = null
-    private var swoopStartElapsedMs = 0L
-    private var swoopDurationMs = MapRouteRenderer.DEFAULT_SWOOP_DURATION_MS
-    private var turnBoostUntilElapsedMs = 0L
+    private var swoopStartNanos = 0L
+    private var swoopDurationNanos = MapRouteRenderer.DEFAULT_SWOOP_DURATION_MS * 1_000_000L
+    private var turnBoostUntilNanos = 0L
     private var lastMotionBearingDeltaDeg = 0f
-    private var lastMotionDtSec = 1f / 30f
+    private var lastMotionDtSec = 1f / 60f
 
     internal val isSwoopActive: Boolean
         get() = swoopFromPose != null
+
+    internal val isLoopRunning: Boolean
+        get() = running
+
+    private fun mappedSmoothedHint(rawHint: Int): Int {
+        val geom = cachedGeom ?: return rawHint.coerceAtLeast(0)
+        val maxSeg = (geom.points.size - 2).coerceAtLeast(0)
+        if (cachedOrigToSmoothed.isEmpty()) return rawHint.coerceIn(0, maxSeg)
+        val clampedRaw = rawHint.coerceIn(0, cachedOrigToSmoothed.lastIndex)
+        return cachedOrigToSmoothed[clampedRaw].coerceIn(0, maxSeg)
+    }
 
     fun onLocationFix(
         target: GeoPoint,
@@ -4236,7 +4471,10 @@ class ChoreographerNavLoop(
         hintSegmentIndex: Int = 0,
         isActiveNav: Boolean = false,
         distanceToNextStepMeters: Int = Int.MAX_VALUE,
-        upcomingManeuver: ManeuverKind? = null
+        upcomingManeuver: ManeuverKind? = null,
+        speedMps: Float = -1f,
+        fixElapsedNanos: Long = 0L,
+        isFreeDriveFollow: Boolean = false
     ) {
         if (Looper.myLooper() != Looper.getMainLooper()) {
             mainHandler.post {
@@ -4249,7 +4487,10 @@ class ChoreographerNavLoop(
                     hintSegmentIndex,
                     isActiveNav,
                     distanceToNextStepMeters,
-                    upcomingManeuver
+                    upcomingManeuver,
+                    speedMps,
+                    fixElapsedNanos,
+                    isFreeDriveFollow
                 )
             }
             return
@@ -4258,35 +4499,55 @@ class ChoreographerNavLoop(
 
         val safeBearing = if (targetBearing.isFinite()) ((targetBearing % 360f) + 360f) % 360f else currentPuckBearing
         val safeAcc = if (targetAccuracy.isFinite()) targetAccuracy else currentPuckAccuracy
-        val safeSpeed = if (speedKmh.isFinite()) speedKmh.coerceAtLeast(0f) else 0f
+        val safeSpeedKmh = if (speedKmh.isFinite()) speedKmh.coerceAtLeast(0f) else 0f
+        val incomingSpeedMps = if (speedMps.isFinite() && speedMps >= 0f) {
+            speedMps
+        } else {
+            safeSpeedKmh / 3.6f
+        }
 
         val prevIsActiveNav = this.isActiveNav
-        this.speedKmh = safeSpeed
+        val prevIsFreeDrive = this.isFreeDriveFollow
+        this.speedKmh = maxOf(safeSpeedKmh, incomingSpeedMps * 3.6f)
         val incomingRoute = routePoints.orEmpty()
         if (incomingRoute !== cachedRouteRef) {
             val newGeomSig = routeGeometrySignature(incomingRoute)
             cachedRouteRef = incomingRoute
             if (incomingRoute.size >= 2 && newGeomSig == cachedRouteGeomSig && cachedGeom != null) {
                 // Background traffic/faster-route refresh on the same active polyline:
-                // preserve cachedGeom and active arc-glide animation with zero visual jump!
+                // preserve cachedGeom and active spline glide with zero visual jump!
             } else {
                 cachedRouteGeomSig = newGeomSig
-                cachedGeom = if (incomingRoute.size >= 2) GeoMath.precomputeRoute(incomingRoute) else null
+                if (incomingRoute.size >= 2) {
+                    val smoothed = MapRouteRenderer.smoothRouteCorners(incomingRoute)
+                    cachedSmoothedPoints = smoothed.points
+                    cachedOrigToSmoothed = smoothed.originalToSmoothedIndex
+                    cachedGeom = GeoMath.precomputeRoute(smoothed.points)
+                } else {
+                    cachedSmoothedPoints = emptyList()
+                    cachedOrigToSmoothed = IntArray(0)
+                    cachedGeom = null
+                }
                 hasArcGlide = false
+                currentAlongM = Double.NaN
+                anchorFixAlongM = Double.NaN
             }
         }
         this.routePoints = incomingRoute
         this.hintSegmentIndex = hintSegmentIndex
         this.isActiveNav = isActiveNav
+        this.isFreeDriveFollow = isFreeDriveFollow && !isActiveNav
         this.distanceToNextStepMeters = distanceToNextStepMeters
         this.upcomingManeuver = upcomingManeuver
         if (!isActiveNav) {
             wasSnappedOnRoute = false
+            hasArcGlide = false
+            currentAlongM = Double.NaN
+            anchorFixAlongM = Double.NaN
         }
 
-        // Preserve current interpolated puck position, bearing, and arc-glide progress when a
-        // background state refresh (e.g. checkFasterRouteIfDue / traffic / alert update) re-emits
-        // the exact same target fix without a new GPS sample.
+        // Preserve current velocity-integrated glide when a background state refresh
+        // (e.g. checkFasterRouteIfDue / traffic / alert update) re-emits the exact same target fix.
         if (currentPuckPoint != null && isDuplicateFixTarget(
                 currentTarget = targetPoint,
                 incomingTarget = target,
@@ -4294,138 +4555,178 @@ class ChoreographerNavLoop(
                 incomingBearing = safeBearing,
                 wasActiveNav = prevIsActiveNav,
                 incomingActiveNav = isActiveNav
-            )
+            ) && prevIsFreeDrive == this.isFreeDriveFollow
         ) {
             return
         }
 
-        val now = SystemClock.elapsedRealtime()
+        val nowNanos = SystemClock.elapsedRealtimeNanos()
+        val effectiveAnchorNanos = if (fixElapsedNanos > 0L) {
+            val ageNs = nowNanos - fixElapsedNanos
+            if (ageNs in 0L..MAX_FIX_AGE_COMP_NS) fixElapsedNanos else nowNanos
+        } else {
+            nowNanos
+        }
+
+        prevFixSpeedMps = if (currentPuckPoint != null) lastFixSpeedMps else null
+        lastFixSpeedMps = incomingSpeedMps
+        smoothedSpeedMps = when {
+            incomingSpeedMps < NavFrameThrottlePolicy.STATIONARY_SPEED_MPS -> incomingSpeedMps
+            currentPuckPoint == null || smoothedSpeedMps < NavFrameThrottlePolicy.STATIONARY_SPEED_MPS -> incomingSpeedMps
+            else -> smoothedSpeedMps * 0.45f + incomingSpeedMps * 0.55f
+        }
+
         val prev = currentPuckPoint
         if (prev == null) {
-            currentPuckPoint = target
-            currentPuckBearing = safeBearing
-            currentPuckAccuracy = safeAcc
-            startPoint = target
-            targetPoint = target
-            startBearing = safeBearing
-            this.targetBearing = safeBearing
-            bearingDelta = 0f
-            startAccuracy = safeAcc
-            this.targetAccuracy = safeAcc
-            hasArcGlide = false
-            lastFixArrivalElapsedMs = now
-            fixStartElapsedMs = now
+            val geom = cachedGeom
+            var initPt = target
+            var initBearing = safeBearing
+            if (isActiveNav && geom != null && cachedSmoothedPoints.size >= 2) {
+                val initSnap = GeoMath.snapToPolylineBearingAware(
+                    point = target,
+                    geom = geom,
+                    hintSegmentIndex = mappedSmoothedHint(hintSegmentIndex),
+                    bearingDeg = safeBearing,
+                    hasValidBearing = this.speedKmh >= 3f
+                )
+                val aligned = GeoMath.isSnapAligned(
+                    snap = initSnap,
+                    polyline = cachedSmoothedPoints,
+                    actualBearingDeg = safeBearing,
+                    hasValidBearing = this.speedKmh >= 3f,
+                    wasSnapped = true
+                )
+                if (aligned) {
+                    wasSnappedOnRoute = true
+                    hasArcGlide = true
+                    currentAlongM = initSnap.distanceAlongRouteMeters
+                    anchorFixAlongM = initSnap.distanceAlongRouteMeters
+                    initPt = initSnap.snappedPoint
+                    MapRouteRenderer.sampleSplineTangentBearing(geom, currentAlongM)?.let { initBearing = it }
+                }
+            }
 
-            val (z, p) = MapRouteRenderer.navAdaptiveCamera(safeSpeed)
-            cameraBearing = safeBearing
+            currentPuckPoint = initPt
+            currentPuckBearing = initBearing
+            currentPuckAccuracy = safeAcc
+            targetPoint = target
+            this.targetBearing = safeBearing
+            this.targetAccuracy = safeAcc
+            anchorFixNanos = effectiveAnchorNanos
+            fixStartNanos = nowNanos
+
+            val (z, p) = if (this.isFreeDriveFollow) {
+                val prof = FreeDriveCameraPolicy.cameraForSpeed(this.speedKmh)
+                prof.zoom to prof.tilt
+            } else {
+                MapRouteRenderer.navAdaptiveCamera(this.speedKmh)
+            }
+            cameraBearing = initBearing
             cameraZoom = z
             cameraPitch = p
             cameraInitialized = true
 
-            val lookAheadM = if (isActiveNav) (18.0 + safeSpeed * 0.35).coerceIn(18.0, 56.0) else 0.0
+            val lookAheadM = if (isActiveNav) (18.0 + this.speedKmh * 0.35).coerceIn(18.0, 56.0) else 0.0
             smoothedLookAheadM = lookAheadM
             val camTarget = if (lookAheadM > 0.0) {
-                GeoMath.projectPoint(target, safeBearing.toDouble(), lookAheadM)
-            } else target
+                GeoMath.projectPoint(initPt, initBearing.toDouble(), lookAheadM)
+            } else initPt
             cameraTargetLat = camTarget.lat
             cameraTargetLon = camTarget.lon
             val initialPose = swoopFromPose?.let { from ->
-                val elapsed = (now - swoopStartElapsedMs).coerceAtLeast(0L)
-                val t = (elapsed.toDouble() / swoopDurationMs.toDouble()).coerceIn(0.0, 1.0)
+                val elapsedNs = (nowNanos - swoopStartNanos).coerceAtLeast(0L)
+                val t = (elapsedNs.toDouble() / swoopDurationNanos.toDouble()).coerceIn(0.0, 1.0)
                 MapRouteRenderer.interpolateCameraSwoop(
                     from = from,
                     to = MapRouteRenderer.CameraPose(camTarget, cameraBearing, cameraZoom, cameraPitch),
                     progress = t
                 )
             }
+            lastDispatchedPoint = initPt
+            lastDispatchedBearing = initBearing
             onFrame(
                 FrameState(
-                    puckPoint = target,
-                    puckBearing = safeBearing,
+                    puckPoint = initPt,
+                    puckBearing = initBearing,
                     puckAccuracy = safeAcc,
                     cameraTarget = initialPose?.target ?: camTarget,
                     cameraBearing = initialPose?.bearing ?: cameraBearing,
                     cameraZoom = initialPose?.zoom ?: cameraZoom,
                     cameraPitch = initialPose?.pitch ?: cameraPitch,
                     isActiveNav = isActiveNav,
-                    hintSegmentIndex = hintSegmentIndex
+                    hintSegmentIndex = hintSegmentIndex,
+                    alongRouteMeters = if (hasArcGlide) currentAlongM else Double.NaN,
+                    isFreeDriveFollow = this.isFreeDriveFollow
                 )
             )
-            if (isActiveNav || swoopFromPose != null) startLoopIfNeeded()
+            val movingNow = smoothedSpeedMps >= NavFrameThrottlePolicy.STATIONARY_SPEED_MPS
+            if (movingNow || swoopFromPose != null) startLoopIfNeeded()
             return
         }
 
-        val adaptiveDuration = if (isActiveNav) {
-            com.sahl.maps.nav.NavigationEngine.DR_CONVERGENCE_MS
-        } else if (lastFixArrivalElapsedMs > 0L) {
-            (now - lastFixArrivalElapsedMs).coerceIn(200L, 450L)
-        } else {
-            com.sahl.maps.nav.NavigationEngine.DR_CONVERGENCE_MS
-        }
-        lastFixArrivalElapsedMs = now
-
-        startPoint = prev
-        targetPoint = target
-        startBearing = currentPuckBearing
-        this.targetBearing = safeBearing
-        bearingDelta = GeoMath.shortestAngleDelta(currentPuckBearing, safeBearing)
+        val bearingDelta = GeoMath.shortestAngleDelta(currentPuckBearing, safeBearing)
         if (kotlin.math.abs(bearingDelta) >= NavFrameThrottlePolicy.TURN_BOOST_BEARING_DELTA_DEG) {
-            turnBoostUntilElapsedMs = now + NavFrameThrottlePolicy.TURN_BOOST_HOLDOVER_MS
+            turnBoostUntilNanos = nowNanos + NavFrameThrottlePolicy.TURN_BOOST_HOLDOVER_MS * 1_000_000L
             lastMotionBearingDeltaDeg = bearingDelta
         }
-        startAccuracy = currentPuckAccuracy
-        this.targetAccuracy = safeAcc
-        fixStartElapsedMs = now
-        interpDurationMs = adaptiveDuration
 
-        // Prepare arc-length glide along the snapped route polyline so curves & roundabouts
-        // glide at constant speed instead of cutting straight chords between GPS fixes.
+        targetPoint = target
+        this.targetBearing = safeBearing
+        this.targetAccuracy = safeAcc
+        anchorFixNanos = effectiveAnchorNanos
+        fixStartNanos = nowNanos
+
+        // Snap incoming GPS anchor onto the SAME 2-pass Chaikin-smoothed polyline used for rendering.
         val geom = cachedGeom
-        val hasValidBrng = safeSpeed >= 3f
-        if (isActiveNav && geom != null && incomingRoute.size >= 2) {
-            val startSnap = GeoMath.snapToPolylineBearingAware(
-                point = prev,
-                geom = geom,
-                hintSegmentIndex = hintSegmentIndex,
-                bearingDeg = currentPuckBearing,
-                hasValidBearing = hasValidBrng
-            )
+        val hasValidBrng = this.speedKmh >= 3f
+        if (isActiveNav && geom != null && cachedSmoothedPoints.size >= 2) {
+            val mappedHint = mappedSmoothedHint(hintSegmentIndex)
             val targetSnap = GeoMath.snapToPolylineBearingAware(
                 point = target,
                 geom = geom,
-                hintSegmentIndex = startSnap.segmentIndex,
+                hintSegmentIndex = mappedHint,
                 bearingDeg = safeBearing,
                 hasValidBearing = hasValidBrng
             )
-            val startAligned = GeoMath.isSnapAligned(
-                snap = startSnap,
-                polyline = incomingRoute,
-                actualBearingDeg = currentPuckBearing,
+            val targetAligned = GeoMath.isSnapAligned(
+                snap = targetSnap,
+                polyline = cachedSmoothedPoints,
+                actualBearingDeg = safeBearing,
                 hasValidBearing = hasValidBrng,
                 wasSnapped = wasSnappedOnRoute
             )
-            val targetAligned = GeoMath.isSnapAligned(
-                snap = targetSnap,
-                polyline = incomingRoute,
-                actualBearingDeg = safeBearing,
-                hasValidBearing = hasValidBrng,
-                wasSnapped = wasSnappedOnRoute || startAligned
-            )
             wasSnappedOnRoute = targetAligned
-            val alongDelta = targetSnap.distanceAlongRouteMeters - startSnap.distanceAlongRouteMeters
-            if (startAligned && targetAligned && alongDelta >= -1.5 && alongDelta <= 250.0) {
-                startAlongM = startSnap.distanceAlongRouteMeters
-                targetAlongM = maxOf(startSnap.distanceAlongRouteMeters, targetSnap.distanceAlongRouteMeters)
+            if (targetAligned) {
+                if (!hasArcGlide || !currentAlongM.isFinite()) {
+                    val prevSnap = GeoMath.snapToPolylineBearingAware(
+                        point = prev,
+                        geom = geom,
+                        hintSegmentIndex = mappedHint,
+                        bearingDeg = currentPuckBearing,
+                        hasValidBearing = hasValidBrng
+                    )
+                    currentAlongM = prevSnap.distanceAlongRouteMeters
+                }
+                anchorFixAlongM = targetSnap.distanceAlongRouteMeters
                 hasArcGlide = true
             } else {
                 hasArcGlide = false
+                currentAlongM = Double.NaN
+                anchorFixAlongM = Double.NaN
             }
         } else {
             hasArcGlide = false
+            currentAlongM = Double.NaN
+            anchorFixAlongM = Double.NaN
         }
 
         if (!cameraInitialized) {
-            val (z, p) = MapRouteRenderer.navAdaptiveCamera(safeSpeed)
+            val (z, p) = if (this.isFreeDriveFollow) {
+                val prof = FreeDriveCameraPolicy.cameraForSpeed(this.speedKmh)
+                prof.zoom to prof.tilt
+            } else {
+                MapRouteRenderer.navAdaptiveCamera(this.speedKmh)
+            }
             cameraBearing = safeBearing
             cameraZoom = z
             cameraPitch = p
@@ -4462,8 +4763,8 @@ class ChoreographerNavLoop(
             zoom = currentZoom,
             pitch = currentPitch
         )
-        swoopStartElapsedMs = SystemClock.elapsedRealtime()
-        swoopDurationMs = durationMs.coerceIn(200L, 1500L)
+        swoopStartNanos = SystemClock.elapsedRealtimeNanos()
+        swoopDurationNanos = durationMs.coerceIn(200L, 1500L) * 1_000_000L
         cameraInitialized = true
         // Reset last dispatched timestamp so frame 1 of the swoop renders immediately.
         lastDispatchedFrameNanos = 0L
@@ -4482,8 +4783,7 @@ class ChoreographerNavLoop(
         if (kotlin.math.abs(GeoMath.shortestAngleDelta(currentPuckBearing, norm)) < 0.5f) return
         currentPuckBearing = norm
         targetBearing = norm
-        startBearing = norm
-        bearingDelta = 0f
+        lastDispatchedBearing = norm
         onFrame(
             FrameState(
                 puckPoint = pt,
@@ -4494,7 +4794,9 @@ class ChoreographerNavLoop(
                 cameraZoom = cameraZoom,
                 cameraPitch = cameraPitch,
                 isActiveNav = isActiveNav,
-                hintSegmentIndex = hintSegmentIndex
+                hintSegmentIndex = hintSegmentIndex,
+                alongRouteMeters = if (hasArcGlide) currentAlongM else Double.NaN,
+                isFreeDriveFollow = isFreeDriveFollow
             )
         )
     }
@@ -4527,7 +4829,9 @@ class ChoreographerNavLoop(
                 cameraZoom = cameraZoom,
                 cameraPitch = cameraPitch,
                 isActiveNav = isActiveNav,
-                hintSegmentIndex = hintSegmentIndex
+                hintSegmentIndex = hintSegmentIndex,
+                alongRouteMeters = if (hasArcGlide) currentAlongM else Double.NaN,
+                isFreeDriveFollow = isFreeDriveFollow
             )
         )
     }
@@ -4542,10 +4846,9 @@ class ChoreographerNavLoop(
     override fun doFrame(frameTimeNanos: Long) {
         if (!running) return
 
-        val nowElapsedMs = SystemClock.elapsedRealtime()
         val swoopFrom = swoopFromPose
         val swoopActive = swoopFrom != null
-        val inTurnBoostWindow = nowElapsedMs <= turnBoostUntilElapsedMs
+        val inTurnBoostWindow = frameTimeNanos <= turnBoostUntilNanos
         val effectiveIntervalMs = NavFrameThrottlePolicy.effectiveMinFrameIntervalMs(
             baseMinIntervalMs = minFrameIntervalMs,
             isSwooping = swoopActive || inTurnBoostWindow,
@@ -4554,115 +4857,177 @@ class ChoreographerNavLoop(
             distanceToNextStepMeters = if (isActiveNav) distanceToNextStepMeters else Int.MAX_VALUE
         )
 
-        // Adaptive frame-rate cap: 60/30 FPS during swoops & turns, 30/24 FPS straight cruising.
+        // VSync-aligned nanosecond frame pacing: 60 FPS on Phone, 30/60 FPS VSync-locked on AA.
         if (lastDispatchedFrameNanos > 0L) {
-            val elapsedSinceDispatchMs = (frameTimeNanos - lastDispatchedFrameNanos) / 1_000_000L
-            if (!NavFrameThrottlePolicy.shouldDispatchFrame(elapsedSinceDispatchMs, effectiveIntervalMs)) {
+            val elapsedSinceDispatchNs = frameTimeNanos - lastDispatchedFrameNanos
+            if (!NavFrameThrottlePolicy.shouldDispatchFrameNanos(elapsedSinceDispatchNs, effectiveIntervalMs)) {
                 Choreographer.getInstance().postFrameCallback(this)
                 return
             }
         }
 
-        val dtSec = if (lastFrameNanos > 0L) {
-            ((frameTimeNanos - lastFrameNanos) / 1_000_000_000f).coerceIn(0.001f, 0.1f)
-        } else {
-            1f / 30f
+        // Strict frameTimeNanos delta (never SystemClock.elapsedRealtime() -> zero wall-clock jitter).
+        val dtSec = when {
+            lastFrameNanos > 0L -> ((frameTimeNanos - lastFrameNanos) / 1_000_000_000.0).coerceIn(0.001, 0.1).toFloat()
+            fixStartNanos > 0L && frameTimeNanos > fixStartNanos ->
+                ((frameTimeNanos - fixStartNanos) / 1_000_000_000.0).coerceIn(0.001, 0.1).toFloat()
+            else -> (effectiveIntervalMs / 1000f).coerceIn(0.008f, 0.05f)
         }
         lastFrameNanos = frameTimeNanos
 
-        val sp = startPoint
         val tp = targetPoint
-        if (sp == null || tp == null) {
+        val curPt = currentPuckPoint
+        if (tp == null || curPt == null) {
             running = false
             return
         }
 
-        val elapsedMs = (nowElapsedMs - fixStartElapsedMs).coerceAtLeast(0L)
-        val frac = (elapsedMs.toFloat() / interpDurationMs.toFloat()).coerceIn(0f, 1f)
+        val isMoving = smoothedSpeedMps >= NavFrameThrottlePolicy.STATIONARY_SPEED_MPS
+        val elapsedSinceFixSec = if (anchorFixNanos > 0L && frameTimeNanos >= anchorFixNanos) {
+            ((frameTimeNanos - anchorFixNanos) / 1_000_000_000.0).coerceIn(0.0, MAX_PREDICTION_HORIZON_SEC)
+        } else 0.0
 
-        val rawPuckB = ((startBearing + bearingDelta * frac) % 360f + 360f) % 360f
-        var snappedSegBearing: Float? = null
+        val brakingFactor = computeBrakingFactor(lastFixSpeedMps, prevFixSpeedMps)
+        val effectiveVelMps = if (isMoving) smoothedSpeedMps.toDouble() * brakingFactor else 0.0
+        val maxLeadBeforeTurnM = computeTurnOvershootCeilingMeters(
+            isActiveNav = isActiveNav,
+            upcomingManeuver = upcomingManeuver,
+            distanceToNextStepMeters = distanceToNextStepMeters
+        )
+        val allowedLeadM = minOf(
+            (effectiveVelMps * elapsedSinceFixSec).coerceIn(0.0, MAX_PREDICTION_LEAD_M),
+            maxLeadBeforeTurnM
+        )
+        val convAlpha = 1.0 - kotlin.math.exp(-dtSec.toDouble() / ERROR_CONVERGENCE_TAU_SEC)
+
+        var splineTangentBearing: Float? = null
         val geom = cachedGeom
-        var puckPt: GeoPoint
+        val puckPt: GeoPoint
+        val positionSettled: Boolean
 
-        if (isActiveNav && hasArcGlide && geom != null && routePoints.size >= 2) {
-            // Constant-velocity arc-length glide strictly along the route polyline.
-            val alongM = startAlongM + (targetAlongM - startAlongM) * frac.toDouble()
-            val sampled = GeoMath.pointAtDistanceAlongRoute(geom, alongM)
+        if (isActiveNav && hasArcGlide && geom != null && cachedSmoothedPoints.size >= 2 &&
+            currentAlongM.isFinite() && anchorFixAlongM.isFinite()
+        ) {
+            val totalLen = geom.totalLengthMeters
+            val predictedTargetAlongM = (anchorFixAlongM + allowedLeadM).coerceIn(0.0, totalLen)
+            val maxCeilingAlongM = minOf(totalLen, anchorFixAlongM + minOf(MAX_PREDICTION_LEAD_M, maxLeadBeforeTurnM))
+            val posErrorM = predictedTargetAlongM - currentAlongM
+
+            currentAlongM = when {
+                !isMoving -> {
+                    val diff = anchorFixAlongM - currentAlongM
+                    if (kotlin.math.abs(diff) <= SETTLED_POSITION_EPSILON_M) anchorFixAlongM
+                    else currentAlongM + diff * convAlpha
+                }
+                kotlin.math.abs(posErrorM) > HARD_TELEPORT_SNAP_M -> predictedTargetAlongM
+                posErrorM < 0.0 && posErrorM > -BACKWARD_CRAWL_HOLD_M -> {
+                    // Slightly ahead of the arriving 1 Hz fix: never reverse visually; ease forward
+                    // at reduced pace until GPS naturally catches up.
+                    (currentAlongM + effectiveVelMps * dtSec * 0.45).coerceAtMost(maxCeilingAlongM)
+                }
+                else -> {
+                    val velStep = if (currentAlongM < maxCeilingAlongM) effectiveVelMps * dtSec else 0.0
+                    val afterVel = currentAlongM + velStep
+                    val residualErr = predictedTargetAlongM - afterVel
+                    (afterVel + residualErr * convAlpha).coerceIn(0.0, maxCeilingAlongM)
+                }
+            }
+
+            val sampled = GeoMath.pointAtDistanceAlongRoute(geom, currentAlongM)
             if (sampled != null) {
                 puckPt = sampled.first
-                snappedSegBearing = geom.segmentBearings.getOrNull(sampled.second)?.takeIf { it.isFinite() }
+                splineTangentBearing = MapRouteRenderer.sampleSplineTangentBearing(geom, currentAlongM)
+                    ?: geom.segmentBearings.getOrNull(sampled.second)?.takeIf { it.isFinite() }
             } else {
-                puckPt = GeoPoint(
-                    lat = sp.lat + (tp.lat - sp.lat) * frac,
-                    lon = sp.lon + (tp.lon - sp.lon) * frac
+                puckPt = tp
+            }
+            positionSettled = !isMoving && kotlin.math.abs(anchorFixAlongM - currentAlongM) <= SETTLED_POSITION_EPSILON_M
+        } else {
+            val predictedTarget = if (isMoving && allowedLeadM > 0.0) {
+                GeoMath.projectPoint(tp, targetBearing.toDouble(), allowedLeadM)
+            } else {
+                tp
+            }
+            val distToTarget = GeoMath.distanceMeters(curPt, predictedTarget)
+            var nextPt = when {
+                distToTarget > HARD_TELEPORT_SNAP_M -> predictedTarget
+                !isMoving && distToTarget <= SETTLED_POSITION_EPSILON_M -> tp
+                isMoving -> {
+                    val stepped = GeoMath.projectPoint(curPt, targetBearing.toDouble(), effectiveVelMps * dtSec)
+                    GeoPoint(
+                        lat = stepped.lat + (predictedTarget.lat - stepped.lat) * convAlpha,
+                        lon = stepped.lon + (predictedTarget.lon - stepped.lon) * convAlpha
+                    )
+                }
+                else -> GeoPoint(
+                    lat = curPt.lat + (tp.lat - curPt.lat) * convAlpha,
+                    lon = curPt.lon + (tp.lon - curPt.lon) * convAlpha
                 )
             }
-        } else {
-            // Interpolate strictly from previousRealFix (sp) -> latestRealFix (tp); NEVER extrapolate past tp.
-            puckPt = GeoPoint(
-                lat = sp.lat + (tp.lat - sp.lat) * frac,
-                lon = sp.lon + (tp.lon - sp.lon) * frac
-            )
-            if (isActiveNav && geom != null && routePoints.size >= 2) {
+            if (isActiveNav && geom != null && cachedSmoothedPoints.size >= 2) {
                 val snap = GeoMath.snapToPolylineBearingAware(
-                    point = puckPt,
+                    point = nextPt,
                     geom = geom,
-                    hintSegmentIndex = hintSegmentIndex,
-                    bearingDeg = rawPuckB,
+                    hintSegmentIndex = mappedSmoothedHint(hintSegmentIndex),
+                    bearingDeg = targetBearing,
                     hasValidBearing = speedKmh >= 3f
                 )
                 if (GeoMath.isSnapAligned(
                         snap = snap,
-                        polyline = routePoints,
-                        actualBearingDeg = rawPuckB,
+                        polyline = cachedSmoothedPoints,
+                        actualBearingDeg = targetBearing,
                         hasValidBearing = speedKmh >= 3f,
                         wasSnapped = wasSnappedOnRoute
                     )
                 ) {
                     wasSnappedOnRoute = true
-                    puckPt = snap.snappedPoint
-                    snappedSegBearing = geom.segmentBearings.getOrNull(snap.segmentIndex)?.takeIf { it.isFinite() }
+                    hasArcGlide = true
+                    currentAlongM = snap.distanceAlongRouteMeters
+                    anchorFixAlongM = snap.distanceAlongRouteMeters
+                    nextPt = snap.snappedPoint
+                    splineTangentBearing = MapRouteRenderer.sampleSplineTangentBearing(geom, currentAlongM)
                 } else {
                     wasSnappedOnRoute = false
                 }
             }
+            puckPt = nextPt
+            positionSettled = !isMoving && GeoMath.distanceMeters(puckPt, tp) <= SETTLED_POSITION_EPSILON_M
         }
 
         val targetPuckB = MapRouteRenderer.resolveNavigationPuckBearing(
-            rawBearing = rawPuckB,
-            snappedSegmentBearing = snappedSegBearing,
+            rawBearing = targetBearing,
+            snappedSegmentBearing = splineTangentBearing,
             isActiveNav = isActiveNav
         )
-        val puckB = if (isActiveNav && currentPuckBearing.isFinite()) {
+        val puckB = if (currentPuckBearing.isFinite()) {
             val rawDiff = kotlin.math.abs(GeoMath.shortestAngleDelta(currentPuckBearing, targetPuckB))
-            if (rawDiff > 120f) {
-                targetPuckB
-            } else {
-                MapRouteRenderer.smoothPuckBearing(currentPuckBearing, targetPuckB, dtSec)
-            }
+            // Smooth continuous rotation even across large U-turn / post-turn changes (zero 1-frame teleport).
+            val tau = if (rawDiff > 120f) 0.08f else MapRouteRenderer.PUCK_BEARING_SMOOTH_TAU_SEC
+            MapRouteRenderer.smoothPuckBearing(currentPuckBearing, targetPuckB, dtSec, tauSec = tau)
         } else {
             targetPuckB
         }
-        val puckAcc = startAccuracy + (targetAccuracy - startAccuracy) * frac
+        val puckAcc = currentPuckAccuracy + (targetAccuracy - currentPuckAccuracy) * convAlpha.toFloat()
 
-        // Track heading angular delta for adaptive turn FPS boost.
+        // Track heading angular delta for adaptive AA turn FPS boost.
         val frameHeadingDelta = GeoMath.shortestAngleDelta(currentPuckBearing, puckB)
         lastMotionBearingDeltaDeg = frameHeadingDelta
         lastMotionDtSec = dtSec
         if (kotlin.math.abs(frameHeadingDelta) / dtSec >= NavFrameThrottlePolicy.TURN_BOOST_BEARING_RATE_DEG_PER_SEC ||
             kotlin.math.abs(GeoMath.shortestAngleDelta(puckB, targetPuckB)) >= NavFrameThrottlePolicy.TURN_BOOST_BEARING_DELTA_DEG
         ) {
-            turnBoostUntilElapsedMs = nowElapsedMs + NavFrameThrottlePolicy.TURN_BOOST_HOLDOVER_MS
+            turnBoostUntilNanos = frameTimeNanos + NavFrameThrottlePolicy.TURN_BOOST_HOLDOVER_MS * 1_000_000L
         }
 
-        // Stationary sleep: skip redundant moveCamera / GeoJSON updates when settled, stopped & not swooping.
+        // True 0 FPS stationary sleep when stopped, settled, and not swooping.
+        val interpFrac = if (positionSettled) 1f else 0f
         val prevPt = lastDispatchedPoint
         val prevB = lastDispatchedBearing
-        if (!swoopActive && prevPt != null && prevB.isFinite()) {
+        if (!swoopActive && !isMoving && positionSettled && prevPt != null && prevB.isFinite()) {
             val movedM = GeoMath.distanceMeters(prevPt, puckPt)
             val headingDelta = kotlin.math.abs(GeoMath.shortestAngleDelta(prevB, puckB))
-            if (NavFrameThrottlePolicy.shouldSkipStationaryRedraw(speedKmh, frac, movedM, headingDelta)) {
+            val puckBearingDone = kotlin.math.abs(GeoMath.shortestAngleDelta(puckB, targetPuckB)) < 0.5f
+            if (puckBearingDone && NavFrameThrottlePolicy.shouldSkipStationaryRedraw(speedKmh, interpFrac, movedM, headingDelta)) {
                 running = false
                 return
             }
@@ -4683,13 +5048,13 @@ class ChoreographerNavLoop(
                 MapRouteRenderer.computePredictiveBearing(
                     currentPos = puckPt,
                     fallbackBearing = puckB,
-                    routePoints = routePoints,
-                    hintSegmentIndex = hintSegmentIndex,
+                    routePoints = if (cachedSmoothedPoints.size >= 2) cachedSmoothedPoints else routePoints,
+                    hintSegmentIndex = mappedSmoothedHint(hintSegmentIndex),
                     lookAheadMeters = predLookAhead,
                     distanceToNextStepMeters = distanceToNextStepMeters
                 )
             }
-            val targetCamBearing = if (snappedSegBearing != null) {
+            val targetCamBearing = if (splineTangentBearing != null) {
                 MapRouteRenderer.blendCurveCameraBearing(
                     puckBearing = puckB,
                     predictiveBearing = predBearing,
@@ -4707,7 +5072,7 @@ class ChoreographerNavLoop(
             )
             val camTurnDelta = kotlin.math.abs(GeoMath.shortestAngleDelta(prevCamBearing, cameraBearing))
             if (camTurnDelta / dtSec >= NavFrameThrottlePolicy.TURN_BOOST_BEARING_RATE_DEG_PER_SEC) {
-                turnBoostUntilElapsedMs = nowElapsedMs + NavFrameThrottlePolicy.TURN_BOOST_HOLDOVER_MS
+                turnBoostUntilNanos = frameTimeNanos + NavFrameThrottlePolicy.TURN_BOOST_HOLDOVER_MS * 1_000_000L
             }
 
             val providedTarget = cameraTargetProvider?.target(
@@ -4748,35 +5113,47 @@ class ChoreographerNavLoop(
                 MapRouteRenderer.smoothScalar(smoothedLookAheadM, targetLookAheadM, dtSec, tauSec = 0.45f)
             } else targetLookAheadM
 
-            // Anchor directly to projected look-ahead of the already-smoothed puck & camera bearing
-            // so the arrow stays rock-steady in the lower third during acceleration/braking;
-            // only apply brief jump smoothing when recovering from a medium discontinuity (8..120m).
+            // Anchor directly to projected look-ahead of the continuously smoothed puck & camera
+            // bearing (no 8..120m threshold toggle -> zero camera velocity kicks).
             val projectedTarget = GeoMath.projectPoint(puckPt, cameraBearing.toDouble(), smoothedLookAheadM)
-            val distFromPrevTarget = if (cameraTargetLat.isFinite() && cameraTargetLon.isFinite()) {
-                GeoMath.distanceMeters(GeoPoint(cameraTargetLat, cameraTargetLon), projectedTarget)
-            } else Double.POSITIVE_INFINITY
-            if (distFromPrevTarget in 8.0..120.0) {
-                cameraTargetLat = MapRouteRenderer.smoothScalar(cameraTargetLat, projectedTarget.lat, dtSec, tauSec = 0.12f)
-                cameraTargetLon = MapRouteRenderer.smoothScalar(cameraTargetLon, projectedTarget.lon, dtSec, tauSec = 0.12f)
-            } else {
-                cameraTargetLat = projectedTarget.lat
-                cameraTargetLon = projectedTarget.lon
-            }
-            GeoPoint(cameraTargetLat, cameraTargetLon)
+            cameraTargetLat = projectedTarget.lat
+            cameraTargetLon = projectedTarget.lon
+            projectedTarget
+        } else if (isFreeDriveFollow) {
+            // Unified smooth Android Auto free-drive camera following inside ChoreographerNavLoop
+            // (eliminates competing animateCamera(450) calls on every 1 Hz fix).
+            val profile = FreeDriveCameraPolicy.cameraForSpeed(speedKmh)
+            cameraBearing = MapRouteRenderer.smoothBearingCircular(
+                currentDeg = cameraBearing,
+                targetDeg = puckB,
+                dtSec = dtSec,
+                tauSec = 0.28f
+            )
+            cameraZoom = MapRouteRenderer.smoothZoomWithHysteresis(
+                currentZoom = cameraZoom,
+                targetZoom = profile.zoom,
+                dtSec = dtSec,
+                deadband = MapRouteRenderer.AUTO_ZOOM_DEADBAND,
+                tauSec = 0.75
+            )
+            cameraPitch = MapRouteRenderer.smoothScalar(cameraPitch, profile.tilt, dtSec, tauSec = 0.60f)
+            cameraTargetLat = puckPt.lat
+            cameraTargetLon = puckPt.lon
+            puckPt
         } else {
             puckPt
         }
 
         // Apply active cinematic camera swoop (e.g. Preview -> Navigating or Recenter) while
-        // continuously tracking the live moving driving pose.
+        // continuously tracking the live moving driving pose, timed strictly via frameTimeNanos.
         val outTarget: GeoPoint
         val outBearing: Float
         val outZoom: Double
         val outPitch: Double
         var stillSwooping = false
-        if (swoopFrom != null && isActiveNav) {
-            val swoopElapsed = (nowElapsedMs - swoopStartElapsedMs).coerceAtLeast(0L)
-            val swoopT = (swoopElapsed.toDouble() / swoopDurationMs.toDouble()).coerceIn(0.0, 1.0)
+        if (swoopFrom != null && (isActiveNav || isFreeDriveFollow)) {
+            val swoopElapsedNs = (frameTimeNanos - swoopStartNanos).coerceAtLeast(0L)
+            val swoopT = (swoopElapsedNs.toDouble() / swoopDurationNanos.toDouble()).coerceIn(0.0, 1.0)
             val livePose = MapRouteRenderer.CameraPose(
                 target = desiredCamTarget,
                 bearing = cameraBearing,
@@ -4796,7 +5173,7 @@ class ChoreographerNavLoop(
                 stillSwooping = true
             }
         } else {
-            if (!isActiveNav) swoopFromPose = null
+            if (!isActiveNav && !isFreeDriveFollow) swoopFromPose = null
             outTarget = desiredCamTarget
             outBearing = cameraBearing
             outZoom = cameraZoom
@@ -4816,15 +5193,21 @@ class ChoreographerNavLoop(
                 cameraPitch = outPitch,
                 isActiveNav = isActiveNav,
                 hintSegmentIndex = hintSegmentIndex,
-                haloPulseScale = pulseScale
+                haloPulseScale = pulseScale,
+                alongRouteMeters = if (hasArcGlide) currentAlongM else Double.NaN,
+                isFreeDriveFollow = isFreeDriveFollow
             )
         )
 
-        // Pause Choreographer when stationary & settled (zero red-light GPU/battery drain).
+        // True 0 FPS stationary idle when stopped & settled (zero red-light GPU/battery drain).
         val puckBearingSettled = kotlin.math.abs(GeoMath.shortestAngleDelta(puckB, targetPuckB)) < 0.5f
-        val keepRunning = frac < 1f ||
+        val camBearingSettled = !isFreeDriveFollow ||
+            kotlin.math.abs(GeoMath.shortestAngleDelta(cameraBearing, puckB)) < 0.5f
+        val keepRunning = !positionSettled ||
             stillSwooping ||
-            (isActiveNav && (!puckBearingSettled || speedKmh >= NavFrameThrottlePolicy.STATIONARY_SPEED_KMH))
+            isMoving ||
+            !puckBearingSettled ||
+            !camBearingSettled
         if (keepRunning) {
             Choreographer.getInstance().postFrameCallback(this)
         } else {
@@ -4843,9 +5226,13 @@ class ChoreographerNavLoop(
         lastDispatchedPoint = null
         lastDispatchedBearing = Float.NaN
         hasArcGlide = false
+        currentAlongM = Double.NaN
+        anchorFixAlongM = Double.NaN
+        anchorFixNanos = 0L
+        fixStartNanos = 0L
         wasSnappedOnRoute = false
         swoopFromPose = null
-        turnBoostUntilElapsedMs = 0L
+        turnBoostUntilNanos = 0L
         lastMotionBearingDeltaDeg = 0f
         cameraTargetLat = Double.NaN
         cameraTargetLon = Double.NaN
@@ -4854,6 +5241,38 @@ class ChoreographerNavLoop(
     }
 
     internal companion object {
+        internal const val ERROR_CONVERGENCE_TAU_SEC = 0.40
+        internal const val MAX_PREDICTION_HORIZON_SEC = 1.25
+        internal const val MAX_PREDICTION_LEAD_M = 30.0
+        internal const val TURN_OVERSHOOT_STOP_MARGIN_M = 15.0
+        internal const val SETTLED_POSITION_EPSILON_M = 0.25
+        internal const val HARD_TELEPORT_SNAP_M = 120.0
+        internal const val BACKWARD_CRAWL_HOLD_M = 10.0
+        internal const val MAX_FIX_AGE_COMP_NS = 600_000_000L
+
+        internal fun computeBrakingFactor(currentSpeedMps: Float, prevSpeedMps: Float?): Double {
+            if (prevSpeedMps == null || !prevSpeedMps.isFinite() || !currentSpeedMps.isFinite()) return 1.0
+            val deltaV = currentSpeedMps - prevSpeedMps
+            if (deltaV >= -1.0f) return 1.0
+            val decel = (-deltaV - 1.0f).toDouble()
+            return (1.0 - decel / 3.0).coerceIn(0.0, 1.0)
+        }
+
+        internal fun computeTurnOvershootCeilingMeters(
+            isActiveNav: Boolean,
+            upcomingManeuver: ManeuverKind?,
+            distanceToNextStepMeters: Int
+        ): Double {
+            if (!isActiveNav) return Double.POSITIVE_INFINITY
+            val isTurn = upcomingManeuver != null &&
+                upcomingManeuver != ManeuverKind.STRAIGHT &&
+                upcomingManeuver != ManeuverKind.DEPART
+            if (!isTurn || distanceToNextStepMeters !in 1 until Int.MAX_VALUE) {
+                return Double.POSITIVE_INFINITY
+            }
+            return (distanceToNextStepMeters.toDouble() - TURN_OVERSHOOT_STOP_MARGIN_M).coerceAtLeast(0.0)
+        }
+
         internal fun routeGeometrySignature(points: List<GeoPoint>): String {
             if (points.isEmpty()) return ""
             val n = points.size
