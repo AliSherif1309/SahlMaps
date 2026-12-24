@@ -855,7 +855,8 @@ object MapRouteRenderer {
         progressFrac: Double,
         trafficSpans: List<TrafficGradientSpan>,
         isDark: Boolean,
-        includeTrafficInCore: Boolean
+        includeTrafficInCore: Boolean,
+        routeLengthMeters: Double = Double.NaN
     ) {
         val clearHex = if (isDark) NIGHT_ROUTE_CLEAR_COLOR else DAY_ROUTE_CLEAR_COLOR
         val casingHex = if (isDark) NIGHT_ROUTE_CASING_COLOR else DAY_ROUTE_CASING_COLOR
@@ -864,19 +865,19 @@ object MapRouteRenderer {
         val coreSpans = if (includeTrafficInCore) trafficSpans else emptyList()
 
         style.getLayerAs<LineLayer>(LYR_ROUTE_CLEAR)?.setProperties(
-            lineGradient(buildRouteGradientExpression(progressFrac, coreSpans, clearHex, isDark))
+            lineGradient(buildRouteGradientExpression(progressFrac, coreSpans, clearHex, isDark, routeLengthMeters))
         )
         style.getLayerAs<LineLayer>(LYR_ROUTE_CASING)?.setProperties(
-            lineGradient(buildSolidTrimGradientExpression(progressFrac, casingHex))
+            lineGradient(buildSolidTrimGradientExpression(progressFrac, casingHex, 1.0, routeLengthMeters))
         )
         style.getLayerAs<LineLayer>(LYR_ROUTE_SHADOW)?.setProperties(
-            lineGradient(buildSolidTrimGradientExpression(progressFrac, shadowHex))
+            lineGradient(buildSolidTrimGradientExpression(progressFrac, shadowHex, 1.0, routeLengthMeters))
         )
         style.getLayerAs<LineLayer>(LYR_ROUTE_GLOW)?.setProperties(
-            lineGradient(buildSolidTrimGradientExpression(progressFrac, glowHex))
+            lineGradient(buildSolidTrimGradientExpression(progressFrac, glowHex, 1.0, routeLengthMeters))
         )
         style.getLayerAs<LineLayer>(LYR_ROUTE_SHEEN)?.setProperties(
-            lineGradient(buildSolidTrimGradientExpression(progressFrac, "#FFFFFF"))
+            lineGradient(buildSolidTrimGradientExpression(progressFrac, "#FFFFFF", 1.0, routeLengthMeters))
         )
     }
 
@@ -3885,7 +3886,8 @@ object MapRouteRenderer {
                     progressFrac = st.lastGradientProgressFrac,
                     trafficSpans = st.activeTrafficSpans,
                     isDark = isDark,
-                    includeTrafficInCore = st.lastRouteIsNav
+                    includeTrafficInCore = st.lastRouteIsNav,
+                    routeLengthMeters = st.baseRouteLengthM
                 )
             }
         }
@@ -4048,7 +4050,8 @@ object MapRouteRenderer {
                         progressFrac = st.lastGradientProgressFrac,
                         trafficSpans = updatedSpans,
                         isDark = isDark,
-                        includeTrafficInCore = true
+                        includeTrafficInCore = true,
+                        routeLengthMeters = st.baseRouteLengthM
                     )
                     style.getSourceAs<GeoJsonSource>(SRC_ROUTE_TRAFFIC_MOD)?.setGeoJson(emptyFeatureCollection)
                     style.getSourceAs<GeoJsonSource>(SRC_ROUTE_TRAFFIC_SLOW)?.setGeoJson(emptyFeatureCollection)
@@ -4204,7 +4207,8 @@ object MapRouteRenderer {
                     progressFrac = 0.0,
                     trafficSpans = initialTrafficSpans,
                     isDark = isDark,
-                    includeTrafficInCore = isNav
+                    includeTrafficInCore = isNav,
+                    routeLengthMeters = st.baseRouteLengthM
                 )
                 if (isNav) {
                     // Active nav renders clear + moderate/slow/heavy traffic bands via GPU line-gradient
@@ -4336,16 +4340,18 @@ object MapRouteRenderer {
                 st.lastGradientAlongM = nextAlongM
                 st.lastGradientProgressFrac = 0.0
                 style.getSourceAs<GeoJsonSource>(SRC_ROUTE_BASE)?.setGeoJson(aheadFeature)
-                // Only re-upload traffic gradient on LYR_ROUTE_CLEAR when traffic bands exist or changed;
-                // progressFrac stays strictly 0.0 so texel[0] is always 100% opaque (never eats ahead).
-                if (nextSpans != st.activeTrafficSpans) {
-                    st.activeTrafficSpans = nextSpans
-                    val isDark = st.lastRouteThemeIsDark ?: true
-                    val clearHex = if (isDark) NIGHT_ROUTE_CLEAR_COLOR else DAY_ROUTE_CLEAR_COLOR
-                    style.getLayerAs<LineLayer>(LYR_ROUTE_CLEAR)?.setProperties(
-                        lineGradient(buildRouteGradientExpression(0.0, nextSpans, clearHex, isDark, newBaseLen))
-                    )
-                }
+                st.activeTrafficSpans = nextSpans
+                val isDark = st.lastRouteThemeIsDark ?: true
+                // Structural trims replace the complete GeoJSON LineString. Reset every gradient
+                // layer to progress 0.0 on the new remaining-route length, not only the clear layer.
+                applyRouteTrimGradients(
+                    style = style,
+                    progressFrac = 0.0,
+                    trafficSpans = nextSpans,
+                    isDark = isDark,
+                    includeTrafficInCore = st.lastRouteIsNav,
+                    routeLengthMeters = newBaseLen
+                )
             }
         }
     }
