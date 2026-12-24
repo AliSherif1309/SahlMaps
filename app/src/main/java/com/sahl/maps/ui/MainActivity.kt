@@ -215,14 +215,27 @@ class MainActivity : AppCompatActivity(), LocationListener {
         if (isFinishing || isDestroyed) return@ChoreographerNavLoop
         val mlMap = map ?: return@ChoreographerNavLoop
         runCatching {
+            val drivingCamera = frame.isActiveNav && followUser && !isOverviewMode
+            val camPos = mlMap.cameraPosition
+            val relYawDeg = if (drivingCamera) {
+                frame.relativeYawDeg
+            } else {
+                com.sahl.maps.data.VehicleTurntableCatalog.computeRelativeYawDeg(
+                    camPos.bearing.toFloat(),
+                    frame.puckBearing
+                )
+            }
+            val effectivePitch = if (drivingCamera) frame.cameraPitch else camPos.tilt
             mlMap.getStyle { style ->
                 if (!style.isFullyLoaded) return@getStyle
                 MapRouteRenderer.updateUserLocation(
-                    style,
-                    frame.puckPoint,
-                    frame.puckBearing,
-                    frame.puckAccuracy,
-                    frame.haloPulseScale
+                    style = style,
+                    point = frame.puckPoint,
+                    bearingDeg = frame.puckBearing,
+                    accuracyMeters = frame.puckAccuracy,
+                    haloPulseScale = frame.haloPulseScale,
+                    relativeYawDeg = relYawDeg,
+                    cameraPitch = effectivePitch
                 )
                 if (frame.isActiveNav) {
                     MapRouteRenderer.trimActiveRouteToPoint(
@@ -233,7 +246,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
                     )
                 }
             }
-            if (frame.isActiveNav && followUser && !isOverviewMode) {
+            if (drivingCamera) {
                 val pos = CameraPosition.Builder()
                     .target(LatLng(frame.cameraTarget.lat, frame.cameraTarget.lon))
                     .zoom(frame.cameraZoom)
@@ -1061,8 +1074,14 @@ class MainActivity : AppCompatActivity(), LocationListener {
         })
 
         mlMap.addOnCameraMoveListener {
-            HorizonHazePolicy.applyTilt(horizonHazeView, mlMap.cameraPosition.tilt)
-            val bearing = mlMap.cameraPosition.bearing.toFloat()
+            val camPos = mlMap.cameraPosition
+            HorizonHazePolicy.applyTilt(horizonHazeView, camPos.tilt)
+            val bearing = camPos.bearing.toFloat()
+            mlMap.getStyle { style ->
+                if (style.isFullyLoaded) {
+                    MapRouteRenderer.updateVehicleCameraPerspective(style, bearing, camPos.tilt)
+                }
+            }
             val showCompass = abs(bearing) > 2f && abs(bearing - 360f) > 2f
             val newVis = if (showCompass) View.VISIBLE else View.GONE
             val visChanged = fabCompass.visibility != newVis
@@ -1076,7 +1095,13 @@ class MainActivity : AppCompatActivity(), LocationListener {
         }
 
         mlMap.addOnCameraIdleListener {
-            HorizonHazePolicy.applyTilt(horizonHazeView, mlMap.cameraPosition.tilt)
+            val camPos = mlMap.cameraPosition
+            HorizonHazePolicy.applyTilt(horizonHazeView, camPos.tilt)
+            mlMap.getStyle { style ->
+                if (style.isFullyLoaded) {
+                    MapRouteRenderer.updateVehicleCameraPerspective(style, camPos.bearing.toFloat(), camPos.tilt)
+                }
+            }
             refreshIncidentsForVisibleBounds(force = false)
         }
 
@@ -4640,7 +4665,18 @@ class MainActivity : AppCompatActivity(), LocationListener {
                         app.savedPlaces.work,
                         app.savedPlaces.parkedCar
                     )
-                    MapRouteRenderer.updateUserLocation(style, st.displayLocation, st.bearingDegrees, st.accuracyMeters)
+                    val camPos = mlMap.cameraPosition
+                    MapRouteRenderer.updateUserLocation(
+                        style = style,
+                        point = st.displayLocation,
+                        bearingDeg = st.bearingDegrees,
+                        accuracyMeters = st.accuracyMeters,
+                        relativeYawDeg = com.sahl.maps.data.VehicleTurntableCatalog.computeRelativeYawDeg(
+                            camPos.bearing.toFloat(),
+                            st.bearingDegrees
+                        ),
+                        cameraPitch = camPos.tilt
+                    )
                     MapRouteRenderer.updateRoute(
                         style = style,
                         route = st.route,

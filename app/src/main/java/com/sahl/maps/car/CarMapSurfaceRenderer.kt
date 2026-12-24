@@ -93,14 +93,32 @@ class CarMapSurfaceRenderer(
             triggerCarCameraSwoop(mlMap, durationMs = 680L)
         }
         runCatching {
+            // Drive both active navigation and Android Auto free-drive camera through the single
+            // VSync ChoreographerNavLoop so puck and camera stay locked on one clock (never fights
+            // PREVIEW fitBounds() or ARRIVED state).
+            val shouldDriveCamera = (frame.isActiveNav && lastMode == NavMode.NAVIGATING) ||
+                (frame.isFreeDriveFollow && lastMode == NavMode.EXPLORE)
+            val drivingCamera = followController.isFollowing && shouldDriveCamera && !isOverviewMode && !isPanMode
+            val camPos = mlMap.cameraPosition
+            val relYawDeg = if (drivingCamera) {
+                frame.relativeYawDeg
+            } else {
+                com.sahl.maps.data.VehicleTurntableCatalog.computeRelativeYawDeg(
+                    camPos.bearing.toFloat(),
+                    frame.puckBearing
+                )
+            }
+            val effectivePitch = if (drivingCamera) frame.cameraPitch else camPos.tilt
             mlMap.getStyle { style ->
                 if (!style.isFullyLoaded) return@getStyle
                 MapRouteRenderer.updateUserLocation(
-                    style,
-                    frame.puckPoint,
-                    frame.puckBearing,
-                    frame.puckAccuracy,
-                    frame.haloPulseScale
+                    style = style,
+                    point = frame.puckPoint,
+                    bearingDeg = frame.puckBearing,
+                    accuracyMeters = frame.puckAccuracy,
+                    haloPulseScale = frame.haloPulseScale,
+                    relativeYawDeg = relYawDeg,
+                    cameraPitch = effectivePitch
                 )
                 if (frame.isActiveNav) {
                     MapRouteRenderer.trimActiveRouteToPoint(
@@ -111,12 +129,7 @@ class CarMapSurfaceRenderer(
                     )
                 }
             }
-            // Drive both active navigation and Android Auto free-drive camera through the single
-            // VSync ChoreographerNavLoop so puck and camera stay locked on one clock (never fights
-            // PREVIEW fitBounds() or ARRIVED state).
-            val shouldDriveCamera = (frame.isActiveNav && lastMode == NavMode.NAVIGATING) ||
-                (frame.isFreeDriveFollow && lastMode == NavMode.EXPLORE)
-            if (followController.isFollowing && shouldDriveCamera && !isOverviewMode && !isPanMode) {
+            if (drivingCamera) {
                 val pos = CameraPosition.Builder()
                     .target(LatLng(frame.cameraTarget.lat, frame.cameraTarget.lon))
                     .zoom(frame.cameraZoom)
@@ -252,10 +265,22 @@ class CarMapSurfaceRenderer(
             mlMap.uiSettings.isLogoEnabled = false
             mlMap.uiSettings.isCompassEnabled = false
             mlMap.addOnCameraMoveListener {
-                updateCarHorizonHaze(mlMap.cameraPosition.tilt)
+                val camPos = mlMap.cameraPosition
+                updateCarHorizonHaze(camPos.tilt)
+                mlMap.getStyle { style ->
+                    if (style.isFullyLoaded) {
+                        MapRouteRenderer.updateVehicleCameraPerspective(style, camPos.bearing.toFloat(), camPos.tilt)
+                    }
+                }
             }
             mlMap.addOnCameraIdleListener {
-                updateCarHorizonHaze(mlMap.cameraPosition.tilt)
+                val camPos = mlMap.cameraPosition
+                updateCarHorizonHaze(camPos.tilt)
+                mlMap.getStyle { style ->
+                    if (style.isFullyLoaded) {
+                        MapRouteRenderer.updateVehicleCameraPerspective(style, camPos.bearing.toFloat(), camPos.tilt)
+                    }
+                }
             }
             updateCarHorizonHaze(mlMap.cameraPosition.tilt)
             applyVisibleAreaPadding(mlMap, mv)
@@ -659,7 +684,18 @@ class CarMapSurfaceRenderer(
                     app.savedPlaces.work,
                     app.savedPlaces.parkedCar
                 )
-                MapRouteRenderer.updateUserLocation(style, st.displayLocation, st.bearingDegrees, st.accuracyMeters)
+                val camPos = mlMap.cameraPosition
+                MapRouteRenderer.updateUserLocation(
+                    style = style,
+                    point = st.displayLocation,
+                    bearingDeg = st.bearingDegrees,
+                    accuracyMeters = st.accuracyMeters,
+                    relativeYawDeg = com.sahl.maps.data.VehicleTurntableCatalog.computeRelativeYawDeg(
+                        camPos.bearing.toFloat(),
+                        st.bearingDegrees
+                    ),
+                    cameraPitch = camPos.tilt
+                )
                 MapRouteRenderer.updateRoute(
                     style = style,
                     route = st.route,

@@ -33,6 +33,9 @@ import com.sahl.maps.data.RoadReport
 import com.sahl.maps.data.RoutePlan
 import com.sahl.maps.data.SahlMapStyles
 import com.sahl.maps.data.TrafficSection
+import com.sahl.maps.data.VehicleAtlasTracker
+import com.sahl.maps.data.VehiclePitchBand
+import com.sahl.maps.data.VehicleTurntableCatalog
 import com.sahl.maps.nav.AlternativeRoutePolicy
 import com.sahl.maps.nav.FreeDriveCameraPolicy
 import com.sahl.maps.nav.GeoMath
@@ -74,6 +77,7 @@ import java.util.concurrent.ConcurrentHashMap
 object MapRouteRenderer {
 
     private const val IMG_PUCK_CHEVRON = "sahl-puck-chevron"
+    private const val IMG_PUCK_SHADOW = "sahl-puck-shadow"
     private const val IMG_HEADING_CONE = "sahl-heading-cone"
     private const val IMG_INC_ACCIDENT = "sahl-inc-accident"
     private const val IMG_INC_ROADWORK = "sahl-inc-roadwork"
@@ -146,13 +150,19 @@ object MapRouteRenderer {
     private const val LYR_DROPPED_DOT = "sahl-dropped-dot"
     internal const val LYR_USER_HALO = "sahl-user-halo"
     internal const val LYR_USER_CONE = "sahl-user-cone"
+    internal const val LYR_USER_SHADOW = "sahl-user-shadow"
     internal const val LYR_USER_CHEVRON = "sahl-user-chevron"
 
     internal const val CAMERA_ICON_ALLOW_OVERLAP = true
     internal const val CAMERA_ICON_IGNORE_PLACEMENT = true
     internal const val ALT_PILL_ICON_ALLOW_OVERLAP = true
     internal const val ALT_PILL_ICON_IGNORE_PLACEMENT = true
-    internal val PUCK_LAYER_IDS: List<String> = listOf(LYR_USER_HALO, LYR_USER_CONE, LYR_USER_CHEVRON)
+    internal val PUCK_LAYER_IDS: List<String> = listOf(
+        LYR_USER_HALO,
+        LYR_USER_CONE,
+        LYR_USER_SHADOW,
+        LYR_USER_CHEVRON
+    )
     internal val ALT_ROUTE_LAYER_IDS: List<String> = listOf(
         LYR_ALT_ROUTES_CASING,
         LYR_ALT_ROUTES,
@@ -172,6 +182,7 @@ object MapRouteRenderer {
         LYR_TURN_ARROW_HEAD,
         LYR_USER_HALO,
         LYR_USER_CONE,
+        LYR_USER_SHADOW,
         LYR_USER_CHEVRON
     )
     private val TURN_AND_PUCK_LAYER_IDS: List<String> = listOf(
@@ -180,6 +191,7 @@ object MapRouteRenderer {
         LYR_TURN_ARROW_HEAD,
         LYR_USER_HALO,
         LYR_USER_CONE,
+        LYR_USER_SHADOW,
         LYR_USER_CHEVRON
     )
     internal val ACTIVE_ROUTE_CORE_LAYER_IDS: List<String> = listOf(
@@ -531,6 +543,14 @@ object MapRouteRenderer {
         var lastStructuralTrimTimeMs: Long = 0L
         var lastTrafficSig: String = ""
         var lastPuckConfigSig: String = ""
+        val vehicleAtlasTracker: VehicleAtlasTracker = VehicleAtlasTracker()
+        var activeTurntableStyle: com.sahl.maps.data.VehiclePuckStyle? = null
+        var lastVehicle3DMode: Boolean? = null
+        var lastVehicleAtlasIconId: String = ""
+        var lastUserPoint: GeoPoint? = null
+        var lastUserBearingDeg: Float = 0f
+        var lastUserAccuracyM: Float = 15f
+        var lastUserHaloPulse: Float = 1f
         var lastIncidentsSig: Int = 0
         var lastReportsSig: Int = 0
         var lastCamerasSig: Long = Long.MIN_VALUE
@@ -1102,6 +1122,9 @@ object MapRouteRenderer {
     }
 
     internal const val PUCK_BEARING_SMOOTH_TAU_SEC = 0.14f
+    internal const val VEHICLE_3D_BEARING_SMOOTH_TAU_SEC = 0.08f
+    internal const val CAMERA_CHASE_BEARING_SMOOTH_TAU_SEC = 0.38f
+    internal const val CAMERA_CHASE_CURVE_BLEND_WEIGHT = 0.10f
     internal const val CURVE_LOOKAHEAD_BLEND_WEIGHT = 0.30f
     internal const val DEFAULT_SWOOP_DURATION_MS = 800L
 
@@ -2040,8 +2063,154 @@ object MapRouteRenderer {
         }
     }
 
+    internal val VEHICLE_TURNTABLE_ZOOM_BASE_STOPS: List<Pair<Float, Float>> = listOf(
+        10.0f to 0.42f,
+        13.0f to 0.50f,
+        15.0f to 0.64f,
+        16.5f to 0.80f,
+        17.5f to 0.96f,
+        18.5f to 1.14f,
+        20.0f to 1.26f
+    )
+    internal const val VEHICLE_CAR_SURFACE_SIZE_MULTIPLIER = 1.12f
+    internal const val VEHICLE_SHADOW_SIZE_MULTIPLIER = 1.04f
+
+    internal fun vehicleTurntableScaleStops(
+        isCarSurface: Boolean,
+        userScale: Float,
+        extraMultiplier: Float = 1.0f
+    ): List<Pair<Float, Float>> {
+        val clampedUser = com.sahl.maps.data.MapsPrefs.clampPuckSizeScale(userScale)
+        val surfaceMult = if (isCarSurface) VEHICLE_CAR_SURFACE_SIZE_MULTIPLIER else 1.0f
+        val mult = clampedUser * surfaceMult * extraMultiplier
+        return VEHICLE_TURNTABLE_ZOOM_BASE_STOPS.map { (z, base) -> z to (base * mult) }
+    }
+
+    internal fun vehicleTurntableZoomScaleExpr(
+        isCarSurface: Boolean,
+        userScale: Float,
+        extraMultiplier: Float = 1.0f
+    ): Expression {
+        val stops = vehicleTurntableScaleStops(isCarSurface, userScale, extraMultiplier)
+        val exprStops = stops.map { (z, s) -> Expression.stop(z.toDouble(), s.toDouble()) }.toTypedArray()
+        return Expression.interpolate(
+            Expression.exponential(1.25),
+            Expression.zoom(),
+            *exprStops
+        )
+    }
+
     internal fun studioPuckPitchAlignment(@Suppress("UNUSED_PARAMETER") puckStyle: com.sahl.maps.data.VehiclePuckStyle): String =
         Property.ICON_PITCH_ALIGNMENT_MAP
+
+    internal fun studioPuckPitchAlignment(
+        puckStyle: com.sahl.maps.data.VehiclePuckStyle,
+        cameraPitchDeg: Double
+    ): String = if (puckStyle.hasTurntable3D && VehicleTurntableCatalog.is3DPerspectivePitch(cameraPitchDeg)) {
+        Property.ICON_PITCH_ALIGNMENT_VIEWPORT
+    } else {
+        Property.ICON_PITCH_ALIGNMENT_MAP
+    }
+
+    internal fun studioPuckRotationAlignment(
+        puckStyle: com.sahl.maps.data.VehiclePuckStyle,
+        cameraPitchDeg: Double
+    ): String = if (puckStyle.hasTurntable3D && VehicleTurntableCatalog.is3DPerspectivePitch(cameraPitchDeg)) {
+        Property.ICON_ROTATION_ALIGNMENT_VIEWPORT
+    } else {
+        Property.ICON_ROTATION_ALIGNMENT_MAP
+    }
+
+    internal fun studioPuckAnchor(
+        puckStyle: com.sahl.maps.data.VehiclePuckStyle,
+        cameraPitchDeg: Double
+    ): String = if (puckStyle.hasTurntable3D && VehicleTurntableCatalog.is3DPerspectivePitch(cameraPitchDeg)) {
+        Property.ICON_ANCHOR_BOTTOM
+    } else {
+        Property.ICON_ANCHOR_CENTER
+    }
+
+    internal fun studioPuckOffset(
+        puckStyle: com.sahl.maps.data.VehiclePuckStyle,
+        cameraPitchDeg: Double
+    ): Array<Float> = if (puckStyle.hasTurntable3D && VehicleTurntableCatalog.is3DPerspectivePitch(cameraPitchDeg)) {
+        arrayOf(0f, VehicleTurntableCatalog.ICON_OFFSET_Y_3D_DP)
+    } else {
+        arrayOf(0f, 0f)
+    }
+
+    private fun syncVehicleTurntableAtlas(
+        style: Style,
+        st: StyleRenderState,
+        puckStyle: com.sahl.maps.data.VehiclePuckStyle
+    ): Boolean {
+        var loadedBitmaps: Map<String, Bitmap> = emptyMap()
+        st.vehicleAtlasTracker.syncToVehicle(
+            targetStyle = puckStyle,
+            loadImageIds = { target ->
+                loadedBitmaps = NavAvatarRenderer.loadVehicleTurntablePack(target)
+                loadedBitmaps.keys
+            },
+            onUpload = { ids ->
+                if (loadedBitmaps.isNotEmpty() && style.isFullyLoaded) {
+                    val batch = HashMap<String, Bitmap>(ids.size)
+                    for (id in ids) {
+                        val bmp = loadedBitmaps[id]
+                        if (bmp != null && !bmp.isRecycled && bmp.width > 0 && bmp.height > 0) {
+                            batch[id] = bmp
+                        }
+                    }
+                    if (batch.isNotEmpty()) {
+                        runCatching { style.addImages(batch) }.onFailure {
+                            for ((id, bmp) in batch) {
+                                runCatching { style.addImage(id, bmp, false) }
+                            }
+                        }
+                    }
+                }
+            },
+            onRemove = { oldId ->
+                if (style.isFullyLoaded) {
+                    runCatching { style.removeImage(oldId) }
+                }
+            }
+        )
+        val hasActiveAtlas = puckStyle.hasTurntable3D &&
+            st.vehicleAtlasTracker.activeVehicleKey == puckStyle.storageId &&
+            st.vehicleAtlasTracker.registeredImageIds.isNotEmpty()
+        st.activeTurntableStyle = if (hasActiveAtlas) puckStyle else null
+        return hasActiveAtlas
+    }
+
+    private fun applyVehiclePitchMode(
+        style: Style,
+        st: StyleRenderState,
+        puckStyle: com.sahl.maps.data.VehiclePuckStyle,
+        cameraPitchDeg: Double,
+        force: Boolean = false
+    ) {
+        val is3D = VehicleTurntableCatalog.is3DPerspectivePitch(cameraPitchDeg)
+        if (!force && st.lastVehicle3DMode == is3D) return
+        st.lastVehicle3DMode = is3D
+        val layer = style.getLayerAs<SymbolLayer>(LYR_USER_CHEVRON) ?: return
+        if (is3D) {
+            layer.setProperties(
+                iconPitchAlignment(Property.ICON_PITCH_ALIGNMENT_VIEWPORT),
+                iconRotationAlignment(Property.ICON_ROTATION_ALIGNMENT_VIEWPORT),
+                iconRotate(0f),
+                iconAnchor(Property.ICON_ANCHOR_BOTTOM),
+                iconOffset(arrayOf(0f, VehicleTurntableCatalog.ICON_OFFSET_Y_3D_DP))
+            )
+        } else {
+            layer.setProperties(
+                iconPitchAlignment(Property.ICON_PITCH_ALIGNMENT_MAP),
+                iconRotationAlignment(Property.ICON_ROTATION_ALIGNMENT_MAP),
+                iconRotate(Expression.coalesce(Expression.get("bearing"), Expression.literal(0.0))),
+                iconAnchor(Property.ICON_ANCHOR_CENTER),
+                iconOffset(arrayOf(0f, 0f))
+            )
+        }
+    }
 
     private fun addSourceIfMissing(style: Style, source: Source) {
         if (!style.isFullyLoaded) return
@@ -2095,23 +2264,76 @@ object MapRouteRenderer {
             val st = stateFor(style)
             if (st.lastPuckConfigSig == configSig) return@runOnMainIfLoaded
             st.lastPuckConfigSig = configSig
-            val bmp = NavAvatarRenderer.renderVehiclePuck(puckStyle)
-            addRawImageIfValid(style, IMG_PUCK_CHEVRON, bmp)
+            val hasTurntable = syncVehicleTurntableAtlas(style, st, puckStyle)
             style.getLayerAs<CircleLayer>(LYR_USER_HALO)?.setProperties(
                 visibility(Property.NONE)
             )
             style.getLayerAs<SymbolLayer>(LYR_USER_CONE)?.setProperties(
                 visibility(Property.NONE)
             )
-            style.getLayerAs<SymbolLayer>(LYR_USER_CHEVRON)?.setProperties(
-                iconSize(resolvedSize),
-                iconAllowOverlap(true),
-                iconIgnorePlacement(true),
-                iconAnchor(Property.ICON_ANCHOR_CENTER),
-                iconOffset(arrayOf(0f, 0f)),
-                iconRotationAlignment(Property.ICON_ROTATION_ALIGNMENT_MAP),
-                iconPitchAlignment(studioPuckPitchAlignment(puckStyle))
-            )
+            if (hasTurntable) {
+                val defaultChaseId = VehicleTurntableCatalog.atlasImageId(puckStyle, VehiclePitchBand.CHASE_3D, 0)
+                val shadowId = VehicleTurntableCatalog.shadowAtlasImageId(puckStyle)
+                val initialPitch = if (isNavigating) 52.0 else 0.0
+                style.getLayerAs<SymbolLayer>(LYR_USER_SHADOW)?.setProperties(
+                    iconImage(Expression.coalesce(Expression.get("shadowIcon"), Expression.literal(shadowId))),
+                    iconSize(
+                        vehicleTurntableZoomScaleExpr(
+                            isCarSurface = isCarSurface,
+                            userScale = currentPuckSizeScale,
+                            extraMultiplier = VEHICLE_SHADOW_SIZE_MULTIPLIER
+                        )
+                    ),
+                    iconAnchor(Property.ICON_ANCHOR_CENTER),
+                    iconOffset(arrayOf(0f, 0f)),
+                    iconRotate(Expression.coalesce(Expression.get("bearing"), Expression.literal(0.0))),
+                    iconRotationAlignment(Property.ICON_ROTATION_ALIGNMENT_MAP),
+                    iconPitchAlignment(Property.ICON_PITCH_ALIGNMENT_MAP),
+                    iconAllowOverlap(true),
+                    iconIgnorePlacement(true),
+                    visibility(Property.VISIBLE)
+                )
+                style.getLayerAs<SymbolLayer>(LYR_USER_CHEVRON)?.setProperties(
+                    iconImage(Expression.coalesce(Expression.get("icon"), Expression.literal(defaultChaseId))),
+                    iconSize(vehicleTurntableZoomScaleExpr(isCarSurface, currentPuckSizeScale)),
+                    iconAllowOverlap(true),
+                    iconIgnorePlacement(true)
+                )
+                applyVehiclePitchMode(style, st, puckStyle, initialPitch, force = true)
+                // Immediately refresh the feature icon if we already have a user position
+                st.lastUserPoint?.let { pt ->
+                    val resolvedIcon = VehicleTurntableCatalog.resolveAtlasImageId(puckStyle, 0f, initialPitch)
+                    st.lastVehicleAtlasIconId = resolvedIcon
+                    emitUserLocationFeature(
+                        style = style,
+                        point = pt,
+                        bearingDeg = st.lastUserBearingDeg,
+                        accuracyMeters = st.lastUserAccuracyM,
+                        haloPulseScale = st.lastUserHaloPulse,
+                        iconId = resolvedIcon,
+                        shadowIconId = shadowId
+                    )
+                }
+            } else {
+                st.lastVehicle3DMode = null
+                st.lastVehicleAtlasIconId = ""
+                val bmp = NavAvatarRenderer.renderVehiclePuck(puckStyle)
+                addRawImageIfValid(style, IMG_PUCK_CHEVRON, bmp)
+                style.getLayerAs<SymbolLayer>(LYR_USER_SHADOW)?.setProperties(
+                    visibility(Property.NONE)
+                )
+                style.getLayerAs<SymbolLayer>(LYR_USER_CHEVRON)?.setProperties(
+                    iconImage(IMG_PUCK_CHEVRON),
+                    iconSize(resolvedSize),
+                    iconAllowOverlap(true),
+                    iconIgnorePlacement(true),
+                    iconAnchor(Property.ICON_ANCHOR_CENTER),
+                    iconOffset(arrayOf(0f, 0f)),
+                    iconRotate(Expression.coalesce(Expression.get("bearing"), Expression.literal(0.0))),
+                    iconRotationAlignment(Property.ICON_ROTATION_ALIGNMENT_MAP),
+                    iconPitchAlignment(studioPuckPitchAlignment(puckStyle))
+                )
+            }
         }
     }
 
@@ -2125,7 +2347,11 @@ object MapRouteRenderer {
         currentAvatarColor = avatarColor
         runOnMainIfLoaded(style) {
             ensureLayers(style)
-            stateFor(style).lastPuckConfigSig = ""
+            val st = stateFor(style)
+            st.lastPuckConfigSig = ""
+            syncVehicleTurntableAtlas(style, st, com.sahl.maps.data.VehiclePuckStyle.PEARL_WHITE)
+            st.lastVehicle3DMode = null
+            st.lastVehicleAtlasIconId = ""
             val bmp = NavAvatarRenderer.renderPuckBitmap(avatarStyle, avatarColor)
             addImageIfValid(style, IMG_PUCK_CHEVRON, bmp)
             style.getLayerAs<CircleLayer>(LYR_USER_HALO)?.setProperties(
@@ -2136,8 +2362,16 @@ object MapRouteRenderer {
             style.getLayerAs<SymbolLayer>(LYR_USER_CONE)?.setProperties(
                 visibility(if (showCone) Property.VISIBLE else Property.NONE)
             )
+            style.getLayerAs<SymbolLayer>(LYR_USER_SHADOW)?.setProperties(
+                visibility(Property.NONE)
+            )
             style.getLayerAs<SymbolLayer>(LYR_USER_CHEVRON)?.setProperties(
+                iconImage(IMG_PUCK_CHEVRON),
                 iconSize(puckZoomScaleExpr()),
+                iconAnchor(Property.ICON_ANCHOR_CENTER),
+                iconOffset(arrayOf(0f, 0f)),
+                iconRotate(Expression.coalesce(Expression.get("bearing"), Expression.literal(0.0))),
+                iconRotationAlignment(Property.ICON_ROTATION_ALIGNMENT_MAP),
                 iconPitchAlignment(Property.ICON_PITCH_ALIGNMENT_MAP)
             )
         }
@@ -2936,13 +3170,44 @@ object MapRouteRenderer {
             )
             addLayerIfMissing(
                 style,
+                SymbolLayer(LYR_USER_SHADOW, SRC_USER).withProperties(
+                    iconImage(Expression.coalesce(Expression.get("shadowIcon"), Expression.literal(IMG_PUCK_SHADOW))),
+                    iconSize(
+                        vehicleTurntableZoomScaleExpr(
+                            isCarSurface = currentPuckIsCarSurface,
+                            userScale = currentPuckSizeScale,
+                            extraMultiplier = VEHICLE_SHADOW_SIZE_MULTIPLIER
+                        )
+                    ),
+                    iconRotate(Expression.coalesce(Expression.get("bearing"), Expression.literal(0.0))),
+                    iconAnchor(Property.ICON_ANCHOR_CENTER),
+                    iconOffset(arrayOf(0f, 0f)),
+                    iconRotationAlignment(Property.ICON_ROTATION_ALIGNMENT_MAP),
+                    iconPitchAlignment(Property.ICON_PITCH_ALIGNMENT_MAP),
+                    iconAllowOverlap(true),
+                    iconIgnorePlacement(true),
+                    visibility(
+                        if (useStudioVehiclePuck && currentVehiclePuckStyle.hasTurntable3D) {
+                            Property.VISIBLE
+                        } else {
+                            Property.NONE
+                        }
+                    )
+                )
+            )
+            addLayerIfMissing(
+                style,
                 SymbolLayer(LYR_USER_CHEVRON, SRC_USER).withProperties(
-                    iconImage(IMG_PUCK_CHEVRON),
+                    iconImage(Expression.coalesce(Expression.get("icon"), Expression.literal(IMG_PUCK_CHEVRON))),
                     iconSize(
                         if (useStudioVehiclePuck) {
-                            Expression.literal(
-                                studioPuckIconSize(currentPuckIsCarSurface, currentPuckIsNavigating, currentPuckSizeScale)
-                            )
+                            if (currentVehiclePuckStyle.hasTurntable3D) {
+                                vehicleTurntableZoomScaleExpr(currentPuckIsCarSurface, currentPuckSizeScale)
+                            } else {
+                                Expression.literal(
+                                    studioPuckIconSize(currentPuckIsCarSurface, currentPuckIsNavigating, currentPuckSizeScale)
+                                )
+                            }
                         } else {
                             puckZoomScaleExpr()
                         }
@@ -3153,31 +3418,125 @@ object MapRouteRenderer {
         }
     }
 
+    private fun emitUserLocationFeature(
+        style: Style,
+        point: GeoPoint,
+        bearingDeg: Float,
+        accuracyMeters: Float,
+        haloPulseScale: Float,
+        iconId: String? = null,
+        shadowIconId: String? = null
+    ) {
+        val src = style.getSourceAs<GeoJsonSource>(SRC_USER) ?: run {
+            ensureLayers(style)
+            style.getSourceAs<GeoJsonSource>(SRC_USER)
+        } ?: return
+        val safeBearing = if (bearingDeg.isFinite()) bearingDeg else 0f
+        val safeAcc = if (accuracyMeters.isFinite()) accuracyMeters else 15f
+        val clampedAcc = safeAcc.coerceIn(6f, 45f)
+        val pulse = if (haloPulseScale.isFinite()) haloPulseScale.coerceIn(0.85f, 1.15f) else 1f
+        val haloRadiusDp = (14f + ((clampedAcc - 6f) / 39f) * 22f) * pulse
+        val feature = Feature.fromGeometry(Point.fromLngLat(point.lon, point.lat)).apply {
+            addNumberProperty("bearing", safeBearing)
+            addNumberProperty("haloRadius", haloRadiusDp)
+            if (!iconId.isNullOrBlank()) {
+                addStringProperty("icon", iconId)
+            }
+            if (!shadowIconId.isNullOrBlank()) {
+                addStringProperty("shadowIcon", shadowIconId)
+            }
+        }
+        src.setGeoJson(feature)
+    }
+
     fun updateUserLocation(
         style: Style,
         point: GeoPoint,
         bearingDeg: Float = 0f,
         accuracyMeters: Float = 15f,
-        haloPulseScale: Float = 1f
+        haloPulseScale: Float = 1f,
+        relativeYawDeg: Float = 0f,
+        cameraPitch: Double = Double.NaN
     ) {
         if (!point.lat.isFinite() || !point.lon.isFinite()) return
         runOnMainIfLoaded(style) {
-            // Avoid redundant per-frame ensureLayers() layer-list scans at 60 FPS;
-            // only bootstrap if SRC_USER is genuinely missing (e.g. cold style load).
-            val src = style.getSourceAs<GeoJsonSource>(SRC_USER) ?: run {
-                ensureLayers(style)
-                style.getSourceAs<GeoJsonSource>(SRC_USER)
-            } ?: return@runOnMainIfLoaded
+            val st = stateFor(style)
             val safeBearing = if (bearingDeg.isFinite()) bearingDeg else 0f
-            val safeAcc = if (accuracyMeters.isFinite()) accuracyMeters else 15f
-            val clampedAcc = safeAcc.coerceIn(6f, 45f)
-            val pulse = if (haloPulseScale.isFinite()) haloPulseScale.coerceIn(0.85f, 1.15f) else 1f
-            val haloRadiusDp = (14f + ((clampedAcc - 6f) / 39f) * 22f) * pulse
-            val feature = Feature.fromGeometry(Point.fromLngLat(point.lon, point.lat)).apply {
-                addNumberProperty("bearing", safeBearing)
-                addNumberProperty("haloRadius", haloRadiusDp)
+            st.lastUserPoint = point
+            st.lastUserBearingDeg = safeBearing
+            st.lastUserAccuracyM = accuracyMeters
+            st.lastUserHaloPulse = haloPulseScale
+
+            val activeTurntable = st.activeTurntableStyle
+            if (activeTurntable != null) {
+                val effectivePitch = if (cameraPitch.isFinite()) {
+                    cameraPitch
+                } else if (currentPuckIsNavigating) {
+                    52.0
+                } else {
+                    0.0
+                }
+                applyVehiclePitchMode(style, st, activeTurntable, effectivePitch)
+                val atlasIconId = VehicleTurntableCatalog.resolveAtlasImageId(
+                    style = activeTurntable,
+                    relativeYawDeg = relativeYawDeg,
+                    cameraPitchDeg = effectivePitch
+                )
+                st.lastVehicleAtlasIconId = atlasIconId
+                emitUserLocationFeature(
+                    style = style,
+                    point = point,
+                    bearingDeg = safeBearing,
+                    accuracyMeters = accuracyMeters,
+                    haloPulseScale = haloPulseScale,
+                    iconId = atlasIconId,
+                    shadowIconId = VehicleTurntableCatalog.shadowAtlasImageId(activeTurntable)
+                )
+            } else {
+                emitUserLocationFeature(
+                    style = style,
+                    point = point,
+                    bearingDeg = safeBearing,
+                    accuracyMeters = accuracyMeters,
+                    haloPulseScale = haloPulseScale
+                )
             }
-            src.setGeoJson(feature)
+        }
+    }
+
+    /**
+     * Lightweight camera-listener hook for manual map rotation, tilt gestures, and 2D Overview
+     * transitions while stationary (when [ChoreographerNavLoop] is asleep at 0 FPS).
+     * Performs zero work unless a turntable 3D vehicle is active AND the quantized frame or
+     * 15° 3D/2D pitch band actually changed.
+     */
+    fun updateVehicleCameraPerspective(
+        style: Style,
+        cameraBearingDeg: Float,
+        cameraPitchDeg: Double
+    ) {
+        if (!cameraBearingDeg.isFinite() || !cameraPitchDeg.isFinite()) return
+        runOnMainIfLoaded(style) {
+            val st = stateFor(style)
+            val activeTurntable = st.activeTurntableStyle ?: return@runOnMainIfLoaded
+            val pt = st.lastUserPoint ?: return@runOnMainIfLoaded
+            val relYaw = VehicleTurntableCatalog.computeRelativeYawDeg(cameraBearingDeg, st.lastUserBearingDeg)
+            val nextIconId = VehicleTurntableCatalog.resolveAtlasImageId(activeTurntable, relYaw, cameraPitchDeg)
+            val nextIs3D = VehicleTurntableCatalog.is3DPerspectivePitch(cameraPitchDeg)
+            if (nextIconId == st.lastVehicleAtlasIconId && st.lastVehicle3DMode == nextIs3D) {
+                return@runOnMainIfLoaded
+            }
+            applyVehiclePitchMode(style, st, activeTurntable, cameraPitchDeg)
+            st.lastVehicleAtlasIconId = nextIconId
+            emitUserLocationFeature(
+                style = style,
+                point = pt,
+                bearingDeg = st.lastUserBearingDeg,
+                accuracyMeters = st.lastUserAccuracyM,
+                haloPulseScale = st.lastUserHaloPulse,
+                iconId = nextIconId,
+                shadowIconId = VehicleTurntableCatalog.shadowAtlasImageId(activeTurntable)
+            )
         }
     }
 
@@ -4392,7 +4751,8 @@ class ChoreographerNavLoop(
         val hintSegmentIndex: Int,
         val haloPulseScale: Float = 1f,
         val alongRouteMeters: Double = Double.NaN,
-        val isFreeDriveFollow: Boolean = false
+        val isFreeDriveFollow: Boolean = false,
+        val relativeYawDeg: Float = 0f
     )
 
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -4644,19 +5004,21 @@ class ChoreographerNavLoop(
             }
             lastDispatchedPoint = initPt
             lastDispatchedBearing = initBearing
+            val resolvedCamBearing = initialPose?.bearing ?: cameraBearing
             onFrame(
                 FrameState(
                     puckPoint = initPt,
                     puckBearing = initBearing,
                     puckAccuracy = safeAcc,
                     cameraTarget = initialPose?.target ?: camTarget,
-                    cameraBearing = initialPose?.bearing ?: cameraBearing,
+                    cameraBearing = resolvedCamBearing,
                     cameraZoom = initialPose?.zoom ?: cameraZoom,
                     cameraPitch = initialPose?.pitch ?: cameraPitch,
                     isActiveNav = isActiveNav,
                     hintSegmentIndex = hintSegmentIndex,
                     alongRouteMeters = if (hasArcGlide) currentAlongM else Double.NaN,
-                    isFreeDriveFollow = this.isFreeDriveFollow
+                    isFreeDriveFollow = this.isFreeDriveFollow,
+                    relativeYawDeg = VehicleTurntableCatalog.computeRelativeYawDeg(resolvedCamBearing, initBearing)
                 )
             )
             val movingNow = smoothedSpeedMps >= NavFrameThrottlePolicy.STATIONARY_SPEED_MPS
@@ -4796,7 +5158,8 @@ class ChoreographerNavLoop(
                 isActiveNav = isActiveNav,
                 hintSegmentIndex = hintSegmentIndex,
                 alongRouteMeters = if (hasArcGlide) currentAlongM else Double.NaN,
-                isFreeDriveFollow = isFreeDriveFollow
+                isFreeDriveFollow = isFreeDriveFollow,
+                relativeYawDeg = VehicleTurntableCatalog.computeRelativeYawDeg(cameraBearing, norm)
             )
         )
     }
@@ -4831,7 +5194,8 @@ class ChoreographerNavLoop(
                 isActiveNav = isActiveNav,
                 hintSegmentIndex = hintSegmentIndex,
                 alongRouteMeters = if (hasArcGlide) currentAlongM else Double.NaN,
-                isFreeDriveFollow = isFreeDriveFollow
+                isFreeDriveFollow = isFreeDriveFollow,
+                relativeYawDeg = VehicleTurntableCatalog.computeRelativeYawDeg(cameraBearing, currentPuckBearing)
             )
         )
     }
@@ -5001,8 +5365,12 @@ class ChoreographerNavLoop(
         )
         val puckB = if (currentPuckBearing.isFinite()) {
             val rawDiff = kotlin.math.abs(GeoMath.shortestAngleDelta(currentPuckBearing, targetPuckB))
-            // Smooth continuous rotation even across large U-turn / post-turn changes (zero 1-frame teleport).
-            val tau = if (rawDiff > 120f) 0.08f else MapRouteRenderer.PUCK_BEARING_SMOOTH_TAU_SEC
+            // Responsive vehicle steering (tau = 0.08s in active nav / U-turns) decoupled from the
+            // trailing chase camera (tau = 0.38s) so 3D turn-in yaw separation opens organically.
+            val tau = when {
+                isActiveNav || rawDiff > 120f -> MapRouteRenderer.VEHICLE_3D_BEARING_SMOOTH_TAU_SEC
+                else -> MapRouteRenderer.PUCK_BEARING_SMOOTH_TAU_SEC
+            }
             MapRouteRenderer.smoothPuckBearing(currentPuckBearing, targetPuckB, dtSec, tauSec = tau)
         } else {
             targetPuckB
@@ -5058,7 +5426,8 @@ class ChoreographerNavLoop(
                 MapRouteRenderer.blendCurveCameraBearing(
                     puckBearing = puckB,
                     predictiveBearing = predBearing,
-                    distanceToNextStepMeters = distanceToNextStepMeters
+                    distanceToNextStepMeters = distanceToNextStepMeters,
+                    blendWeight = MapRouteRenderer.CAMERA_CHASE_CURVE_BLEND_WEIGHT
                 )
             } else {
                 predBearing
@@ -5068,7 +5437,7 @@ class ChoreographerNavLoop(
                 currentDeg = cameraBearing,
                 targetDeg = targetCamBearing,
                 dtSec = dtSec,
-                tauSec = 0.22f
+                tauSec = MapRouteRenderer.CAMERA_CHASE_BEARING_SMOOTH_TAU_SEC
             )
             val camTurnDelta = kotlin.math.abs(GeoMath.shortestAngleDelta(prevCamBearing, cameraBearing))
             if (camTurnDelta / dtSec >= NavFrameThrottlePolicy.TURN_BOOST_BEARING_RATE_DEG_PER_SEC) {
@@ -5127,7 +5496,7 @@ class ChoreographerNavLoop(
                 currentDeg = cameraBearing,
                 targetDeg = puckB,
                 dtSec = dtSec,
-                tauSec = 0.28f
+                tauSec = MapRouteRenderer.CAMERA_CHASE_BEARING_SMOOTH_TAU_SEC
             )
             cameraZoom = MapRouteRenderer.smoothZoomWithHysteresis(
                 currentZoom = cameraZoom,
@@ -5181,6 +5550,7 @@ class ChoreographerNavLoop(
         }
 
         val pulseScale = 1f + 0.06f * kotlin.math.sin((frameTimeNanos / 1_000_000_000.0) * 2.4).toFloat()
+        val relYawDeg = VehicleTurntableCatalog.computeRelativeYawDeg(outBearing, puckB)
 
         onFrame(
             FrameState(
@@ -5195,13 +5565,14 @@ class ChoreographerNavLoop(
                 hintSegmentIndex = hintSegmentIndex,
                 haloPulseScale = pulseScale,
                 alongRouteMeters = if (hasArcGlide) currentAlongM else Double.NaN,
-                isFreeDriveFollow = isFreeDriveFollow
+                isFreeDriveFollow = isFreeDriveFollow,
+                relativeYawDeg = relYawDeg
             )
         )
 
         // True 0 FPS stationary idle when stopped & settled (zero red-light GPU/battery drain).
         val puckBearingSettled = kotlin.math.abs(GeoMath.shortestAngleDelta(puckB, targetPuckB)) < 0.5f
-        val camBearingSettled = !isFreeDriveFollow ||
+        val camBearingSettled = (!isFreeDriveFollow && !isActiveNav) ||
             kotlin.math.abs(GeoMath.shortestAngleDelta(cameraBearing, puckB)) < 0.5f
         val keepRunning = !positionSettled ||
             stillSwooping ||
