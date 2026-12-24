@@ -247,6 +247,9 @@ class MainActivity : AppCompatActivity(), LocationListener {
                 }
             }
             if (drivingCamera) {
+                if (btnRecenterPill.visibility != View.GONE) {
+                    btnRecenterPill.visibility = View.GONE
+                }
                 val pos = CameraPosition.Builder()
                     .target(LatLng(frame.cameraTarget.lat, frame.cameraTarget.lon))
                     .zoom(frame.cameraZoom)
@@ -1787,9 +1790,9 @@ class MainActivity : AppCompatActivity(), LocationListener {
 
     private fun updateRecenterPillVisibility() {
         val st = app.navEngine.state.value
-        // Single Recenter pill during active navigation when user has panned away.
-        // In Explore mode, fabRecenter is used instead.
-        btnRecenterPill.visibility = if (!followUser && st.mode == NavMode.NAVIGATING) {
+        // Single Recenter pill during active navigation when user has panned away or entered overview.
+        // Always hidden immediately whenever camera follow is active.
+        btnRecenterPill.visibility = if (shouldShowRecenterPill(st.mode, followUser, isOverviewMode)) {
             View.VISIBLE
         } else View.GONE
     }
@@ -3969,6 +3972,10 @@ class MainActivity : AppCompatActivity(), LocationListener {
         lastRenderedMode = st.mode
 
         if (modeChanged) {
+            if (isActivelyNavigating) {
+                isOverviewMode = false
+                followUser = true
+            }
             NavHudTransitionHelper.beginSafeModeTransition(topOverlayContainer, bottomOverlayContainer)
         }
 
@@ -5322,6 +5329,12 @@ class MainActivity : AppCompatActivity(), LocationListener {
     companion object {
         private const val EXPLORE_TILT_DEG = 40.0
         private const val AUTO_RECENTER_DELAY_MS = 8_000L
+
+        internal fun shouldShowRecenterPill(
+            mode: NavMode,
+            isFollowing: Boolean,
+            isOverviewMode: Boolean
+        ): Boolean = mode == NavMode.NAVIGATING && (!isFollowing || isOverviewMode)
         const val EXTRA_JUMP_BOUNDS = "extra_jump_bounds"
         const val EXTRA_TEST_CAMERA_VISIBILITY = "extra_test_camera_visibility"
     }

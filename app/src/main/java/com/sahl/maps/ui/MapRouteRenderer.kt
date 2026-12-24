@@ -693,18 +693,62 @@ object MapRouteRenderer {
         return out
     }
 
+    internal const val ROUTE_BEHIND_PUCK_ANCHOR_M = 1.5
+
+    internal data class PassedRouteGradientStops(
+        val puckFrac: Double,
+        val transparentEndFrac: Double,
+        val solidStartFrac: Double
+    )
+
+    /**
+     * Computes `line-progress` transition stops strictly relative to the currently uploaded
+     * `LineString` length ([currentLineLengthM]), guaranteeing the transparent->solid transition
+     * ALWAYS finishes AT OR BEHIND [puckFrac] (`transparentEndFrac < solidStartFrac <= puckFrac`)
+     * so the route never erases ahead of the puck on long 20+ km routes.
+     */
+    internal fun computePassedRouteGradientStops(
+        puckAlongM: Double,
+        trimmedBaseAlongM: Double,
+        currentLineLengthM: Double,
+        behindFeatherMeters: Double = ROUTE_BEHIND_PUCK_ANCHOR_M
+    ): PassedRouteGradientStops {
+        val safeLen = currentLineLengthM.coerceAtLeast(1.0)
+        val puckFrac = ((puckAlongM - trimmedBaseAlongM) / safeLen).coerceIn(0.0, 0.9998)
+        val featherFrac = (behindFeatherMeters.coerceAtLeast(0.0) / safeLen).coerceIn(1e-6, 0.0005)
+        if (puckFrac <= featherFrac) {
+            return PassedRouteGradientStops(
+                puckFrac = puckFrac,
+                transparentEndFrac = 0.0,
+                solidStartFrac = 0.0
+            )
+        }
+        return PassedRouteGradientStops(
+            puckFrac = puckFrac,
+            transparentEndFrac = (puckFrac - featherFrac).coerceAtLeast(0.0),
+            solidStartFrac = puckFrac
+        )
+    }
+
     /**
      * Builds a MapLibre `line-gradient` expression with strictly ascending stops in 0.0..1.0
-     * rendering traversed route 0..progressFrac transparent and remaining route colored
+     * rendering traversed route 0..progressFrac transparent (strictly ending AT OR BEHIND
+     * [progressFrac] using [routeLengthMeters] when provided) and remaining route colored
      * by 4-band traffic severity (preserving clear emerald + moderate/slow/heavy traffic bands).
      */
     internal fun buildRouteGradientExpression(
         progressFrac: Double,
         trafficSpans: List<TrafficGradientSpan>,
         clearColorHex: String = NIGHT_ROUTE_CLEAR_COLOR,
-        isDark: Boolean = true
+        isDark: Boolean = true,
+        routeLengthMeters: Double = Double.NaN
     ): Expression {
         val p = progressFrac.coerceIn(0.0, 0.9998)
+        val featherFrac = if (routeLengthMeters.isFinite() && routeLengthMeters > 1.0) {
+            (ROUTE_BEHIND_PUCK_ANCHOR_M / routeLengthMeters).coerceIn(1e-6, 0.0005)
+        } else {
+            0.00005
+        }
         val (modHex, slowHex, heavyHex) = routeTrafficColors(isDark)
         val stops = ArrayList<Pair<Double, Expression>>()
         val transparent = Expression.rgba(0, 0, 0, 0.0)
@@ -721,7 +765,7 @@ object MapRouteRenderer {
         fun addStop(pos: Double, expr: Expression) {
             val clamped = pos.coerceIn(0.0, 1.0)
             val last = stops.lastOrNull()?.first ?: -1.0
-            val safe = if (clamped <= last) (last + 0.00001).coerceAtMost(1.0) else clamped
+            val safe = if (clamped <= last) (last + 0.000001).coerceAtMost(1.0) else clamped
             if (safe > last) stops.add(safe to expr)
         }
 
@@ -735,15 +779,16 @@ object MapRouteRenderer {
         val activeAtP = sortedSpans.firstOrNull { it.startFrac <= p + 0.0001 && it.endFrac > p + 0.0001 }
         val startExpr = activeAtP?.let { colorForLevel(it.level) } ?: clearExpr
 
-        if (p > 0.0001) {
+        val hasTransparentPrefix = p > maxOf(0.0001, featherFrac)
+        if (hasTransparentPrefix) {
             addStop(0.0, transparent)
-            addStop((p - 0.00005).coerceAtLeast(0.00001), transparent)
+            addStop((p - featherFrac).coerceAtLeast(0.000001), transparent)
             addStop(p, startExpr)
         } else {
             addStop(0.0, startExpr)
         }
 
-        var cursor = p
+        var cursor = if (hasTransparentPrefix) p else 0.0
         for (span in sortedSpans) {
             val s = maxOf(span.startFrac, cursor)
             val e = span.endFrac.coerceIn(s, 1.0)
@@ -773,14 +818,20 @@ object MapRouteRenderer {
     internal fun buildSolidTrimGradientExpression(
         progressFrac: Double,
         colorHex: String,
-        alpha: Double = 1.0
+        alpha: Double = 1.0,
+        routeLengthMeters: Double = Double.NaN
     ): Expression {
         val p = progressFrac.coerceIn(0.0, 0.9998)
+        val featherFrac = if (routeLengthMeters.isFinite() && routeLengthMeters > 1.0) {
+            (ROUTE_BEHIND_PUCK_ANCHOR_M / routeLengthMeters).coerceIn(1e-6, 0.0005)
+        } else {
+            0.00005
+        }
         val c = Color.parseColor(colorHex)
         val solid = Expression.rgba(Color.red(c), Color.green(c), Color.blue(c), alpha.coerceIn(0.0, 1.0))
         val transparent = Expression.rgba(0, 0, 0, 0.0)
-        return if (p > 0.0001) {
-            val pre = (p - 0.00005).coerceAtLeast(0.00001)
+        return if (p > maxOf(0.0001, featherFrac)) {
+            val pre = (p - featherFrac).coerceAtLeast(0.000001)
             Expression.interpolate(
                 Expression.linear(),
                 Expression.lineProgress(),
@@ -931,8 +982,11 @@ object MapRouteRenderer {
             val b2 = GeoMath.bearingDegrees(cur, next)
             val turnAbs = kotlin.math.abs(GeoMath.shortestAngleDelta(b1, b2))
             if (d1 >= 4.0 && d2 >= 4.0 && turnAbs in 10f..160f) {
+                // Preserve tight roundabout radii cleanly without pulling circular arcs inward
+                val isTightCurve = minOf(d1, d2) < 12.0 && turnAbs > 22f
+                val effectiveMaxDev = if (isTightCurve) minOf(maxDeviationM, 0.45) else maxDeviationM
                 val sinHalf = kotlin.math.sin(Math.toRadians(turnAbs / 2.0)).coerceAtLeast(0.05)
-                val maxCutForDev = maxDeviationM / sinHalf
+                val maxCutForDev = effectiveMaxDev / sinHalf
                 val cutM = minOf(4.5, maxCutForDev, d1 * 0.25, d2 * 0.25)
                 val t1 = cutM / d1
                 val t2 = cutM / d2
@@ -4200,8 +4254,12 @@ object MapRouteRenderer {
             mappedHint
         }
 
-        // Fast GPU line-gradient path: zero LineString allocations and zero background GeoJSON
-        // worker-thread churn. Preserves all clear/moderate/slow/heavy traffic bands seamlessly.
+        // Anchor vertex 0 of SRC_ROUTE_BASE cleanly 1.5m BEHIND the puck center (tucked directly
+        // beneath the car body / arrow base) with progressFrac = 0.0 (100% opaque texel[0]!).
+        // Why: MapLibre's 256-texel line-gradient texture has 82m/texel on a 21 km route, so a
+        // non-zero transparent prefix on a long LineString erases 20-40m AHEAD of the puck and
+        // snaps backward across async GeoJSON chops. Reusing pre-built smoothedMapLibrePts gives
+        // exact meter-accurate trimming at every route length while preserving all traffic colors!
         val nextAlongM: Double
         var cachedProj: SegmentProjection? = null
         if (knownAlongMeters.isFinite() && knownAlongMeters >= 0.0) {
@@ -4212,89 +4270,82 @@ object MapRouteRenderer {
             nextAlongM = computeAlongDistance(cache.smoothedPoints, cache.smoothedCumulativeDistances, proj.segmentIndex, proj.projected)
         }
 
-        if (st.lastGradientAlongM >= 0.0 && nextAlongM < st.lastGradientAlongM) {
+        val anchorAlongM = (nextAlongM - ROUTE_BEHIND_PUCK_ANCHOR_M).coerceAtLeast(0.0)
+        if (st.lastTrimmedAlongM >= 0.0 && anchorAlongM < st.lastTrimmedAlongM) {
             return
         }
-        val movedSinceGradM = if (st.lastGradientAlongM >= 0.0) nextAlongM - st.lastGradientAlongM else Double.MAX_VALUE
-        if (movedSinceGradM >= GRADIENT_TRIM_MIN_MOVE_M && st.baseRouteLengthM > 1.0) {
-            val progressFrac = ((nextAlongM - st.baseRouteStartAlongM) / st.baseRouteLengthM).coerceIn(0.0, 0.9998)
-            st.lastGradientAlongM = nextAlongM
-            st.lastGradientProgressFrac = progressFrac
-            val isDark = st.lastRouteThemeIsDark ?: true
-            applyRouteTrimGradients(
-                style = style,
-                progressFrac = progressFrac,
-                trafficSpans = st.activeTrafficSpans,
-                isDark = isDark,
-                includeTrafficInCore = true
-            )
-        }
-
-        // Infrequent structural GeoJSON trim (>= 50m AND >= 2s) keeps chevron symbols clean behind
-        // the car and maintains high line-progress precision on long highway trips without 100ms churn.
-        val movedSinceBaseM = nextAlongM - st.baseRouteStartAlongM
-        val elapsedSinceStructMs = nowMs - st.lastStructuralTrimTimeMs
-        if (movedSinceBaseM < STRUCTURAL_TRIM_MIN_MOVE_M || elapsedSinceStructMs < STRUCTURAL_TRIM_MIN_INTERVAL_MS) {
-            return
-        }
+        val movedSinceTrimM = if (st.lastTrimmedAlongM >= 0.0) anchorAlongM - st.lastTrimmedAlongM else Double.MAX_VALUE
+        val elapsedMs = nowMs - st.lastTrimTimeMs
+        if (movedSinceTrimM < TRIM_MIN_MOVE_M) return
+        if (movedSinceTrimM < TRIM_FAST_MOVE_M && elapsedMs < TRIM_MIN_INTERVAL_MS) return
 
         val jobRouteKey = cache.key
         st.trimJob?.cancel()
         st.trimJob = computeScope.launch {
-            val proj = cachedProj ?: projectOntoPolyline(cache.smoothedPoints, point, effectiveHint) ?: return@launch
-            val segIdx = proj.segmentIndex
-            val splitGeo = proj.projected
-            val structAlongM = computeAlongDistance(cache.smoothedPoints, cache.smoothedCumulativeDistances, segIdx, splitGeo)
-            val elapsedMs = nowMs - st.lastTrimTimeMs
-
-            if (!shouldAdvanceTrim(
-                    elapsedMs = elapsedMs,
-                    nextAlongM = structAlongM,
-                    lastAlongM = st.lastTrimmedAlongM,
-                    nextSegIdx = segIdx,
-                    lastSegIdx = st.lastTrimmedSegIdx
-                )
-            ) {
-                return@launch
+            val cum = cache.smoothedCumulativeDistances
+            val totalSmoothedLen = cum.lastOrNull() ?: return@launch
+            val clampedAnchor = anchorAlongM.coerceIn(0.0, (totalSmoothedLen - 0.5).coerceAtLeast(0.0))
+            // Binary-search exact segment at clampedAnchor on the smoothed polyline
+            var lo = 0
+            var hi = (cum.size - 2).coerceAtLeast(0)
+            while (lo < hi) {
+                val mid = (lo + hi + 1) ushr 1
+                if (cum[mid] <= clampedAnchor) lo = mid else hi = mid - 1
             }
-
-            val remaining = GeoMath.remainingRoutePoints(cache.smoothedPoints, splitGeo, segIdx)
-            if (remaining.size < 2) return@launch
-            val aheadFeature = Feature.fromGeometry(
-                LineString.fromLngLats(remaining.map { Point.fromLngLat(it.lon, it.lat) })
+            val segIdx = lo
+            val segStartD = cum[segIdx]
+            val segEndD = cum.getOrElse(segIdx + 1) { segStartD }
+            val segLen = (segEndD - segStartD).coerceAtLeast(1e-6)
+            val segT = ((clampedAnchor - segStartD) / segLen).coerceIn(0.0, 1.0)
+            val a = cache.smoothedPoints[segIdx]
+            val b = cache.smoothedPoints[(segIdx + 1).coerceAtMost(cache.smoothedPoints.lastIndex)]
+            val splitGeo = GeoPoint(
+                lat = a.lat + (b.lat - a.lat) * segT,
+                lon = a.lon + (b.lon - a.lon) * segT
             )
-            val totalSmoothedLen = cache.smoothedCumulativeDistances.lastOrNull() ?: structAlongM
-            val newBaseLen = (totalSmoothedLen - structAlongM).coerceAtLeast(1.0)
+
+            // Reuse pre-converted cache.smoothedMapLibrePts (zero Point.fromLngLat loop!)
+            val allMl = cache.smoothedMapLibrePts
+            val startIdx = if (segT > 1.0 - 1e-4 && segIdx + 1 < allMl.lastIndex) segIdx + 2 else segIdx + 1
+            if (startIdx > allMl.lastIndex) return@launch
+            val remainingMl = ArrayList<Point>(allMl.size - startIdx + 1)
+            remainingMl.add(Point.fromLngLat(splitGeo.lon, splitGeo.lat))
+            remainingMl.addAll(allMl.subList(startIdx, allMl.size))
+            if (remainingMl.size < 2) return@launch
+
+            val aheadFeature = Feature.fromGeometry(LineString.fromLngLats(remainingMl))
+            val newBaseLen = (totalSmoothedLen - clampedAnchor).coerceAtLeast(1.0)
             val nextSpans = buildTrafficGradientSpans(
-                cumulativeDistances = cache.smoothedCumulativeDistances,
+                cumulativeDistances = cum,
                 trafficSections = cache.trafficSections,
-                baseStartAlongM = structAlongM
+                baseStartAlongM = clampedAnchor
             )
 
             runOnMainIfLoaded(style) {
                 if (st.lastRouteKey != jobRouteKey) return@runOnMainIfLoaded
-                if (st.lastTrimmedAlongM >= 0.0 && structAlongM < st.lastTrimmedAlongM) return@runOnMainIfLoaded
+                if (st.lastTrimmedAlongM >= 0.0 && clampedAnchor < st.lastTrimmedAlongM) return@runOnMainIfLoaded
                 val applyNow = SystemClock.uptimeMillis()
                 st.lastTrimmedLat = splitGeo.lat
                 st.lastTrimmedLon = splitGeo.lon
                 st.lastTrimmedSegIdx = segIdx
-                st.lastTrimmedAlongM = structAlongM
+                st.lastTrimmedAlongM = clampedAnchor
                 st.lastTrimTimeMs = applyNow
                 st.lastStructuralTrimTimeMs = applyNow
-                st.baseRouteStartAlongM = structAlongM
+                st.baseRouteStartAlongM = clampedAnchor
                 st.baseRouteLengthM = newBaseLen
-                st.activeTrafficSpans = nextSpans
-                val curAlong = maxOf(structAlongM, st.lastGradientAlongM)
-                val recalcFrac = ((curAlong - structAlongM) / newBaseLen).coerceIn(0.0, 0.9998)
-                st.lastGradientProgressFrac = recalcFrac
+                st.lastGradientAlongM = nextAlongM
+                st.lastGradientProgressFrac = 0.0
                 style.getSourceAs<GeoJsonSource>(SRC_ROUTE_BASE)?.setGeoJson(aheadFeature)
-                applyRouteTrimGradients(
-                    style = style,
-                    progressFrac = recalcFrac,
-                    trafficSpans = nextSpans,
-                    isDark = st.lastRouteThemeIsDark ?: true,
-                    includeTrafficInCore = true
-                )
+                // Only re-upload traffic gradient on LYR_ROUTE_CLEAR when traffic bands exist or changed;
+                // progressFrac stays strictly 0.0 so texel[0] is always 100% opaque (never eats ahead).
+                if (nextSpans != st.activeTrafficSpans) {
+                    st.activeTrafficSpans = nextSpans
+                    val isDark = st.lastRouteThemeIsDark ?: true
+                    val clearHex = if (isDark) NIGHT_ROUTE_CLEAR_COLOR else DAY_ROUTE_CLEAR_COLOR
+                    style.getLayerAs<LineLayer>(LYR_ROUTE_CLEAR)?.setProperties(
+                        lineGradient(buildRouteGradientExpression(0.0, nextSpans, clearHex, isDark, newBaseLen))
+                    )
+                }
             }
         }
     }
@@ -5068,9 +5119,10 @@ class ChoreographerNavLoop(
         fixStartMonoNanos = nowMonoNanos
         fixStartRealtimeNanos = nowRealtimeNanos
 
-        // Snap incoming GPS anchor onto the SAME 2-pass Chaikin-smoothed polyline used for rendering.
+        // Snap incoming GPS anchor onto the SAME smoothed polyline used for rendering.
         val geom = cachedGeom
         val hasValidBrng = this.speedKmh >= 3f
+        val inRoundaboutApproach = upcomingManeuver == ManeuverKind.ROUNDABOUT && distanceToNextStepMeters in 0..65
         if (isActiveNav && geom != null && cachedSmoothedPoints.size >= 2) {
             val mappedHint = mappedSmoothedHint(hintSegmentIndex)
             val targetSnap = GeoMath.snapToPolylineBearingAware(
@@ -5078,15 +5130,17 @@ class ChoreographerNavLoop(
                 geom = geom,
                 hintSegmentIndex = mappedHint,
                 bearingDeg = safeBearing,
-                hasValidBearing = hasValidBrng
-            )
-            val targetAligned = GeoMath.isSnapAligned(
-                snap = targetSnap,
-                polyline = cachedSmoothedPoints,
-                actualBearingDeg = safeBearing,
                 hasValidBearing = hasValidBrng,
-                wasSnapped = wasSnappedOnRoute
+                maxForwardWindowMeters = if (inRoundaboutApproach) 70.0 else 260.0
             )
+            val targetAligned = inRoundaboutApproach && targetSnap.distanceOffRouteMeters <= 50.0 ||
+                GeoMath.isSnapAligned(
+                    snap = targetSnap,
+                    polyline = cachedSmoothedPoints,
+                    actualBearingDeg = safeBearing,
+                    hasValidBearing = hasValidBrng,
+                    wasSnapped = wasSnappedOnRoute
+                )
             wasSnappedOnRoute = targetAligned
             if (targetAligned) {
                 if (!hasArcGlide || !currentAlongM.isFinite()) {
@@ -5095,7 +5149,8 @@ class ChoreographerNavLoop(
                         geom = geom,
                         hintSegmentIndex = mappedHint,
                         bearingDeg = currentPuckBearing,
-                        hasValidBearing = hasValidBrng
+                        hasValidBearing = hasValidBrng,
+                        maxForwardWindowMeters = if (inRoundaboutApproach) 70.0 else 260.0
                     )
                     currentAlongM = prevSnap.distanceAlongRouteMeters
                 }
@@ -5792,6 +5847,11 @@ class ChoreographerNavLoop(
             distanceToNextStepMeters: Int
         ): Double {
             if (!isActiveNav) return Double.POSITIVE_INFINITY
+            if (upcomingManeuver == ManeuverKind.ROUNDABOUT && distanceToNextStepMeters in 0..65) {
+                // Tightly bound velocity extrapolation inside/entering roundabouts so the puck
+                // glides monotonically around the circular arc instead of projecting across it.
+                return minOf(4.0, (distanceToNextStepMeters.toDouble() - 6.0).coerceAtLeast(0.0))
+            }
             val isTurn = upcomingManeuver != null &&
                 upcomingManeuver != ManeuverKind.STRAIGHT &&
                 upcomingManeuver != ManeuverKind.DEPART
