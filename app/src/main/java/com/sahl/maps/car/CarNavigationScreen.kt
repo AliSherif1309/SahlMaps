@@ -66,6 +66,7 @@ class CarNavigationScreen(
     private var lastShownCameraId: String? = null
     private var lastCameraAlertUpdateMs: Long = 0L
     private val alertDeduplicator = IncidentAlertDeduplicator()
+    private var carDhikrVisible = false
     private var lastShownError: String? = null
     private var lastBgLocBlocked: Boolean = false
 
@@ -99,6 +100,22 @@ class CarNavigationScreen(
                 s.launch {
                     app.navEngine.state.collectLatest { st ->
                         currentState = st
+                        if (st.mode != NavMode.NAVIGATING) app.gentleRemembrancePolicy.onNavigationEnded()
+                        val heavyAhead = st.route?.trafficSections?.any { section ->
+                            section.endPointIndex > st.traversedPointIndex &&
+                                section.level == com.sahl.maps.data.CongestionLevel.HEAVY
+                        } == true
+                        val nextDhikrVisible = app.gentleRemembrancePolicy.updateDhikr(
+                            activeNavigation = st.mode == NavMode.NAVIGATING && app.prefs.gentleRemembranceEnabled,
+                            isSimulating = st.isSimulating,
+                            speedKmh = st.speedKmh,
+                            confirmedHeavyTraffic = heavyAhead,
+                            nowMs = SystemClock.elapsedRealtime()
+                        )
+                        if (nextDhikrVisible != carDhikrVisible) {
+                            carDhikrVisible = nextDhikrVisible
+                            safeInvalidate()
+                        }
                         // Guard against stack explosion when selecting alternative routes on CarRoutePreviewScreen
                         if (st.mode == NavMode.PREVIEW &&
                             st.alternatives.size > 1 &&
@@ -209,9 +226,14 @@ class CarNavigationScreen(
             builder.setNavigationInfo(
                 buildRoutingInfo(st, fallbackCue, carContext)
             )
-            val tripHint = if (carContext.carAppApiLevel >= 5 && app.prefs.prayerEtaEnabled && st.route != null) {
+            val prayerHint = if (carContext.carAppApiLevel >= 5 && app.prefs.prayerEtaEnabled && st.route != null) {
                 Formatters.formatPrayerHint(carContext, st.route.destination.point, st.remainingTimeSeconds)
             } else null
+            val tripHintText = listOf(
+                prayerHint,
+                if (app.prefs.gentleRemembranceEnabled && carDhikrVisible) carContext.getString(R.string.remembrance_dhikr) else null
+            ).filterNot { it.isNullOrBlank() }.joinToString(" · ")
+            val tripHint = tripHintText.takeIf { it.isNotBlank() }
             val estimateCtx = if (carContext.carAppApiLevel >= 5) carContext else null
             builder.setDestinationTravelEstimate(
                 CarNavModelMapper.buildDestinationEstimate(st, tripText = tripHint, context = estimateCtx)
@@ -423,7 +445,16 @@ class CarNavigationScreen(
                 builder.addAction(
                     Action.Builder()
                         .setTitle(carContext.getString(R.string.start_navigation))
-                        .setOnClickListener { app.navEngine.startNavigation() }
+                        .setOnClickListener {
+                            if (app.prefs.gentleRemembranceEnabled) {
+                                CarToast.makeText(
+                                    carContext,
+                                    carContext.getString(R.string.remembrance_travel_dua),
+                                    CarToast.LENGTH_LONG
+                                ).show()
+                            }
+                            app.navEngine.startNavigation()
+                        }
                         .build()
                 )
             }
@@ -816,11 +847,14 @@ class CarNavigationScreen(
             }
 
             // Keep the Arrived banner clean without stale trip/remaining minute suffixes (e.g. "· 5 min").
-            val text = when {
+            val locationOrDistance = when {
                 locationCandidate.isNotEmpty() -> locationCandidate
                 distanceText.isNotEmpty() -> distanceText
                 else -> ""
             }
+            val text = listOf(locationOrDistance, context.getString(R.string.safe_arrival_subtitle))
+                .filter { it.isNotBlank() }
+                .joinToString(" · ")
 
             return ArrivalCardContent(title = title, text = text)
         }

@@ -23,6 +23,19 @@ import javax.xml.parsers.DocumentBuilderFactory
 class UxAndSettingsPolishV228Test {
 
     @Test
+    fun gentleRemembrance_isEnabledByDefaultAndPersistsItsToggle() {
+        val ctx = RuntimeEnvironment.getApplication()
+        ctx.getSharedPreferences("sahl_maps_prefs", android.content.Context.MODE_PRIVATE)
+            .edit().remove("gentle_remembrance_enabled").commit()
+        val prefs = MapsPrefs(ctx)
+        assertTrue(prefs.gentleRemembranceEnabled)
+        prefs.gentleRemembranceEnabled = false
+        assertFalse(MapsPrefs(ctx).gentleRemembranceEnabled)
+        prefs.gentleRemembranceEnabled = true
+        assertTrue(MapsPrefs(ctx).gentleRemembranceEnabled)
+    }
+
+    @Test
     fun cameraIconScale_defaultsTo75PercentAndClampsAndSnapsTo5PercentSteps() {
         val ctx = RuntimeEnvironment.getApplication()
         val prefs = MapsPrefs(ctx)

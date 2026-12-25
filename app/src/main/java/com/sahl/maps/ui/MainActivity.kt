@@ -328,6 +328,10 @@ class MainActivity : AppCompatActivity(), LocationListener {
     private lateinit var incidentBannerCard: MaterialCardView
     private lateinit var tvIncidentBanner: TextView
     private val phoneIncidentDeduplicator = com.sahl.maps.nav.IncidentAlertDeduplicator()
+    private val gentleRemembrancePolicy get() = app.gentleRemembrancePolicy
+    private var lastRemembranceMode: NavMode = NavMode.EXPLORE
+    private var lastRemembranceRouteId: Long = Long.MIN_VALUE
+    private var dhikrSnackbar: Snackbar? = null
     private val incidentAutoDismissRunnable = Runnable {
         if (::incidentBannerCard.isInitialized) {
             HudCraftAnimator.setAlertBannerVisible(
@@ -462,6 +466,8 @@ class MainActivity : AppCompatActivity(), LocationListener {
         super.onCreate(savedInstanceState)
         WindowCompat.setDecorFitsSystemWindows(window, false)
         app = application as SahlMapsApp
+        lastRemembranceMode = app.navEngine.state.value.mode
+        lastRemembranceRouteId = app.navEngine.state.value.routeId
         setContentView(R.layout.activity_main)
         Updater.scheduleDaily(this)
 
@@ -3906,6 +3912,53 @@ class MainActivity : AppCompatActivity(), LocationListener {
         }
     }
 
+    private fun updateGentleRemembrance(st: NavState) {
+        val enabled = app.prefs.gentleRemembranceEnabled
+        if (st.mode != NavMode.NAVIGATING) gentleRemembrancePolicy.onNavigationEnded()
+        if (!enabled) {
+            dhikrSnackbar?.dismiss()
+            dhikrSnackbar = null
+            gentleRemembrancePolicy.updateDhikr(false, false, st.speedKmh, false, android.os.SystemClock.elapsedRealtime())
+            lastRemembranceMode = st.mode
+            lastRemembranceRouteId = st.routeId
+            return
+        }
+        // Only a mode transition starts a trip; a routeId change while navigating is a reroute.
+        val isNewNavigation = st.mode == NavMode.NAVIGATING &&
+            lastRemembranceMode != NavMode.NAVIGATING
+        if (isNewNavigation && !st.isSimulating &&
+            lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED) &&
+            gentleRemembrancePolicy.shouldShowTravelDua(st.routeId, isSimulating = false)
+        ) {
+            Snackbar.make(topOverlayContainer, R.string.remembrance_travel_dua, 5_000)
+                .setBackgroundTint(palette().glassSurface)
+                .setTextColor(palette().textPrimary)
+                .show()
+        }
+        val confirmedHeavyTraffic = st.route?.trafficSections?.any { section ->
+            section.endPointIndex > st.traversedPointIndex &&
+                section.level == CongestionLevel.HEAVY
+        } == true
+        val showDhikr = gentleRemembrancePolicy.updateDhikr(
+            activeNavigation = st.mode == NavMode.NAVIGATING,
+            isSimulating = st.isSimulating,
+            speedKmh = st.speedKmh,
+            confirmedHeavyTraffic = confirmedHeavyTraffic,
+            nowMs = android.os.SystemClock.elapsedRealtime()
+        )
+        if (showDhikr && dhikrSnackbar == null) {
+            dhikrSnackbar = Snackbar.make(topOverlayContainer, R.string.remembrance_dhikr, Snackbar.LENGTH_INDEFINITE)
+                .setBackgroundTint(palette().glassSurface)
+                .setTextColor(palette().textPrimary)
+                .also { it.show() }
+        } else if (!showDhikr && dhikrSnackbar != null) {
+            dhikrSnackbar?.dismiss()
+            dhikrSnackbar = null
+        }
+        lastRemembranceMode = st.mode
+        lastRemembranceRouteId = st.routeId
+    }
+
     private fun observeNavState() {
         lifecycleScope.launch {
             app.navEngine.state.collectLatest { st ->
@@ -3959,6 +4012,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
     }
 
     private fun renderState(st: NavState) {
+        updateGentleRemembrance(st)
         st.errorMessage?.let { msg ->
             Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
             app.navEngine.clearError()
@@ -4089,7 +4143,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
                 R.string.arrived_stats_fmt,
                 Formatters.formatDistance(this, arrivedSummary.distanceMeters),
                 Formatters.formatDuration(this, arrivedSummary.elapsedSeconds)
-            )
+            ) + "\n" + getString(R.string.safe_arrival_subtitle)
         }
 
         if (st.mode == NavMode.EXPLORE && (modeChanged || recentsDirty)) {
