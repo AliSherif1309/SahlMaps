@@ -353,6 +353,13 @@ class MapsPrefs(context: Context) {
             markSyncablePrefChanged()
         }
 
+    var speedBumpsEnabled: Boolean
+        get() = prefs.getBoolean(KEY_SPEED_BUMPS, true)
+        set(value) {
+            prefs.edit().putBoolean(KEY_SPEED_BUMPS, value).apply()
+            markSyncablePrefChanged()
+        }
+
     var mapBaseEngine: MapBaseEngine
         get() {
             val raw = prefs.getString(KEY_MAP_BASE_ENGINE, MapBaseEngine.OPEN_FREE_MAP.name)
@@ -404,6 +411,7 @@ class MapsPrefs(context: Context) {
         private const val KEY_VOICE = "voice_enabled"
         private const val KEY_PRAYER_ETA = "prayer_eta_enabled"
         private const val KEY_GENTLE_REMEMBRANCE = "gentle_remembrance_enabled"
+        const val KEY_SPEED_BUMPS = "speed_bumps_enabled"
         private const val KEY_AVOID_TOLLS = "avoid_tolls"
         private const val KEY_AVOID_HIGHWAYS = "avoid_highways"
         private const val KEY_AVOID_FERRIES = "avoid_ferries"

@@ -106,6 +106,7 @@ object MapRouteRenderer {
     private const val IMG_FORK_DOT_SAME_DARK = "sahl-fork-dot-same-dark"
     private const val IMG_FORK_DOT_SAME_DAY = "sahl-fork-dot-same-day"
     internal const val IMG_TRAFFIC_SIGNAL = "sahl-traffic-signal-img"
+    internal const val IMG_SPEED_BUMP = "sahl-speed-bump-img"
     internal const val IMG_DEST_PIN_3D = "sahl-dest-pin-3d"
 
     private const val SRC_ALT_ROUTES = "sahl-alt-routes-src"
@@ -122,6 +123,7 @@ object MapRouteRenderer {
     private const val SRC_REPORTS = "sahl-reports-src"
     private const val SRC_CAMERAS = "sahl-cameras-src"
     private const val SRC_TRAFFIC_SIGNALS = "sahl-traffic-signals-src"
+    private const val SRC_SPEED_BUMPS = "sahl-speed-bumps-src"
     private const val SRC_SAVED_PINS = "sahl-saved-pins-src"
     private const val SRC_USER = "sahl-user-src"
     private const val SRC_DEST = "sahl-dest-src"
@@ -150,6 +152,8 @@ object MapRouteRenderer {
     const val LYR_CAMERAS = "sahl-cameras"
     const val LYR_TRAFFIC_SIGNALS = "sahl-traffic-signals"
     internal const val TRAFFIC_SIGNAL_MIN_ZOOM = 15.2f
+    const val LYR_SPEED_BUMPS = "sahl-speed-bumps"
+    internal const val SPEED_BUMP_MIN_ZOOM = 15.0f
     private const val LYR_SAVED_PINS = "sahl-saved-pins"
     internal const val LYR_DEST_CONNECTOR = "sahl-dest-connector"
     internal const val LYR_DEST_GLOW = "sahl-dest-glow"
@@ -572,6 +576,7 @@ object MapRouteRenderer {
         var lastReportsSig: Int = 0
         var lastCamerasSig: Long = Long.MIN_VALUE
         var lastTrafficSignalsSig: Long = Long.MIN_VALUE
+        var lastSpeedBumpsSig: Long = Long.MIN_VALUE
         var camerasVisible: Boolean = true
         var cameraIconScale: Float = currentCameraIconScale
         val registeredCameraIcons: MutableSet<String> = HashSet()
@@ -1689,20 +1694,20 @@ object MapRouteRenderer {
         val arrowHex: String
     )
 
-    internal const val FORK_GATE_DAY_BG = "#FFFDF7"
-    internal const val FORK_GATE_DAY_TEXT = "#1C1A12"
-    internal const val FORK_GATE_DAY_BORDER = "#B8860B"
-    internal const val FORK_GATE_NIGHT_BG = "#1A170C"
-    internal const val FORK_GATE_NIGHT_TEXT = "#FFF7E0"
-    internal const val FORK_GATE_NIGHT_BORDER = "#E5BC54"
-    internal const val FORK_GATE_FASTER_ACCENT = "#4CC9A0"
-    internal const val FORK_GATE_FASTER_DAY_ACCENT = "#1E9E76"
-    internal const val FORK_GATE_FASTER_NIGHT_BG = "#0B241D"
-    internal const val FORK_GATE_FASTER_DAY_BG = "#EFFBF6"
-    internal const val FORK_GATE_SAME_ACCENT = "#64B5F6"
-    internal const val FORK_GATE_SAME_DAY_ACCENT = "#1E88E5"
-    internal const val FORK_GATE_SAME_NIGHT_BG = "#0D1F2E"
-    internal const val FORK_GATE_SAME_DAY_BG = "#EFF7FF"
+    internal const val FORK_GATE_DAY_BG = "#FFF0F0"
+    internal const val FORK_GATE_DAY_TEXT = "#4E0B0B"
+    internal const val FORK_GATE_DAY_BORDER = "#EF5350"
+    internal const val FORK_GATE_NIGHT_BG = "#2B1010"
+    internal const val FORK_GATE_NIGHT_TEXT = "#FFEBEE"
+    internal const val FORK_GATE_NIGHT_BORDER = "#EF5350"
+    internal const val FORK_GATE_FASTER_ACCENT = "#00E676"
+    internal const val FORK_GATE_FASTER_DAY_ACCENT = "#00E676"
+    internal const val FORK_GATE_FASTER_NIGHT_BG = "#082618"
+    internal const val FORK_GATE_FASTER_DAY_BG = "#E8FFF3"
+    internal const val FORK_GATE_SAME_ACCENT = "#FFA726"
+    internal const val FORK_GATE_SAME_DAY_ACCENT = "#FFA726"
+    internal const val FORK_GATE_SAME_NIGHT_BG = "#2A1B08"
+    internal const val FORK_GATE_SAME_DAY_BG = "#FFF5E6"
 
     internal fun resolveForkGatePalette(
         isSelected: Boolean,
@@ -1730,13 +1735,13 @@ object MapRouteRenderer {
         )
         deltaTone == AlternativeRoutePolicy.AltRouteDeltaTone.SAME_ETA && isDark -> ForkGatePalette(
             bgHex = FORK_GATE_SAME_NIGHT_BG,
-            textHex = "#EAF5FF",
+            textHex = "#FFF4E2",
             borderHex = FORK_GATE_SAME_ACCENT,
             arrowHex = FORK_GATE_SAME_ACCENT
         )
         deltaTone == AlternativeRoutePolicy.AltRouteDeltaTone.SAME_ETA -> ForkGatePalette(
             bgHex = FORK_GATE_SAME_DAY_BG,
-            textHex = "#0B2C4A",
+            textHex = "#4A2600",
             borderHex = FORK_GATE_SAME_DAY_ACCENT,
             arrowHex = FORK_GATE_SAME_DAY_ACCENT
         )
@@ -1787,8 +1792,8 @@ object MapRouteRenderer {
         val coreHex = resolveAltRouteLineColor(deltaTone, isDark)
         val glowRgb = Color.parseColor(coreHex) and 0x00FFFFFF
         val casingHex = when (deltaTone) {
-            AlternativeRoutePolicy.AltRouteDeltaTone.FASTER -> "#06291F"
-            AlternativeRoutePolicy.AltRouteDeltaTone.SAME_ETA -> "#0B253A"
+            AlternativeRoutePolicy.AltRouteDeltaTone.FASTER -> "#06291A"
+            AlternativeRoutePolicy.AltRouteDeltaTone.SAME_ETA -> "#3A2006"
             AlternativeRoutePolicy.AltRouteDeltaTone.SLOWER -> if (isDark) NIGHT_ALT_ROUTE_CASING_COLOR else DAY_ALT_ROUTE_CASING_COLOR
         }
 
@@ -3127,6 +3132,7 @@ object MapRouteRenderer {
             addImageIfValid(style, IMG_FORK_DOT_SAME_DARK, forkDotBitmap(deltaTone = AlternativeRoutePolicy.AltRouteDeltaTone.SAME_ETA, isDark = true))
             addImageIfValid(style, IMG_FORK_DOT_SAME_DAY, forkDotBitmap(deltaTone = AlternativeRoutePolicy.AltRouteDeltaTone.SAME_ETA, isDark = false))
             addImageIfValid(style, IMG_TRAFFIC_SIGNAL, createTrafficSignalBitmap())
+            addImageIfValid(style, IMG_SPEED_BUMP, createSpeedBumpBitmap())
             addImageIfValid(style, IMG_DEST_PIN_3D, createDestinationPinBitmap())
 
             addSourceIfMissing(style, GeoJsonSource(SRC_ALT_ROUTES))
@@ -3142,6 +3148,7 @@ object MapRouteRenderer {
             addSourceIfMissing(style, GeoJsonSource(SRC_INCIDENTS))
             addSourceIfMissing(style, GeoJsonSource(SRC_REPORTS))
             addSourceIfMissing(style, GeoJsonSource(SRC_TRAFFIC_SIGNALS))
+            addSourceIfMissing(style, GeoJsonSource(SRC_SPEED_BUMPS))
             addSourceIfMissing(style, GeoJsonSource(SRC_CAMERAS))
             addSourceIfMissing(style, GeoJsonSource(SRC_SAVED_PINS))
             addSourceIfMissing(style, GeoJsonSource(SRC_DEST_CONNECTOR))
@@ -3288,6 +3295,29 @@ object MapRouteRenderer {
                     ),
                     iconAnchor(Property.ICON_ANCHOR_CENTER),
                     iconAllowOverlap(false),
+                    iconIgnorePlacement(false),
+                    iconPitchAlignment(Property.ICON_PITCH_ALIGNMENT_VIEWPORT)
+                )
+            )
+
+            // Speed bumps (OSM traffic_calming + user-saved personal bumps) — visible at nav zoom >= 15.0.
+            addLayerIfMissing(
+                style,
+                SymbolLayer(LYR_SPEED_BUMPS, SRC_SPEED_BUMPS).apply {
+                    minZoom = SPEED_BUMP_MIN_ZOOM
+                }.withProperties(
+                    iconImage(IMG_SPEED_BUMP),
+                    iconSize(
+                        Expression.interpolate(
+                            Expression.linear(),
+                            Expression.zoom(),
+                            Expression.stop(15.0f, 0.56f),
+                            Expression.stop(16.8f, 0.72f),
+                            Expression.stop(18.5f, 0.86f)
+                        )
+                    ),
+                    iconAnchor(Property.ICON_ANCHOR_CENTER),
+                    iconAllowOverlap(true),
                     iconIgnorePlacement(false),
                     iconPitchAlignment(Property.ICON_PITCH_ALIGNMENT_VIEWPORT)
                 )
@@ -3741,6 +3771,98 @@ object MapRouteRenderer {
         }
     }
 
+    /**
+     * Crisp custom vector speed-bump icon (dark charcoal rounded badge with warm amber `#FFA726`
+     * rim and curved road-hump silhouette over a flat road line, zero emoji) for Phone & Android Auto.
+     */
+    internal fun createSpeedBumpBitmap(): Bitmap {
+        badgeCache[IMG_SPEED_BUMP]?.let { if (!it.isRecycled) return it }
+        val size = 64
+        val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+        val cx = size / 2f
+        val cy = size / 2f
+        val badgeRect = RectF(6f, 6f, size - 6f, size - 6f)
+
+        val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0x55000000
+            style = Paint.Style.FILL
+        }
+        canvas.drawRoundRect(RectF(6f, 8f, size - 6f, size - 4f), 16f, 16f, shadowPaint)
+
+        val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xF2261909.toInt()
+            style = Paint.Style.FILL
+        }
+        canvas.drawRoundRect(badgeRect, 16f, 16f, bgPaint)
+
+        val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xFFFFA726.toInt()
+            style = Paint.Style.STROKE
+            strokeWidth = 3.2f
+        }
+        canvas.drawRoundRect(badgeRect, 16f, 16f, borderPaint)
+
+        // Flat road baseline
+        val roadY = cy + 10f
+        val roadPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xFFFFD54F.toInt()
+            style = Paint.Style.STROKE
+            strokeWidth = 3.6f
+            strokeCap = Paint.Cap.ROUND
+        }
+        canvas.drawLine(14f, roadY, size - 14f, roadY, roadPaint)
+
+        // Smooth curved speed-bump hump above the road baseline
+        val humpPath = Path().apply {
+            moveTo(15f, roadY - 2f)
+            cubicTo(22f, roadY - 2f, 24f, cy - 12f, cx, cy - 12f)
+            cubicTo(size - 24f, cy - 12f, size - 22f, roadY - 2f, size - 15f, roadY - 2f)
+            close()
+        }
+        val humpPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xFFFFA726.toInt()
+            style = Paint.Style.FILL
+        }
+        canvas.drawPath(humpPath, humpPaint)
+
+        // Subtle inner highlight crest
+        val highlightPath = Path().apply {
+            moveTo(22f, cy - 2f)
+            quadTo(cx, cy - 10f, size - 22f, cy - 2f)
+        }
+        val highlightPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xCCFFF8E1.toInt()
+            style = Paint.Style.STROKE
+            strokeWidth = 2.0f
+            strokeCap = Paint.Cap.ROUND
+        }
+        canvas.drawPath(highlightPath, highlightPaint)
+
+        badgeCache[IMG_SPEED_BUMP] = bmp
+        return bmp
+    }
+
+    fun updateSpeedBumps(style: Style, bumps: List<GeoPoint>) {
+        runOnMainIfLoaded(style) {
+            ensureLayers(style)
+            val st = stateFor(style)
+            var rolling = bumps.size.toLong() * 0x9E3779B97F4A7C15UL.toLong()
+            for (pt in bumps) {
+                rolling = rolling * 31L + (pt.lat * 1e5).toLong() * 17L + (pt.lon * 1e5).toLong()
+            }
+            if (rolling == st.lastSpeedBumpsSig) return@runOnMainIfLoaded
+            st.lastSpeedBumpsSig = rolling
+            val src = style.getSourceAs<GeoJsonSource>(SRC_SPEED_BUMPS) ?: return@runOnMainIfLoaded
+            val features = ArrayList<Feature>(bumps.size)
+            for (pt in bumps) {
+                if (!pt.lat.isFinite() || !pt.lon.isFinite()) continue
+                features.add(Feature.fromGeometry(Point.fromLngLat(pt.lon, pt.lat)))
+            }
+            src.setGeoJson(FeatureCollection.fromFeatures(features))
+        }
+    }
+
     fun setOverlayVisibility(style: Style, showIncidents: Boolean, showCameras: Boolean) {
         runOnMainIfLoaded(style) {
             val st = stateFor(style)
@@ -4021,12 +4143,12 @@ object MapRouteRenderer {
     internal const val NIGHT_ALT_ROUTE_CASING_COLOR = "#0B1F1A"
     internal const val DAY_ALT_ROUTE_CASING_COLOR = "#6E5A28"
     internal const val ALT_ROUTE_CASING_COLOR = NIGHT_ALT_ROUTE_CASING_COLOR
-    internal const val NIGHT_ALT_ROUTE_COLOR = "#F0CE74"
-    internal const val DAY_ALT_ROUTE_COLOR = "#D4A11E"
-    internal const val NIGHT_ALT_FASTER_COLOR = "#4CC9A0"
-    internal const val DAY_ALT_FASTER_COLOR = "#1E9E76"
-    internal const val NIGHT_ALT_SAME_ETA_COLOR = "#64B5F6"
-    internal const val DAY_ALT_SAME_ETA_COLOR = "#1E88E5"
+    internal const val NIGHT_ALT_ROUTE_COLOR = "#EF5350"
+    internal const val DAY_ALT_ROUTE_COLOR = "#EF5350"
+    internal const val NIGHT_ALT_FASTER_COLOR = "#00E676"
+    internal const val DAY_ALT_FASTER_COLOR = "#00E676"
+    internal const val NIGHT_ALT_SAME_ETA_COLOR = "#FFA726"
+    internal const val DAY_ALT_SAME_ETA_COLOR = "#FFA726"
 
     internal fun resolveAltRouteLineColor(
         deltaTone: AlternativeRoutePolicy.AltRouteDeltaTone,

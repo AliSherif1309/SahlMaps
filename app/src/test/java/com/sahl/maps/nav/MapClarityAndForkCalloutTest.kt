@@ -192,8 +192,8 @@ class MapClarityAndForkCalloutTest {
         // Route ribbon tokens: wide dark casing #071A15 + vivid emerald #1FD199 vs sleek Champagne Gold #F0CE74 alt
         assertEquals("#071A15", MapRouteRenderer.NIGHT_ROUTE_CASING_COLOR)
         assertEquals("#1FD199", MapRouteRenderer.NIGHT_ROUTE_CLEAR_COLOR)
-        assertEquals("#F0CE74", MapRouteRenderer.NIGHT_ALT_ROUTE_COLOR)
-        assertEquals("#D4A11E", MapRouteRenderer.DAY_ALT_ROUTE_COLOR)
+        assertEquals("#EF5350", MapRouteRenderer.NIGHT_ALT_ROUTE_COLOR)
+        assertEquals("#EF5350", MapRouteRenderer.DAY_ALT_ROUTE_COLOR)
         assertEquals("#0B1F1A", MapRouteRenderer.ALT_ROUTE_CASING_COLOR)
         assertEquals("#6E5A28", MapRouteRenderer.DAY_ALT_ROUTE_CASING_COLOR)
     }

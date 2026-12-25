@@ -263,7 +263,8 @@ class CarNavigationScreen(
     private fun syncActiveAlert(st: NavState) {
         if (carContext.carAppApiLevel < 5) return
         val appMgr = carContext.getCarService(AppManager::class.java)
-        val allowAlert = st.mode == NavMode.NAVIGATING || (st.mode == NavMode.EXPLORE && st.upcomingCamera != null)
+        val allowAlert = st.mode == NavMode.NAVIGATING ||
+            (st.mode == NavMode.EXPLORE && (st.upcomingCamera != null || st.upcomingSpeedBump != null))
         if (!allowAlert) {
             lastShownAlertId?.let { id -> runCatching { appMgr.dismissAlert(id) } }
             lastShownAlertId = null
@@ -339,6 +340,18 @@ class CarNavigationScreen(
                     sig to buildActiveAlert(st)
                 } else {
                     null to null
+                }
+            }
+            st.upcomingSpeedBump != null && app.prefs.speedBumpsEnabled -> {
+                val bump = st.upcomingSpeedBump
+                val dist = st.distanceToUpcomingSpeedBumpMeters ?: 0
+                val keyLat = (bump.lat * 10000).toInt()
+                val keyLon = (bump.lon * 10000).toInt()
+                val sig = "bump:$keyLat,$keyLon"
+                if (sig == lastShownAlertSig) {
+                    sig to null
+                } else {
+                    sig to buildSpeedBumpAlert(dist)
                 }
             }
             else -> null to null
@@ -742,6 +755,29 @@ class CarNavigationScreen(
             .build()
     }
 
+    @VisibleForTesting
+    internal fun buildSpeedBumpAlert(distanceMeters: Int): Alert {
+        val distLabel = Formatters.formatDistance(carContext, distanceMeters)
+        val title = carContext.getString(R.string.speed_bump_ahead_fmt, distLabel)
+        return Alert.Builder(
+            ALERT_ID_SPEED_BUMP,
+            CarText.create(title),
+            5_000L
+        )
+            .setIcon(CarIconCache.get(carContext, R.drawable.ic_speed_bump))
+            .setCallback(object : AlertCallback {
+                override fun onCancel(reason: Int) {
+                    lastShownAlertId = null
+                    lastShownAlertSig = null
+                }
+                override fun onDismiss() {
+                    lastShownAlertId = null
+                    lastShownAlertSig = null
+                }
+            })
+            .build()
+    }
+
     internal companion object {
         internal fun shouldShowAltRouteActionInNav(st: NavState): Boolean =
             st.mode == NavMode.NAVIGATING && st.alternatives.size > 1
@@ -793,6 +829,7 @@ class CarNavigationScreen(
         private const val ALERT_ID_INCIDENT = 103
         private const val ALERT_ID_CAMERA = 104
         private const val ALERT_ID_JAM = 105
+        private const val ALERT_ID_SPEED_BUMP = 106
 
         internal data class ArrivalCardContent(
             val title: String,

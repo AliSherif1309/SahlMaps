@@ -888,6 +888,17 @@ class CarMapSurfaceRenderer(
                 style,
                 if (isNav || st.mode == NavMode.PREVIEW) st.routeTrafficSignals else emptyList()
             )
+            MapRouteRenderer.updateSpeedBumps(
+                style,
+                if (app.prefs.speedBumpsEnabled) {
+                    com.sahl.maps.nav.RouteTrafficSignalEnricher.mergeBumps(
+                        st.routeSpeedBumps,
+                        app.savedBumps.getAll().map { it.point }
+                    )
+                } else {
+                    emptyList()
+                }
+            )
             MapRouteRenderer.updateCameras(style, app.cameraStore.getAllCameras())
             MapRouteRenderer.updateSavedPins(
                 style,

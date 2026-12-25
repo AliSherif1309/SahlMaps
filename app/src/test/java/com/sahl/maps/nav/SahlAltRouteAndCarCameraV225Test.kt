@@ -175,8 +175,8 @@ class SahlAltRouteAndCarCameraV225Test {
 
     @Test
     fun goldDashedTrackTokensAndEmphasis_distinguishCompetitiveVsInferiorRoutes() {
-        assertEquals("#F0CE74", MapRouteRenderer.NIGHT_ALT_ROUTE_COLOR)
-        assertEquals("#D4A11E", MapRouteRenderer.DAY_ALT_ROUTE_COLOR)
+        assertEquals("#EF5350", MapRouteRenderer.NIGHT_ALT_ROUTE_COLOR)
+        assertEquals("#EF5350", MapRouteRenderer.DAY_ALT_ROUTE_COLOR)
         assertEquals("#0B1F1A", MapRouteRenderer.ALT_ROUTE_CASING_COLOR)
         assertEquals("#0B1F1A", MapRouteRenderer.NIGHT_ALT_ROUTE_CASING_COLOR)
         assertEquals("#6E5A28", MapRouteRenderer.DAY_ALT_ROUTE_CASING_COLOR)
@@ -220,14 +220,14 @@ class SahlAltRouteAndCarCameraV225Test {
 
         // Day & Night high-contrast palettes + emerald faster accent
         val dayStd = MapRouteRenderer.resolveForkGatePalette(isSelected = false, isDark = false, isFaster = false)
-        assertEquals("#FFFDF7", dayStd.bgHex)
-        assertEquals("#1C1A12", dayStd.textHex)
-        assertEquals("#B8860B", dayStd.borderHex)
+        assertEquals("#FFF0F0", dayStd.bgHex)
+        assertEquals("#4E0B0B", dayStd.textHex)
+        assertEquals("#EF5350", dayStd.borderHex)
 
         val nightStd = MapRouteRenderer.resolveForkGatePalette(isSelected = false, isDark = true, isFaster = false)
-        assertEquals("#1A170C", nightStd.bgHex)
-        assertEquals("#FFF7E0", nightStd.textHex)
-        assertEquals("#E5BC54", nightStd.borderHex)
+        assertEquals("#2B1010", nightStd.bgHex)
+        assertEquals("#FFEBEE", nightStd.textHex)
+        assertEquals("#EF5350", nightStd.borderHex)
 
         val nightFast = MapRouteRenderer.resolveForkGatePalette(isSelected = false, isDark = true, isFaster = true)
         assertEquals(MapRouteRenderer.FORK_GATE_FASTER_NIGHT_BG, nightFast.bgHex)

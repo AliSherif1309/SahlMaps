@@ -564,4 +564,17 @@
     <string name="remembrance_travel_dua">Glory be to the One who has subjected this to us, and we could not have done so ourselves; indeed, to our Lord we will return.</string>
     <string name="remembrance_dhikr">SubhanAllahi wa bihamdih</string>
     <string name="safe_arrival_subtitle">Arrived safely, Alhamdulillah.</string>
+
+    <string name="settings_speed_bumps_section">Speed bumps</string>
+    <string name="settings_speed_bumps_label">Speed bumps</string>
+    <string name="settings_speed_bumps_sub">Show OSM &amp; personal speed bumps with a gentle heads-up alert when driving.</string>
+    <string name="settings_saved_bumps_count_fmt">Saved bumps: %1$d</string>
+    <string name="settings_clear_saved_bumps">Clear saved bumps</string>
+    <string name="saved_bumps_cleared">Saved speed bumps cleared.</string>
+    <string name="mark_speed_bump">Mark speed bump</string>
+    <string name="speed_bump_saved">Speed bump saved</string>
+    <string name="speed_bump_already_saved">Speed bump already marked here</string>
+    <string name="speed_bump_undo">Undo</string>
+    <string name="speed_bump_ahead_fmt">Speed bump · %1$s</string>
+    <string name="speed_bump_ahead_voice">Speed bump ahead</string>
 </resources>

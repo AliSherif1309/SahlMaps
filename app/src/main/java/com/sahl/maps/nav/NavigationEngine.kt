@@ -96,6 +96,8 @@ class NavigationEngine(
     private val spokenTiersForStep = ConcurrentHashMap.newKeySet<Int>()
     private val announcedIncidentIds = ConcurrentHashMap.newKeySet<String>()
     private val incidentAlertDeduplicator = IncidentAlertDeduplicator()
+    private val speedBumpPolicy = SpeedBumpWarningPolicy()
+    @Volatile var savedBumpsStore: com.sahl.maps.data.SavedBumpsStore? = null
     private val announcedReportIds = ConcurrentHashMap.newKeySet<String>()
     private val dismissedReportIds = ConcurrentHashMap.newKeySet<String>()
     private val cameraAlertCooldowns = ConcurrentHashMap<String, Long>()
@@ -844,15 +846,19 @@ class NavigationEngine(
                 }
             }
         }
-        // Non-blocking cached Overpass batch query for traffic signals along active route
+        // Non-blocking cached Overpass batch query for traffic signals + speed bumps along active route
+        // (single Overpass request, zero extra network calls, zero Google Routes quota)
         val bundledCams = cameraStore?.getAllCameras().orEmpty()
         computeScope.launch {
-            val signals = runCatching {
-                RouteTrafficSignalEnricher.fetchSignalsForRouteAsync(plan, bundledCams)
+            val infra = runCatching {
+                RouteTrafficSignalEnricher.fetchInfrastructureForRouteAsync(plan, bundledCams)
             }.getOrNull() ?: return@launch
             _state.update { st ->
                 if (st.routeId != newRouteId || st.route == null) return@update st
-                st.copy(routeTrafficSignals = signals)
+                st.copy(
+                    routeTrafficSignals = infra.signals,
+                    routeSpeedBumps = infra.speedBumps
+                )
             }
         }
     }
@@ -862,6 +868,7 @@ class NavigationEngine(
         resetPromptTracking()
         announcedIncidentIds.clear()
         incidentAlertDeduplicator.resetTrip()
+        speedBumpPolicy.resetTrip()
         announcedReportIds.clear()
         activeCameraId = null
         activeCameraMinDistMeters = null
@@ -916,6 +923,7 @@ class NavigationEngine(
         resetPromptTracking()
         announcedIncidentIds.clear()
         incidentAlertDeduplicator.resetTrip()
+        speedBumpPolicy.resetTrip()
         announcedReportIds.clear()
         activeCameraId = null
         activeCameraMinDistMeters = null
@@ -973,6 +981,9 @@ class NavigationEngine(
                 destinationSide = DestinationSide.AHEAD,
                 arrivalSideCue = null,
                 routeTrafficSignals = emptyList(),
+                routeSpeedBumps = emptyList(),
+                upcomingSpeedBump = null,
+                distanceToUpcomingSpeedBumpMeters = null,
                 errorMessage = null
             )
         }
@@ -1083,6 +1094,22 @@ class NavigationEngine(
             } else null
             val freeLevel = if (isCarMode) SpeedHudPolicy.alertLevel(speedKmh, freeLimit) else SpeedAlertLevel.NORMAL
             val freeOverLimit = freeLevel == SpeedAlertLevel.OVER_RED
+            val freeBumpAlert = if (isCarMode && prefs.speedBumpsEnabled) {
+                val savedPts = savedBumpsStore?.getAll().orEmpty().map { it.point }
+                val mergedBumps = RouteTrafficSignalEnricher.mergeBumps(cur.routeSpeedBumps, savedPts)
+                speedBumpPolicy.evaluate(
+                    userPoint = point,
+                    speedKmh = speedKmh.toDouble(),
+                    bearingDeg = effectiveFreeBearing,
+                    hasValidBearing = hasFreeBearing,
+                    bumps = mergedBumps,
+                    nowMs = nowMs,
+                    enabled = true
+                )
+            } else null
+            if (freeBumpAlert?.shouldAnnounce == true && !cur.voiceMuted && prefs.voiceEnabled) {
+                speakSafely(appContext.getString(R.string.speed_bump_ahead_voice), VoiceGuidance.Priority.NORMAL)
+            }
             _state.update {
                 it.copy(
                     currentLocation = point,
@@ -1098,7 +1125,9 @@ class NavigationEngine(
                     isOverSpeedLimit = freeOverLimit,
                     speedAlertLevel = freeLevel,
                     upcomingCamera = camAlert?.camera,
-                    distanceToUpcomingCameraMeters = camAlert?.distanceMeters
+                    distanceToUpcomingCameraMeters = camAlert?.distanceMeters,
+                    upcomingSpeedBump = freeBumpAlert?.bumpPoint,
+                    distanceToUpcomingSpeedBumpMeters = freeBumpAlert?.distanceMeters
                 )
             }
             if (isCarMode && !fromSimulation) {
@@ -1529,6 +1558,22 @@ class NavigationEngine(
         } else {
             ((smoothedSpeedKmh ?: (effectiveSpeedMps * 3.6f)) / 3.6f).coerceAtLeast(0f)
         }
+        val navBumpAlert = if (isCarMode && prefs.speedBumpsEnabled) {
+            val savedPts = savedBumpsStore?.getAll().orEmpty().map { it.point }
+            val mergedBumps = RouteTrafficSignalEnricher.mergeBumps(cur.routeSpeedBumps, savedPts)
+            speedBumpPolicy.evaluate(
+                userPoint = snappedPos,
+                speedKmh = speedKmh.toDouble(),
+                bearingDeg = effectiveBearing,
+                hasValidBearing = hasNavBearing,
+                bumps = mergedBumps,
+                nowMs = now,
+                enabled = true
+            )
+        } else null
+        if (navBumpAlert?.shouldAnnounce == true && !cur.voiceMuted && prefs.voiceEnabled) {
+            speakSafely(appContext.getString(R.string.speed_bump_ahead_voice), VoiceGuidance.Priority.NORMAL)
+        }
         _state.update {
             // Guard against overwriting stopNavigation() or a newer route switch!
             if (it.mode != NavMode.NAVIGATING || it.routeId != curRouteId) return@update it
@@ -1557,6 +1602,8 @@ class NavigationEngine(
                 distanceToUpcomingReportMeters = upcomingReportPair?.second,
                 upcomingCamera = camAlert?.camera,
                 distanceToUpcomingCameraMeters = camAlert?.distanceMeters,
+                upcomingSpeedBump = navBumpAlert?.bumpPoint,
+                distanceToUpcomingSpeedBumpMeters = navBumpAlert?.distanceMeters,
                 fasterRoute = if (clearStaleFasterRoute) null else it.fasterRoute,
                 isRerouting = it.isRerouting || shouldReroute,
                 destinationSide = destSide,
