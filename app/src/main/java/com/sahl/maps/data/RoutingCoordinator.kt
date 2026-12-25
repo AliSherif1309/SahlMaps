@@ -10,14 +10,18 @@ object RoutingCoordinator {
     enum class FallbackReason {
         MISSING_GOOGLE_KEY,
         GOOGLE_QUOTA,
+        GOOGLE_LOCAL_CAP,
         GOOGLE_AUTH,
+        GOOGLE_BAD_REQUEST,
         GOOGLE_UNAVAILABLE
     }
 
     data class RouteOutcome(
         val result: Result<List<RoutePlan>>,
         val usedEngine: MapsPrefs.RoutingEngine,
-        val fallbackReason: FallbackReason? = null
+        val fallbackReason: FallbackReason? = null,
+        val localCapCount: Int? = null,
+        val localCapLimit: Int? = null
     )
 
     suspend fun calculateRoutes(
@@ -99,9 +103,12 @@ object RoutingCoordinator {
                 )
             }
             val err = googleRes.exceptionOrNull()
+            val localCapErr = err as? GoogleRoutesLocalCapException
             val reason = when (err) {
+                is GoogleRoutesLocalCapException -> FallbackReason.GOOGLE_LOCAL_CAP
                 is GoogleRoutesQuotaException -> FallbackReason.GOOGLE_QUOTA
                 is GoogleRoutesAuthException -> FallbackReason.GOOGLE_AUTH
+                is GoogleRoutesBadRequestException -> FallbackReason.GOOGLE_BAD_REQUEST
                 else -> FallbackReason.GOOGLE_UNAVAILABLE
             }
             if (tomtomApiKey.isNotBlank()) {
@@ -109,13 +116,17 @@ object RoutingCoordinator {
                 return RouteOutcome(
                     result = fallback,
                     usedEngine = MapsPrefs.RoutingEngine.TOMTOM_ROUTING,
-                    fallbackReason = reason
+                    fallbackReason = reason,
+                    localCapCount = localCapErr?.dailyCount,
+                    localCapLimit = localCapErr?.dailyCap
                 )
             }
             return RouteOutcome(
                 result = googleRes,
                 usedEngine = MapsPrefs.RoutingEngine.GOOGLE_ROUTES,
-                fallbackReason = reason
+                fallbackReason = reason,
+                localCapCount = localCapErr?.dailyCount,
+                localCapLimit = localCapErr?.dailyCap
             )
         }
         return RouteOutcome(

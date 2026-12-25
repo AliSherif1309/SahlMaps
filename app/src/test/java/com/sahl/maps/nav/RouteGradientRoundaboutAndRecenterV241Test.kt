@@ -170,7 +170,7 @@ class RouteGradientRoundaboutAndRecenterV241Test {
             )
         )
         assertTrue(
-            "Sustained > 55m off-route for 3+ fixes should still reroute after missing the roundabout",
+            "Sustained > 55m off-route for 3+ fixes and >= 3s should still reroute after missing the roundabout",
             NavigationEngine.shouldTriggerOffRouteReroute(
                 distOffRouteMeters = 62.0,
                 offRouteLimitMeters = NavigationEngine.OFF_ROUTE_THRESHOLD_M,
@@ -178,6 +178,7 @@ class RouteGradientRoundaboutAndRecenterV241Test {
                 bearingDeg = 100f,
                 segBearingDeg = 5f,
                 consecutiveOffRouteFixes = 3,
+                offRouteSustainedMs = 3_500L,
                 inRoundaboutZone = true
             )
         )

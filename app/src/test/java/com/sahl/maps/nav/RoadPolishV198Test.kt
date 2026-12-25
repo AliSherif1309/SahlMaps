@@ -24,7 +24,7 @@ class RoadPolishV198Test {
     fun offRouteThresholdsAndAltRouteAutoAdoptAreFaster() {
         assertEquals(30.0, NavigationEngine.OFF_ROUTE_THRESHOLD_M, 0.01)
         assertEquals(2, NavigationEngine.OFF_ROUTE_CONSECUTIVE_FIXES)
-        assertEquals(4_000L, NavigationEngine.REROUTE_COOLDOWN_MS)
+        assertEquals(15_000L, NavigationEngine.REROUTE_COOLDOWN_MS)
         assertEquals(25.0, AlternativeRoutePolicy.AUTO_ADOPT_SNAP_THRESHOLD_M, 0.01)
 
         // Immediate off-route when > 22m off-route AND heading diverges > 55 deg

@@ -54,7 +54,11 @@ class NavigationEngineTest {
         // ~550 m north of the route: 1 single GPS spike is absorbed by hysteresis
         engine.onLocationUpdate(GeoPoint(25.2850, 51.5400), 0f, 10f)
         assertFalse(engine.state.value.isRerouting)
-        // 2 consecutive off-route fixes (> 30 m) trigger rerouting (v1.98)
+        // Simulate >= 3s sustained off-route confirmation (v2.44 quota debounce)
+        NavigationEngine::class.java.getDeclaredField("offRouteSinceMs")
+            .apply { isAccessible = true }
+            .setLong(engine, System.currentTimeMillis() - 3_500L)
+        // 2 consecutive off-route fixes (> 30 m) after >= 3s sustained trigger rerouting
         engine.onLocationUpdate(GeoPoint(25.2850, 51.5405), 0f, 10f)
         assertTrue(engine.state.value.isRerouting)
     }

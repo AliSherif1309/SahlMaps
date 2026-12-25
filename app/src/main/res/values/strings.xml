@@ -431,8 +431,10 @@
     <string name="engine_map_tomtom_fallback_note">TomTom key missing; using OpenFreeMap until a key is saved</string>
     <string name="engine_routing_google_missing_note">Google key missing; falling back to TomTom Routing until a key is saved</string>
     <string name="routing_fallback_google_missing_key">Google key missing; switched to TomTom Routing</string>
-    <string name="routing_fallback_google_quota">Google Routes quota reached; switched to TomTom Routing</string>
-    <string name="routing_fallback_google_auth">Google Routes key unauthorized; switched to TomTom Routing</string>
+    <string name="routing_fallback_google_quota">Google Routes quota reached (HTTP 429); switched to TomTom Routing</string>
+    <string name="routing_fallback_google_local_cap">Sahl Maps daily Google Routes safety cap reached (%1$d/%2$d); switched to TomTom Routing</string>
+    <string name="routing_fallback_google_auth">Google Routes key unauthorized (HTTP 403); switched to TomTom Routing</string>
+    <string name="routing_fallback_google_bad_request">Google Routes rejected request (HTTP 400); switched to TomTom Routing</string>
     <string name="routing_fallback_google_unavailable">Google Routes unavailable; switched to TomTom Routing</string>
     <string name="arrival_side_right">on your right</string>
     <string name="arrival_side_left">on your left</string>
