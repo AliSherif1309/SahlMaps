@@ -137,12 +137,15 @@ object NavAvatarRenderer {
     }
 
     /**
-     * Decodes a 3D chase preview bitmap (`chase_0.webp` -> 256x256 ARGB_8888) for the
-     * Settings / map puck picker cards so users see the actual 3D vehicle on the road stage.
+     * Decodes a 30° 3/4-rear chase studio preview bitmap (`chase_p30.webp` -> 256x256 ARGB_8888)
+     * for the Settings / map puck picker cards so users see each car's sculpted profile,
+     * taillights, tinted glass, and alloy rims cleanly over the road stage.
      */
     internal fun decodeTurntablePreview(style: VehiclePuckStyle): Bitmap? {
         val dir = style.turntableAssetDir?.trimEnd('/') ?: return null
         val chase = decodeTurntableAsset(
+            "$dir/${VehicleTurntableCatalog.assetFileName(VehiclePitchBand.CHASE_3D, 30)}"
+        ) ?: decodeTurntableAsset(
             "$dir/${VehicleTurntableCatalog.assetFileName(VehiclePitchBand.CHASE_3D, 0)}"
         ) ?: return null
         val out = Bitmap.createBitmap(BITMAP_SIZE, BITMAP_SIZE, Bitmap.Config.ARGB_8888)
