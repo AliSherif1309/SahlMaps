@@ -22,6 +22,7 @@ import android.text.TextUtils
 import android.text.format.DateFormat
 import android.text.method.PasswordTransformationMethod
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.HapticFeedbackConstants
 import android.view.View
 import android.widget.EditText
@@ -30,7 +31,6 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.ScrollView
-import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
@@ -46,7 +46,6 @@ import com.aly.typography.ArabicFonts
 import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.card.MaterialCardView
-import com.google.android.material.materialswitch.MaterialSwitch
 import com.sahl.maps.BuildConfig
 import com.sahl.maps.R
 import com.sahl.maps.SahlMapsApp
@@ -68,6 +67,7 @@ import java.util.Date
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.round
+import kotlin.math.roundToInt
 
 class SettingsActivity : AppCompatActivity() {
 
@@ -282,9 +282,65 @@ class SettingsActivity : AppCompatActivity() {
                 addView(inner)
             }
         }
-        fun addCard(c: View) = col.addView(c, LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
-        ).apply { bottomMargin = dp(this@SettingsActivity, 12f) })
+        var activeSectionBody: LinearLayout? = null
+        fun addCard(c: View) {
+            val target = activeSectionBody ?: col
+            target.addView(c, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(this@SettingsActivity, if (target === col) 12f else 8f) })
+        }
+        fun beginSection(title: String, expanded: Boolean): LinearLayout {
+            val body = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                visibility = if (expanded) View.VISIBLE else View.GONE
+            }
+            val chevron = ImageView(this).apply {
+                setImageResource(R.drawable.ic_chevron_down)
+                imageTintList = ColorStateList.valueOf(pal.textSecondary)
+                rotation = if (expanded) 180f else 0f
+            }
+            val header = MaterialCardView(this).apply {
+                setCardBackgroundColor(pal.cardSurface)
+                radius = dp(this@SettingsActivity, 15f).toFloat()
+                strokeColor = pal.hairline
+                strokeWidth = dp(this@SettingsActivity, 1f)
+                cardElevation = dp(this@SettingsActivity, 1f).toFloat()
+                isClickable = true
+                isFocusable = true
+                contentDescription = title
+                addView(LinearLayout(this@SettingsActivity).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    minimumHeight = dp(this@SettingsActivity, 52f)
+                    setPadding(dp(this@SettingsActivity, 16f), dp(this@SettingsActivity, 8f), dp(this@SettingsActivity, 14f), dp(this@SettingsActivity, 8f))
+                    addView(TextView(this@SettingsActivity).apply {
+                        text = title
+                        setTextColor(accentTitle)
+                        textSize = 15f
+                        setTypeface(typeface, Typeface.BOLD)
+                        textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+                    }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+                    addView(chevron, LinearLayout.LayoutParams(dp(this@SettingsActivity, 20f), dp(this@SettingsActivity, 20f)))
+                })
+                setOnClickListener {
+                    val opening = body.visibility != View.VISIBLE
+                    body.visibility = if (opening) View.VISIBLE else View.GONE
+                    chevron.animate().rotation(if (opening) 180f else 0f).setDuration(180L).start()
+                }
+            }
+            val section = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(header, LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = dp(this@SettingsActivity, 8f) })
+                addView(body)
+            }
+            col.addView(section, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(this@SettingsActivity, 12f) })
+            activeSectionBody = body
+            return body
+        }
         fun navToggleRow(
             iconRes: Int,
             label: String,
@@ -337,22 +393,35 @@ class SettingsActivity : AppCompatActivity() {
                 marginEnd = dp(this@SettingsActivity, 8f)
             })
 
-            val states = arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf())
-            val sw = MaterialSwitch(this).apply {
-                isChecked = checked
-                thumbTintList = ColorStateList(states, intArrayOf(0xFFFAF7F0.toInt(), 0xFF94A3B8.toInt()))
-                trackTintList = ColorStateList(
-                    states,
-                    intArrayOf(0xFF2B8A65.toInt(), if (pal.isDark) 0xFF273341.toInt() else 0xFFCBD5E1.toInt())
-                )
-                trackDecorationTintList = ColorStateList.valueOf(Color.TRANSPARENT)
-                setOnCheckedChangeListener { _, v ->
-                    performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
-                    onChange(v)
+            var isOn = checked
+            val toggle = TextView(this).apply {
+                gravity = Gravity.CENTER
+                minWidth = dp(this@SettingsActivity, 58f)
+                minHeight = dp(this@SettingsActivity, 34f)
+                textSize = 11.5f
+                setTypeface(typeface, Typeface.BOLD)
+                fun refreshToggle() {
+                    text = getString(if (isOn) R.string.settings_toggle_on else R.string.settings_toggle_off)
+                    setTextColor(if (isOn) Color.parseColor("#FAF7F0") else pal.textSecondary)
+                    background = roundedDrawable(
+                        fillColor = if (isOn) Color.parseColor("#0D9488") else if (pal.isDark) Color.parseColor("#273341") else Color.parseColor("#E2E8F0"),
+                        radiusDp = 17f,
+                        context = this@SettingsActivity,
+                        strokeColor = if (isOn) Color.parseColor("#D4A359") else pal.hairline,
+                        strokeDp = 1f
+                    )
                 }
+                refreshToggle()
+                setOnClickListener {
+                    isOn = !isOn
+                    refreshToggle()
+                    performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+                    onChange(isOn)
+                }
+                contentDescription = label
             }
-            row.addView(sw)
-            row.setOnClickListener { sw.toggle() }
+            row.addView(toggle)
+            row.setOnClickListener { toggle.performClick() }
             return row
         }
 
@@ -394,6 +463,11 @@ class SettingsActivity : AppCompatActivity() {
             headerRow.addView(titleCol, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
             addView(headerRow)
         })
+
+        val setupReadyAtOpen = runCatching {
+            DeviceSetupEvaluator.inspectSystem(this, app.navEngine.isVoiceGuidanceReady()).allReady
+        }.getOrDefault(false)
+        beginSection(getString(R.string.settings_group_setup), SettingsAccordionPolicy.isExpandedOnOpen(SettingsAccordionPolicy.Section.SETUP, setupReadyAtOpen))
 
         // Sahl-Styled Account & Cloud Sync Card (optional, offline-first)
         accountSyncCardContainer = LinearLayout(this).apply {
@@ -560,6 +634,8 @@ class SettingsActivity : AppCompatActivity() {
             }
             refreshDeviceSetupCard()
         })
+
+        beginSection(getString(R.string.settings_group_appearance), SettingsAccordionPolicy.isExpandedOnOpen(SettingsAccordionPolicy.Section.APPEARANCE, false))
 
         // Visual Map Theme Swatch Cards with Stylized Mini-Map Previews
         addCard(card(getString(R.string.settings_theme_label)) {
@@ -763,13 +839,14 @@ class SettingsActivity : AppCompatActivity() {
             addView(segTrack)
         })
 
+        beginSection(getString(R.string.settings_group_navigation), SettingsAccordionPolicy.isExpandedOnOpen(SettingsAccordionPolicy.Section.NAVIGATION, false))
+
         // Navigation toggles with leading icon badges, subtitle, and hairline dividers
         val navEngine = (application as com.sahl.maps.SahlMapsApp).navEngine
         addCard(card(getString(R.string.settings_section_navigation)) {
             val navToggles = listOf(
                 navToggleRow(R.drawable.ic_traffic, getString(R.string.settings_traffic_label), null, prefs.showTraffic) { navEngine.setTrafficVisible(it) },
                 navToggleRow(R.drawable.ic_voice, getString(R.string.settings_voice_label), null, prefs.voiceEnabled) { navEngine.setVoiceMuted(!it) },
-                navToggleRow(R.drawable.ic_mosque, getString(R.string.settings_prayer_eta_label), getString(R.string.settings_prayer_eta_sub), prefs.prayerEtaEnabled) { prefs.prayerEtaEnabled = it },
                 navToggleRow(R.drawable.ic_speed_camera, getString(R.string.settings_speed_alerts), null, prefs.speedAlertsEnabled) { prefs.speedAlertsEnabled = it },
                 navToggleRow(R.drawable.ic_overview, getString(R.string.settings_aa_always_dark), getString(R.string.settings_aa_always_dark_sub), prefs.alwaysDarkOnCar) { prefs.alwaysDarkOnCar = it },
                 navToggleRow(R.drawable.ic_parking, getString(R.string.settings_auto_save_parking), getString(R.string.settings_auto_save_parking_sub), prefs.autoSaveParkingOnCarDisconnect) { prefs.autoSaveParkingOnCarDisconnect = it },
@@ -803,6 +880,25 @@ class SettingsActivity : AppCompatActivity() {
             }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
                 topMargin = dp(this@SettingsActivity, 10f)
             })
+        })
+
+        beginSection(getString(R.string.settings_group_offline), SettingsAccordionPolicy.isExpandedOnOpen(SettingsAccordionPolicy.Section.OFFLINE_AND_CAMERAS, false))
+
+        addCard(card(getString(R.string.settings_prayer_section)) {
+            addView(navToggleRow(
+                R.drawable.ic_mosque,
+                getString(R.string.settings_prayer_eta_label),
+                getString(R.string.settings_prayer_eta_sub),
+                prefs.prayerEtaEnabled
+            ) { prefs.prayerEtaEnabled = it })
+        })
+        addCard(card(getString(R.string.settings_remembrance_section)) {
+            addView(navToggleRow(
+                R.drawable.ic_mosque,
+                getString(R.string.settings_remembrance_label),
+                getString(R.string.settings_remembrance_sub),
+                prefs.gentleRemembranceEnabled
+            ) { prefs.gentleRemembranceEnabled = it })
         })
 
         // Offline Maps Card
@@ -987,7 +1083,6 @@ class SettingsActivity : AppCompatActivity() {
                 LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply { marginEnd = dp(this@SettingsActivity, 8f) })
 
-            lateinit var camScaleSeekBar: SeekBar
             val btnResetCamScale = TextView(this@SettingsActivity).apply {
                 text = getString(R.string.settings_reset_default)
                 setTextColor(accentTitle)
@@ -1025,44 +1120,82 @@ class SettingsActivity : AppCompatActivity() {
 
             val maxSteps = round((MapsPrefs.MAX_CAMERA_ICON_SCALE - MapsPrefs.MIN_CAMERA_ICON_SCALE) / MapsPrefs.STEP_CAMERA_ICON_SCALE).toInt()
             val defaultStep = round((MapsPrefs.DEFAULT_CAMERA_ICON_SCALE - MapsPrefs.MIN_CAMERA_ICON_SCALE) / MapsPrefs.STEP_CAMERA_ICON_SCALE).toInt()
-            camScaleSeekBar = SeekBar(this@SettingsActivity).apply {
-                max = maxSteps
-                progress = round((activeCamScale - MapsPrefs.MIN_CAMERA_ICON_SCALE) / MapsPrefs.STEP_CAMERA_ICON_SCALE)
-                    .toInt()
-                    .coerceIn(0, maxSteps)
-                progressTintList = ColorStateList.valueOf(pal.gold)
-                thumbTintList = ColorStateList.valueOf(pal.gold)
-                progressBackgroundTintList = ColorStateList.valueOf(pal.hairline)
-                setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                    override fun onProgressChanged(sb: SeekBar?, p: Int, fromUser: Boolean) {
-                        val nextScale = MapsPrefs.clampCameraIconScale(
-                            MapsPrefs.MIN_CAMERA_ICON_SCALE + p * MapsPrefs.STEP_CAMERA_ICON_SCALE
-                        )
-                        activeCamScale = nextScale
-                        tvCamScalePct.text = "${MapsPrefs.cameraIconScaleToPercent(nextScale)}%"
-                        syncResetBtnState(nextScale)
-                        if (fromUser) {
-                            prefs.cameraIconScale = nextScale
+            var sliderStep = round((activeCamScale - MapsPrefs.MIN_CAMERA_ICON_SCALE) / MapsPrefs.STEP_CAMERA_ICON_SCALE)
+                .toInt().coerceIn(0, maxSteps)
+            val camScaleSlider = object : View(this@SettingsActivity) {
+                private val trackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    style = Paint.Style.STROKE
+                    strokeCap = Paint.Cap.ROUND
+                    strokeWidth = dp(this@SettingsActivity, 4f).toFloat()
+                }
+                private val thumbPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+                init {
+                    minimumHeight = dp(this@SettingsActivity, 48f)
+                    setPadding(dp(this@SettingsActivity, 10f), 0, dp(this@SettingsActivity, 10f), 0)
+                    isFocusable = true
+                    isClickable = true
+                    contentDescription = getString(R.string.settings_camera_icon_size_label)
+                }
+                fun setStep(step: Int, persist: Boolean) {
+                    sliderStep = step.coerceIn(0, maxSteps)
+                    val nextScale = MapsPrefs.clampCameraIconScale(
+                        MapsPrefs.MIN_CAMERA_ICON_SCALE + sliderStep * MapsPrefs.STEP_CAMERA_ICON_SCALE
+                    )
+                    activeCamScale = nextScale
+                    tvCamScalePct.text = "${MapsPrefs.cameraIconScaleToPercent(nextScale)}%"
+                    syncResetBtnState(nextScale)
+                    if (persist) prefs.cameraIconScale = nextScale
+                    invalidate()
+                }
+                private fun updateFromX(x: Float) {
+                    val left = paddingLeft.toFloat()
+                    val right = (width - paddingRight).toFloat()
+                    val fraction = if (right <= left) 0f else ((x - left) / (right - left)).coerceIn(0f, 1f)
+                    setStep((fraction * maxSteps).roundToInt(), persist = true)
+                }
+                override fun onDraw(canvas: Canvas) {
+                    super.onDraw(canvas)
+                    val left = paddingLeft.toFloat()
+                    val right = (width - paddingRight).toFloat()
+                    val centerY = height / 2f
+                    val fraction = if (maxSteps == 0) 0f else sliderStep.toFloat() / maxSteps
+                    val thumbX = left + (right - left) * fraction
+                    trackPaint.color = pal.hairline
+                    canvas.drawLine(left, centerY, right, centerY, trackPaint)
+                    trackPaint.color = pal.gold
+                    canvas.drawLine(left, centerY, thumbX, centerY, trackPaint)
+                    thumbPaint.color = pal.gold
+                    canvas.drawCircle(thumbX, centerY, dp(this@SettingsActivity, 8f).toFloat(), thumbPaint)
+                    thumbPaint.color = pal.cardSurface
+                    canvas.drawCircle(thumbX, centerY, dp(this@SettingsActivity, 3f).toFloat(), thumbPaint)
+                }
+                override fun onTouchEvent(event: MotionEvent): Boolean {
+                    when (event.actionMasked) {
+                        MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE -> {
+                            parent?.requestDisallowInterceptTouchEvent(true)
+                            updateFromX(event.x)
+                            return true
+                        }
+                        MotionEvent.ACTION_UP -> {
+                            updateFromX(event.x)
+                            performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                            parent?.requestDisallowInterceptTouchEvent(false)
+                            return true
+                        }
+                        MotionEvent.ACTION_CANCEL -> {
+                            parent?.requestDisallowInterceptTouchEvent(false)
+                            return true
                         }
                     }
-
-                    override fun onStartTrackingTouch(sb: SeekBar?) = Unit
-
-                    override fun onStopTrackingTouch(sb: SeekBar?) {
-                        performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                    }
-                })
+                    return true
+                }
             }
             btnResetCamScale.setOnClickListener {
                 it.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
-                prefs.cameraIconScale = MapsPrefs.DEFAULT_CAMERA_ICON_SCALE
-                activeCamScale = MapsPrefs.DEFAULT_CAMERA_ICON_SCALE
-                camScaleSeekBar.progress = defaultStep
-                tvCamScalePct.text = "${MapsPrefs.cameraIconScaleToPercent(MapsPrefs.DEFAULT_CAMERA_ICON_SCALE)}%"
-                syncResetBtnState(MapsPrefs.DEFAULT_CAMERA_ICON_SCALE)
+                camScaleSlider.setStep(defaultStep, persist = true)
             }
             syncResetBtnState(activeCamScale)
-            camScaleBox.addView(camScaleSeekBar, LinearLayout.LayoutParams(
+            camScaleBox.addView(camScaleSlider, LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
             ))
@@ -1199,6 +1332,8 @@ class SettingsActivity : AppCompatActivity() {
         addCard(camerasCard)
         refreshCameraStatus(app)
 
+        beginSection(getString(R.string.settings_group_maps), SettingsAccordionPolicy.isExpandedOnOpen(SettingsAccordionPolicy.Section.MAPS_AND_SERVICES, false))
+
         // In-App Auto-Updater Card
         val updateStatus = TextView(this).apply {
             text = getString(R.string.update_up_to_date_fmt, BuildConfig.VERSION_NAME)
@@ -1240,10 +1375,10 @@ class SettingsActivity : AppCompatActivity() {
                 }
             }
         }
-        addCard(card(null) {
+        val updateCard = card(null) {
             addView(updateStatus)
             addView(updateBtn)
-        })
+        }
 
         // Sahl Union Family Card
         SahlUnionSection.buildCard(this)?.let { unionView ->
@@ -1575,6 +1710,8 @@ class SettingsActivity : AppCompatActivity() {
             }
         })
 
+        beginSection(getString(R.string.settings_group_auto_advanced), SettingsAccordionPolicy.isExpandedOnOpen(SettingsAccordionPolicy.Section.ANDROID_AUTO_AND_ADVANCED, false))
+
         // Android Auto Sideloading Guide Card
         addCard(card(getString(R.string.settings_auto_title)) {
             addView(TextView(this@SettingsActivity).apply {
@@ -1585,8 +1722,8 @@ class SettingsActivity : AppCompatActivity() {
             })
         })
 
-        // About & Data Licenses Card (MapAtlas CC BY 4.0, SpeedCams.world / OSM ODbL 1.0, OpenFreeMap, TomTom)
-        addCard(card(getString(R.string.settings_licenses_title)) {
+        // Data licenses are displayed in the final About & Updates accordion.
+        val licensesCard = card(getString(R.string.settings_licenses_title)) {
             addView(TextView(this@SettingsActivity).apply {
                 text = getString(R.string.settings_licenses_body)
                 setTextColor(pal.textSecondary)
@@ -1594,7 +1731,7 @@ class SettingsActivity : AppCompatActivity() {
                 lineHeight = dp(this@SettingsActivity, 18f)
                 textAlignment = View.TEXT_ALIGNMENT_VIEW_START
             })
-        })
+        }
 
         // Advanced / TomTom API Key (never exposes bundled default key)
         val apiKeyEdit = EditText(this).apply {
@@ -1770,6 +1907,10 @@ class SettingsActivity : AppCompatActivity() {
             addView(headerRow)
             addView(advBody)
         })
+
+        beginSection(getString(R.string.settings_group_about), SettingsAccordionPolicy.isExpandedOnOpen(SettingsAccordionPolicy.Section.ABOUT_AND_UPDATES, false))
+        addCard(licensesCard)
+        addCard(updateCard)
 
         setContentView(root)
         refreshOfflineList(pal.textPrimary, pal.textSecondary)
@@ -2931,5 +3072,16 @@ class SettingsActivity : AppCompatActivity() {
             canvas.restore()
             canvas.drawRoundRect(RectF(0.5f, 0.5f, w - 0.5f, h - 0.5f), r, r, borderPaint)
         }
+    }
+}
+
+
+/** Pure initial expansion rules shared with the Settings UI tests. */
+object SettingsAccordionPolicy {
+    enum class Section { SETUP, APPEARANCE, NAVIGATION, OFFLINE_AND_CAMERAS, MAPS_AND_SERVICES, ANDROID_AUTO_AND_ADVANCED, ABOUT_AND_UPDATES }
+    fun isExpandedOnOpen(section: Section, setupAllReady: Boolean): Boolean = when (section) {
+        Section.SETUP -> !setupAllReady
+        Section.APPEARANCE, Section.NAVIGATION, Section.MAPS_AND_SERVICES, Section.ABOUT_AND_UPDATES -> true
+        Section.OFFLINE_AND_CAMERAS, Section.ANDROID_AUTO_AND_ADVANCED -> false
     }
 }

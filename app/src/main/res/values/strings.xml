@@ -546,4 +546,21 @@
     <string name="takeout_import_nothing_found">No valid Google Maps places were found in the selected file.</string>
     <string name="takeout_import_failed_fmt">Import failed: %1$s</string>
     <string name="takeout_import_cancelled">Import cancelled.</string>
+
+    <string name="settings_group_setup">Setup &amp; Permissions</string>
+    <string name="settings_group_appearance">Appearance &amp; Vehicle</string>
+    <string name="settings_group_navigation">Navigation &amp; Prayer</string>
+    <string name="settings_group_offline">Offline &amp; Cameras</string>
+    <string name="settings_group_maps">Maps &amp; Services</string>
+    <string name="settings_group_auto_advanced">Android Auto &amp; Advanced</string>
+    <string name="settings_group_about">About &amp; Updates</string>
+    <string name="settings_prayer_section">Prayer-aware guidance</string>
+    <string name="settings_remembrance_section">Gentle remembrance</string>
+    <string name="settings_remembrance_label">Gentle remembrance</string>
+    <string name="settings_remembrance_sub">A quiet travel dua and an occasional dhikr pause during confirmed heavy traffic.</string>
+    <string name="settings_toggle_on">On</string>
+    <string name="settings_toggle_off">Off</string>
+    <string name="remembrance_travel_dua">Glory be to the One who has subjected this to us, and we could not have done so ourselves; indeed, to our Lord we will return.</string>
+    <string name="remembrance_dhikr">SubhanAllahi wa bihamdih</string>
+    <string name="safe_arrival_subtitle">Arrived safely, Alhamdulillah.</string>
 </resources>

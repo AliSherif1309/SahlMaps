@@ -236,6 +236,13 @@ class MapsPrefs(context: Context) {
             markSyncablePrefChanged()
         }
 
+    /** Local-only preference; enabled by default and intentionally excluded from cloud sync. */
+    var gentleRemembranceEnabled: Boolean
+        get() = prefs.getBoolean(KEY_GENTLE_REMEMBRANCE, true)
+        set(value) {
+            prefs.edit().putBoolean(KEY_GENTLE_REMEMBRANCE, value).apply()
+        }
+
     var avoidTolls: Boolean
         get() = prefs.getBoolean(KEY_AVOID_TOLLS, false)
         set(value) {
@@ -396,6 +403,7 @@ class MapsPrefs(context: Context) {
         private const val KEY_AUTO_SAVE_PARKING_CAR = "auto_save_parking_car_disconnect"
         private const val KEY_VOICE = "voice_enabled"
         private const val KEY_PRAYER_ETA = "prayer_eta_enabled"
+        private const val KEY_GENTLE_REMEMBRANCE = "gentle_remembrance_enabled"
         private const val KEY_AVOID_TOLLS = "avoid_tolls"
         private const val KEY_AVOID_HIGHWAYS = "avoid_highways"
         private const val KEY_AVOID_FERRIES = "avoid_ferries"

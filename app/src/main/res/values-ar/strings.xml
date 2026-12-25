@@ -546,4 +546,21 @@
     <string name="takeout_import_nothing_found">لم يُعثر على أماكن صالحة من خرائط جوجل في الملف المختار.</string>
     <string name="takeout_import_failed_fmt">تعذّر الاستيراد: %1$s</string>
     <string name="takeout_import_cancelled">تم إلغاء الاستيراد.</string>
+
+    <string name="settings_group_setup">الإعدادات والأذونات</string>
+    <string name="settings_group_appearance">المظهر والمركبة</string>
+    <string name="settings_group_navigation">الملاحة والصلاة</string>
+    <string name="settings_group_offline">الخرائط دون اتصال والكاميرات</string>
+    <string name="settings_group_maps">الخرائط والخدمات</string>
+    <string name="settings_group_auto_advanced">Android Auto والإعدادات المتقدمة</string>
+    <string name="settings_group_about">حول التطبيق والتحديثات</string>
+    <string name="settings_prayer_section">إرشادات الصلاة</string>
+    <string name="settings_remembrance_section">التذكير اللطيف</string>
+    <string name="settings_remembrance_label">التذكير اللطيف</string>
+    <string name="settings_remembrance_sub">دعاء سفر هادئ وتذكير قصير بالذكر عند التوقف وسط ازدحام شديد مؤكد.</string>
+    <string name="settings_toggle_on">مفعّل</string>
+    <string name="settings_toggle_off">متوقف</string>
+    <string name="remembrance_travel_dua">سُبْحَانَ الَّذِي سَخَّرَ لَنَا هَذَا وَمَا كُنَّا لَهُ مُقْرِنِينَ وَإِنَّا إِلَىٰ رَبِّنَا لَمُنقَلِبُونَ</string>
+    <string name="remembrance_dhikr">سُبْحَانَ اللَّهِ وَبِحَمْدِهِ</string>
+    <string name="safe_arrival_subtitle">وصلنا بسلام، الحمد لله.</string>
 </resources>

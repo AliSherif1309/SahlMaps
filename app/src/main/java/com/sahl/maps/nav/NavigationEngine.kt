@@ -419,7 +419,7 @@ class NavigationEngine(
         fasterRouteJob = null
         _state.update { it.copy(isSimulating = true, isRerouting = false) }
         if (_state.value.mode != NavMode.NAVIGATING) {
-            startNavigation()
+            startNavigation(isSimulation = true)
         }
         _state.update { it.copy(isSimulating = true, isRerouting = false) }
 
@@ -857,7 +857,7 @@ class NavigationEngine(
         }
     }
 
-    fun startNavigation() {
+    fun startNavigation(isSimulation: Boolean = false) {
         val route = _state.value.route ?: return
         resetPromptTracking()
         announcedIncidentIds.clear()
@@ -881,6 +881,7 @@ class NavigationEngine(
             )
             it.copy(
                 mode = NavMode.NAVIGATING,
+                isSimulating = isSimulation,
                 traversedPointIndex = 0,
                 remainingDistanceMeters = route.lengthMeters,
                 remainingTimeSeconds = route.travelTimeSeconds,
