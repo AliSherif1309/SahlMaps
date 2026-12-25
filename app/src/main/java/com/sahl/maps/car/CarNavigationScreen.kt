@@ -66,7 +66,6 @@ class CarNavigationScreen(
     private var lastShownCameraId: String? = null
     private var lastCameraAlertUpdateMs: Long = 0L
     private val alertDeduplicator = IncidentAlertDeduplicator()
-    private val gentleRemembrancePolicy = com.sahl.maps.nav.GentleRemembrancePolicy()
     private var carDhikrVisible = false
     private var lastShownError: String? = null
     private var lastBgLocBlocked: Boolean = false
@@ -101,12 +100,12 @@ class CarNavigationScreen(
                 s.launch {
                     app.navEngine.state.collectLatest { st ->
                         currentState = st
-                        if (st.mode != NavMode.NAVIGATING) gentleRemembrancePolicy.onNavigationEnded()
+                        if (st.mode != NavMode.NAVIGATING) app.gentleRemembrancePolicy.onNavigationEnded()
                         val heavyAhead = st.route?.trafficSections?.any { section ->
                             section.endPointIndex > st.traversedPointIndex &&
                                 section.level == com.sahl.maps.data.CongestionLevel.HEAVY
                         } == true
-                        val nextDhikrVisible = gentleRemembrancePolicy.updateDhikr(
+                        val nextDhikrVisible = app.gentleRemembrancePolicy.updateDhikr(
                             activeNavigation = st.mode == NavMode.NAVIGATING && app.prefs.gentleRemembranceEnabled,
                             isSimulating = st.isSimulating,
                             speedKmh = st.speedKmh,
