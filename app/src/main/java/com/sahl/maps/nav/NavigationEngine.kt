@@ -162,6 +162,7 @@ class NavigationEngine(
     @Volatile private var lastCountryDetectFailMs: Long = 0L
     @Volatile private var arrivedDestinationPoint: GeoPoint? = null
     @Volatile private var arrivedDriveAwaySinceMs: Long = 0L
+    private var arrivedAutoDismissJob: Job? = null
 
     @Volatile
     var currentCountryCode: String? = null
@@ -952,6 +953,8 @@ class NavigationEngine(
         lastCameraConfirmedLimitMs = 0L
         arrivedDestinationPoint = null
         arrivedDriveAwaySinceMs = 0L
+        arrivedAutoDismissJob?.cancel()
+        arrivedAutoDismissJob = null
         _state.update {
             it.copy(
                 mode = NavMode.EXPLORE,
@@ -1314,6 +1317,13 @@ class NavigationEngine(
             consecutiveSuppressedSpikes = 0
             arrivedDestinationPoint = route.destination.point
             arrivedDriveAwaySinceMs = 0L
+            arrivedAutoDismissJob?.cancel()
+            arrivedAutoDismissJob = scope.launch {
+                delay(ARRIVED_AUTO_DISMISS_MS)
+                if (_state.value.mode == NavMode.ARRIVED) {
+                    stopNavigation()
+                }
+            }
             val elapsedSec = if (navigationStartTimeMs > 0L) {
                 ((now - navigationStartTimeMs) / 1000L).toInt().coerceAtLeast(1)
             } else route.travelTimeSeconds
@@ -2554,6 +2564,13 @@ class NavigationEngine(
         const val ARRIVED_DRIVE_AWAY_DIST_M = 120.0
         const val ARRIVED_DRIVE_AWAY_MIN_SPEED_KMH = 15
         const val ARRIVED_DRIVE_AWAY_HOLD_MS = 4_000L
+        internal const val ARRIVED_AUTO_DISMISS_MS = 120_000L
+
+        internal fun shouldAutoDismissArrived(
+            mode: NavMode,
+            elapsedSinceArrivalMs: Long,
+            timeoutMs: Long = ARRIVED_AUTO_DISMISS_MS
+        ): Boolean = mode == NavMode.ARRIVED && elapsedSinceArrivalMs >= timeoutMs
         const val STEP_ADVANCE_THRESHOLD_M = 28.0
 
         internal fun isBlockingArrivalManeuver(maneuver: ManeuverKind): Boolean = when (maneuver) {

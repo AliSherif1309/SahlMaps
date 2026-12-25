@@ -84,12 +84,17 @@ class NavigationService : Service(), LocationListener {
             stopSelf()
             return
         }
+        val engine = (application as? SahlMapsApp)?.navEngine
+        if (engine != null && !shouldStayRunning(carSessionActive, engine.state.value.mode)) {
+            stopForegroundAndSelf()
+            return
+        }
         serviceRunning = true
         lastCallbackElapsedMs = SystemClock.elapsedRealtime()
         seedLastKnownLocation()
         startLocationUpdates(gpsThrottle.current)
 
-        val engine = (application as? SahlMapsApp)?.navEngine ?: return
+        if (engine == null) return
         // Lightweight watchdog:
         // 1) Auto-stop abandoned pocket navigation when AA is disconnected, Phone UI is closed,
         //    and the device remains stationary for POCKET_AUTO_STOP_MS (10 min).
@@ -134,7 +139,10 @@ class NavigationService : Service(), LocationListener {
                     pocketAnchorPoint = null
                 }
 
-                if (!carSessionActive && !isNav) continue
+                if (!carSessionActive && !isNav) {
+                    stopForegroundAndSelf()
+                    return@launch
+                }
                 val staleMs = nowElapsed - lastCallbackElapsedMs
                 if (shouldWatchdogReregisterLocation(
                         isCarSessionActive = carSessionActive,
@@ -269,7 +277,7 @@ class NavigationService : Service(), LocationListener {
                 return START_NOT_STICKY
             }
         }
-        if (intent == null && !shouldStayRunning(carSessionActive, engine?.state?.value?.mode)) {
+        if ((engine != null || intent == null) && !shouldStayRunning(carSessionActive, engine?.state?.value?.mode)) {
             stopForegroundAndSelf()
             return START_NOT_STICKY
         }
