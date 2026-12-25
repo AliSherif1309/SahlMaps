@@ -197,6 +197,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
     private val bearingSelector = BearingSourceSelector()
     private var lastCompassBearing: Float? = null
     private var compassFollowMode = false
+    private var isUiVisible = false
 
     private var pendingJumpBounds: LatLngBounds? = null
     internal var activeOfflineDownload: OfflineRegionManager.DownloadHandle? = null
@@ -3992,14 +3993,14 @@ class MainActivity : AppCompatActivity(), LocationListener {
     private fun observeNavState() {
         lifecycleScope.launch {
             app.navEngine.state.collectLatest { st ->
-                if (!isFinishing && !isDestroyed) {
+                if (!isFinishing && !isDestroyed && isUiVisible) {
                     renderState(st)
                 }
             }
         }
         lifecycleScope.launch {
             app.cameraStore.camerasRevision.collectLatest { rev ->
-                if (rev <= 0L || isFinishing || isDestroyed) return@collectLatest
+                if (rev <= 0L || isFinishing || isDestroyed || !isUiVisible) return@collectLatest
                 map?.getStyle { style ->
                     if (isFinishing || isDestroyed) return@getStyle
                     MapRouteRenderer.updateCameras(style, app.cameraStore.getAllCameras())
@@ -4015,7 +4016,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
         }
         lifecycleScope.launch {
             app.savedPlaces.placesRevision.collectLatest { rev ->
-                if (rev <= 0L || isFinishing || isDestroyed) return@collectLatest
+                if (rev <= 0L || isFinishing || isDestroyed || !isUiVisible) return@collectLatest
                 map?.getStyle { style ->
                     if (isFinishing || isDestroyed) return@getStyle
                     MapRouteRenderer.updateSavedPins(
@@ -4089,7 +4090,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
         } else {
             window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             autoRecenterJob?.cancel()
-            if (!isPassiveLocationRunning) {
+            if (isUiVisible && !isPassiveLocationRunning) {
                 startPassiveLocation()
             }
         }
@@ -5307,10 +5308,13 @@ class MainActivity : AppCompatActivity(), LocationListener {
         // Zero double-rendering on Android Auto: never resume Phone MapView while screen is off during AA
         val skipPhoneMapRender = NavigationService.carSessionActive && !screenInteractive
         if (!skipPhoneMapRender) {
+            isUiVisible = true
+            navFrameLoop.setHostActive(true)
             mapView.onResume()
             compassProvider.start()
         } else {
-            navFrameLoop.cancel()
+            isUiVisible = false
+            navFrameLoop.setHostActive(false)
             compassProvider.stop()
         }
         chipPreviewAvoidTolls.isChecked = app.prefs.avoidTolls
@@ -5353,6 +5357,9 @@ class MainActivity : AppCompatActivity(), LocationListener {
         if (app.navEngine.state.value.mode != NavMode.NAVIGATING) {
             startPassiveLocation()
         }
+        if (isUiVisible) {
+            renderState(app.navEngine.state.value)
+        }
         refreshGpsOffBannerState()
         NavigationService.clearBackgroundLocationBlockedIfGranted(this)
         NavigationService.resumeIfCarSessionPending(this)
@@ -5377,9 +5384,11 @@ class MainActivity : AppCompatActivity(), LocationListener {
 
     override fun onPause() {
         super.onPause()
+        isUiVisible = false
+        window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         compassProvider.stop()
         autoRecenterJob?.cancel()
-        navFrameLoop.cancel()
+        navFrameLoop.setHostActive(false)
         approachProgressAnimator?.cancel()
         approachProgressAnimator = null
         phoneSpeedCardController?.stopPulse()
@@ -5389,8 +5398,10 @@ class MainActivity : AppCompatActivity(), LocationListener {
 
     override fun onStop() {
         super.onStop()
+        isUiVisible = false
         NavigationService.setPhoneUiForeground(false)
-        navFrameLoop.cancel()
+        compassProvider.stop()
+        navFrameLoop.setHostActive(false)
         app.prefs.unregisterOnChangeListener(prefsChangeListener)
         unregisterNetworkCallback()
         unregisterLocationProviderReceiver()
@@ -5445,8 +5456,10 @@ class MainActivity : AppCompatActivity(), LocationListener {
         stopPassiveLocation()
         dismissGpsOffBanner()
         super.onDestroy()
+        isUiVisible = false
+        compassProvider.stop()
         autoRecenterJob?.cancel()
-        navFrameLoop.cancel()
+        navFrameLoop.setHostActive(false)
         mapView.onDestroy()
     }
 

@@ -151,7 +151,7 @@ class CarMapSurfaceRenderer(
         }
         scope.launch {
             app.cameraStore.camerasRevision.collectLatest { rev ->
-                if (rev <= 0L) return@collectLatest
+                if (rev <= 0L || !hostVisible) return@collectLatest
                 map?.getStyle { style ->
                     MapRouteRenderer.updateCameras(style, app.cameraStore.getAllCameras())
                     MapRouteRenderer.setOverlayVisibility(
@@ -238,8 +238,11 @@ class CarMapSurfaceRenderer(
         pres.show()
         mv.onCreate(null)
         if (hostVisible) {
+            navFrameLoop.setHostActive(true)
             mv.onStart()
             mv.onResume()
+        } else {
+            navFrameLoop.setHostActive(false)
         }
 
         presentation = pres
@@ -312,6 +315,7 @@ class CarMapSurfaceRenderer(
         hostVisible = visible
         val mv = mapView ?: return
         if (visible) {
+            navFrameLoop.setHostActive(true)
             mv.onStart()
             mv.onResume()
             speedHudView?.setHostActive(true)
@@ -332,7 +336,7 @@ class CarMapSurfaceRenderer(
             positionSpeedHudInsideSafeArea(rootFrame?.width ?: 0, rootFrame?.height ?: 0)
             recenter()
         } else {
-            navFrameLoop.cancel()
+            navFrameLoop.setHostActive(false)
             speedHudView?.setHostActive(false)
             mv.onPause()
             mv.onStop()
@@ -1073,7 +1077,7 @@ class CarMapSurfaceRenderer(
 
     private fun releaseSurface() {
         app.prefs.unregisterOnChangeListener(prefsChangeListener)
-        navFrameLoop.cancel()
+        navFrameLoop.setHostActive(false)
         speedHudView?.setHostActive(false)
         mapView?.let { mv ->
             mv.onPause()

@@ -5297,6 +5297,47 @@ class ChoreographerNavLoop(
     private val onFrame: (FrameState) -> Unit
 ) : Choreographer.FrameCallback {
 
+    internal interface FrameScheduler {
+        fun postFrameCallback(callback: Choreographer.FrameCallback)
+        fun removeFrameCallback(callback: Choreographer.FrameCallback)
+    }
+
+    private object DefaultChoreographerScheduler : FrameScheduler {
+        override fun postFrameCallback(callback: Choreographer.FrameCallback) {
+            Choreographer.getInstance().postFrameCallback(callback)
+        }
+
+        override fun removeFrameCallback(callback: Choreographer.FrameCallback) {
+            Choreographer.getInstance().removeFrameCallback(callback)
+        }
+    }
+
+    @Volatile
+    internal var frameScheduler: FrameScheduler = DefaultChoreographerScheduler
+
+    @Volatile
+    private var hostActive: Boolean = true
+
+    val isHostActive: Boolean
+        get() = hostActive
+
+    val isRunning: Boolean
+        get() = running
+
+    fun setHostActive(active: Boolean) {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            hostActive = active
+            if (!active) {
+                mainHandler.post { cancel() }
+            }
+            return
+        }
+        hostActive = active
+        if (!active) {
+            cancel()
+        }
+    }
+
     data class FrameState(
         val puckPoint: GeoPoint,
         val puckBearing: Float,
@@ -5431,6 +5472,7 @@ class ChoreographerNavLoop(
             return
         }
         if (!target.lat.isFinite() || !target.lon.isFinite()) return
+        if (!hostActive) return
 
         val safeBearing = if (targetBearing.isFinite()) ((targetBearing % 360f) + 360f) % 360f else currentPuckBearing
         val safeAcc = if (targetAccuracy.isFinite()) targetAccuracy else currentPuckAccuracy
@@ -5772,7 +5814,9 @@ class ChoreographerNavLoop(
         // waking from 0 FPS stationary sleep.
         lastDispatchedFrameNanos = 0L
         lastFrameNanos = 0L
-        startLoopIfNeeded()
+        if (hostActive) {
+            startLoopIfNeeded()
+        }
     }
 
     fun updateBearingImmediate(bearing: Float) {
@@ -5781,6 +5825,7 @@ class ChoreographerNavLoop(
             return
         }
         if (!bearing.isFinite()) return
+        if (!hostActive) return
         val pt = currentPuckPoint ?: return
         if (running) return
         val norm = ((bearing % 360f) + 360f) % 360f
@@ -5811,6 +5856,7 @@ class ChoreographerNavLoop(
             mainHandler.post { snapCameraTo(point, bearing, zoom, pitch) }
             return
         }
+        if (!hostActive) return
         swoopFromPose = null
         if (bearing.isFinite()) cameraBearing = ((bearing % 360f) + 360f) % 360f
         if (zoom.isFinite()) cameraZoom = zoom
@@ -5843,14 +5889,17 @@ class ChoreographerNavLoop(
     }
 
     private fun startLoopIfNeeded() {
-        if (running) return
+        if (!hostActive || running) return
         running = true
         lastFrameNanos = 0L
-        Choreographer.getInstance().postFrameCallback(this)
+        frameScheduler.postFrameCallback(this)
     }
 
     override fun doFrame(frameTimeNanos: Long) {
-        if (!running) return
+        if (!running || !hostActive) {
+            running = false
+            return
+        }
 
         val nowMonoNanos = System.nanoTime()
         val nowRealtimeNanos = SystemClock.elapsedRealtimeNanos()
@@ -5876,7 +5925,7 @@ class ChoreographerNavLoop(
         if (lastDispatchedFrameNanos > 0L) {
             val elapsedSinceDispatchNs = frameTimeNanos - lastDispatchedFrameNanos
             if (!NavFrameThrottlePolicy.shouldDispatchFrameNanos(elapsedSinceDispatchNs, effectiveIntervalMs)) {
-                Choreographer.getInstance().postFrameCallback(this)
+                frameScheduler.postFrameCallback(this)
                 return
             }
         }
@@ -6262,8 +6311,8 @@ class ChoreographerNavLoop(
             isMoving ||
             !puckBearingSettled ||
             !camBearingSettled
-        if (keepRunning) {
-            Choreographer.getInstance().postFrameCallback(this)
+        if (keepRunning && hostActive) {
+            frameScheduler.postFrameCallback(this)
         } else {
             running = false
         }
@@ -6296,7 +6345,7 @@ class ChoreographerNavLoop(
         cameraTargetLat = Double.NaN
         cameraTargetLon = Double.NaN
         smoothedLookAheadM = 0.0
-        Choreographer.getInstance().removeFrameCallback(this)
+        frameScheduler.removeFrameCallback(this)
     }
 
     internal companion object {
