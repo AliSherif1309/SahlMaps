@@ -17,6 +17,13 @@ class GentleRemembrancePolicy(
         return true
     }
 
+    /** Ends the current trip's one-shot travel-dua lifecycle without clearing dhikr cooldown. */
+    fun onNavigationEnded() {
+        lastTravelDuaRouteId = null
+        stoppedSinceMs = null
+        dhikrVisible = false
+    }
+
     /** Requires a continuous stop below 3 km/h in confirmed heavy congestion. */
     fun updateDhikr(
         activeNavigation: Boolean,
