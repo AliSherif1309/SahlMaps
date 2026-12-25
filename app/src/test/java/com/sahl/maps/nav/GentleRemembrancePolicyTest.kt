@@ -16,6 +16,14 @@ class GentleRemembrancePolicyTest {
     }
 
     @Test
+    fun sameRouteCanReceiveASecondDuaAfterASeparateNavigationTrip() {
+        val policy = GentleRemembrancePolicy()
+        assertTrue(policy.shouldShowTravelDua(41L, false))
+        policy.onNavigationEnded()
+        assertTrue(policy.shouldShowTravelDua(41L, false))
+    }
+
+    @Test
     fun dhikrRequiresActiveRealNavigationHeavyTrafficAndTwentyFiveSecondStop() {
         val policy = GentleRemembrancePolicy()
         assertFalse(policy.updateDhikr(false, false, 0, true, 0L))
