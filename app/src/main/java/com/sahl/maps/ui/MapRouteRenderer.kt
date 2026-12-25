@@ -3259,21 +3259,21 @@ object MapRouteRenderer {
             )
 
 
-            // Long-press dropped pin
+            // Temporary Sahl Gold dropped/POI pin
             addLayerIfMissing(
                 style,
                 CircleLayer(LYR_DROPPED_RING, SRC_DROPPED_PIN).withProperties(
                     circleRadius(9.5f),
-                    circleColor("#0D9488"),
-                    circleStrokeColor("#D4A359"),
+                    circleColor("#E5BC54"),
+                    circleStrokeColor("#091E18"),
                     circleStrokeWidth(2.5f)
                 )
             )
             addLayerIfMissing(
                 style,
                 CircleLayer(LYR_DROPPED_DOT, SRC_DROPPED_PIN).withProperties(
-                    circleRadius(3f),
-                    circleColor("#EDEBE4")
+                    circleRadius(3.2f),
+                    circleColor("#091E18")
                 )
             )
 
