@@ -70,19 +70,19 @@ data class SahlUiPalette(
             return if (isDark) {
                 SahlUiPalette(
                     isDark = true,
-                    glassSurface = 0xEB0B1F19.toInt(),
-                    cardSurface = 0xF20B1F19.toInt(),
-                    innerBg = 0xFF071813.toInt(),
-                    chipBg = 0xEB0E2A22.toInt(),
+                    glassSurface = 0xF218221F.toInt(),
+                    cardSurface = 0xFF18221F.toInt(),
+                    innerBg = 0xFF0F1715.toInt(),
+                    chipBg = 0xFF1E2925.toInt(),
                     textPrimary = ContextCompat.getColor(context, R.color.sahl_text_dark),
                     textSecondary = ContextCompat.getColor(context, R.color.sahl_muted_dark),
                     gold = ContextCompat.getColor(context, R.color.sahl_warm_gold),
-                    emerald = ContextCompat.getColor(context, R.color.sahl_deep_emerald),
-                    stroke = 0x40E5BC54,
-                    hairline = 0x40E5BC54,
-                    divider = 0x1FFFFFFF,
-                    handleColor = 0x669AB0A8,
-                    rippleColor = 0x26E5BC54
+                    emerald = 0xFF1E8A70.toInt(),
+                    stroke = 0xFF2A3531.toInt(),
+                    hairline = 0xFF2A3531.toInt(),
+                    divider = 0xFF2A3531.toInt(),
+                    handleColor = 0x44FFFFFF,
+                    rippleColor = 0x261E8A70
                 )
             } else {
                 SahlUiPalette(
@@ -93,13 +93,13 @@ data class SahlUiPalette(
                     chipBg = ContextCompat.getColor(context, R.color.sahl_glass_elevated_light),
                     textPrimary = ContextCompat.getColor(context, R.color.sahl_text_light),
                     textSecondary = ContextCompat.getColor(context, R.color.sahl_muted_light),
-                    gold = ContextCompat.getColor(context, R.color.sahl_warm_gold),
-                    emerald = ContextCompat.getColor(context, R.color.sahl_deep_emerald),
+                    gold = 0xFFD4AF37.toInt(),
+                    emerald = 0xFF0B5D4B.toInt(),
                     stroke = ContextCompat.getColor(context, R.color.sahl_stroke_light),
                     hairline = ContextCompat.getColor(context, R.color.sahl_hairline_light),
                     divider = ContextCompat.getColor(context, R.color.sahl_divider_light),
-                    handleColor = 0x55586E66,
-                    rippleColor = 0x1F0E4D3B
+                    handleColor = 0x331B2A26,
+                    rippleColor = 0x160B5D4B
                 )
             }
         }
@@ -555,4 +555,132 @@ fun buildSearchEmptyStateView(
         gravity = Gravity.CENTER
         setPadding(0, dp(context, 12f), 0, 0)
     })
+}
+
+/**
+ * Canonical SahlOS animated pill toggle (`48dp × 28dp`) matching `SahlAdhan`'s `SahlPillToggle`.
+ * - ON track: `#1E8A70` (dark) / `#0B5D4B` (light) with `1.3dp` gold border (`#E2C25B` / `#D4AF37`, alpha 180)
+ * - OFF track: `#2B3A35` (dark) / `#D5DCD9` (light), no border
+ * - Thumb: `#FFFFFF` circle (`21dp`), `170ms` DecelerateInterpolator, RTL-mirrored automatically.
+ */
+class SahlPillToggle(
+    context: Context,
+    private val isDark: Boolean,
+    initialChecked: Boolean,
+    private val onToggle: (Boolean) -> Unit
+) : View(context) {
+    var isChecked: Boolean = initialChecked
+        private set
+
+    private var progress: Float = if (initialChecked) 1f else 0f
+    private var animator: ValueAnimator? = null
+
+    private val trackPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+    private val strokePaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+        style = android.graphics.Paint.Style.STROKE
+        strokeWidth = dp(context, 1.3f).toFloat().coerceAtLeast(1.3f)
+    }
+    private val thumbPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.WHITE
+    }
+    private val rect = android.graphics.RectF()
+
+    private val onFill = if (isDark) 0xFF1E8A70.toInt() else 0xFF0B5D4B.toInt()
+    private val offFill = if (isDark) 0xFF2B3A35.toInt() else 0xFFD5DCD9.toInt()
+    private val onStroke = Color.argb(
+        180,
+        if (isDark) 0xE2 else 0xD4,
+        if (isDark) 0xC2 else 0xAF,
+        if (isDark) 0x5B else 0x37
+    )
+
+    init {
+        isClickable = true
+        isFocusable = true
+        setOnClickListener {
+            setChecked(!isChecked, animate = true)
+            performHapticFeedback(android.view.HapticFeedbackConstants.CONTEXT_CLICK)
+            onToggle(isChecked)
+        }
+    }
+
+    fun setChecked(checked: Boolean, animate: Boolean = true) {
+        if (isChecked == checked && !animate) return
+        isChecked = checked
+        animator?.cancel()
+        val target = if (checked) 1f else 0f
+        if (animate) {
+            animator = ValueAnimator.ofFloat(progress, target).apply {
+                duration = 170L
+                interpolator = android.view.animation.DecelerateInterpolator()
+                addUpdateListener {
+                    progress = it.animatedValue as Float
+                    invalidate()
+                }
+                start()
+            }
+        } else {
+            progress = target
+            invalidate()
+        }
+    }
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val w = dp(context, 48f)
+        val h = dp(context, 28f)
+        setMeasuredDimension(
+            resolveSize(w, widthMeasureSpec),
+            resolveSize(h, heightMeasureSpec)
+        )
+    }
+
+    override fun onDraw(canvas: android.graphics.Canvas) {
+        super.onDraw(canvas)
+        val inset = dp(context, 1f).toFloat()
+        rect.set(inset, inset, width - inset, height - inset)
+        val radius = rect.height() / 2f
+
+        trackPaint.color = blendArgb(offFill, onFill, progress)
+        canvas.drawRoundRect(rect, radius, radius, trackPaint)
+
+        if (progress > 0.01f) {
+            strokePaint.color = Color.argb(
+                (Color.alpha(onStroke) * progress).toInt().coerceIn(0, 255),
+                Color.red(onStroke),
+                Color.green(onStroke),
+                Color.blue(onStroke)
+            )
+            canvas.drawRoundRect(rect, radius, radius, strokePaint)
+        }
+
+        val thumbDiameter = (height - dp(context, 7f)).toFloat().coerceAtLeast(dp(context, 18f).toFloat())
+        val thumbRadius = thumbDiameter / 2f
+        val pad = (height - thumbDiameter) / 2f
+        val minCx = pad + thumbRadius
+        val maxCx = width - pad - thumbRadius
+        val visualT = if (layoutDirection == LAYOUT_DIRECTION_RTL) 1f - progress else progress
+        val cx = minCx + (maxCx - minCx) * visualT
+        canvas.drawCircle(cx, height / 2f, thumbRadius, thumbPaint)
+    }
+
+    override fun onInitializeAccessibilityNodeInfo(info: android.view.accessibility.AccessibilityNodeInfo) {
+        super.onInitializeAccessibilityNodeInfo(info)
+        info.className = "android.widget.Switch"
+        info.isCheckable = true
+        info.isChecked = isChecked
+    }
+
+    override fun onDetachedFromWindow() {
+        animator?.cancel()
+        super.onDetachedFromWindow()
+    }
+
+    private fun blendArgb(c0: Int, c1: Int, t: Float): Int {
+        val inv = 1f - t
+        val a = (Color.alpha(c0) * inv + Color.alpha(c1) * t).toInt().coerceIn(0, 255)
+        val r = (Color.red(c0) * inv + Color.red(c1) * t).toInt().coerceIn(0, 255)
+        val g = (Color.green(c0) * inv + Color.green(c1) * t).toInt().coerceIn(0, 255)
+        val b = (Color.blue(c0) * inv + Color.blue(c1) * t).toInt().coerceIn(0, 255)
+        return Color.argb(a, r, g, b)
+    }
 }

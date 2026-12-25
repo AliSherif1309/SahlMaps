@@ -37,11 +37,11 @@ CHASE_YAW_ANGLES: List[int] = (
 
 BIRDSEYE_YAW_ANGLES: List[int] = list(range(-160, 181, 20))  # 18 frames
 
-SPRITE_SIZE = 144
-RENDER_SIZE_DEFAULT = 512
-DEFAULT_QUALITY = 88
+SPRITE_SIZE = 256
+RENDER_SIZE_DEFAULT = 768
+DEFAULT_QUALITY = 92
 CHASE_ELEVATION_DEG = 34.0
-GROUND_CENTER_Y_3D = 92
+GROUND_CENTER_Y_3D = 164
 
 
 def srgb_to_linear(rgb: Tuple[float, float, float]) -> Tuple[float, float, float]:
@@ -962,7 +962,7 @@ def build_fleet_preview_sheet(
     draw = ImageDraw.Draw(sheet)
     draw.text(
         (pad + 6, 12),
-        f"SahlMaps Real 3D .GLB Fleet Preview ({CHASE_ELEVATION_DEG:.0f} deg chase, GPU PBR Clearcoat, 512px 4x MSAA -> 144px Lanczos WebP q={DEFAULT_QUALITY})",
+        f"SahlMaps Real 3D .GLB Fleet Preview ({CHASE_ELEVATION_DEG:.0f} deg chase, GPU PBR Clearcoat, {RENDER_SIZE_DEFAULT}px 4x MSAA -> {SPRITE_SIZE}px Lanczos WebP q={DEFAULT_QUALITY})",
         fill=(229, 188, 84, 255),
     )
 
@@ -1001,7 +1001,8 @@ def build_fleet_preview_sheet(
                 cx = cell_w // 2
                 anchor_y = cell_h // 2 + 14
                 if shadow_img is not None:
-                    sh_rot = shadow_img.rotate(-yaw, resample=Image.Resampling.BICUBIC, expand=False)
+                    sh_src = shadow_img.resize((144, 144), Image.Resampling.LANCZOS) if shadow_img.width != 144 else shadow_img
+                    sh_rot = sh_src.rotate(-yaw, resample=Image.Resampling.BICUBIC, expand=False)
                     cos_tilt = max(0.35, math.cos(math.radians(90.0 - CHASE_ELEVATION_DEG)))
                     sh_h = max(16, int(round(sh_rot.height * cos_tilt)))
                     sh_persp = sh_rot.resize((sh_rot.width, sh_h), Image.Resampling.LANCZOS)
@@ -1009,8 +1010,9 @@ def build_fleet_preview_sheet(
 
                 car_img = frame_lookup.get((key, yaw))
                 if car_img is not None:
-                    car_y = anchor_y - GROUND_CENTER_Y_3D
-                    tile.alpha_composite(car_img, (cx - car_img.width // 2, car_y))
+                    car_y = anchor_y - int(round(GROUND_CENTER_Y_3D * (144.0 / float(SPRITE_SIZE))))
+                    thumb = car_img.resize((144, 144), Image.Resampling.LANCZOS) if car_img.width != 144 else car_img
+                    tile.alpha_composite(thumb, (cx - thumb.width // 2, car_y))
 
                 td.rectangle([0, 0, cell_w - 1, cell_h - 1], outline=(70, 96, 86, 255) if mode_idx == 0 else (150, 160, 154, 255))
                 sheet.alpha_composite(tile, (x0, y0))
@@ -1054,17 +1056,17 @@ def main() -> None:
         else:
             out_dir = args.assets_root / key
             out_dir.mkdir(parents=True, exist_ok=True)
-            sh.save(out_dir / "shadow.webp", "WEBP", quality=args.quality, method=6)
+            sh.save(out_dir / "shadow.webp", "WEBP", quality=args.quality, method=4)
             for yaw in CHASE_YAW_ANGLES:
                 im = renderer.render_frame(veh, float(yaw), CHASE_ELEVATION_DEG, is_topdown=False)
-                im.save(out_dir / f"chase_{yaw_file_tag(yaw)}.webp", "WEBP", quality=args.quality, method=6)
+                im.save(out_dir / f"chase_{yaw_file_tag(yaw)}.webp", "WEBP", quality=args.quality, method=4)
                 if yaw in (0, 30, 90, 180):
                     frame_lookup[(key, yaw)] = im
             for yaw in BIRDSEYE_YAW_ANGLES:
                 im = renderer.render_frame(veh, float(yaw), 66.0, is_topdown=False)
-                im.save(out_dir / f"birdseye_{yaw_file_tag(yaw)}.webp", "WEBP", quality=args.quality, method=6)
+                im.save(out_dir / f"birdseye_{yaw_file_tag(yaw)}.webp", "WEBP", quality=args.quality, method=4)
             td = renderer.render_frame(veh, 0.0, 90.0, is_topdown=True)
-            td.save(out_dir / "topdown.webp", "WEBP", quality=min(94, args.quality + 4), method=6)
+            td.save(out_dir / "topdown.webp", "WEBP", quality=min(94, args.quality + 4), method=4)
             total_kb = sum(p.stat().st_size for p in out_dir.glob("*.webp")) / 1024.0
             print(f"  {key:14s}: 56 WebP files, {total_kb:6.1f} KB")
 

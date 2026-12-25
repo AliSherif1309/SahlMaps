@@ -75,9 +75,9 @@ object NavAvatarRenderer {
     }
 
     /**
-     * Decodes a single 144x144 transparent WebP frame from `assets/` at `DENSITY_XHIGH`
-     * (`pixelRatio = 2.0`) so MapLibre renders an identical physical size across all Phone
-     * and Android Auto display densities.
+     * Decodes a single 256x256 Retina HD transparent WebP frame from `assets/` at `DENSITY_XHIGH`
+     * (`pixelRatio = 2.0`) so MapLibre renders crisp sub-pixel detail across all Phone
+     * and Android Auto display densities (compensated by `144f / 256f` iconSize).
      */
     internal fun decodeTurntableAsset(assetPath: String): Bitmap? {
         val ctx = appContext ?: return null

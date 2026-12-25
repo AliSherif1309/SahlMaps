@@ -195,7 +195,7 @@ class SettingsActivity : AppCompatActivity() {
         val isDark = SahlMapStyles.resolveIsDark(prefs.mapThemeMode, systemDark)
         val pal = SahlUiPalette.of(this, isDark)
         uiPalette = pal
-        val accentTitle = if (pal.isDark) pal.gold else pal.emerald
+        val accentTitle = pal.emerald
         val textDark = ContextCompat.getColor(this, R.color.sahl_text_dark)
 
         // Sticky top app bar (back arrow pill + "Settings") – insets applied below.
@@ -220,7 +220,7 @@ class SettingsActivity : AppCompatActivity() {
         })
         topBar.addView(TextView(this).apply {
             text = getString(R.string.settings_header)
-            setTextColor(accentTitle)
+            setTextColor(pal.textPrimary)
             textSize = 20f
             setTypeface(typeface, Typeface.BOLD)
             textAlignment = View.TEXT_ALIGNMENT_VIEW_START
@@ -315,7 +315,7 @@ class SettingsActivity : AppCompatActivity() {
                     setPadding(dp(this@SettingsActivity, 16f), dp(this@SettingsActivity, 8f), dp(this@SettingsActivity, 14f), dp(this@SettingsActivity, 8f))
                     addView(TextView(this@SettingsActivity).apply {
                         text = title
-                        setTextColor(accentTitle)
+                        setTextColor(pal.textPrimary)
                         textSize = 15f
                         setTypeface(typeface, Typeface.BOLD)
                         textAlignment = View.TEXT_ALIGNMENT_VIEW_START
@@ -393,34 +393,18 @@ class SettingsActivity : AppCompatActivity() {
                 marginEnd = dp(this@SettingsActivity, 8f)
             })
 
-            var isOn = checked
-            val toggle = TextView(this).apply {
-                gravity = Gravity.CENTER
-                minWidth = dp(this@SettingsActivity, 58f)
-                minHeight = dp(this@SettingsActivity, 34f)
-                textSize = 11.5f
-                setTypeface(typeface, Typeface.BOLD)
-                fun refreshToggle() {
-                    text = getString(if (isOn) R.string.settings_toggle_on else R.string.settings_toggle_off)
-                    setTextColor(if (isOn) Color.parseColor("#FAF7F0") else pal.textSecondary)
-                    background = roundedDrawable(
-                        fillColor = if (isOn) Color.parseColor("#0D9488") else if (pal.isDark) Color.parseColor("#273341") else Color.parseColor("#E2E8F0"),
-                        radiusDp = 17f,
-                        context = this@SettingsActivity,
-                        strokeColor = if (isOn) Color.parseColor("#D4A359") else pal.hairline,
-                        strokeDp = 1f
-                    )
-                }
-                refreshToggle()
-                setOnClickListener {
-                    isOn = !isOn
-                    refreshToggle()
-                    performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
-                    onChange(isOn)
-                }
+            val toggle = SahlPillToggle(
+                context = this@SettingsActivity,
+                isDark = pal.isDark,
+                initialChecked = checked,
+                onToggle = onChange
+            ).apply {
                 contentDescription = label
             }
-            row.addView(toggle)
+            row.addView(toggle, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ))
             row.setOnClickListener { toggle.performClick() }
             return row
         }

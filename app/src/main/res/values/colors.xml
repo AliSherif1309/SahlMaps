@@ -1,33 +1,33 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="sahl_deep_emerald">#0E2A22</color>
-    <color name="sahl_deep_emerald_dark">#091E18</color>
-    <color name="sahl_emerald">#10B981</color>
-    <color name="sahl_warm_gold">#E5BC54</color>
-    <color name="sahl_bg_dark">#071813</color>
-    <color name="sahl_surface_dark">#091E18</color>
-    <color name="sahl_text_dark">#F4F7F5</color>
-    <color name="sahl_muted_dark">#9AB0A8</color>
-    <color name="sahl_bg_light">#F3F0E6</color>
+    <color name="sahl_deep_emerald">#0B5D4B</color>
+    <color name="sahl_deep_emerald_dark">#073D32</color>
+    <color name="sahl_emerald">#1E8A70</color>
+    <color name="sahl_warm_gold">#E2C25B</color>
+    <color name="sahl_bg_dark">#0F1715</color>
+    <color name="sahl_surface_dark">#18221F</color>
+    <color name="sahl_text_dark">#EDEBE4</color>
+    <color name="sahl_muted_dark">#9BA8A3</color>
+    <color name="sahl_bg_light">#F7F5EE</color>
     <color name="sahl_surface_light">#FFFFFF</color>
     <color name="sahl_text_light">#1B2A26</color>
-    <color name="sahl_muted_light">#586E66</color>
+    <color name="sahl_muted_light">#5E6B66</color>
     <color name="sahl_traffic_green">#10B981</color>
     <color name="sahl_traffic_amber">#F59E0B</color>
     <color name="sahl_traffic_red">#EF4444</color>
 
-    <!-- Adaptive Glass & Surface Tokens -->
-    <color name="sahl_glass_dark">#EB091E18</color>
-    <color name="sahl_glass_elevated_dark">#F20E2A22</color>
-    <color name="sahl_stroke_gold_dark">#55E5BC54</color>
-    <color name="sahl_stroke_gold_strong">#CCE5BC54</color>
-    <color name="sahl_divider_dark">#24F4F7F5</color>
-    <color name="sahl_glass_light">#EBFDFBF6</color>
-    <color name="sahl_glass_elevated_light">#E6F7F4EC</color>
-    <color name="sahl_stroke_light">#330E4D3B</color>
-    <color name="sahl_divider_light">#1A1B2A26</color>
-    <color name="sahl_gold_bright">#F7D774</color>
-    <color name="sahl_emerald_bright">#0F4C3C</color>
-    <color name="sahl_hairline_dark">#1FFFFFFF</color>
-    <color name="sahl_hairline_light">#14000000</color>
+    <!-- Adaptive Glass & Surface Tokens (SahlOS Design System) -->
+    <color name="sahl_glass_dark">#F218221F</color>
+    <color name="sahl_glass_elevated_dark">#F21E2925</color>
+    <color name="sahl_stroke_gold_dark">#33E2C25B</color>
+    <color name="sahl_stroke_gold_strong">#B4E2C25B</color>
+    <color name="sahl_divider_dark">#2A3531</color>
+    <color name="sahl_glass_light">#F2FFFFFF</color>
+    <color name="sahl_glass_elevated_light">#F2F9F7F2</color>
+    <color name="sahl_stroke_light">#DDD8CC</color>
+    <color name="sahl_divider_light">#DDD8CC</color>
+    <color name="sahl_gold_bright">#F5C84C</color>
+    <color name="sahl_emerald_bright">#1E8A70</color>
+    <color name="sahl_hairline_dark">#2A3531</color>
+    <color name="sahl_hairline_light">#DDD8CC</color>
 </resources>

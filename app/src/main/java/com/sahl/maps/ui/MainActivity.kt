@@ -966,10 +966,10 @@ class MainActivity : AppCompatActivity(), LocationListener {
         btnSearchBluePlate.strokeColor = pal.hairline
         ivSearchBluePlateIcon.imageTintList = ColorStateList.valueOf(if (isDark) pal.gold else pal.emerald)
         tvSearchBluePlateLabel.setTextColor(pal.textPrimary)
-        tvSearchOverlayRecentsTitle.setTextColor(if (isDark) pal.gold else pal.emerald)
+        tvSearchOverlayRecentsTitle.setTextColor(pal.textPrimary)
         btnClearAllRecents.setTextColor(pal.textSecondary)
 
-        tvRecentTitle.setTextColor(if (isDark) pal.gold else pal.emerald)
+        tvRecentTitle.setTextColor(pal.textPrimary)
         val isArUi = resources.configuration.locales.get(0)?.language?.equals("ar", true) == true
         tvRecentTitle.isAllCaps = !isArUi
         tvRecentTitle.letterSpacing = if (isArUi) 0f else 0.08f
@@ -2636,7 +2636,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             background = roundedDrawable(
-                fillColor = if (pal.isDark) 0xFF091E18.toInt() else pal.innerBg,
+                fillColor = if (pal.isDark) 0xFF1E2925.toInt() else 0xFFF9F7F2.toInt(),
                 radiusDp = 16f,
                 context = this@MainActivity,
                 strokeColor = pal.hairline,
@@ -2659,15 +2659,11 @@ class MainActivity : AppCompatActivity(), LocationListener {
                 maxLines = 1
                 setTypeface(typeface, Typeface.BOLD)
                 setTextColor(
-                    when {
-                        selected && pal.isDark -> 0xFF091E18.toInt()
-                        selected -> 0xFFFFFFFF.toInt()
-                        else -> pal.textSecondary
-                    }
+                    if (selected) 0xFFFFFFFF.toInt() else pal.textSecondary
                 )
                 background = if (selected) {
                     roundedDrawable(
-                        fillColor = if (pal.isDark) 0xFFE5BC54.toInt() else 0xFF0B5D4B.toInt(),
+                        fillColor = if (pal.isDark) 0xFF1E8A70.toInt() else 0xFF0B5D4B.toInt(),
                         radiusDp = 12f,
                         context = this@MainActivity
                     )
@@ -2717,10 +2713,10 @@ class MainActivity : AppCompatActivity(), LocationListener {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
                 background = roundedDrawable(
-                    fillColor = if (pal.isDark) 0xFF0E2A22.toInt() else pal.innerBg,
+                    fillColor = if (pal.isDark) 0xFF1E2925.toInt() else pal.innerBg,
                     radiusDp = 14f,
                     context = this@MainActivity,
-                    strokeColor = if (place != null) 0x66E5BC54 else pal.hairline,
+                    strokeColor = if (place != null) 0x33E2C25B else pal.hairline,
                     strokeDp = 1f
                 )
                 setPadding(dp(this@MainActivity, 10f), dp(this@MainActivity, 10f), dp(this@MainActivity, 10f), dp(this@MainActivity, 10f))
