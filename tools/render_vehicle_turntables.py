@@ -1057,15 +1057,15 @@ def evaluate_vehicle_sdf(
 
     body_half_w = spec.body_half_w - plan_curve - rear_curve - side_barrel - upper_tumble - door_sculpt + rear_haunch
     body_z_top = spec.body_z_top - hood_drop + hood_crown - hood_valley - rear_shoulder
-    # Clean rear overhang lift + subtle under-bumper corner clearance behind the rear tires
-    # so both dark rubber rear tires visibly plant onto the road at yaw=0 (forward chase view)
-    # without poking the wheels outward or chopping the sleek side profile at yaw=90.
-    rear_ovh = np.clip((-py - (spec.body_half_len - 0.38)) / 0.54, 0.0, 1.0)
-    rear_tire_col = np.clip((ax - 0.42) / 0.36, 0.0, 1.0)
+    # Clean flat horizontal rear lower edge (no hanging painted fangs!) so both dark rubber
+    # rear tires stand unmistakably 8-10px tall below the rear bumper corners at yaw=0.
+    rear_bumper_lift = np.clip((-py - (spec.axle_rear_y + 0.10)) / 0.48, 0.0, 1.0)
+    rear_target_bot = max(spec.body_z_bot + 0.24, spec.wheel_z + 0.14)
+    rear_extra_lift = max(0.16, rear_target_bot - spec.body_z_bot)
     body_z_bot = (
         spec.body_z_bot
         + np.clip((py - (spec.body_half_len - 0.40)) / 0.56, 0.0, 1.0) ** 1.4 * spec.front_lift
-        + (rear_ovh ** 1.35) * (spec.rear_lift + 0.09 * rear_tire_col)
+        + (rear_bumper_lift ** 1.15) * rear_extra_lift
     )
 
     body_cz = 0.5 * (body_z_top + body_z_bot)
@@ -1080,20 +1080,6 @@ def evaluate_vehicle_sdf(
         spec.hull_round,
     )
 
-    # Lower-rear corner bevel behind each rear tire so both dark rubber rear tires visibly
-    # plant onto the road from straight behind (yaw=0) across BOTH SUVs and low-slung cars,
-    # while keeping outer fenders and side profile clean and properly proportioned.
-    rear_cut = sd_round_box(
-        ax - (spec.tire_x - 0.04),
-        py + (spec.body_half_len - 0.06),
-        pz - (spec.wheel_z * 0.48),
-        0.26,
-        0.48,
-        spec.wheel_z * 0.62 + 0.06,
-        0.055,
-    )
-    d_lower = smax(d_lower, -rear_cut, 0.040)
-
     # Flush, organically sculpted wheel-arch haunches (never protruding awkwardly)
     d_fender_f = sd_cylinder_x(ax - spec.fender_x, py - spec.axle_front_y, pz - spec.fender_z, spec.fender_r, spec.fender_half_len, 0.05)
     d_fender_r = sd_cylinder_x(
@@ -1104,7 +1090,8 @@ def evaluate_vehicle_sdf(
         spec.fender_half_len,
         0.05,
     )
-    d_fenders = np.maximum(np.minimum(d_fender_f, d_fender_r), (spec.body_z_bot + 0.05) - pz)
+    # Clip wheel-arch haunches cleanly above lower bumper line so no painted fangs hang beside the tires
+    d_fenders = np.maximum(np.minimum(d_fender_f, d_fender_r), (body_z_bot + 0.03) - pz)
     d_lower = smin(d_lower, d_fenders, 0.085)
 
     # --- 2. Sleek Curved Greenhouse / Cabin ---
@@ -1212,14 +1199,21 @@ def evaluate_vehicle_sdf(
     d_rim_r = sd_cylinder_x(ax - spec.rim_x, py + spec.axle_rear_y, pz - spec.wheel_z, spec.rim_r, spec.rim_half_len, 0.012)
     d_rims = np.minimum(d_rim_f, d_rim_r)
 
-    # --- 6. Front Grille, Headlights & Glowing Rear Taillights ---
+    # Flush front grille, headlights & wrap-around rear taillights (never protruding outside body like ears!)
     grille_z = spec.hl_z - 0.13
     d_grille = sd_round_box(px, py - (spec.hl_y + 0.04), pz - grille_z, 0.48, 0.05, 0.15 if spec.archetype.startswith("suv") else 0.10, 0.028)
     d_hl_bezel = sd_round_box(ax - spec.hl_x, py - (spec.hl_y - 0.04), pz - spec.hl_z, spec.hl_w + 0.04, 0.085, 0.062, 0.022)
     d_headlights = sd_round_box(ax - spec.hl_x, py - spec.hl_y, pz - spec.hl_z, spec.hl_w, 0.058, 0.032, 0.015)
 
-    d_tl_housing = sd_round_box(ax - spec.tl_x, py - spec.tl_y, pz - spec.tl_z, 0.24, 0.095, 0.062, 0.022)
-    d_tl_bar = sd_round_box(px, py - spec.tl_bar_y, pz - spec.tl_bar_z, spec.tl_bar_w, 0.044, spec.tl_bar_h, 0.011)
+    # Recessed flush taillights constrained to the curved body shell (zero floating red tabs!)
+    d_tl_housing = np.maximum(
+        sd_round_box(ax - (spec.tl_x - 0.04), py - spec.tl_y, pz - spec.tl_z, 0.22, 0.095, 0.056, 0.020),
+        d_body - 0.008,
+    )
+    d_tl_bar = np.maximum(
+        sd_round_box(px, py - spec.tl_bar_y, pz - spec.tl_bar_z, spec.tl_bar_w - 0.06, 0.048, spec.tl_bar_h, 0.010),
+        d_body - 0.008,
+    )
     d_brake_high = sd_round_box(px, py - spec.brake_high_y, pz - spec.brake_high_z, 0.19, 0.024, 0.013, 0.007)
     d_taillights = np.minimum(d_tl_bar, d_brake_high)
 
@@ -1656,11 +1650,11 @@ def render_frame(
     chr_g = 0.35 * ao + env_g * 0.82 + (ndoth_key ** 76) * 0.78
     chr_b = 0.38 * ao + env_b * 0.84 + (ndoth_key ** 76) * 0.80
 
-    # --- 5. Deep Rubber Tires ---
-    tire_d = (0.22 + 0.42 * ndotl_key * sh_key + 0.16 * ndotl_fill) * ao
-    tire_r = 0.052 * tire_d + (ndoth_key ** 12) * 0.05
-    tire_g = 0.056 * tire_d + (ndoth_key ** 12) * 0.05
-    tire_b = 0.060 * tire_d + (ndoth_key ** 12) * 0.05
+    # --- 5. Deep Rubber Tires (high contrast against road & route stripe) ---
+    tire_d = (0.18 + 0.36 * ndotl_key * sh_key + 0.12 * ndotl_fill) * ao
+    tire_r = 0.026 * tire_d + (ndoth_key ** 14) * 0.03
+    tire_g = 0.029 * tire_d + (ndoth_key ** 14) * 0.03
+    tire_b = 0.032 * tire_d + (ndoth_key ** 14) * 0.03
 
     # --- 6. Crisp 5-Twin-Spoke Alloy Wheels ---
     wy_local = np.where(hy >= 0.0, hy - spec.axle_front_y, hy + spec.axle_rear_y)
@@ -1836,7 +1830,7 @@ def build_fleet_preview_sheet(
     draw = ImageDraw.Draw(sheet)
     draw.text(
         (pad + 6, 12),
-        "SahlMaps 3D Vehicle Fleet Preview (v2.39 clean 35 deg chase elevation, 4x SSAA -> 144x144 WebP q=88)",
+        "SahlMaps 3D Vehicle Fleet Preview (24 deg chase elevation, flush taillights, visible rear tires, 4x SSAA -> 144x144 WebP q=88)",
         fill=(229, 188, 84, 255),
     )
 
