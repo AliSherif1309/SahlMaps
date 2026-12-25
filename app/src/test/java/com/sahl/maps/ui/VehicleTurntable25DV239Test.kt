@@ -157,9 +157,9 @@ class VehicleTurntable25DV239Test {
         assertNull(tracker.activeVehicleKey)
         assertTrue(tracker.registeredImageIds.isEmpty())
 
-        // 4. Switching back to White 4x4 cleanly re-uploads all 56 frames
+        // 4. Switching directly to another 3D vehicle (Apex GT) cleanly uploads its 56 frames
         val uploaded4 = tracker.syncToVehicle(
-            targetStyle = VehiclePuckStyle.CAR_WHITE_4X4,
+            targetStyle = VehiclePuckStyle.CAR_APEX_GT,
             loadImageIds = loadIds,
             onUpload = { liveAtlas.addAll(it) },
             onRemove = { liveAtlas.remove(it); removedLog.add(it) }
@@ -167,47 +167,65 @@ class VehicleTurntable25DV239Test {
         assertEquals(56, uploaded4)
         assertEquals(56, liveAtlas.size)
         assertEquals(2, loadCount)
+        assertEquals(VehiclePuckStyle.CAR_APEX_GT.storageId, tracker.activeVehicleKey)
+
+        // 5. Switching from Apex GT to White 4x4 evicts all 56 Apex GT frames first
+        val uploaded5 = tracker.syncToVehicle(
+            targetStyle = VehiclePuckStyle.CAR_WHITE_4X4,
+            loadImageIds = loadIds,
+            onUpload = { liveAtlas.addAll(it) },
+            onRemove = { liveAtlas.remove(it); removedLog.add(it) }
+        )
+        assertEquals(56, uploaded5)
+        assertEquals(56, liveAtlas.size)
+        assertEquals(112, removedLog.size)
+        assertEquals(3, loadCount)
+        assertEquals(VehiclePuckStyle.CAR_WHITE_4X4.storageId, tracker.activeVehicleKey)
     }
 
     @Test
-    fun white4x4TurntableAssets_all56FramesDecodeCrisplyAt144x144WithTransparentCorners() {
+    fun allSixVehicleTurntableAssets_decodeAll56FramesCrisplyAt144x144WithTransparentCorners() {
         val ctx = RuntimeEnvironment.getApplication()
         NavAvatarRenderer.init(ctx)
 
-        val entries = VehicleTurntableCatalog.allAtlasEntries(VehiclePuckStyle.CAR_WHITE_4X4)
-        assertEquals(56, entries.size)
+        assertEquals(6, VehiclePuckStyle.vehicles.size)
+        for (style in VehiclePuckStyle.vehicles) {
+            assertTrue("${style.name} must have turntableAssetDir configured", style.hasTurntable3D)
+            val entries = VehicleTurntableCatalog.allAtlasEntries(style)
+            assertEquals("${style.name} must enumerate 56 atlas entries", 56, entries.size)
 
-        val pack = NavAvatarRenderer.loadVehicleTurntablePack(VehiclePuckStyle.CAR_WHITE_4X4)
-        assertEquals("Expected all 56 white_4x4 WebP assets to decode", 56, pack.size)
+            val pack = NavAvatarRenderer.loadVehicleTurntablePack(style)
+            assertEquals("Expected all 56 ${style.storageId} WebP assets to decode", 56, pack.size)
 
-        for ((id, bmp) in pack) {
-            assertFalse("Bitmap $id must not be recycled", bmp.isRecycled)
-            assertEquals("Bitmap $id width must be 144px", VehicleTurntableCatalog.SPRITE_SIZE_PX, bmp.width)
-            assertEquals("Bitmap $id height must be 144px", VehicleTurntableCatalog.SPRITE_SIZE_PX, bmp.height)
-            assertEquals("Bitmap $id density must be DENSITY_XHIGH for Phone/AA parity", DisplayMetrics.DENSITY_XHIGH, bmp.density)
+            for ((id, bmp) in pack) {
+                assertFalse("Bitmap $id must not be recycled", bmp.isRecycled)
+                assertEquals("Bitmap $id width must be 144px", VehicleTurntableCatalog.SPRITE_SIZE_PX, bmp.width)
+                assertEquals("Bitmap $id height must be 144px", VehicleTurntableCatalog.SPRITE_SIZE_PX, bmp.height)
+                assertEquals("Bitmap $id density must be DENSITY_XHIGH for Phone/AA parity", DisplayMetrics.DENSITY_XHIGH, bmp.density)
 
-            // Verify transparent corners
-            assertEquals("Top-left corner of $id must be transparent", 0, Color.alpha(bmp.getPixel(0, 0)))
-            assertEquals("Top-right corner of $id must be transparent", 0, Color.alpha(bmp.getPixel(bmp.width - 1, 0)))
-            assertEquals("Bottom-left corner of $id must be transparent", 0, Color.alpha(bmp.getPixel(0, bmp.height - 1)))
-            assertEquals("Bottom-right corner of $id must be transparent", 0, Color.alpha(bmp.getPixel(bmp.width - 1, bmp.height - 1)))
+                // Verify transparent corners
+                assertEquals("Top-left corner of $id must be transparent", 0, Color.alpha(bmp.getPixel(0, 0)))
+                assertEquals("Top-right corner of $id must be transparent", 0, Color.alpha(bmp.getPixel(bmp.width - 1, 0)))
+                assertEquals("Bottom-left corner of $id must be transparent", 0, Color.alpha(bmp.getPixel(0, bmp.height - 1)))
+                assertEquals("Bottom-right corner of $id must be transparent", 0, Color.alpha(bmp.getPixel(bmp.width - 1, bmp.height - 1)))
 
-            // Verify non-empty visible content
-            var visiblePixels = 0
-            for (y in 16 until bmp.height - 16 step 4) {
-                for (x in 16 until bmp.width - 16 step 4) {
-                    if (Color.alpha(bmp.getPixel(x, y)) > 20) visiblePixels++
+                // Verify non-empty visible content
+                var visiblePixels = 0
+                for (y in 16 until bmp.height - 16 step 4) {
+                    for (x in 16 until bmp.width - 16 step 4) {
+                        if (Color.alpha(bmp.getPixel(x, y)) > 20) visiblePixels++
+                    }
                 }
+                assertTrue("Bitmap $id had too few visible pixels: $visiblePixels", visiblePixels >= 40)
             }
-            assertTrue("Bitmap $id had too few visible pixels: $visiblePixels", visiblePixels >= 40)
-        }
 
-        // Settings preview bitmap should decode to 256x256 with transparent corners
-        val preview = NavAvatarRenderer.renderVehiclePuck(VehiclePuckStyle.CAR_WHITE_4X4)
-        assertNotNull(preview)
-        assertEquals(NavAvatarRenderer.BITMAP_SIZE, preview.width)
-        assertEquals(NavAvatarRenderer.BITMAP_SIZE, preview.height)
-        assertEquals(0, Color.alpha(preview.getPixel(0, 0)))
+            // Settings preview bitmap should decode from chase_p30 to 256x256 with transparent corners
+            val preview = NavAvatarRenderer.renderVehiclePuck(style)
+            assertNotNull(preview)
+            assertEquals(NavAvatarRenderer.BITMAP_SIZE, preview.width)
+            assertEquals(NavAvatarRenderer.BITMAP_SIZE, preview.height)
+            assertEquals(0, Color.alpha(preview.getPixel(0, 0)))
+        }
     }
 
     @Test

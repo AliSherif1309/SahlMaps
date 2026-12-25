@@ -49,7 +49,7 @@ enum class VehiclePuckStyle(
     GLACIER_BLUE("glacier_blue", R.string.puck_style_glacier_blue, R.drawable.puck_ceramic_blue_puck, isVehicle = false),
     STEALTH_GOLD("stealth_gold", R.string.puck_style_stealth_gold, R.drawable.puck_carbon_gold_arrow, isVehicle = false),
 
-    // 3D Vehicles (CAR_WHITE_4X4 uses the multi-angle 2.5D perspective turntable + grounded shadow)
+    // 3D Vehicles (all 6 use multi-angle 2.5D perspective turntables + grounded contact shadows)
     CAR_WHITE_4X4(
         "car_white_4x4",
         R.string.puck_style_car_white_4x4,
@@ -57,11 +57,41 @@ enum class VehiclePuckStyle(
         isVehicle = true,
         turntableAssetDir = "vehicles/white_4x4"
     ),
-    CAR_PEARL_SEDAN("car_pearl_sedan", R.string.puck_style_car_pearl_sedan, R.drawable.nav_car_pearl_sedan, isVehicle = true),
-    CAR_QATAR_MAROON("car_qatar_maroon", R.string.puck_style_car_qatar_maroon, R.drawable.nav_car_qatar_maroon, isVehicle = true),
-    CAR_DESERT_GOLD("car_desert_gold", R.string.puck_style_car_desert_gold, R.drawable.nav_car_desert_gold, isVehicle = true),
-    CAR_APEX_GT("car_apex_gt", R.string.puck_style_car_apex_gt, R.drawable.nav_car_apex_gt, isVehicle = true),
-    CAR_STEALTH_GOLD("car_stealth_gold", R.string.puck_style_car_stealth_gold, R.drawable.nav_car_stealth_gold, isVehicle = true);
+    CAR_PEARL_SEDAN(
+        "car_pearl_sedan",
+        R.string.puck_style_car_pearl_sedan,
+        R.drawable.nav_car_pearl_sedan,
+        isVehicle = true,
+        turntableAssetDir = "vehicles/pearl_sedan"
+    ),
+    CAR_QATAR_MAROON(
+        "car_qatar_maroon",
+        R.string.puck_style_car_qatar_maroon,
+        R.drawable.nav_car_qatar_maroon,
+        isVehicle = true,
+        turntableAssetDir = "vehicles/qatar_maroon"
+    ),
+    CAR_DESERT_GOLD(
+        "car_desert_gold",
+        R.string.puck_style_car_desert_gold,
+        R.drawable.nav_car_desert_gold,
+        isVehicle = true,
+        turntableAssetDir = "vehicles/desert_gold"
+    ),
+    CAR_APEX_GT(
+        "car_apex_gt",
+        R.string.puck_style_car_apex_gt,
+        R.drawable.nav_car_apex_gt,
+        isVehicle = true,
+        turntableAssetDir = "vehicles/apex_gt"
+    ),
+    CAR_STEALTH_GOLD(
+        "car_stealth_gold",
+        R.string.puck_style_car_stealth_gold,
+        R.drawable.nav_car_stealth_gold,
+        isVehicle = true,
+        turntableAssetDir = "vehicles/stealth_gold"
+    );
 
     val hasTurntable3D: Boolean
         get() = isVehicle && !turntableAssetDir.isNullOrBlank()
