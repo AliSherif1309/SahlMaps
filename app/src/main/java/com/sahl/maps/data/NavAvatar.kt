@@ -218,16 +218,18 @@ object VehicleTurntableCatalog {
     const val CHASE_MIN_PITCH_DEG = 35.0
     const val BIRDSEYE_MIN_PITCH_DEG = 15.0
 
-    const val SPRITE_SIZE_PX = 144
-    const val GROUND_CENTER_Y_3D_PX = 92
+    const val SPRITE_SIZE_PX = 256
+    const val GROUND_CENTER_Y_3D_PX = 164
 
     /**
-     * All turntable WebP bitmaps are normalized to `DENSITY_XHIGH` (`pixelRatio = 2.0`),
-     * so the `144x144` sprite has a DPI-invariant logical size of `72x72` MapLibre points.
-     * With `ICON_ANCHOR_BOTTOM`, shifting down by `(144 - 92) / 2 = 26f` locks pixel `y=92`
-     * (the exact 4-tire ground contact center) squarely onto `(lat, lon)` and `LYR_USER_SHADOW`.
+     * All turntable WebP bitmaps are decoded at `DENSITY_XHIGH` (`pixelRatio = 2.0`),
+     * so the Retina HD `256x256` sprite is scaled by `144f / 256f` in `MapRouteRenderer`
+     * to maintain the exact same `72x72` MapLibre logical footprint at nearly 2x sharpness.
+     * With `ICON_ANCHOR_BOTTOM`, shifting down by `(256 - 164) / 2 = 46f` (scaled by `144/256`
+     * -> `25.875f`) locks pixel `y=164` (the exact 4-tire ground contact center) squarely onto
+     * `(lat, lon)` and `LYR_USER_SHADOW`.
      */
-    const val ICON_OFFSET_Y_3D_DP = (SPRITE_SIZE_PX - GROUND_CENTER_Y_3D_PX) / 2f // 26f
+    const val ICON_OFFSET_Y_3D_DP = (SPRITE_SIZE_PX - GROUND_CENTER_Y_3D_PX) / 2f // 46f
 
     val CHASE_YAW_ANGLES: IntArray = intArrayOf(
         -165, -150, -135, -120, -105, -90, -75, -60,

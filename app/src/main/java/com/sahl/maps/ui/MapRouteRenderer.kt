@@ -2221,6 +2221,7 @@ object MapRouteRenderer {
     )
     internal const val VEHICLE_CAR_SURFACE_SIZE_MULTIPLIER = 1.12f
     internal const val VEHICLE_SHADOW_SIZE_MULTIPLIER = 1.04f
+    internal const val VEHICLE_TURNTABLE_HD_SCALE = 144f / VehicleTurntableCatalog.SPRITE_SIZE_PX.toFloat()
 
     internal fun vehicleTurntableScaleStops(
         isCarSurface: Boolean,
@@ -2229,7 +2230,7 @@ object MapRouteRenderer {
     ): List<Pair<Float, Float>> {
         val clampedUser = com.sahl.maps.data.MapsPrefs.clampPuckSizeScale(userScale)
         val surfaceMult = if (isCarSurface) VEHICLE_CAR_SURFACE_SIZE_MULTIPLIER else 1.0f
-        val mult = clampedUser * surfaceMult * extraMultiplier
+        val mult = clampedUser * surfaceMult * extraMultiplier * VEHICLE_TURNTABLE_HD_SCALE
         return VEHICLE_TURNTABLE_ZOOM_BASE_STOPS.map { (z, base) -> z to (base * mult) }
     }
 
