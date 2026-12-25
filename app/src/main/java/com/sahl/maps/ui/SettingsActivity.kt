@@ -776,17 +776,55 @@ class SettingsActivity : AppCompatActivity() {
             addView(contrastRow)
         })
 
-        // Studio 3D Vehicle Puck Picker Card (Phone & Android Auto)
-        addCard(card(getString(R.string.settings_nav_avatar_title)) {
-            addView(
+        // Compact navigation-pointer summary; expand only when the user wants to customize it.
+        addCard(card(null) {
+            val pointerBody = LinearLayout(this@SettingsActivity).apply {
+                orientation = LinearLayout.VERTICAL
+                visibility = View.GONE
+            }
+            val pointerChevron = ImageView(this@SettingsActivity).apply {
+                setImageResource(R.drawable.ic_chevron_down)
+                imageTintList = ColorStateList.valueOf(pal.textSecondary)
+            }
+            val pointerHeader = LinearLayout(this@SettingsActivity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                minimumHeight = dp(this@SettingsActivity, 48f)
+                isClickable = true
+                isFocusable = true
+                contentDescription = getString(R.string.settings_nav_avatar_title)
+                addView(LinearLayout(this@SettingsActivity).apply {
+                    orientation = LinearLayout.VERTICAL
+                    addView(TextView(this@SettingsActivity).apply {
+                        text = getString(R.string.settings_nav_avatar_title)
+                        setTextColor(pal.textPrimary)
+                        textSize = 14f
+                        setTypeface(typeface, Typeface.BOLD)
+                        textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+                    })
+                    addView(TextView(this@SettingsActivity).apply {
+                        text = getString(R.string.settings_nav_avatar_summary)
+                        setTextColor(pal.textSecondary)
+                        textSize = 11.5f
+                        textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+                    })
+                }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+                addView(pointerChevron, LinearLayout.LayoutParams(dp(this@SettingsActivity, 20f), dp(this@SettingsActivity, 20f)))
+                setOnClickListener {
+                    val opening = pointerBody.visibility != View.VISIBLE
+                    pointerBody.visibility = if (opening) View.VISIBLE else View.GONE
+                    pointerChevron.animate().rotation(if (opening) 180f else 0f).setDuration(180L).start()
+                }
+            }
+            addView(pointerHeader)
+            addView(pointerBody)
+            pointerBody.addView(
                 NavAvatarPickerUi.buildVehiclePuckPickerContent(
                     context = this@SettingsActivity,
                     pal = pal,
                     initialPuckStyle = prefs.vehiclePuckStyle,
                     initialSizeScale = prefs.puckSizeScale,
-                    onSizeScaleChanged = { scale ->
-                        prefs.puckSizeScale = scale
-                    }
+                    onSizeScaleChanged = { scale -> prefs.puckSizeScale = scale }
                 ) { puckStyle ->
                     prefs.vehiclePuckStyle = puckStyle
                     prefs.navAvatarStyle = puckStyle.toNavAvatarStyle()
