@@ -16,3 +16,6 @@ sahlmaps-navigation-fixes.patch
 release_local.ps1
 artifacts/
 tools/vehicle_preview_sheet.png
+
+__pycache__/
+*.pyc

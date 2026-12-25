@@ -1057,10 +1057,15 @@ def evaluate_vehicle_sdf(
 
     body_half_w = spec.body_half_w - plan_curve - rear_curve - side_barrel - upper_tumble - door_sculpt + rear_haunch
     body_z_top = spec.body_z_top - hood_drop + hood_crown - hood_valley - rear_shoulder
+    # Clean rear overhang lift + subtle under-bumper corner clearance behind the rear tires
+    # so both dark rubber rear tires visibly plant onto the road at yaw=0 (forward chase view)
+    # without poking the wheels outward or chopping the sleek side profile at yaw=90.
+    rear_ovh = np.clip((-py - (spec.body_half_len - 0.38)) / 0.54, 0.0, 1.0)
+    rear_tire_col = np.clip((ax - 0.42) / 0.36, 0.0, 1.0)
     body_z_bot = (
         spec.body_z_bot
         + np.clip((py - (spec.body_half_len - 0.40)) / 0.56, 0.0, 1.0) ** 1.4 * spec.front_lift
-        + np.clip((-py - (spec.body_half_len - 0.36)) / 0.52, 0.0, 1.0) ** 1.4 * spec.rear_lift
+        + (rear_ovh ** 1.35) * (spec.rear_lift + 0.09 * rear_tire_col)
     )
 
     body_cz = 0.5 * (body_z_top + body_z_bot)
@@ -1074,6 +1079,20 @@ def evaluate_vehicle_sdf(
         body_hz,
         spec.hull_round,
     )
+
+    # Lower-rear corner bevel behind each rear tire so both dark rubber rear tires visibly
+    # plant onto the road from straight behind (yaw=0) across BOTH SUVs and low-slung cars,
+    # while keeping outer fenders and side profile clean and properly proportioned.
+    rear_cut = sd_round_box(
+        ax - (spec.tire_x - 0.04),
+        py + (spec.body_half_len - 0.06),
+        pz - (spec.wheel_z * 0.48),
+        0.26,
+        0.48,
+        spec.wheel_z * 0.62 + 0.06,
+        0.055,
+    )
+    d_lower = smax(d_lower, -rear_cut, 0.040)
 
     # Flush, organically sculpted wheel-arch haunches (never protruding awkwardly)
     d_fender_f = sd_cylinder_x(ax - spec.fender_x, py - spec.axle_front_y, pz - spec.fender_z, spec.fender_r, spec.fender_half_len, 0.05)
@@ -1167,16 +1186,26 @@ def evaluate_vehicle_sdf(
         d_fin = sd_round_box(px, py - spec.fin_y, pz - spec.fin_z, 0.018, 0.072, 0.034, 0.014)
         d_body = smin(d_body, d_fin, 0.014)
 
-    # Skid plates
+    # Skid plates (rear lifted slightly to harmonize with the sculpted departure-angle tuck)
     d_skid = np.full_like(px, 1e3)
     if spec.has_skid_plates:
         d_skid_f = sd_round_box(px, py - (spec.body_half_len + 0.06), pz - (spec.body_z_bot + 0.07), 0.48, 0.08, 0.072, 0.030)
-        d_skid_r = sd_round_box(px, py + (spec.body_half_len + 0.03), pz - (spec.body_z_bot + 0.06), 0.52, 0.08, 0.072, 0.030)
+        d_skid_r = sd_round_box(px, py + (spec.body_half_len + 0.02), pz - (spec.body_z_bot + 0.16), 0.46, 0.07, 0.062, 0.026)
         d_skid = np.minimum(d_skid_f, d_skid_r)
 
     # --- 5. Symmetrically Tucked 3D Wheels & Flush Alloy Rims ---
+    # Rear tires get a realistic wide rubber tread strictly inward (outer sidewall unchanged)
+    # so both dark tires read unmistakably from the straight-rear chase camera without poking out.
     d_tire_f = sd_cylinder_x(ax - spec.tire_x, py - spec.axle_front_y, pz - spec.wheel_z, spec.tire_r, spec.tire_half_len, 0.044)
-    d_tire_r = sd_cylinder_x(ax - spec.tire_x, py + spec.axle_rear_y, pz - spec.wheel_z, spec.tire_r, spec.tire_half_len, 0.044)
+    rear_tread_extra = 0.065
+    d_tire_r = sd_cylinder_x(
+        ax - (spec.tire_x - rear_tread_extra),
+        py + spec.axle_rear_y,
+        pz - spec.wheel_z,
+        spec.tire_r,
+        spec.tire_half_len + rear_tread_extra,
+        0.044,
+    )
     d_tires = np.minimum(d_tire_f, d_tire_r)
 
     d_rim_f = sd_cylinder_x(ax - spec.rim_x, py - spec.axle_front_y, pz - spec.wheel_z, spec.rim_r, spec.rim_half_len, 0.012)
@@ -1912,7 +1941,7 @@ def main() -> None:
         shadow.save(out_dir / "shadow.webp", "WEBP", quality=args.quality, method=6)
 
         for yaw in CHASE_YAW_ANGLES:
-            jobs.append((key, str(out_dir / f"chase_{yaw_file_tag(yaw)}.webp"), float(yaw), 35.0, False, "chase", args.ssaa, args.quality))
+            jobs.append((key, str(out_dir / f"chase_{yaw_file_tag(yaw)}.webp"), float(yaw), 24.0, False, "chase", args.ssaa, args.quality))
         for yaw in BIRDSEYE_YAW_ANGLES:
             jobs.append((key, str(out_dir / f"birdseye_{yaw_file_tag(yaw)}.webp"), float(yaw), 65.0, False, "be", args.ssaa, args.quality))
         jobs.append((key, str(out_dir / "topdown.webp"), 0.0, 90.0, True, "td", args.ssaa, min(94, args.quality + 4)))
