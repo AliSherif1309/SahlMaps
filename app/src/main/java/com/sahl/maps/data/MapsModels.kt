@@ -241,6 +241,9 @@ data class NavState(
     val destinationSide: DestinationSide = DestinationSide.AHEAD,
     val arrivalSideCue: String? = null,
     val routeTrafficSignals: List<GeoPoint> = emptyList(),
+    val routeSpeedBumps: List<GeoPoint> = emptyList(),
+    val upcomingSpeedBump: GeoPoint? = null,
+    val distanceToUpcomingSpeedBumpMeters: Int? = null,
     val errorMessage: String? = null
 ) {
     val displayLocation: GeoPoint

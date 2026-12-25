@@ -59,9 +59,9 @@ object AlternativeRoutePolicy {
 
     /**
      * Classifies an alternative route relative to the active route:
-     * - Faster (`deltaMin < 0`): Green (`FASTER`), slightly thinner (`0.88f`) than active route.
-     * - Same ETA (`deltaMin == 0`): Cool Sky/Slate Blue (`SAME_ETA`).
-     * - Slower (`deltaMin > 0`): Orange/Amber (`SLOWER`), de-emphasized when `> 8 min` slower.
+     * - Faster (`deltaMin < 0`): Light Mint Green `#00E676` (`FASTER`).
+     * - Same ETA (`deltaMin == 0`): Warm Orange `#FFA726` (`SAME_ETA`).
+     * - Slower (`deltaMin > 0`): Clear Red `#EF5350` (`SLOWER`), de-emphasized when `> 8 min` slower.
      */
     fun classifyAltRouteEmphasis(
         altTravelSeconds: Int,

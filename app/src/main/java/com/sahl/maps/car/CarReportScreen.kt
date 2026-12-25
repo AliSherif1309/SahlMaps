@@ -69,6 +69,19 @@ class CarReportScreen(
         val actionStrip = ActionStrip.Builder()
             .addAction(
                 Action.Builder()
+                    .setIcon(CarIconCache.get(carContext, R.drawable.ic_speed_bump))
+                    .setOnClickListener {
+                        val pt = app.navEngine.state.value.displayLocation
+                        val added = app.savedBumps.addBump(pt)
+                        if (added != null) {
+                            CarToast.makeText(carContext, R.string.speed_bump_saved, CarToast.LENGTH_SHORT).show()
+                        }
+                        screenManager.pop()
+                    }
+                    .build()
+            )
+            .addAction(
+                Action.Builder()
                     .setTitle(carContext.getString(R.string.car_add_camera_action))
                     .setIcon(CarIconCache.get(carContext, R.drawable.ic_speed_camera))
                     .setOnClickListener { screenManager.push(CarCameraPinScreen(carContext, app)) }

@@ -380,6 +380,10 @@ class MainActivity : AppCompatActivity(), LocationListener {
     private lateinit var btnAddStop: ImageButton
     private lateinit var btnOverview: ImageButton
     private lateinit var btnReportHazard: ImageButton
+    private lateinit var btnMarkSpeedBump: ImageButton
+    private lateinit var divDock6: View
+    private lateinit var speedBumpAlertPill: MaterialCardView
+    private lateinit var tvSpeedBumpAlert: TextView
     private lateinit var divDock1: View
     private lateinit var divDock2: View
     private lateinit var divDock3: View
@@ -678,6 +682,10 @@ class MainActivity : AppCompatActivity(), LocationListener {
         btnAddStop = findViewById(R.id.btnAddStop)
         btnOverview = findViewById(R.id.btnOverview)
         btnReportHazard = findViewById(R.id.btnReportHazard)
+        btnMarkSpeedBump = findViewById(R.id.btnMarkSpeedBump)
+        divDock6 = findViewById(R.id.divDock6)
+        speedBumpAlertPill = findViewById(R.id.speedBumpAlertPill)
+        tvSpeedBumpAlert = findViewById(R.id.tvSpeedBumpAlert)
         divDock1 = findViewById(R.id.divDock1)
         divDock2 = findViewById(R.id.divDock2)
         divDock3 = findViewById(R.id.divDock3)
@@ -1604,6 +1612,27 @@ class MainActivity : AppCompatActivity(), LocationListener {
             it.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
             showReportHazardSheet()
         }
+        btnMarkSpeedBump.setOnClickListener {
+            it.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+            val pt = app.navEngine.state.value.displayLocation
+            val beforeCount = app.savedBumps.count()
+            val saved = app.savedBumps.addBump(pt)
+            if (saved == null) return@setOnClickListener
+            val isNew = app.savedBumps.count() > beforeCount
+            refreshMapSpeedBumps()
+            if (isNew) {
+                com.google.android.material.snackbar.Snackbar.make(
+                    it,
+                    R.string.speed_bump_saved,
+                    com.google.android.material.snackbar.Snackbar.LENGTH_LONG
+                ).setAction(R.string.speed_bump_undo) {
+                    app.savedBumps.removeById(saved.id)
+                    refreshMapSpeedBumps()
+                }.show()
+            } else {
+                Toast.makeText(this, R.string.speed_bump_already_saved, Toast.LENGTH_SHORT).show()
+            }
+        }
 
         btnReportStillThere.setOnClickListener {
             app.navEngine.state.value.upcomingReport?.let { rep ->
@@ -1671,6 +1700,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
             btnAddStop,
             btnOverview,
             btnReportHazard,
+            btnMarkSpeedBump,
             fabRecenter,
             btnStartOrEnd
         ).forEach { it.attachSahlPressSpring() }
@@ -4073,6 +4103,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
         mapControlDockCard.visibility = if (isPreview || st.mode == NavMode.ARRIVED) View.GONE else View.VISIBLE
         btnTraffic.visibility = if (isPreview || st.mode == NavMode.ARRIVED) View.GONE else View.VISIBLE
         btnReportHazard.visibility = if (isPreview || st.mode == NavMode.ARRIVED) View.GONE else View.VISIBLE
+        btnMarkSpeedBump.visibility = if (isPreview || st.mode == NavMode.ARRIVED) View.GONE else View.VISIBLE
         fabRecenter.visibility = if (st.mode == NavMode.EXPLORE) View.VISIBLE else View.GONE
         maneuverBannerCard.visibility = if (isActivelyNavigating) View.VISIBLE else View.GONE
         navTopGroup.visibility = if (isActivelyNavigating || showCameraAlert) View.VISIBLE else View.GONE
@@ -4121,6 +4152,21 @@ class MainActivity : AppCompatActivity(), LocationListener {
         divDock3.visibility = if (btnAddStop.visibility == View.VISIBLE) View.VISIBLE else View.GONE
         divDock4.visibility = if (btnOverview.visibility == View.VISIBLE) View.VISIBLE else View.GONE
         divDock5.visibility = if (btnReportHazard.visibility == View.VISIBLE) View.VISIBLE else View.GONE
+        divDock6.visibility = if (btnMarkSpeedBump.visibility == View.VISIBLE) View.VISIBLE else View.GONE
+        val bumpDist = st.distanceToUpcomingSpeedBumpMeters
+        val showBumpAlert = !showCameraAlert &&
+            app.prefs.speedBumpsEnabled &&
+            st.upcomingSpeedBump != null &&
+            bumpDist != null
+        if (showBumpAlert) {
+            tvSpeedBumpAlert.text = getString(
+                R.string.speed_bump_ahead_fmt,
+                Formatters.formatDistance(this, bumpDist!!)
+            )
+            speedBumpAlertPill.visibility = View.VISIBLE
+        } else {
+            speedBumpAlertPill.visibility = View.GONE
+        }
 
         tripTrafficBar.visibility = if (st.mode == NavMode.NAVIGATING) View.VISIBLE else View.GONE
         updateJamAheadPill(st)
@@ -4521,6 +4567,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
                     style,
                     if (isPreview || isNav) st.routeTrafficSignals else emptyList()
                 )
+                MapRouteRenderer.updateSpeedBumps(style, currentMergedSpeedBumps(st))
                 MapRouteRenderer.updateRoute(
                     style = style,
                     route = st.route,
@@ -4793,6 +4840,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
                         style,
                         if (st.mode == NavMode.PREVIEW || st.mode == NavMode.NAVIGATING) st.routeTrafficSignals else emptyList()
                     )
+                    MapRouteRenderer.updateSpeedBumps(style, currentMergedSpeedBumps(st))
                     MapRouteRenderer.updateRoute(
                         style = style,
                         route = st.route,
@@ -5359,6 +5407,25 @@ class MainActivity : AppCompatActivity(), LocationListener {
         super.onTrimMemory(level)
         // 15 = TRIM_MEMORY_RUNNING_CRITICAL; release map caches only under real pressure.
         if (level >= 15) mapView.onLowMemory()
+    }
+
+    private fun currentMergedSpeedBumps(st: NavState): List<GeoPoint> {
+        if (!app.prefs.speedBumpsEnabled) return emptyList()
+        return com.sahl.maps.nav.RouteTrafficSignalEnricher.mergeBumps(
+            st.routeSpeedBumps,
+            app.savedBumps.getAll().map { it.point }
+        )
+    }
+
+    private fun refreshMapSpeedBumps() {
+        val bumps = currentMergedSpeedBumps(app.navEngine.state.value)
+        runCatching {
+            map?.getStyle { style ->
+                if (!isFinishing && !isDestroyed) {
+                    MapRouteRenderer.updateSpeedBumps(style, bumps)
+                }
+            }
+        }
     }
 
     override fun onDestroy() {

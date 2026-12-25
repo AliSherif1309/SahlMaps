@@ -937,6 +937,35 @@ class SettingsActivity : AppCompatActivity() {
             ) { prefs.gentleRemembranceEnabled = it })
         })
 
+        addCard(card(getString(R.string.settings_speed_bumps_section)) {
+            addView(navToggleRow(
+                R.drawable.ic_speed_bump,
+                getString(R.string.settings_speed_bumps_label),
+                getString(R.string.settings_speed_bumps_sub),
+                prefs.speedBumpsEnabled
+            ) { prefs.speedBumpsEnabled = it })
+            val bumpsStore = (application as com.sahl.maps.SahlMapsApp).savedBumps
+            val tvBumpsCount = TextView(this@SettingsActivity).apply {
+                text = getString(R.string.settings_saved_bumps_count_fmt, bumpsStore.count())
+                setTextColor(pal.textSecondary)
+                textSize = 12f
+                textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+                setPadding(0, dp(this@SettingsActivity, 10f), 0, dp(this@SettingsActivity, 6f))
+            }
+            addView(tvBumpsCount)
+            addView(MaterialButton(this@SettingsActivity, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply {
+                text = getString(R.string.settings_clear_saved_bumps)
+                setTextColor(accentTitle)
+                strokeColor = ColorStateList.valueOf(pal.hairline)
+                cornerRadius = dp(this@SettingsActivity, 14f)
+                setOnClickListener {
+                    bumpsStore.clearAll()
+                    tvBumpsCount.text = getString(R.string.settings_saved_bumps_count_fmt, 0)
+                    Toast.makeText(this@SettingsActivity, R.string.saved_bumps_cleared, Toast.LENGTH_SHORT).show()
+                }
+            }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+        })
+
         beginSection(getString(R.string.settings_group_offline), SettingsAccordionPolicy.isExpandedOnOpen(SettingsAccordionPolicy.Section.OFFLINE_AND_CAMERAS, false))
 
         // Offline Maps Card

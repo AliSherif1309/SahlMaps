@@ -564,4 +564,17 @@
     <string name="remembrance_travel_dua">سُبْحَانَ الَّذِي سَخَّرَ لَنَا هَذَا وَمَا كُنَّا لَهُ مُقْرِنِينَ وَإِنَّا إِلَىٰ رَبِّنَا لَمُنقَلِبُونَ</string>
     <string name="remembrance_dhikr">سُبْحَانَ اللَّهِ وَبِحَمْدِهِ</string>
     <string name="safe_arrival_subtitle">وصلنا بسلام، الحمد لله.</string>
+
+    <string name="settings_speed_bumps_section">المطبات</string>
+    <string name="settings_speed_bumps_label">تنبيه المطبات</string>
+    <string name="settings_speed_bumps_sub">إظهار مطبات OpenStreetMap والمطبات المحفوظة مع تنبيه هادئ أثناء القيادة.</string>
+    <string name="settings_saved_bumps_count_fmt">المطبات المحفوظة: %1$d</string>
+    <string name="settings_clear_saved_bumps">مسح المطبات المحفوظة</string>
+    <string name="saved_bumps_cleared">تم مسح المطبات المحفوظة.</string>
+    <string name="mark_speed_bump">حفظ مطب هنا</string>
+    <string name="speed_bump_saved">تم حفظ المطب</string>
+    <string name="speed_bump_already_saved">يوجد مطب محفوظ في هذا الموقع</string>
+    <string name="speed_bump_undo">تراجع</string>
+    <string name="speed_bump_ahead_fmt">مطب · %1$s</string>
+    <string name="speed_bump_ahead_voice">مطب أمامك</string>
 </resources>

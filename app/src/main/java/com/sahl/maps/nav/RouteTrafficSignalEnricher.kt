@@ -27,6 +27,7 @@ import java.util.Locale
 object RouteTrafficSignalEnricher {
 
     const val CLUSTER_RADIUS_M = 40.0
+    const val SPEED_BUMP_CLUSTER_RADIUS_M = 25.0
     const val MAX_ROUTE_DISTANCE_M = 35.0
     const val MAX_CAMERA_ROUTE_DISTANCE_M = 45.0
     const val CORRIDOR_SAMPLE_STEP_M = 400.0
@@ -36,8 +37,15 @@ object RouteTrafficSignalEnricher {
     private const val CONNECT_TIMEOUT_MS = 3_500
     private const val READ_TIMEOUT_MS = 4_500
 
-    private val routeCache = object : LinkedHashMap<String, List<GeoPoint>>(MAX_CACHE_ROUTES + 1, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, List<GeoPoint>>?): Boolean =
+    private val SPEED_BUMP_TAG_REGEX = Regex("^(bump|hump|table|cushion|rumble_strip)$", RegexOption.IGNORE_CASE)
+
+    data class RouteInfrastructureResult(
+        val signals: List<GeoPoint>,
+        val speedBumps: List<GeoPoint>
+    )
+
+    private val routeCache = object : LinkedHashMap<String, RouteInfrastructureResult>(MAX_CACHE_ROUTES + 1, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, RouteInfrastructureResult>?): Boolean =
             size > MAX_CACHE_ROUTES
     }
 
@@ -181,7 +189,11 @@ object RouteTrafficSignalEnricher {
             .joinToString("") { p ->
                 String.format(
                     Locale.US,
-                    "node[\"highway\"=\"traffic_signals\"](around:%d,%.5f,%.5f);",
+                    "node[\"highway\"=\"traffic_signals\"](around:%d,%.5f,%.5f);" +
+                        "node[\"traffic_calming\"~\"^(bump|hump|table|cushion|rumble_strip)$\"](around:%d,%.5f,%.5f);",
+                    safeRadius,
+                    p.lat,
+                    p.lon,
                     safeRadius,
                     p.lat,
                     p.lon
@@ -216,34 +228,109 @@ object RouteTrafficSignalEnricher {
     }
 
     /**
-     * Fetches and caches clustered traffic signal junctions along [route] (merging OSM Overpass
-     * nodes with any bundled red-light camera junctions). Never throws.
+     * Parses Overpass JSON response elements with `traffic_calming` matching bump/hump/table/cushion/rumble_strip.
      */
-    suspend fun fetchSignalsForRouteAsync(
+    fun parseTrafficCalmingNodes(json: String): List<GeoPoint> {
+        if (json.isBlank()) return emptyList()
+        return runCatching {
+            val root = JSONObject(json)
+            val elements = root.optJSONArray("elements") ?: return emptyList()
+            buildList {
+                for (i in 0 until elements.length()) {
+                    val el = elements.optJSONObject(i) ?: continue
+                    if (el.optString("type") != "node") continue
+                    val lat = el.optDouble("lat", Double.NaN)
+                    val lon = el.optDouble("lon", Double.NaN)
+                    if (!lat.isFinite() || !lon.isFinite()) continue
+                    val tags = el.optJSONObject("tags") ?: continue
+                    val calming = tags.optString("traffic_calming")
+                    if (!SPEED_BUMP_TAG_REGEX.matches(calming)) continue
+                    add(GeoPoint(lat, lon))
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    /**
+     * Clusters nearby speed-bump nodes within [clusterRadiusM] (default 25m) so double-mapped
+     * crossings collapse into one clean icon along the route.
+     */
+    fun clusterSpeedBumps(
+        candidates: List<GeoPoint>,
+        routePoints: List<GeoPoint>,
+        clusterRadiusM: Double = SPEED_BUMP_CLUSTER_RADIUS_M,
+        maxRouteDistanceM: Double = MAX_ROUTE_DISTANCE_M
+    ): List<GeoPoint> = clusterTrafficSignals(candidates, routePoints, clusterRadiusM, maxRouteDistanceM)
+
+    /**
+     * Merges Overpass speed bumps with user-saved personal bumps, deduplicating any pair within
+     * [clusterRadiusM] (default 25m) while preserving exact coordinates of user-saved bumps first.
+     */
+    fun mergeBumps(
+        overpassBumps: List<GeoPoint>,
+        savedBumps: List<GeoPoint>,
+        clusterRadiusM: Double = SPEED_BUMP_CLUSTER_RADIUS_M
+    ): List<GeoPoint> {
+        if (overpassBumps.isEmpty() && savedBumps.isEmpty()) return emptyList()
+        val merged = ArrayList<GeoPoint>(savedBumps.size + overpassBumps.size)
+        for (pt in savedBumps) {
+            if (!pt.lat.isFinite() || !pt.lon.isFinite()) continue
+            if (merged.none { GeoMath.distanceMeters(it, pt) <= clusterRadiusM }) {
+                merged.add(pt)
+            }
+        }
+        for (pt in overpassBumps) {
+            if (!pt.lat.isFinite() || !pt.lon.isFinite()) continue
+            if (merged.none { GeoMath.distanceMeters(it, pt) <= clusterRadiusM }) {
+                merged.add(pt)
+            }
+        }
+        return merged
+    }
+
+    /**
+     * Fetches and caches clustered traffic signals AND speed bumps along [route] in ONE single
+     * batched Overpass query (zero extra network calls). Never throws.
+     */
+    suspend fun fetchInfrastructureForRouteAsync(
         route: RoutePlan,
         bundledCameras: List<CameraPin> = emptyList()
-    ): List<GeoPoint> {
+    ): RouteInfrastructureResult {
         val pts = route.points
-        if (pts.size < 2) return emptyList()
+        if (pts.size < 2) return RouteInfrastructureResult(emptyList(), emptyList())
         val key = routeFingerprint(pts)
         val cached = synchronized(routeCache) { routeCache[key] }
         if (cached != null) return cached
 
         val redLightFallback = extractRedLightCameraSignals(pts, bundledCameras)
         val query = buildBatchedTrafficSignalQuery(pts)
-        val osmNodes = withContext(Dispatchers.IO) {
-            fetchOverpassSignals(query)
+        val rawBody = withContext(Dispatchers.IO) {
+            fetchOverpassBody(query)
         }
-        val combined = ArrayList<GeoPoint>(osmNodes.size + redLightFallback.size).apply {
-            addAll(osmNodes)
+        val osmSignals = if (rawBody != null) parseTrafficSignalNodes(rawBody) else emptyList()
+        val osmBumps = if (rawBody != null) parseTrafficCalmingNodes(rawBody) else emptyList()
+        val combinedSignals = ArrayList<GeoPoint>(osmSignals.size + redLightFallback.size).apply {
+            addAll(osmSignals)
             addAll(redLightFallback)
         }
-        val clustered = clusterTrafficSignals(combined, pts, CLUSTER_RADIUS_M, MAX_ROUTE_DISTANCE_M)
-        synchronized(routeCache) { routeCache[key] = clustered }
-        return clustered
+        val result = RouteInfrastructureResult(
+            signals = clusterTrafficSignals(combinedSignals, pts, CLUSTER_RADIUS_M, MAX_ROUTE_DISTANCE_M),
+            speedBumps = clusterSpeedBumps(osmBumps, pts, SPEED_BUMP_CLUSTER_RADIUS_M, MAX_ROUTE_DISTANCE_M)
+        )
+        synchronized(routeCache) { routeCache[key] = result }
+        return result
     }
 
-    private fun fetchOverpassSignals(query: String): List<GeoPoint> {
+    /**
+     * Fetches and caches clustered traffic signal junctions along [route] (merging OSM Overpass
+     * nodes with any bundled red-light camera junctions). Never throws.
+     */
+    suspend fun fetchSignalsForRouteAsync(
+        route: RoutePlan,
+        bundledCameras: List<CameraPin> = emptyList()
+    ): List<GeoPoint> = fetchInfrastructureForRouteAsync(route, bundledCameras).signals
+
+    private fun fetchOverpassBody(query: String): String? {
         val mirrors = listOf(
             "https://overpass-api.de/api/interpreter",
             "https://overpass.kumi.systems/api/interpreter"
@@ -262,8 +349,7 @@ object RouteTrafficSignalEnricher {
                 try {
                     conn.outputStream.use { it.write(encoded.toByteArray(Charsets.UTF_8)) }
                     if (conn.responseCode in 200..299) {
-                        val body = BufferedReader(InputStreamReader(conn.inputStream, Charsets.UTF_8)).use { it.readText() }
-                        parseTrafficSignalNodes(body)
+                        BufferedReader(InputStreamReader(conn.inputStream, Charsets.UTF_8)).use { it.readText() }
                     } else {
                         null
                     }
@@ -273,6 +359,6 @@ object RouteTrafficSignalEnricher {
             }.getOrNull()
             if (result != null) return result
         }
-        return emptyList()
+        return null
     }
 }

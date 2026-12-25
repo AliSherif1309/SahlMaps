@@ -585,6 +585,50 @@
                 </LinearLayout>
             </com.google.android.material.card.MaterialCardView>
 
+            <!-- Gentle non-intrusive speed bump heads-up pill -->
+            <com.google.android.material.card.MaterialCardView
+                android:id="@+id/speedBumpAlertPill"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_gravity="center_horizontal"
+                android:layout_marginTop="8dp"
+                android:visibility="gone"
+                app:cardBackgroundColor="#E6261909"
+                app:cardCornerRadius="18dp"
+                app:cardElevation="6dp"
+                app:strokeColor="#FFFFA726"
+                app:strokeWidth="1.2dp">
+
+                <LinearLayout
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal"
+                    android:paddingStart="14dp"
+                    android:paddingTop="8dp"
+                    android:paddingEnd="14dp"
+                    android:paddingBottom="8dp">
+
+                    <ImageView
+                        android:layout_width="20dp"
+                        android:layout_height="20dp"
+                        android:contentDescription="@string/settings_speed_bumps_label"
+                        android:src="@drawable/ic_speed_bump"
+                        app:tint="#FFFFA726" />
+
+                    <TextView
+                        android:id="@+id/tvSpeedBumpAlert"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="8dp"
+                        android:fontFeatureSettings="tnum"
+                        android:maxLines="1"
+                        android:textColor="#FFFFF4E2"
+                        android:textSize="13sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
+            </com.google.android.material.card.MaterialCardView>
+
             <!-- Prayer-Aware ETA Pill + One-Tap Mosque on Route (crisp vector mosque icon) -->
             <LinearLayout
                 android:layout_width="wrap_content"
@@ -1108,6 +1152,22 @@
                     android:padding="10dp"
                     android:src="@drawable/ic_report"
                     app:tint="@null" />
+
+                <View
+                    android:id="@+id/divDock6"
+                    android:layout_width="24dp"
+                    android:layout_height="1dp"
+                    android:background="@color/sahl_divider_dark" />
+
+                <ImageButton
+                    android:id="@+id/btnMarkSpeedBump"
+                    android:layout_width="44dp"
+                    android:layout_height="44dp"
+                    android:background="?attr/selectableItemBackgroundBorderless"
+                    android:contentDescription="@string/mark_speed_bump"
+                    android:padding="10dp"
+                    android:src="@drawable/ic_speed_bump"
+                    app:tint="#FFFFA726" />
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
 

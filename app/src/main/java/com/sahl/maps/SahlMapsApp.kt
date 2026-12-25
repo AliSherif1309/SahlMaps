@@ -8,6 +8,7 @@ import com.sahl.maps.data.CloudSyncManager
 import com.sahl.maps.data.CrashLogStore
 import com.sahl.maps.data.MapsPrefs
 import com.sahl.maps.data.RoadReportsStore
+import com.sahl.maps.data.SavedBumpsStore
 import com.sahl.maps.data.SavedPlacesStore
 import com.sahl.maps.nav.GentleRemembrancePolicy
 import com.sahl.maps.nav.NavigationEngine
@@ -26,6 +27,9 @@ class SahlMapsApp : Application() {
         private set
 
     lateinit var cameraStore: CameraStore
+        private set
+
+    lateinit var savedBumps: SavedBumpsStore
         private set
 
     lateinit var navEngine: NavigationEngine
@@ -61,6 +65,7 @@ class SahlMapsApp : Application() {
         savedPlaces = SavedPlacesStore(this)
         roadReports = RoadReportsStore(this)
         cameraStore = CameraStore(this)
+        savedBumps = SavedBumpsStore(this)
         CloudSyncManager.install(this)
         val syncManager = CloudSyncManager.get(this)
         savedPlaces.onLocalMutation = { syncManager.onLocalWrite() }
@@ -72,6 +77,8 @@ class SahlMapsApp : Application() {
             savedPlaces,
             roadReports = roadReports,
             cameraStore = cameraStore
-        )
+        ).also {
+            it.savedBumpsStore = savedBumps
+        }
     }
 }
