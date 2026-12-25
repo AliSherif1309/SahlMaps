@@ -106,14 +106,13 @@ class CarNavigationScreen(
                             section.endPointIndex > st.traversedPointIndex &&
                                 section.level == com.sahl.maps.data.CongestionLevel.HEAVY
                         } == true
-                        val nextDhikrVisible = app.prefs.gentleRemembranceEnabled &&
-                            gentleRemembrancePolicy.updateDhikr(
-                                activeNavigation = st.mode == NavMode.NAVIGATING,
-                                isSimulating = st.isSimulating,
-                                speedKmh = st.speedKmh,
-                                confirmedHeavyTraffic = heavyAhead,
-                                nowMs = SystemClock.elapsedRealtime()
-                            )
+                        val nextDhikrVisible = gentleRemembrancePolicy.updateDhikr(
+                            activeNavigation = st.mode == NavMode.NAVIGATING && app.prefs.gentleRemembranceEnabled,
+                            isSimulating = st.isSimulating,
+                            speedKmh = st.speedKmh,
+                            confirmedHeavyTraffic = heavyAhead,
+                            nowMs = SystemClock.elapsedRealtime()
+                        )
                         if (nextDhikrVisible != carDhikrVisible) {
                             carDhikrVisible = nextDhikrVisible
                             safeInvalidate()
