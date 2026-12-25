@@ -466,6 +466,8 @@ class MainActivity : AppCompatActivity(), LocationListener {
         super.onCreate(savedInstanceState)
         WindowCompat.setDecorFitsSystemWindows(window, false)
         app = application as SahlMapsApp
+        lastRemembranceMode = app.navEngine.state.value.mode
+        lastRemembranceRouteId = app.navEngine.state.value.routeId
         setContentView(R.layout.activity_main)
         Updater.scheduleDaily(this)
 
@@ -3920,8 +3922,9 @@ class MainActivity : AppCompatActivity(), LocationListener {
             lastRemembranceRouteId = st.routeId
             return
         }
+        // Only a mode transition starts a trip; a routeId change while navigating is a reroute.
         val isNewNavigation = st.mode == NavMode.NAVIGATING &&
-            (lastRemembranceMode != NavMode.NAVIGATING || lastRemembranceRouteId != st.routeId)
+            lastRemembranceMode != NavMode.NAVIGATING
         if (isNewNavigation && !st.isSimulating &&
             lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED) &&
             gentleRemembrancePolicy.shouldShowTravelDua(st.routeId, isSimulating = false)
