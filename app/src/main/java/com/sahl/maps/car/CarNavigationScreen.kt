@@ -101,6 +101,7 @@ class CarNavigationScreen(
                 s.launch {
                     app.navEngine.state.collectLatest { st ->
                         currentState = st
+                        if (st.mode != NavMode.NAVIGATING) gentleRemembrancePolicy.onNavigationEnded()
                         val heavyAhead = st.route?.trafficSections?.any { section ->
                             section.endPointIndex > st.traversedPointIndex &&
                                 section.level == com.sahl.maps.data.CongestionLevel.HEAVY
@@ -230,10 +231,11 @@ class CarNavigationScreen(
             val prayerHint = if (carContext.carAppApiLevel >= 5 && app.prefs.prayerEtaEnabled && st.route != null) {
                 Formatters.formatPrayerHint(carContext, st.route.destination.point, st.remainingTimeSeconds)
             } else null
-            val tripHint = listOf(
+            val tripHintText = listOf(
                 prayerHint,
                 if (app.prefs.gentleRemembranceEnabled && carDhikrVisible) carContext.getString(R.string.remembrance_dhikr) else null
-            ).filterNot { it.isNullOrBlank() }.joinToString(" · ").ifBlank { null }
+            ).filterNot { it.isNullOrBlank() }.joinToString(" · ")
+            val tripHint = tripHintText.takeIf { it.isNotBlank() }
             val estimateCtx = if (carContext.carAppApiLevel >= 5) carContext else null
             builder.setDestinationTravelEstimate(
                 CarNavModelMapper.buildDestinationEstimate(st, tripText = tripHint, context = estimateCtx)
