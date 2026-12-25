@@ -1,49 +1,31 @@
 #!/usr/bin/env python3
 """
-Offline reproducible flagship 3D turntable renderer for the SahlMaps 2.5D vehicle fleet.
+Flagship GPU PBR 3D `.glb` Vehicle Turntable Renderer for SahlMaps (Phone + Android Auto).
 
-Renders physically-inspired ray-marched smooth-SDF vehicles with supersampled
-anti-aliasing (default 4x SSAA: 576x576 -> Lanczos 144x144 WebP, q=88), clearcoat
-metallic studio paint, dark-tinted glass with softbox sky reflections, crisp body
-creases, side mirrors, tucked wheels with 5-twin-spoke alloy rims, ice-white LED
-headlights, and unmistakable glowing crimson LED taillights.
+Loads real 3D car meshes from `tools/vehicle_models/<key>.glb` via `trimesh`, normalizes
+orientation/scale/ground-contact (`Y = 0` flush on wheel bottoms), applies Sahl luxury PBR
+clearcoat paint finishes + dark-tinted glass + crisp headlights/glowing crimson taillights,
+and renders via hardware OpenGL 3.3 (`moderngl`) at 512x512 (4x MSAA) -> Lanczos 144x144 WebP.
 
-Restores the clean v2.39 elevated chase-camera perspective (35 deg elevation matching
-MapLibre's 55 deg tilted navigation camera) with balanced rear proportions and
-symmetrically tucked wheels.
-
-Fleet (6 distinct silhouettes matching VehiclePuckStyle):
-  - white_4x4     : Pearl White Luxury 4x4 SUV (Land Cruiser 300-inspired)
-  - pearl_sedan   : Pearl Silver-White Executive Sedan (sleek panoramic saloon)
-  - qatar_maroon  : Qatar Maroon Sport Coupe (muscular 2-door fastback)
-  - desert_gold   : Desert Gold Luxury 4x4 SUV (Range Rover floating-roof silhouette)
-  - apex_gt       : Apex GT Orange Supercar (ultra-low wide sculpted GT)
-  - stealth_gold  : Stealth Gold Performance SUV (satin obsidian + brushed gold accents)
-
-Outputs into app/src/main/assets/vehicles/<key>/:
-  - Chase 3D band (35 deg elevation): 36 WebP frames (144x144)
-      5-degree steps across -45..+45 deg, 15-degree steps across the rest of 360 deg.
-  - Bird's-Eye Approach band (65 deg elevation): 18 WebP frames (144x144)
-      20-degree steps across 360 deg.
-  - 2D Top-Down band (90 deg elevation): 1 WebP frame (144x144).
-  - Grounded Contact Shadow: shadow.webp (144x144) aligned north-up for MAP rotation.
-
-Also saves a dual dark/light navigation road contact sheet at tools/vehicle_preview_sheet.png
-showing every vehicle at yaw = 0, 30, 90, 180 deg with grounded contact shadows.
+Camera perspective:
+  - Chase 3D band (34 deg elevation): 36 yaw frames (5 deg steps -45..+45, 15 deg elsewhere)
+  - Bird's-Eye Approach band (66 deg elevation): 18 yaw frames (20 deg steps)
+  - 2D Top-Down band (90 deg elevation): 1 overhead frame
+  - Grounded Contact Shadow: `shadow.webp` matched to each car's exact mesh footprint
 """
 
 from __future__ import annotations
 
 import argparse
 import math
-import os
 import time
-from concurrent.futures import ProcessPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Dict, List, Tuple
+from typing import Dict, List, Optional, Tuple
 
+import moderngl
 import numpy as np
+import trimesh
 from PIL import Image, ImageDraw
 
 # Exact yaw tables shared with VehicleTurntableCatalog in Kotlin.
@@ -51,1730 +33,891 @@ CHASE_YAW_ANGLES: List[int] = (
     list(range(-165, -45, 15))
     + list(range(-45, 46, 5))
     + list(range(60, 181, 15))
-)  # 8 + 19 + 9 = 36 frames
+)  # 36 frames
 
 BIRDSEYE_YAW_ANGLES: List[int] = list(range(-160, 181, 20))  # 18 frames
 
 SPRITE_SIZE = 144
-DEFAULT_SSAA = 4       # 576x576 -> Lanczos 144x144
-DEFAULT_QUALITY = 88   # Lean ~180-240 KB per vehicle pack
-
-# Ground-contact center pixel in 144x144 sprite for 3D Chase & Bird's-Eye bands.
-# Paired with MapLibre ICON_ANCHOR_BOTTOM + iconOffset = [0, SPRITE_SIZE - GROUND_CENTER_Y_3D]
-# so tires rest dead-center on LYR_USER_SHADOW at every zoom and scale with zero vertical hop.
+RENDER_SIZE_DEFAULT = 512
+DEFAULT_QUALITY = 88
+CHASE_ELEVATION_DEG = 34.0
 GROUND_CENTER_Y_3D = 92
 
-# Material IDs
-MAT_PAINT = 1
-MAT_GLASS = 2
-MAT_TRIM_DARK = 3
-MAT_CHROME = 4
-MAT_TIRE = 5
-MAT_ALLOY = 6
-MAT_HEADLIGHT = 7
-MAT_TAILLIGHT = 8
-MAT_SKID = 9
-MAT_TAIL_HOUSING = 10
-MAT_GOLD_ACCENT = 11
+
+def srgb_to_linear(rgb: Tuple[float, float, float]) -> Tuple[float, float, float]:
+    return tuple(float(c) ** 2.2 for c in rgb)
+
+
+def hex_to_linear(hex_str: str) -> Tuple[float, float, float]:
+    h = hex_str.lstrip("#")
+    r, g, b = int(h[0:2], 16) / 255.0, int(h[2:4], 16) / 255.0, int(h[4:6], 16) / 255.0
+    return srgb_to_linear((r, g, b))
 
 
 @dataclass(frozen=True)
-class VehicleSpec:
+class GlbVehicleConfig:
     key: str
     display_name: str
-    archetype: str  # "suv_tall", "suv_sleek", "sedan", "coupe", "supercar", "suv_perf"
-
-    # Hull dimensions (meters; +Y front, -Y rear, +X right, +Z up)
-    body_half_w: float
-    body_half_len: float
-    body_z_bot: float
-    body_z_top: float
-    front_lift: float
-    rear_lift: float
-    plan_curve_4: float
-    nose_taper: float
-    rear_taper: float
-    side_barrel: float
-    upper_tumble: float
-    door_sculpt: float
-    hood_start_y: float
-    hood_drop: float
-    hood_crown: float
-    hood_valley_depth: float
-    rear_shoulder_drop: float
-    hull_round: float
-
-    # Fenders & haunches
-    axle_front_y: float
-    axle_rear_y: float
-    fender_x: float
-    fender_z: float
-    fender_r: float
-    fender_half_len: float
-    rear_haunch_flare: float
-
-    # Greenhouse / cabin
-    cab_base_z: float
-    cab_height: float
-    cab_half_w: float
-    cab_tumble: float
-    cab_front_y: float
-    cab_front_rake: float
-    cab_rear_y: float
-    cab_rear_rake: float
-    cab_plan_taper_f: float
-    cab_plan_taper_r: float
-    roof_crown: float
-    cab_hz: float
-    cab_round: float
-    cab_blend: float
-    full_glass_roof: bool
-    has_roof_rails: bool
-    has_running_boards: bool
-    has_spoiler: bool
-    spoiler_y: float
-    spoiler_z: float
-    spoiler_half_w: float
-    spoiler_half_len: float
-    has_shark_fin: bool
-    fin_y: float
-    fin_z: float
-    has_skid_plates: bool
-
-    # Wheels (symmetrically tucked inside wheel wells)
-    wheel_z: float
-    tire_x: float
-    tire_r: float
-    tire_half_len: float
-    rim_x: float
-    rim_r: float
-    rim_half_len: float
-
-    # Glass projection limits
-    ws_z_min: float
-    ws_z_max: float
-    ws_y_min: float
-    ws_y_max: float
-    rg_z_min: float
-    rg_z_max: float
-    rg_y_min: float
-    rg_y_max: float
-    sg_z_min: float
-    sg_z_max: float
-    sg_y_min: float
-    sg_y_max: float
-    sr_y_min: float
-    sr_y_max: float
-    sr_half_w: float
-    floating_d_pillar: bool
-    black_roof_pillars: bool
-
-    # Lights & mirrors
-    mirror_x: float
-    mirror_y: float
-    mirror_z: float
-    hl_x: float
-    hl_y: float
-    hl_z: float
-    hl_w: float
-    tl_x: float
-    tl_y: float
-    tl_z: float
-    tl_bar_w: float
-    tl_bar_y: float
-    tl_bar_z: float
-    tl_bar_h: float
-    brake_high_y: float
-    brake_high_z: float
-
-    # Paint PBR parameters
-    paint_rgb: Tuple[float, float, float]
-    paint_spec_pow: float
-    paint_spec_gain: float
-    paint_env_base: float
-    paint_env_fresnel: float
-    paint_diff_base: float
-    paint_diff_key: float
-    paint_diff_fill: float
-    paint_is_satin: bool
-    paint_edge_dark: float
-    gold_accents: bool
-    bright_trim_is_gold: bool
-    rim_gold_ring: bool
-    rim_is_dark: bool
-
-    # Shadow footprint
-    shadow_rx_outer: float
-    shadow_ry_outer: float
-    shadow_rx_core: float
-    shadow_ry_core: float
-    shadow_tire_x: float
-    shadow_tire_y: float
-    shadow_core_alpha: float
-
-    # Framing tweak (keep close across fleet so sizes feel balanced on road)
-    fov_chase: float = 0.275
-    fov_birdseye: float = 0.265
-    fov_topdown: float = 0.215
-    cam_dist_chase: float = 10.2
-    cam_dist_birdseye: float = 11.2
-    cam_dist_topdown: float = 14.0
-    bound_center_z: float = 0.90
-    bound_radius: float = 2.85
+    glb_name: str
+    target_length: float
+    paint_hex: str
+    paint_metallic: float
+    paint_roughness: float
+    clearcoat: float
+    paint_is_satin: bool = False
+    gold_accent_hex: Optional[str] = None
+    rim_dark: bool = False
+    # Exact material name hints (lowercase substrings) for body paint override
+    body_mat_hints: Tuple[str, ...] = ()
+    glass_mat_hints: Tuple[str, ...] = ()
+    trim_accent_hints: Tuple[str, ...] = ()
+    rim_mat_hints: Tuple[str, ...] = ()
+    tire_mat_hints: Tuple[str, ...] = ()
+    taillight_mat_hints: Tuple[str, ...] = ()
+    headlight_mat_hints: Tuple[str, ...] = ()
+    # Force rotate around Y axis (degrees) so +Z = Front, -Z = Rear (0 deg camera looks at -Z rear)
+    yaw_offset_deg: float = 0.0
+    # Optional camera distance multiplier for uniform visual scale on the road
+    cam_scale: float = 1.0
+    # Drop textures on overridden body paint so metallic clearcoat is clean & uniform
+    strip_body_texture: bool = True
 
 
-FLEET_SPECS: Dict[str, VehicleSpec] = {
-    # 1. Pearl White Luxury 4x4 SUV (Clean v2.39 Land Cruiser 300 proportions!)
-    "white_4x4": VehicleSpec(
+FLEET_CONFIGS: Dict[str, GlbVehicleConfig] = {
+    "white_4x4": GlbVehicleConfig(
         key="white_4x4",
         display_name="White 4x4 (3D)",
-        archetype="suv_tall",
-        body_half_w=0.99,
-        body_half_len=2.12,
-        body_z_bot=0.29,
-        body_z_top=1.13,
-        front_lift=0.11,
-        rear_lift=0.10,
-        plan_curve_4=0.16,
-        nose_taper=0.14,
-        rear_taper=0.11,
-        side_barrel=0.045,
-        upper_tumble=0.06,
-        door_sculpt=0.032,
-        hood_start_y=0.80,
-        hood_drop=0.17,
-        hood_crown=0.035,
-        hood_valley_depth=0.036,
-        rear_shoulder_drop=0.055,
-        hull_round=0.16,
-        axle_front_y=1.34,
-        axle_rear_y=1.32,
-        fender_x=0.86,
-        fender_z=0.43,
-        fender_r=0.49,
-        fender_half_len=0.13,
-        rear_haunch_flare=0.0,
-        cab_base_z=1.05,
-        cab_height=0.78,
-        cab_half_w=0.905,
-        cab_tumble=0.185,
-        cab_front_y=0.98,
-        cab_front_rake=0.58,
-        cab_rear_y=-2.06,
-        cab_rear_rake=0.34,
-        cab_plan_taper_f=0.075,
-        cab_plan_taper_r=0.065,
-        roof_crown=0.045,
-        cab_hz=0.31,
-        cab_round=0.115,
-        cab_blend=0.085,
-        full_glass_roof=False,
-        has_roof_rails=True,
-        has_running_boards=True,
-        has_spoiler=True,
-        spoiler_y=-1.84,
-        spoiler_z=1.79,
-        spoiler_half_w=0.64,
-        spoiler_half_len=0.14,
-        has_shark_fin=True,
-        fin_y=-1.38,
-        fin_z=1.86,
-        has_skid_plates=True,
-        wheel_z=0.405,
-        tire_x=0.84,
-        tire_r=0.355,
-        tire_half_len=0.115,
-        rim_x=0.91,
-        rim_r=0.245,
-        rim_half_len=0.085,
-        ws_z_min=1.13,
-        ws_z_max=1.72,
-        ws_y_min=0.28,
-        ws_y_max=1.05,
-        rg_z_min=1.18,
-        rg_z_max=1.70,
-        rg_y_min=-2.20,
-        rg_y_max=-1.60,
-        sg_z_min=1.15,
-        sg_z_max=1.69,
-        sg_y_min=-1.78,
-        sg_y_max=0.62,
-        sr_y_min=-0.92,
-        sr_y_max=0.24,
-        sr_half_w=0.47,
-        floating_d_pillar=True,
-        black_roof_pillars=False,
-        mirror_x=1.07,
-        mirror_y=0.50,
-        mirror_z=1.17,
-        hl_x=0.66,
-        hl_y=2.17,
-        hl_z=0.89,
-        hl_w=0.16,
-        tl_x=0.64,
-        tl_y=-2.12,
-        tl_z=0.93,
-        tl_bar_w=0.72,
-        tl_bar_y=-2.18,
-        tl_bar_z=0.935,
-        tl_bar_h=0.028,
-        brake_high_y=-1.95,
-        brake_high_z=1.795,
-    # 1. Pearl White Luxury 4x4 SUV (Clean v2.39 Land Cruiser 300 proportions!)
-        paint_rgb=(0.82, 0.83, 0.80),
-        paint_spec_pow=62.0,
-        paint_spec_gain=0.45,
-        paint_env_base=0.06,
-        paint_env_fresnel=0.22,
-        paint_diff_base=0.34,
-        paint_diff_key=0.68,
-        paint_diff_fill=0.20,
-        paint_is_satin=False,
-        paint_edge_dark=0.18,
-        gold_accents=False,
-        bright_trim_is_gold=False,
-        rim_gold_ring=False,
-        rim_is_dark=False,
-        shadow_rx_outer=0.46,
-        shadow_ry_outer=0.82,
-        shadow_rx_core=0.34,
-        shadow_ry_core=0.66,
-        shadow_tire_x=0.25,
-        shadow_tire_y=0.39,
-        shadow_core_alpha=0.52,
+        glb_name="white_4x4.glb",
+        target_length=4.78,
+        paint_hex="#F4F5F2",
+        paint_metallic=0.14,
+        paint_roughness=0.19,
+        clearcoat=0.96,
+        body_mat_hints=("carpaint",),
+        glass_mat_hints=("glass_n", "windowsurround"),
+        rim_mat_hints=("rim_main", "rim_secondary"),
+        tire_mat_hints=("tyre",),
+        taillight_mat_hints=("lightglassnormal_red",),
+        headlight_mat_hints=("lightglassnormal_orange",),
+        yaw_offset_deg=0.0,
+        cam_scale=1.00,
     ),
-
-    # 2. Pearl Silver-White Executive Sedan (sleek low saloon + full panoramic glass roof)
-    "pearl_sedan": VehicleSpec(
+    "pearl_sedan": GlbVehicleConfig(
         key="pearl_sedan",
         display_name="Pearl Sedan",
-        archetype="sedan",
-        body_half_w=0.94,
-        body_half_len=2.18,
-        body_z_bot=0.20,
-        body_z_top=0.94,
-        front_lift=0.06,
-        rear_lift=0.07,
-        plan_curve_4=0.18,
-        nose_taper=0.21,
-        rear_taper=0.18,
-        side_barrel=0.055,
-        upper_tumble=0.075,
-        door_sculpt=0.036,
-        hood_start_y=0.62,
-        hood_drop=0.22,
-        hood_crown=0.045,
-        hood_valley_depth=0.020,
-        rear_shoulder_drop=0.07,
-        hull_round=0.15,
-        axle_front_y=1.38,
-        axle_rear_y=1.36,
-        fender_x=0.81,
-        fender_z=0.36,
-        fender_r=0.44,
-        fender_half_len=0.125,
-        rear_haunch_flare=0.02,
-        cab_base_z=0.88,
-        cab_height=0.54,
-        cab_half_w=0.84,
-        cab_tumble=0.22,
-        cab_front_y=0.86,
-        cab_front_rake=0.72,
-        cab_rear_y=-1.68,
-        cab_rear_rake=0.70,
-        cab_plan_taper_f=0.095,
-        cab_plan_taper_r=0.095,
-        roof_crown=0.050,
-        cab_hz=0.22,
-        cab_round=0.11,
-        cab_blend=0.095,
-        full_glass_roof=True,
-        has_roof_rails=False,
-        has_running_boards=False,
-        has_spoiler=False,
-        spoiler_y=-2.02,
-        spoiler_z=0.96,
-        spoiler_half_w=0.54,
-        spoiler_half_len=0.08,
-        has_shark_fin=True,
-        fin_y=-1.18,
-        fin_z=1.45,
-        has_skid_plates=False,
-        wheel_z=0.34,
-        tire_x=0.80,
-        tire_r=0.305,
-        tire_half_len=0.11,
-        rim_x=0.87,
-        rim_r=0.215,
-        rim_half_len=0.08,
-        ws_z_min=0.93,
-        ws_z_max=1.38,
-        ws_y_min=0.14,
-        ws_y_max=0.96,
-        rg_z_min=0.95,
-        rg_z_max=1.37,
-        rg_y_min=-1.78,
-        rg_y_max=-0.92,
-        sg_z_min=0.94,
-        sg_z_max=1.35,
-        sg_y_min=-1.45,
-        sg_y_max=0.55,
-        sr_y_min=-0.95,
-        sr_y_max=0.25,
-        sr_half_w=0.53,
-        floating_d_pillar=False,
-        black_roof_pillars=False,
-        mirror_x=1.02,
-        mirror_y=0.45,
-        mirror_z=0.96,
-        hl_x=0.61,
-        hl_y=2.16,
-        hl_z=0.68,
-        hl_w=0.18,
-        tl_x=0.58,
-        tl_y=-2.14,
-        tl_z=0.74,
-        tl_bar_w=0.68,
-        tl_bar_y=-2.21,
-        tl_bar_z=0.745,
-        tl_bar_h=0.024,
-        brake_high_y=-1.38,
-        brake_high_z=1.32,
-        paint_rgb=(0.64, 0.68, 0.72),
-        paint_spec_pow=76.0,
-        paint_spec_gain=0.54,
-        paint_env_base=0.09,
-        paint_env_fresnel=0.26,
-        paint_diff_base=0.30,
-        paint_diff_key=0.68,
-        paint_diff_fill=0.22,
-        paint_is_satin=False,
-        paint_edge_dark=0.20,
-        gold_accents=False,
-        bright_trim_is_gold=False,
-        rim_gold_ring=False,
-        rim_is_dark=False,
-        shadow_rx_outer=0.44,
-        shadow_ry_outer=0.84,
-        shadow_rx_core=0.32,
-        shadow_ry_core=0.68,
-        shadow_tire_x=0.23,
-        shadow_tire_y=0.41,
-        shadow_core_alpha=0.50,
-        fov_chase=0.268,
-        bound_center_z=0.72,
+        glb_name="pearl_sedan.glb",
+        target_length=4.82,
+        paint_hex="#EFF2F5",
+        paint_metallic=0.22,
+        paint_roughness=0.18,
+        clearcoat=1.00,
+        body_mat_hints=("metallic",),
+        glass_mat_hints=("translucent",),
+        rim_mat_hints=("material_4",),
+        yaw_offset_deg=180.0,
+        cam_scale=1.00,
     ),
-
-    # 3. Qatar Maroon Sport Coupe (muscular 2-door fastback, wide rear haunches)
-    "qatar_maroon": VehicleSpec(
+    "qatar_maroon": GlbVehicleConfig(
         key="qatar_maroon",
         display_name="Qatar Maroon",
-        archetype="coupe",
-        body_half_w=0.98,
-        body_half_len=2.12,
-        body_z_bot=0.19,
-        body_z_top=0.91,
-        front_lift=0.05,
-        rear_lift=0.06,
-        plan_curve_4=0.19,
-        nose_taper=0.22,
-        rear_taper=0.16,
-        side_barrel=0.06,
-        upper_tumble=0.085,
-        door_sculpt=0.045,
-        hood_start_y=0.42,
-        hood_drop=0.23,
-        hood_crown=0.055,
-        hood_valley_depth=0.032,
-        rear_shoulder_drop=0.065,
-        hull_round=0.15,
-        axle_front_y=1.34,
-        axle_rear_y=1.30,
-        fender_x=0.84,
-        fender_z=0.36,
-        fender_r=0.445,
-        fender_half_len=0.13,
-        rear_haunch_flare=0.065,
-        cab_base_z=0.85,
-        cab_height=0.49,
-        cab_half_w=0.82,
-        cab_tumble=0.24,
-        cab_front_y=0.58,
-        cab_front_rake=0.68,
-        cab_rear_y=-1.78,
-        cab_rear_rake=0.82,
-        cab_plan_taper_f=0.11,
-        cab_plan_taper_r=0.13,
-        roof_crown=0.048,
-        cab_hz=0.20,
-        cab_round=0.115,
-        cab_blend=0.10,
-        full_glass_roof=True,
-        has_roof_rails=False,
-        has_running_boards=False,
-        has_spoiler=True,
-        spoiler_y=-2.02,
-        spoiler_z=0.915,
-        spoiler_half_w=0.60,
-        spoiler_half_len=0.09,
-        has_shark_fin=False,
-        fin_y=-1.20,
-        fin_z=1.36,
-        has_skid_plates=False,
-        wheel_z=0.34,
-        tire_x=0.83,
-        tire_r=0.31,
-        tire_half_len=0.115,
-        rim_x=0.90,
-        rim_r=0.22,
-        rim_half_len=0.082,
-        ws_z_min=0.90,
-        ws_z_max=1.30,
-        ws_y_min=-0.05,
-        ws_y_max=0.66,
-        rg_z_min=0.91,
-        rg_z_max=1.30,
-        rg_y_min=-1.82,
-        rg_y_max=-0.92,
-        sg_z_min=0.91,
-        sg_z_max=1.28,
-        sg_y_min=-1.35,
-        sg_y_max=0.36,
-        sr_y_min=-0.78,
-        sr_y_max=-0.02,
-        sr_half_w=0.45,
-        floating_d_pillar=False,
-        black_roof_pillars=False,
-        mirror_x=1.05,
-        mirror_y=0.28,
-        mirror_z=0.94,
-        hl_x=0.63,
-        hl_y=2.12,
-        hl_z=0.64,
-        hl_w=0.17,
-        tl_x=0.62,
-        tl_y=-2.10,
-        tl_z=0.72,
-        tl_bar_w=0.72,
-        tl_bar_y=-2.16,
-        tl_bar_z=0.725,
-        tl_bar_h=0.026,
-        brake_high_y=-1.55,
-        brake_high_z=1.24,
-        paint_rgb=(0.24, 0.014, 0.032),
-        paint_spec_pow=86.0,
-        paint_spec_gain=0.46,
-        paint_env_base=0.04,
-        paint_env_fresnel=0.22,
-        paint_diff_base=0.26,
-        paint_diff_key=0.82,
-        paint_diff_fill=0.20,
-        paint_is_satin=False,
-        paint_edge_dark=0.18,
-        gold_accents=False,
-        bright_trim_is_gold=False,
-        rim_gold_ring=False,
-        rim_is_dark=True,
-        shadow_rx_outer=0.46,
-        shadow_ry_outer=0.82,
-        shadow_rx_core=0.34,
-        shadow_ry_core=0.66,
-        shadow_tire_x=0.24,
-        shadow_tire_y=0.40,
-        shadow_core_alpha=0.52,
-        fov_chase=0.268,
-        bound_center_z=0.68,
+        glb_name="qatar_maroon.glb",
+        target_length=4.72,
+        paint_hex="#8A1538",
+        paint_metallic=0.50,
+        paint_roughness=0.17,
+        clearcoat=1.00,
+        rim_dark=True,
+        body_mat_hints=("=amdb11",),
+        glass_mat_hints=("amdb11_glass", "amdb11_rearglass"),
+        rim_mat_hints=("amdb11_wheel_grey",),
+        taillight_mat_hints=("amdb11_taillight", "amdb11_signal_r", "amdb11_chmsl"),
+        headlight_mat_hints=("amdb11_headlight", "amdb11_runninglight", "amdb11_highbeam"),
+        yaw_offset_deg=0.0,
+        cam_scale=1.00,
     ),
-
-    # 4. Desert Gold Luxury 4x4 SUV (Range Rover Velar / Vogue floating-roof silhouette)
-    "desert_gold": VehicleSpec(
+    "desert_gold": GlbVehicleConfig(
         key="desert_gold",
         display_name="Desert Gold",
-        archetype="suv_sleek",
-        body_half_w=0.98,
-        body_half_len=2.10,
-        body_z_bot=0.27,
-        body_z_top=1.08,
-        front_lift=0.10,
-        rear_lift=0.11,
-        plan_curve_4=0.17,
-        nose_taper=0.17,
-        rear_taper=0.15,
-        side_barrel=0.05,
-        upper_tumble=0.075,
-        door_sculpt=0.025,
-        hood_start_y=0.72,
-        hood_drop=0.16,
-        hood_crown=0.04,
-        hood_valley_depth=0.018,
-        rear_shoulder_drop=0.06,
-        hull_round=0.16,
-        axle_front_y=1.34,
-        axle_rear_y=1.31,
-        fender_x=0.85,
-        fender_z=0.42,
-        fender_r=0.48,
-        fender_half_len=0.13,
-        rear_haunch_flare=0.025,
-        cab_base_z=1.01,
-        cab_height=0.68,
-        cab_half_w=0.89,
-        cab_tumble=0.21,
-        cab_front_y=0.94,
-        cab_front_rake=0.62,
-        cab_rear_y=-1.96,
-        cab_rear_rake=0.46,
-        cab_plan_taper_f=0.085,
-        cab_plan_taper_r=0.095,
-        roof_crown=0.040,
-        cab_hz=0.28,
-        cab_round=0.115,
-        cab_blend=0.085,
-        full_glass_roof=False,
-        has_roof_rails=True,
-        has_running_boards=True,
-        has_spoiler=True,
-        spoiler_y=-1.78,
-        spoiler_z=1.67,
-        spoiler_half_w=0.60,
-        spoiler_half_len=0.14,
-        has_shark_fin=True,
-        fin_y=-1.34,
-        fin_z=1.74,
-        has_skid_plates=True,
-        wheel_z=0.395,
-        tire_x=0.835,
-        tire_r=0.35,
-        tire_half_len=0.115,
-        rim_x=0.905,
-        rim_r=0.245,
-        rim_half_len=0.085,
-        ws_z_min=1.08,
-        ws_z_max=1.62,
-        ws_y_min=0.22,
-        ws_y_max=1.00,
-        rg_z_min=1.12,
-        rg_z_max=1.60,
-        rg_y_min=-2.08,
-        rg_y_max=-1.48,
-        sg_z_min=1.09,
-        sg_z_max=1.59,
-        sg_y_min=-1.72,
-        sg_y_max=0.58,
-        sr_y_min=-0.95,
-        sr_y_max=0.22,
-        sr_half_w=0.52,
-        floating_d_pillar=False,
-        black_roof_pillars=True,
-        mirror_x=1.06,
-        mirror_y=0.46,
-        mirror_z=1.11,
-        hl_x=0.64,
-        hl_y=2.14,
-        hl_z=0.84,
-        hl_w=0.17,
-        tl_x=0.62,
-        tl_y=-2.09,
-        tl_z=0.89,
-        tl_bar_w=0.72,
-        tl_bar_y=-2.15,
-        tl_bar_z=0.895,
-        tl_bar_h=0.025,
-        brake_high_y=-1.90,
-        brake_high_z=1.675,
-        paint_rgb=(0.40, 0.28, 0.13),
-        paint_spec_pow=70.0,
-        paint_spec_gain=0.48,
-        paint_env_base=0.05,
-        paint_env_fresnel=0.22,
-        paint_diff_base=0.30,
-        paint_diff_key=0.76,
-        paint_diff_fill=0.22,
-        paint_is_satin=False,
-        paint_edge_dark=0.18,
-        gold_accents=False,
-        bright_trim_is_gold=False,
-        rim_gold_ring=False,
-        rim_is_dark=False,
-        shadow_rx_outer=0.46,
-        shadow_ry_outer=0.82,
-        shadow_rx_core=0.34,
-        shadow_ry_core=0.66,
-        shadow_tire_x=0.25,
-        shadow_tire_y=0.39,
-        shadow_core_alpha=0.52,
-        bound_center_z=0.85,
+        glb_name="desert_gold.glb",
+        target_length=4.80,
+        paint_hex="#C8AE7D",
+        paint_metallic=0.46,
+        paint_roughness=0.19,
+        clearcoat=0.95,
+        body_mat_hints=("metallic",),
+        glass_mat_hints=("translucent",),
+        yaw_offset_deg=180.0,
+        cam_scale=1.00,
     ),
-
-    # 5. Apex GT Orange Supercar (ultra-low wide GT with teardrop cabin & sculpted hood)
-    "apex_gt": VehicleSpec(
+    "apex_gt": GlbVehicleConfig(
         key="apex_gt",
         display_name="Apex GT",
-        archetype="supercar",
-        body_half_w=1.01,
-        body_half_len=2.14,
-        body_z_bot=0.15,
-        body_z_top=0.84,
-        front_lift=0.04,
-        rear_lift=0.06,
-        plan_curve_4=0.20,
-        nose_taper=0.26,
-        rear_taper=0.17,
-        side_barrel=0.065,
-        upper_tumble=0.095,
-        door_sculpt=0.068,
-        hood_start_y=0.32,
-        hood_drop=0.26,
-        hood_crown=0.06,
-        hood_valley_depth=0.040,
-        rear_shoulder_drop=0.055,
-        hull_round=0.145,
-        axle_front_y=1.36,
-        axle_rear_y=1.32,
-        fender_x=0.87,
-        fender_z=0.35,
-        fender_r=0.44,
-        fender_half_len=0.135,
-        rear_haunch_flare=0.095,
-        cab_base_z=0.79,
-        cab_height=0.44,
-        cab_half_w=0.77,
-        cab_tumble=0.25,
-        cab_front_y=0.54,
-        cab_front_rake=0.70,
-        cab_rear_y=-1.72,
-        cab_rear_rake=0.86,
-        cab_plan_taper_f=0.14,
-        cab_plan_taper_r=0.16,
-        roof_crown=0.048,
-        cab_hz=0.18,
-        cab_round=0.115,
-        cab_blend=0.105,
-        full_glass_roof=False,
-        has_roof_rails=False,
-        has_running_boards=False,
-        has_spoiler=True,
-        spoiler_y=-2.05,
-        spoiler_z=0.86,
-        spoiler_half_w=0.66,
-        spoiler_half_len=0.10,
-        has_shark_fin=False,
-        fin_y=-1.20,
-        fin_z=1.26,
-        has_skid_plates=False,
-        wheel_z=0.33,
-        tire_x=0.86,
-        tire_r=0.31,
-        tire_half_len=0.12,
-        rim_x=0.935,
-        rim_r=0.22,
-        rim_half_len=0.084,
-        ws_z_min=0.84,
-        ws_z_max=1.20,
-        ws_y_min=-0.08,
-        ws_y_max=0.60,
-        rg_z_min=0.84,
-        rg_z_max=1.20,
-        rg_y_min=-1.78,
-        rg_y_max=-0.88,
-        sg_z_min=0.84,
-        sg_z_max=1.18,
-        sg_y_min=-1.28,
-        sg_y_max=0.30,
-        sr_y_min=-0.78,
-        sr_y_max=-0.10,
-        sr_half_w=0.38,
-        floating_d_pillar=False,
-        black_roof_pillars=False,
-        mirror_x=1.08,
-        mirror_y=0.25,
-        mirror_z=0.88,
-        hl_x=0.66,
-        hl_y=2.12,
-        hl_z=0.59,
-        hl_w=0.17,
-        tl_x=0.64,
-        tl_y=-2.10,
-        tl_z=0.67,
-        tl_bar_w=0.76,
-        tl_bar_y=-2.18,
-        tl_bar_z=0.675,
-        tl_bar_h=0.025,
-        brake_high_y=-1.55,
-        brake_high_z=1.16,
-        paint_rgb=(0.68, 0.11, 0.012),
-        paint_spec_pow=82.0,
-        paint_spec_gain=0.52,
-        paint_env_base=0.04,
-        paint_env_fresnel=0.22,
-        paint_diff_base=0.28,
-        paint_diff_key=0.80,
-        paint_diff_fill=0.22,
-        paint_is_satin=False,
-        paint_edge_dark=0.18,
-        gold_accents=False,
-        bright_trim_is_gold=False,
-        rim_gold_ring=False,
-        rim_is_dark=True,
-        shadow_rx_outer=0.47,
-        shadow_ry_outer=0.82,
-        shadow_rx_core=0.35,
-        shadow_ry_core=0.66,
-        shadow_tire_x=0.25,
-        shadow_tire_y=0.40,
-        shadow_core_alpha=0.52,
-        fov_chase=0.268,
-        bound_center_z=0.64,
+        glb_name="apex_gt.glb",
+        target_length=4.62,
+        paint_hex="#E86A17",
+        paint_metallic=0.46,
+        paint_roughness=0.17,
+        clearcoat=1.00,
+        rim_dark=True,
+        body_mat_hints=("oempaint",),
+        glass_mat_hints=("glassmtl",),
+        rim_mat_hints=("wheel1a", "wheel2a"),
+        taillight_mat_hints=("glassred",),
+        yaw_offset_deg=0.0,
+        cam_scale=1.02,
     ),
-
-    # 6. Stealth Gold Performance SUV (satin obsidian black + warm brushed gold accents!)
-    "stealth_gold": VehicleSpec(
+    "stealth_gold": GlbVehicleConfig(
         key="stealth_gold",
         display_name="Stealth Gold",
-        archetype="suv_perf",
-        body_half_w=1.01,
-        body_half_len=2.14,
-        body_z_bot=0.24,
-        body_z_top=1.06,
-        front_lift=0.09,
-        rear_lift=0.10,
-        plan_curve_4=0.18,
-        nose_taper=0.19,
-        rear_taper=0.15,
-        side_barrel=0.055,
-        upper_tumble=0.085,
-        door_sculpt=0.042,
-        hood_start_y=0.66,
-        hood_drop=0.20,
-        hood_crown=0.048,
-        hood_valley_depth=0.036,
-        rear_shoulder_drop=0.06,
-        hull_round=0.155,
-        axle_front_y=1.35,
-        axle_rear_y=1.32,
-        fender_x=0.87,
-        fender_z=0.40,
-        fender_r=0.475,
-        fender_half_len=0.135,
-        rear_haunch_flare=0.055,
-        cab_base_z=0.99,
-        cab_height=0.62,
-        cab_half_w=0.88,
-        cab_tumble=0.23,
-        cab_front_y=0.88,
-        cab_front_rake=0.68,
-        cab_rear_y=-1.92,
-        cab_rear_rake=0.58,
-        cab_plan_taper_f=0.095,
-        cab_plan_taper_r=0.11,
-        roof_crown=0.042,
-        cab_hz=0.26,
-        cab_round=0.115,
-        cab_blend=0.09,
-        full_glass_roof=False,
-        has_roof_rails=True,
-        has_running_boards=True,
-        has_spoiler=True,
-        spoiler_y=-1.74,
-        spoiler_z=1.59,
-        spoiler_half_w=0.62,
-        spoiler_half_len=0.14,
-        has_shark_fin=True,
-        fin_y=-1.28,
-        fin_z=1.66,
-        has_skid_plates=True,
-        wheel_z=0.38,
-        tire_x=0.86,
-        tire_r=0.34,
-        tire_half_len=0.12,
-        rim_x=0.93,
-        rim_r=0.24,
-        rim_half_len=0.085,
-        ws_z_min=1.06,
-        ws_z_max=1.55,
-        ws_y_min=0.16,
-        ws_y_max=0.94,
-        rg_z_min=1.09,
-        rg_z_max=1.53,
-        rg_y_min=-2.04,
-        rg_y_max=-1.38,
-        sg_z_min=1.07,
-        sg_z_max=1.52,
-        sg_y_min=-1.65,
-        sg_y_max=0.52,
-        sr_y_min=-0.92,
-        sr_y_max=0.18,
-        sr_half_w=0.50,
-        floating_d_pillar=False,
-        black_roof_pillars=True,
-        mirror_x=1.08,
-        mirror_y=0.42,
-        mirror_z=1.08,
-        hl_x=0.66,
-        hl_y=2.16,
-        hl_z=0.80,
-        hl_w=0.17,
-        tl_x=0.64,
-        tl_y=-2.12,
-        tl_z=0.85,
-        tl_bar_w=0.74,
-        tl_bar_y=-2.18,
-        tl_bar_z=0.855,
-        tl_bar_h=0.026,
-        brake_high_y=-1.86,
-        brake_high_z=1.60,
-        paint_rgb=(0.018, 0.022, 0.024),
-        paint_spec_pow=36.0,
-        paint_spec_gain=0.22,
-        paint_env_base=0.035,
-        paint_env_fresnel=0.18,
-        paint_diff_base=0.24,
-        paint_diff_key=0.62,
-        paint_diff_fill=0.24,
+        glb_name="stealth_gold.glb",
+        target_length=4.80,
+        paint_hex="#1A1D1F",
+        paint_metallic=0.30,
+        paint_roughness=0.34,
+        clearcoat=0.45,
         paint_is_satin=True,
-        paint_edge_dark=0.10,
-        gold_accents=True,
-        bright_trim_is_gold=True,
-        rim_gold_ring=True,
-        rim_is_dark=True,
-        shadow_rx_outer=0.47,
-        shadow_ry_outer=0.83,
-        shadow_rx_core=0.35,
-        shadow_ry_core=0.67,
-        shadow_tire_x=0.25,
-        shadow_tire_y=0.40,
-        shadow_core_alpha=0.54,
-        bound_center_z=0.82,
+        gold_accent_hex="#E5BC54",
+        rim_dark=True,
+        body_mat_hints=("=body",),
+        glass_mat_hints=("=glass",),
+        rim_mat_hints=("wheellight",),
+        yaw_offset_deg=180.0,
+        cam_scale=1.00,
     ),
 }
 
 
 # ---------------------------------------------------------------------------
-# Vectorized SDF primitives & smooth boolean operators
+# OpenGL 3.3 Core PBR Clearcoat Shader
 # ---------------------------------------------------------------------------
 
-def smin(a: np.ndarray, b: np.ndarray, k: float) -> np.ndarray:
-    h = np.clip(0.5 + 0.5 * (b - a) / k, 0.0, 1.0)
-    return b * (1.0 - h) + a * h - k * h * (1.0 - h)
-
-
-def smax(a: np.ndarray, b: np.ndarray, k: float) -> np.ndarray:
-    return -smin(-a, -b, k)
-
-
-def sd_round_box(
-    px: np.ndarray,
-    py: np.ndarray,
-    pz: np.ndarray,
-    bx: float | np.ndarray,
-    by: float | np.ndarray,
-    bz: float | np.ndarray,
-    r: float,
-) -> np.ndarray:
-    qx = np.abs(px) - bx
-    qy = np.abs(py) - by
-    qz = np.abs(pz) - bz
-    outside = np.sqrt(
-        np.maximum(qx, 0.0) ** 2
-        + np.maximum(qy, 0.0) ** 2
-        + np.maximum(qz, 0.0) ** 2
-    )
-    inside = np.minimum(np.maximum(qx, np.maximum(qy, qz)), 0.0)
-    return outside + inside - r
-
-
-def sd_cylinder_x(
-    px: np.ndarray,
-    py: np.ndarray,
-    pz: np.ndarray,
-    radius: float,
-    half_len: float,
-    r: float = 0.0,
-) -> np.ndarray:
-    dx = np.abs(px) - half_len
-    dr = np.sqrt(py * py + pz * pz) - radius
-    outside = np.sqrt(np.maximum(dx, 0.0) ** 2 + np.maximum(dr, 0.0) ** 2)
-    inside = np.minimum(np.maximum(dx, dr), 0.0)
-    return outside + inside - r
-
-
-def evaluate_vehicle_sdf(
-    px: np.ndarray,
-    py: np.ndarray,
-    pz: np.ndarray,
-    spec: VehicleSpec,
-    need_material: bool = False,
-) -> Tuple[np.ndarray, np.ndarray | None]:
-    ax = np.abs(px)
-
-    # --- 1. Curved Sculpted Lower Body Hull ---
-    y_norm = np.clip(py / (spec.body_half_len + 0.16), -1.2, 1.2)
-    plan_curve = (
-        (y_norm ** 4) * spec.plan_curve_4
-        + np.clip((py - (spec.body_half_len - 0.77)) / 0.95, 0.0, 1.0) ** 2.2 * spec.nose_taper
-    )
-    rear_curve = np.clip((-py - (spec.body_half_len - 0.57)) / 0.78, 0.0, 1.0) ** 2.2 * spec.rear_taper
-
-    side_mid_z = 0.5 * (spec.body_z_bot + spec.body_z_top)
-    side_span_z = max(0.35, spec.body_z_top - spec.body_z_bot)
-    side_barrel = ((pz - side_mid_z) / (side_span_z * 0.7)) ** 2 * spec.side_barrel
-    upper_tumble = np.clip((pz - (spec.body_z_top - 0.28)) / 0.40, 0.0, 1.0) * spec.upper_tumble
-    door_sculpt = (
-        np.exp(-((pz - (spec.body_z_bot + side_span_z * 0.34)) / 0.15) ** 2)
-        * np.exp(-((py + 0.02) / 0.90) ** 2)
-        * spec.door_sculpt
-    )
-
-    # Muscular rear haunch flare for coupes/supercars/perf SUVs
-    rear_haunch = 0.0
-    if spec.rear_haunch_flare > 0.0:
-        rear_haunch = (
-            spec.rear_haunch_flare
-            * np.exp(-((py + spec.axle_rear_y - 0.08) / 0.62) ** 2)
-            * np.exp(-((pz - (spec.body_z_bot + side_span_z * 0.58)) / 0.30) ** 2)
-        )
-
-    hood_drop = (
-        np.clip((py - spec.hood_start_y) / max(0.8, spec.body_half_len + 0.18 - spec.hood_start_y), 0.0, 1.0) ** 1.45
-        * spec.hood_drop
-    )
-    hood_crown = (
-        (1.0 - np.clip(ax / (spec.body_half_w - 0.11), 0.0, 1.0) ** 2.2)
-        * spec.hood_crown
-        * np.clip((py - (spec.hood_start_y - 0.05)) / 0.4, 0.0, 1.0)
-    )
-    hood_valley = (
-        np.exp(-(ax / 0.21) ** 2)
-        * np.clip((py - (spec.hood_start_y + 0.12)) / 0.40, 0.0, 1.0)
-        * np.clip((spec.body_half_len - 0.02 - py) / 0.32, 0.0, 1.0)
-        * spec.hood_valley_depth
-    )
-    rear_shoulder = np.clip((-py - (spec.body_half_len - 0.24)) / 0.44, 0.0, 1.0) ** 2 * spec.rear_shoulder_drop
-
-    bumper_bow_f = (ax ** 2) * 0.14 * np.clip((py - 1.35) / 0.8, 0.0, 1.0)
-    bumper_bow_r = (ax ** 2) * 0.12 * np.clip((-py - 1.35) / 0.8, 0.0, 1.0)
-    y_eff = py + bumper_bow_f - bumper_bow_r
-
-    body_half_w = spec.body_half_w - plan_curve - rear_curve - side_barrel - upper_tumble - door_sculpt + rear_haunch
-    body_z_top = spec.body_z_top - hood_drop + hood_crown - hood_valley - rear_shoulder
-    # Clean flat horizontal rear lower edge (no hanging painted fangs!) so both dark rubber
-    # rear tires stand unmistakably 8-10px tall below the rear bumper corners at yaw=0.
-    rear_bumper_lift = np.clip((-py - (spec.axle_rear_y + 0.10)) / 0.48, 0.0, 1.0)
-    rear_target_bot = max(spec.body_z_bot + 0.24, spec.wheel_z + 0.14)
-    rear_extra_lift = max(0.16, rear_target_bot - spec.body_z_bot)
-    body_z_bot = (
-        spec.body_z_bot
-        + np.clip((py - (spec.body_half_len - 0.40)) / 0.56, 0.0, 1.0) ** 1.4 * spec.front_lift
-        + (rear_bumper_lift ** 1.15) * rear_extra_lift
-    )
-
-    body_cz = 0.5 * (body_z_top + body_z_bot)
-    body_hz = np.maximum(0.5 * (body_z_top - body_z_bot) - spec.hull_round + 0.02, 0.055)
-    d_lower = sd_round_box(
-        px,
-        y_eff,
-        pz - body_cz,
-        np.maximum(body_half_w - spec.hull_round, 0.14),
-        spec.body_half_len,
-        body_hz,
-        spec.hull_round,
-    )
-
-    # Flush, organically sculpted wheel-arch haunches (never protruding awkwardly)
-    d_fender_f = sd_cylinder_x(ax - spec.fender_x, py - spec.axle_front_y, pz - spec.fender_z, spec.fender_r, spec.fender_half_len, 0.05)
-    d_fender_r = sd_cylinder_x(
-        ax - (spec.fender_x + spec.rear_haunch_flare * 0.35),
-        py + spec.axle_rear_y,
-        pz - spec.fender_z,
-        spec.fender_r + spec.rear_haunch_flare * 0.08,
-        spec.fender_half_len,
-        0.05,
-    )
-    # Clip wheel-arch haunches cleanly above lower bumper line so no painted fangs hang beside the tires
-    d_fenders = np.maximum(np.minimum(d_fender_f, d_fender_r), (body_z_bot + 0.03) - pz)
-    d_lower = smin(d_lower, d_fenders, 0.085)
-
-    # --- 2. Sleek Curved Greenhouse / Cabin ---
-    cab_h = np.clip((pz - spec.cab_base_z) / spec.cab_height, 0.0, 1.0)
-    cab_plan_taper = (
-        np.clip((py - 0.35) / 0.85, 0.0, 1.0) ** 2 * spec.cab_plan_taper_f
-        + np.clip((-py - 1.35) / 0.78, 0.0, 1.0) ** 2 * spec.cab_plan_taper_r
-    )
-    cab_half_w = spec.cab_half_w - spec.cab_tumble * (cab_h ** 1.12) - cab_plan_taper
-    cab_front_y = spec.cab_front_y - spec.cab_front_rake * (cab_h ** 1.02)
-    cab_rear_y = spec.cab_rear_y + spec.cab_rear_rake * (cab_h ** 1.18)
-    cab_cy = 0.5 * (cab_front_y + cab_rear_y)
-    cab_hy = np.maximum(0.5 * (cab_front_y - cab_rear_y) - spec.cab_round + 0.005, 0.10)
-    roof_crown = (1.0 - np.clip(ax / max(0.35, spec.cab_half_w - 0.18), 0.0, 1.0) ** 2) * spec.roof_crown
-    cab_cz = spec.cab_base_z + spec.cab_height * 0.46 + roof_crown * 0.55
-
-    d_cabin = sd_round_box(
-        px,
-        py - cab_cy,
-        pz - cab_cz,
-        np.maximum(cab_half_w - spec.cab_round, 0.10),
-        cab_hy,
-        spec.cab_hz,
-        spec.cab_round,
-    )
-
-    if spec.has_spoiler:
-        d_spoiler = sd_round_box(
-            px,
-            py - spec.spoiler_y,
-            pz - spec.spoiler_z,
-            spec.spoiler_half_w,
-            spec.spoiler_half_len,
-            0.020,
-            0.024,
-        )
-        d_cabin = smin(d_cabin, d_spoiler, 0.042)
-
-    d_body = smin(d_lower, d_cabin, spec.cab_blend)
-
-    # --- 3. Carve Recessed Wheel Wells ---
-    d_well_f = sd_cylinder_x(ax - spec.fender_x, py - spec.axle_front_y, pz - spec.wheel_z, spec.tire_r + 0.095, 0.24, 0.028)
-    d_well_r = sd_cylinder_x(ax - spec.fender_x, py + spec.axle_rear_y, pz - spec.wheel_z, spec.tire_r + 0.095, 0.24, 0.028)
-    d_wells = np.minimum(d_well_f, d_well_r)
-    d_body = smax(d_body, -d_wells, 0.025)
-
-    # --- 4. Trim, Running Boards, Roof Rails, Skid Plates ---
-    cladding_r_out = spec.tire_r + 0.128
-    cladding_r_in = spec.tire_r + 0.088
-    d_cladding_f = np.maximum(
-        sd_cylinder_x(ax - (spec.fender_x + 0.025), py - spec.axle_front_y, pz - spec.wheel_z, cladding_r_out, 0.09, 0.016),
-        -sd_cylinder_x(ax - (spec.fender_x + 0.025), py - spec.axle_front_y, pz - spec.wheel_z, cladding_r_in, 0.18, 0.01),
-    )
-    d_cladding_r = np.maximum(
-        sd_cylinder_x(ax - (spec.fender_x + 0.025), py + spec.axle_rear_y, pz - spec.wheel_z, cladding_r_out, 0.09, 0.016),
-        -sd_cylinder_x(ax - (spec.fender_x + 0.025), py + spec.axle_rear_y, pz - spec.wheel_z, cladding_r_in, 0.18, 0.01),
-    )
-    d_dark_trim = np.maximum(np.minimum(d_cladding_f, d_cladding_r), (spec.body_z_bot + 0.05) - pz)
-
-    if spec.has_running_boards:
-        d_steps = sd_round_box(ax - (spec.body_half_w - 0.05), py, pz - spec.body_z_bot, 0.082, 0.80, 0.026, 0.018)
-        d_dark_trim = np.minimum(d_dark_trim, d_steps)
-
-    # Side mirrors
-    d_mirror_cap = sd_round_box(ax - spec.mirror_x, py - spec.mirror_y, pz - spec.mirror_z, 0.082, 0.052, 0.042, 0.036)
-    d_mirror_stalk = sd_round_box(ax - (spec.mirror_x - 0.11), py - (spec.mirror_y + 0.01), pz - (spec.mirror_z - 0.04), 0.068, 0.024, 0.018, 0.012)
-    d_body = smin(d_body, d_mirror_cap, 0.015)
-    d_dark_trim = np.minimum(d_dark_trim, d_mirror_stalk)
-
-    # Roof rails (gold accent on stealth_gold!)
-    d_rails = np.full_like(px, 1e3)
-    if spec.has_roof_rails:
-        rail_z = spec.cab_base_z + spec.cab_height + 0.015
-        d_rails = sd_round_box(ax - (spec.cab_half_w - 0.31), py + 0.50, pz - rail_z, 0.020, 0.90, 0.020, 0.014)
-        if not spec.gold_accents:
-            d_dark_trim = np.minimum(d_dark_trim, d_rails)
-
-    if spec.has_shark_fin:
-        d_fin = sd_round_box(px, py - spec.fin_y, pz - spec.fin_z, 0.018, 0.072, 0.034, 0.014)
-        d_body = smin(d_body, d_fin, 0.014)
-
-    # Skid plates (rear lifted slightly to harmonize with the sculpted departure-angle tuck)
-    d_skid = np.full_like(px, 1e3)
-    if spec.has_skid_plates:
-        d_skid_f = sd_round_box(px, py - (spec.body_half_len + 0.06), pz - (spec.body_z_bot + 0.07), 0.48, 0.08, 0.072, 0.030)
-        d_skid_r = sd_round_box(px, py + (spec.body_half_len + 0.02), pz - (spec.body_z_bot + 0.16), 0.46, 0.07, 0.062, 0.026)
-        d_skid = np.minimum(d_skid_f, d_skid_r)
-
-    # --- 5. Symmetrically Tucked 3D Wheels & Flush Alloy Rims ---
-    # Rear tires get a realistic wide rubber tread strictly inward (outer sidewall unchanged)
-    # so both dark tires read unmistakably from the straight-rear chase camera without poking out.
-    d_tire_f = sd_cylinder_x(ax - spec.tire_x, py - spec.axle_front_y, pz - spec.wheel_z, spec.tire_r, spec.tire_half_len, 0.044)
-    rear_tread_extra = 0.065
-    d_tire_r = sd_cylinder_x(
-        ax - (spec.tire_x - rear_tread_extra),
-        py + spec.axle_rear_y,
-        pz - spec.wheel_z,
-        spec.tire_r,
-        spec.tire_half_len + rear_tread_extra,
-        0.044,
-    )
-    d_tires = np.minimum(d_tire_f, d_tire_r)
-
-    d_rim_f = sd_cylinder_x(ax - spec.rim_x, py - spec.axle_front_y, pz - spec.wheel_z, spec.rim_r, spec.rim_half_len, 0.012)
-    d_rim_r = sd_cylinder_x(ax - spec.rim_x, py + spec.axle_rear_y, pz - spec.wheel_z, spec.rim_r, spec.rim_half_len, 0.012)
-    d_rims = np.minimum(d_rim_f, d_rim_r)
-
-    # Flush front grille, headlights & wrap-around rear taillights (never protruding outside body like ears!)
-    grille_z = spec.hl_z - 0.13
-    d_grille = sd_round_box(px, py - (spec.hl_y + 0.04), pz - grille_z, 0.48, 0.05, 0.15 if spec.archetype.startswith("suv") else 0.10, 0.028)
-    d_hl_bezel = sd_round_box(ax - spec.hl_x, py - (spec.hl_y - 0.04), pz - spec.hl_z, spec.hl_w + 0.04, 0.085, 0.062, 0.022)
-    d_headlights = sd_round_box(ax - spec.hl_x, py - spec.hl_y, pz - spec.hl_z, spec.hl_w, 0.058, 0.032, 0.015)
-
-    # Recessed flush taillights constrained to the curved body shell (zero floating red tabs!)
-    d_tl_housing = np.maximum(
-        sd_round_box(ax - (spec.tl_x - 0.04), py - spec.tl_y, pz - spec.tl_z, 0.22, 0.095, 0.056, 0.020),
-        d_body - 0.008,
-    )
-    d_tl_bar = np.maximum(
-        sd_round_box(px, py - spec.tl_bar_y, pz - spec.tl_bar_z, spec.tl_bar_w - 0.06, 0.048, spec.tl_bar_h, 0.010),
-        d_body - 0.008,
-    )
-    d_brake_high = sd_round_box(px, py - spec.brake_high_y, pz - spec.brake_high_z, 0.19, 0.024, 0.013, 0.007)
-    d_taillights = np.minimum(d_tl_bar, d_brake_high)
-
-    d_dark_trim = np.minimum(d_dark_trim, np.minimum(d_grille, d_hl_bezel))
-
-    d_all = np.minimum(d_body, d_tires)
-    d_all = np.minimum(d_all, d_rims)
-    d_all = np.minimum(d_all, d_dark_trim)
-    if spec.gold_accents and spec.has_roof_rails:
-        d_all = np.minimum(d_all, d_rails)
-    if spec.has_skid_plates:
-        d_all = np.minimum(d_all, d_skid)
-    d_all = np.minimum(d_all, d_tl_housing)
-    d_all = np.minimum(d_all, d_headlights)
-    d_all = np.minimum(d_all, d_taillights)
-
-    if not need_material:
-        return d_all, None
-
-    # --- Material Assignment ---
-    mat = np.full(px.shape, MAT_PAINT, dtype=np.int32)
-
-    mat = np.where(d_tires <= d_all + 1e-4, MAT_TIRE, mat)
-    mat = np.where((d_rims <= d_all + 0.003) & (ax > (spec.rim_x - 0.01)), MAT_ALLOY, mat)
-    mat = np.where(d_dark_trim <= d_all + 1e-4, MAT_TRIM_DARK, mat)
-
-    if spec.has_skid_plates:
-        mat = np.where(d_skid <= d_all + 1e-4, MAT_GOLD_ACCENT if spec.gold_accents else MAT_SKID, mat)
-
-    if spec.gold_accents and spec.has_roof_rails:
-        mat = np.where(d_rails <= d_all + 0.002, MAT_GOLD_ACCENT, mat)
-
-    # Horizontal grille slats
-    in_grille = (
-        (d_grille <= d_all + 0.018)
-        & (py > spec.hl_y - 0.05)
-        & (ax < 0.44)
-        & (pz > grille_z - 0.12)
-        & (pz < grille_z + 0.12)
-    )
-    slat_wave = np.sin((pz - (grille_z - 0.12)) * 56.0)
-    mat = np.where(in_grille & (slat_wave > 0.30), MAT_GOLD_ACCENT if spec.bright_trim_is_gold else MAT_CHROME, mat)
-
-    # Taillight housing & LED signature
-    is_tl_h = d_tl_housing <= d_all + 0.006
-    mat = np.where(is_tl_h, MAT_TAIL_HOUSING, mat)
-    is_tl = (d_taillights <= d_all + 0.008) | (is_tl_h & (np.abs(pz - spec.tl_bar_z) < spec.tl_bar_h * 0.96))
-    mat = np.where(is_tl, MAT_TAILLIGHT, mat)
-
-    # Headlights
-    mat = np.where(d_headlights <= d_all + 0.010, MAT_HEADLIGHT, mat)
-
-    # --- Deep Tinted Automotive Glass ---
-    on_body = mat == MAT_PAINT
-
-    in_windshield = (
-        on_body
-        & (pz > spec.ws_z_min)
-        & (pz < spec.ws_z_max)
-        & (py > spec.ws_y_min)
-        & (py < spec.ws_y_max)
-        & (ax < cab_half_w - 0.070)
-    )
-    in_rear_glass = (
-        on_body
-        & (pz > spec.rg_z_min)
-        & (pz < spec.rg_z_max)
-        & (py > spec.rg_y_min)
-        & (py < spec.rg_y_max)
-        & (ax < cab_half_w - 0.085)
-    )
-    in_side_glass = (
-        on_body
-        & (pz > spec.sg_z_min)
-        & (pz < spec.sg_z_max)
-        & (py > spec.sg_y_min)
-        & (py < spec.sg_y_max)
-        & (ax > cab_half_w - 0.165)
-    )
-    if spec.floating_d_pillar:
-        d_pillar = (py < spec.sg_y_min + 0.12) & (pz < spec.sg_z_min + 0.33)
-        in_side_glass = in_side_glass & (~d_pillar)
-
-    roof_z_thresh = spec.cab_base_z + spec.cab_height - 0.085
-    in_sunroof = (
-        on_body
-        & (pz > roof_z_thresh)
-        & (ax < spec.sr_half_w)
-        & (py > spec.sr_y_min)
-        & (py < spec.sr_y_max)
-    )
-    if spec.full_glass_roof:
-        in_full_roof = (
-            on_body
-            & (pz > roof_z_thresh - 0.02)
-            & (ax < spec.sr_half_w + 0.04)
-            & (py > spec.rg_y_max - 0.15)
-            & (py < spec.ws_y_min + 0.18)
-        )
-        in_sunroof = in_sunroof | in_full_roof
-
-    is_glass = in_windshield | in_rear_glass | in_side_glass | in_sunroof
-    mat = np.where(is_glass, MAT_GLASS, mat)
-
-    # B & C pillars
-    in_pillar = in_side_glass & (
-        ((py > -0.22) & (py < -0.12)) | ((py > -1.04) & (py < -0.94))
-    )
-    mat = np.where(in_pillar, MAT_TRIM_DARK, mat)
-
-    # Black floating-roof pillars on sleek luxury SUVs (Range Rover style)
-    if spec.black_roof_pillars:
-        in_black_pillar = (
-            on_body
-            & (pz > spec.sg_z_min + 0.02)
-            & (pz < spec.sg_z_max + 0.03)
-            & (py > spec.rg_y_min + 0.04)
-            & (py < spec.ws_y_max - 0.04)
-            & (~is_glass)
-            & (ax > cab_half_w - 0.16)
-        )
-        mat = np.where(in_black_pillar, MAT_TRIM_DARK, mat)
-
-    # Stealth Gold beltline & subtle hood accent pinstripe
-    if spec.gold_accents:
-        in_belt_gold = (
-            (pz > spec.sg_z_min - 0.018)
-            & (pz < spec.sg_z_min + 0.016)
-            & (py > spec.sg_y_min - 0.08)
-            & (py < spec.sg_y_max + 0.08)
-            & (ax > cab_half_w - 0.13)
-        )
-        in_hood_gold = (
-            on_body
-            & (py > spec.hood_start_y + 0.10)
-            & (py < spec.body_half_len - 0.18)
-            & (np.abs(ax - 0.30) < 0.016)
-            & (pz > spec.body_z_top - 0.24)
-        )
-        mat = np.where(in_belt_gold | in_hood_gold, MAT_GOLD_ACCENT, mat)
-
-    # Rear diffuser valance & badge strip
-    in_rear_diffuser = on_body & (py < -(spec.body_half_len - 0.02)) & (pz < spec.body_z_bot + 0.20) & (ax < 0.72)
-    mat = np.where(in_rear_diffuser, MAT_TRIM_DARK, mat)
-
-    badge_z = spec.tl_bar_z - 0.085
-    in_rear_chrome = on_body & (py < -(spec.body_half_len + 0.02)) & (pz > badge_z - 0.02) & (pz < badge_z + 0.02) & (ax < 0.40)
-    mat = np.where(in_rear_chrome, MAT_GOLD_ACCENT if spec.bright_trim_is_gold else MAT_CHROME, mat)
-
-    plate_z = spec.tl_bar_z - 0.22
-    in_plate = on_body & (py < -(spec.body_half_len + 0.02)) & (pz > plate_z - 0.08) & (pz < plate_z + 0.08) & (ax < 0.24)
-    mat = np.where(in_plate, MAT_SKID, mat)
-
-    return d_all, mat
-
-
-def estimate_normals(
-    px: np.ndarray, py: np.ndarray, pz: np.ndarray, spec: VehicleSpec
-) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
-    eps = 0.0030
-    d1, _ = evaluate_vehicle_sdf(px + eps, py - eps, pz - eps, spec)
-    d2, _ = evaluate_vehicle_sdf(px - eps, py - eps, pz + eps, spec)
-    d3, _ = evaluate_vehicle_sdf(px - eps, py + eps, pz - eps, spec)
-    d4, _ = evaluate_vehicle_sdf(px + eps, py + eps, pz + eps, spec)
-    nx = d1 - d2 - d3 + d4
-    ny = -d1 - d2 + d3 + d4
-    nz = -d1 + d2 - d3 + d4
-    inv = 1.0 / np.maximum(np.sqrt(nx * nx + ny * ny + nz * nz), 1e-8)
-    return nx * inv, ny * inv, nz * inv
-
-
-def compute_ao(
-    px: np.ndarray, py: np.ndarray, pz: np.ndarray,
-    nx: np.ndarray, ny: np.ndarray, nz: np.ndarray,
-    spec: VehicleSpec,
-) -> np.ndarray:
-    ao = np.zeros_like(px)
-    weight = 0.52
-    for step_dist in (0.04, 0.11, 0.22, 0.38):
-        d, _ = evaluate_vehicle_sdf(
-            px + nx * step_dist,
-            py + ny * step_dist,
-            pz + nz * step_dist,
-            spec,
-        )
-        d_scene = np.minimum(d, pz + nz * step_dist)
-        ao += weight * np.maximum(0.0, step_dist - d_scene) / step_dist
-        weight *= 0.60
-    return np.clip(1.0 - 0.88 * ao, 0.20, 1.0)
-
-
-def compute_soft_shadow(
-    px: np.ndarray, py: np.ndarray, pz: np.ndarray,
-    lx: float, ly: float, lz: float,
-    spec: VehicleSpec,
-) -> np.ndarray:
-    res = np.ones_like(px)
-    t = 0.06
-    for _ in range(14):
-        d, _ = evaluate_vehicle_sdf(px + lx * t, py + ly * t, pz + lz * t, spec)
-        res = np.minimum(res, np.clip(6.0 * d / t, 0.0, 1.0))
-        t += np.clip(d, 0.04, 0.30)
-    return np.clip(res, 0.26, 1.0)
-
-
-def sample_studio_env(rx: np.ndarray, ry: np.ndarray, rz: np.ndarray) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Flagship automotive studio cyclorama HDRI with crisp softbox & sky gradient."""
-    up = np.clip(rz, -1.0, 1.0)
-    sky_t = np.clip(up, 0.0, 1.0)
-    er = np.where(up >= 0.0, 0.34 + 0.44 * (sky_t ** 0.72), 0.06 + 0.08 * (1.0 + up))
-    eg = np.where(up >= 0.0, 0.39 + 0.45 * (sky_t ** 0.72), 0.09 + 0.10 * (1.0 + up))
-    eb = np.where(up >= 0.0, 0.46 + 0.46 * (sky_t ** 0.72), 0.11 + 0.11 * (1.0 + up))
-
-    # Crisp automotive horizon reflection line along flanks
-    horizon_strip = np.exp(-((up - 0.14) / 0.072) ** 2)
-    er += horizon_strip * 0.80
-    eg += horizon_strip * 0.85
-    eb += horizon_strip * 0.90
-
-    # Overhead studio softbox strip
-    overhead = np.exp(-((up - 0.84) / 0.19) ** 2) * np.exp(-(rx / 0.42) ** 2)
-    er += overhead * 1.20
-    eg += overhead * 1.21
-    eb += overhead * 1.18
-
-    # Warm 3/4 key softbox
-    kdot = np.maximum(rx * -0.52 + ry * 0.42 + rz * 0.74, 0.0)
-    key_box = kdot ** 18
-    er += key_box * 1.38
-    eg += key_box * 1.34
-    eb += key_box * 1.26
-
-    # Cool rim reflection
-    rdot = np.maximum(rx * 0.62 - ry * 0.48 + rz * 0.62, 0.0)
-    rim_box = rdot ** 12
-    er += rim_box * 0.72
-    eg += rim_box * 0.84
-    eb += rim_box * 0.92
-
-    return er, eg, eb
-
-
-def render_frame(
-    spec: VehicleSpec,
-    yaw_deg: float,
-    elevation_deg: float,
-    is_topdown: bool = False,
-    size: int = SPRITE_SIZE,
-    ssaa: int = DEFAULT_SSAA,
-) -> Image.Image:
-    w = size * ssaa
-    h = size * ssaa
-
-    yaw_rad = math.radians(yaw_deg)
-    elev_rad = math.radians(elevation_deg)
-    horiz = math.cos(elev_rad)
-
-    cam_dir_x = math.sin(yaw_rad) * horiz
-    cam_dir_y = -math.cos(yaw_rad) * horiz
-    cam_dir_z = math.sin(elev_rad)
-
-    if is_topdown:
-        dist = spec.cam_dist_topdown
-        fov_scale = spec.fov_topdown
-        center_px_y = 0.5 * h
-    elif elevation_deg > 50.0:
-        dist = spec.cam_dist_birdseye
-        fov_scale = spec.fov_birdseye
-        center_px_y = (GROUND_CENTER_Y_3D / float(SPRITE_SIZE)) * h
+VERTEX_SHADER = """
+#version 330 core
+in vec3 in_pos;
+in vec3 in_norm;
+in vec2 in_uv;
+
+uniform mat4 u_mvp;
+uniform mat4 u_model;
+
+out vec3 v_world_pos;
+out vec3 v_world_norm;
+out vec2 v_uv;
+
+void main() {
+    vec4 wp = u_model * vec4(in_pos, 1.0);
+    v_world_pos = wp.xyz;
+    v_world_norm = normalize(mat3(u_model) * in_norm);
+    v_uv = in_uv;
+    gl_Position = u_mvp * vec4(in_pos, 1.0);
+}
+"""
+
+FRAGMENT_SHADER = """
+#version 330 core
+in vec3 v_world_pos;
+in vec3 v_world_norm;
+in vec2 v_uv;
+
+uniform vec3 u_cam_pos;
+uniform vec3 u_cam_right;
+uniform vec3 u_cam_up;
+uniform vec3 u_cam_fwd;
+
+uniform vec4 u_base_color;      // linear RGBA
+uniform float u_metallic;
+uniform float u_roughness;
+uniform float u_clearcoat;
+uniform int u_mat_mode;         // 0=normal, 1=paint, 2=glass, 3=emissive_hl, 4=emissive_tl, 5=gold_accent, 6=tire, 7=rim
+uniform int u_has_tex;
+uniform int u_tint_tex;         // 1 = modulate texture luminance with u_base_color
+uniform float u_car_half_len;
+uniform float u_car_height;
+uniform sampler2D u_tex;
+
+out vec4 frag_color;
+
+const float PI = 3.14159265359;
+
+float ggx_d(float ndoth, float rough) {
+    float a = max(0.04, rough * rough);
+    float a2 = a * a;
+    float d = ndoth * ndoth * (a2 - 1.0) + 1.0;
+    return a2 / max(PI * d * d, 1e-5);
+}
+
+vec3 sample_studio_hdri(vec3 R) {
+    // Y-up studio automotive photography cyclorama
+    float up = clamp(R.y, -1.0, 1.0);
+    float sky_t = clamp(up, 0.0, 1.0);
+
+    vec3 col;
+    if (up >= 0.0) {
+        col = mix(vec3(0.16, 0.19, 0.23), vec3(0.54, 0.59, 0.66), pow(sky_t, 0.72));
+    } else {
+        col = mix(vec3(0.03, 0.04, 0.05), vec3(0.08, 0.09, 0.10), 1.0 + up);
+    }
+
+    // Crisp automotive horizon studio strip (creates sleek liquid reflection ribbon along flanks!)
+    float horizon = exp(-pow((up - 0.12) / 0.062, 2.0));
+    col += vec3(0.95, 1.00, 1.06) * horizon;
+
+    // Broad overhead curved softbox strip
+    float overhead = exp(-pow((up - 0.82) / 0.22, 2.0)) * exp(-pow(R.x / 0.48, 2.0));
+    col += vec3(1.38, 1.38, 1.34) * overhead;
+
+    // 3/4 warm key softbox
+    float kdot = max(dot(R, normalize(vec3(-0.48, 0.76, 0.44))), 0.0);
+    col += vec3(1.60, 1.56, 1.48) * pow(kdot, 20.0);
+
+    // Cool rim reflection
+    float rdot = max(dot(R, normalize(vec3(0.62, 0.58, -0.52))), 0.0);
+    col += vec3(0.85, 0.96, 1.08) * pow(rdot, 12.0);
+
+    return col;
+}
+
+vec3 aces_tonemap(vec3 x) {
+    x = max(x, vec3(0.0));
+    vec3 m = (x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14);
+    return pow(clamp(m, 0.0, 1.0), vec3(1.0 / 2.2));
+}
+
+void main() {
+    vec3 N = normalize(v_world_norm);
+    vec3 V = normalize(u_cam_pos - v_world_pos);
+    // Double-sided safe normal
+    if (dot(N, V) < 0.0) N = -N;
+
+    vec3 base = u_base_color.rgb;
+    float alpha = u_base_color.a;
+    if (u_has_tex == 1) {
+        vec4 t = texture(u_tex, v_uv);
+        vec3 t_lin = pow(max(t.rgb, vec3(0.0)), vec3(2.2));
+        if (u_tint_tex == 1) {
+            float lum = dot(t_lin, vec3(0.299, 0.587, 0.114));
+            // Preserve crisp headlight/taillight/window details on UV-atlas car textures while painting body!
+            float red_score = t.r - max(t.g, t.b);
+            if (red_score > 0.22 && v_world_pos.z < -u_car_half_len * 0.65) {
+                // Vivid crimson taillight baked in atlas!
+                frag_color = vec4(0.98, 0.09, 0.08, 1.0);
+                return;
+            }
+            if (lum > 0.72 && v_world_pos.z > u_car_half_len * 0.72 && v_world_pos.y > 0.25 && v_world_pos.y < u_car_height * 0.62) {
+                // Bright LED headlight baked in atlas!
+                frag_color = vec4(0.96, 0.98, 1.00, 1.0);
+                return;
+            }
+            if (lum < 0.09) {
+                // Keep dark grilles, window frames, tires dark!
+                base = t_lin * 1.1;
+            } else {
+                base = u_base_color.rgb * clamp(0.45 + 0.85 * lum, 0.35, 1.15);
+            }
+        } else {
+            // Preserve vivid crimson taillights & crisp white headlights on textured multi-part car atlases
+            float red_score = t.r - max(t.g, t.b);
+            if (red_score > 0.13 && t.r > 0.18 && v_world_pos.z < -u_car_half_len * 0.68 && v_world_pos.y > 0.35) {
+                frag_color = vec4(0.98, 0.09, 0.08, 1.0);
+                return;
+            }
+            if (u_mat_mode == 5) {
+                // Stealth Gold textured wheel+light atlas: tint bright silver rim spokes & trim to Sahl Gold!
+                float lum = dot(t_lin, vec3(0.299, 0.587, 0.114));
+                if (lum > 0.38 && v_world_pos.z > u_car_half_len * 0.72 && v_world_pos.y > 0.42) {
+                    frag_color = vec4(0.96, 0.98, 1.00, 1.0);
+                    return;
+                }
+                if (lum > 0.14 && abs(v_world_pos.x) > 0.65 && v_world_pos.y < 0.72) {
+                    // Subtle Sahl Gold alloy rim highlights!
+                    base = u_base_color.rgb * clamp(0.35 + 1.15 * lum, 0.20, 1.15);
+                } else {
+                    base = t_lin;
+                }
+            } else {
+                base = t_lin * u_base_color.rgb;
+            }
+        }
+        alpha *= t.a;
+    }
+
+    // Subtle procedural height-based undercarriage & wheel-well AO
+    float h_ao = mix(0.42, 1.0, smoothstep(0.02, 0.42, v_world_pos.y));
+    float up_ao = mix(0.62, 1.0, clamp(N.y * 0.5 + 0.5, 0.0, 1.0));
+    float ao = h_ao * up_ao;
+
+    // 3-point camera-anchored studio lighting for uniform flagship luster across all 360 deg
+    vec3 L_key = normalize(-u_cam_right * 0.44 + u_cam_up * 0.72 - u_cam_fwd * 0.54);
+    vec3 L_fill = normalize(u_cam_right * 0.72 + u_cam_up * 0.44 - u_cam_fwd * 0.54);
+    vec3 L_top = normalize(vec3(0.05, 0.98, 0.15));
+
+    float ndotl_key = max(dot(N, L_key), 0.0);
+    float ndotl_fill = max(dot(N, L_fill), 0.0);
+    float ndotl_top = max(dot(N, L_top), 0.0);
+    float ndotv = max(dot(N, V), 0.001);
+
+    vec3 H_key = normalize(L_key + V);
+    vec3 H_fill = normalize(L_fill + V);
+    float ndoth_key = max(dot(N, H_key), 0.0);
+    float ndoth_fill = max(dot(N, H_fill), 0.0);
+
+    vec3 R = reflect(-V, N);
+    vec3 env = sample_studio_hdri(R);
+
+    float fresnel = pow(1.0 - ndotv, 5.0);
+    float F0_coat = 0.04 + 0.96 * fresnel;
+
+    // --- Emissive Taillights ---
+    if (u_mat_mode == 4) {
+        frag_color = vec4(1.00, 0.08, 0.07, 1.0);
+        return;
+    }
+    // --- Emissive Headlights ---
+    if (u_mat_mode == 3) {
+        frag_color = vec4(0.96, 0.98, 1.00, 1.0);
+        return;
+    }
+    // --- Clear Light Cover Glass (Range Rover outer lamp lenses at front/rear; cabin stays dark glass!) ---
+    if (u_mat_mode == 8) {
+        if (abs(v_world_pos.z) > u_car_half_len * 0.68 && v_world_pos.y < u_car_height * 0.68) {
+            if (v_world_pos.z < 0.0) {
+                // Rear taillight outer lens -> glowing crimson LED bar!
+                frag_color = vec4(1.00, 0.10, 0.09, 0.92);
+                return;
+            }
+            float g_spec = ggx_d(ndoth_key, 0.07) * 0.06;
+            vec3 lens_col = aces_tonemap(env * (0.14 + 0.48 * fresnel) + vec3(g_spec));
+            frag_color = vec4(lens_col, 0.16 + 0.24 * fresnel);
+            return;
+        }
+    }
+
+    vec3 color_lin;
+
+    if (u_mat_mode == 2 || u_mat_mode == 8) {
+        // On Stealth Gold (Urus), the shared `glass` material also wraps the rear taillight & front headlight lenses!
+        if (u_tint_tex == 2) {
+            if (v_world_pos.z < -u_car_half_len * 0.78 && v_world_pos.y > 0.62 && v_world_pos.y < 1.16) {
+                frag_color = vec4(1.00, 0.09, 0.08, 1.0);
+                return;
+            }
+            if (v_world_pos.z > u_car_half_len * 0.78 && v_world_pos.y > 0.48 && v_world_pos.y < 0.98) {
+                frag_color = vec4(0.96, 0.98, 1.00, 1.0);
+                return;
+            }
+        }
+        // Dark-tinted luxury automotive glass with crisp diagonal sky reflection gradient
+        float sky_g = clamp(R.y * 0.70 + 0.30, 0.0, 1.0);
+        float diag = exp(-pow((R.x * 0.55 + R.z * 0.35 - R.y * 0.72 + 0.18) / 0.18, 2.0)) * 0.28;
+        float g_refl = 0.08 + 0.58 * fresnel;
+        float g_spec = ggx_d(ndoth_key, 0.07) * 0.05;
+        color_lin = vec3(0.008, 0.013, 0.020) * ao
+                  + env * g_refl * vec3(0.38, 0.46, 0.58)
+                  + vec3(0.24, 0.32, 0.42) * diag
+                  + vec3(0.018, 0.030, 0.052) * sky_g
+                  + vec3(1.0) * g_spec;
+        alpha = 1.0; // Solid dark-tinted luxury glass (no empty hollow interior gaps!)
+    } else if (u_mat_mode == 1) {
+        // Dual-lobe GGX Metallic Automotive Clearcoat Paint
+        float flop = 0.76 + 0.30 * pow(ndotv, 0.65);
+        float diff = (0.30 + 0.72 * ndotl_key + 0.22 * ndotl_fill + 0.16 * ndotl_top) * ao;
+        float spec_base = ggx_d(ndoth_key, u_roughness) * 0.13 + ggx_d(ndoth_fill, u_roughness + 0.08) * 0.04;
+        vec3 base_tint = mix(vec3(0.28), base * 1.45, u_metallic);
+
+        float coat_rough = mix(0.24, 0.09, u_clearcoat);
+        float spec_coat = ggx_d(ndoth_key, coat_rough) * 0.044 * u_clearcoat;
+        float env_w = (0.08 + 0.42 * F0_coat) * u_clearcoat * ao;
+        vec3 env_tint = mix(vec3(0.62), clamp(base * 2.2, 0.0, 1.0), 0.38);
+
+        color_lin = base * flop * diff + base_tint * spec_base + env * env_w * env_tint + vec3(spec_coat);
+    } else if (u_mat_mode == 5) {
+        // Brushed Sahl Gold Metallic Trim
+        float diff = (0.32 + 0.68 * ndotl_key + 0.22 * ndotl_fill) * ao;
+        color_lin = base * diff + env * base * (0.45 + 0.35 * fresnel) + vec3(1.0, 0.88, 0.55) * ggx_d(ndoth_key, 0.15) * 0.06;
+    } else if (u_mat_mode == 6) {
+        // Matte Charcoal Rubber Tires
+        float diff = (0.20 + 0.44 * ndotl_key + 0.16 * ndotl_fill) * ao;
+        color_lin = vec3(0.024, 0.026, 0.029) * diff + vec3(0.025) * ggx_d(ndoth_key, 0.44);
+    } else if (u_mat_mode == 7) {
+        // Metallic Alloy Rims (Silver or Gunmetal)
+        float diff = (0.28 + 0.58 * ndotl_key + 0.20 * ndotl_fill) * ao;
+        color_lin = base * diff + env * (0.42 + 0.36 * fresnel) * (0.45 + 0.55 * base) + vec3(ggx_d(ndoth_key, 0.14) * 0.055);
+    } else {
+        // Standard PBR Trim / Chrome / Grille / Interior
+        float diff = (0.26 + 0.64 * ndotl_key + 0.20 * ndotl_fill + 0.10 * ndotl_top) * ao;
+        float spec = ggx_d(ndoth_key, clamp(u_roughness, 0.10, 0.65)) * 0.07;
+        vec3 env_c = env * (0.06 + 0.38 * u_metallic + 0.25 * fresnel) * ao;
+        color_lin = base * (1.0 - 0.55 * u_metallic) * diff + env_c * mix(vec3(1.0), base + vec3(0.15), u_metallic) + vec3(spec);
+    }
+
+    // Subtle edge contour definition on light paints so White 4x4 / Pearl Sedan stay crisp on Light Road
+    float edge_def = (u_mat_mode == 1) ? (1.0 - 0.14 * pow(1.0 - ndotv, 4.0)) : 1.0;
+    vec3 out_rgb = aces_tonemap(color_lin * edge_def);
+
+    frag_color = vec4(out_rgb, clamp(alpha, 0.0, 1.0));
+}
+"""
+
+
+# ---------------------------------------------------------------------------
+# Camera Matrix Helpers (Right-Handed OpenGL Y-Up: +Z = Front, -Z = Rear, +X = Left)
+# ---------------------------------------------------------------------------
+
+def look_at_matrix(eye: np.ndarray, target: np.ndarray, up: np.ndarray) -> np.ndarray:
+    f = target - eye
+    f = f / np.linalg.norm(f)
+    r = np.cross(f, up)
+    r = r / np.linalg.norm(r)
+    u = np.cross(r, f)
+    m = np.eye(4, dtype=np.float32)
+    m[0, :3] = r
+    m[1, :3] = u
+    m[2, :3] = -f
+    m[0, 3] = -np.dot(r, eye)
+    m[1, 3] = -np.dot(u, eye)
+    m[2, 3] = np.dot(f, eye)
+    return m
+
+
+def perspective_matrix(fov_y_deg: float, aspect: float, near: float, far: float, shift_y: float = 0.0) -> np.ndarray:
+    f = 1.0 / math.tan(math.radians(fov_y_deg) * 0.5)
+    m = np.zeros((4, 4), dtype=np.float32)
+    m[0, 0] = f / aspect
+    m[1, 1] = f
+    m[1, 2] = shift_y  # Vertical principal-point shift so ground center sits at GROUND_CENTER_Y_3D!
+    m[2, 2] = (far + near) / (near - far)
+    m[2, 3] = (2.0 * far * near) / (near - far)
+    m[3, 2] = -1.0
+    return m
+
+
+# ---------------------------------------------------------------------------
+# GLB Scene Loader + Smart Material Classifier
+# ---------------------------------------------------------------------------
+
+@dataclass
+class GpuPart:
+    vao: moderngl.VertexArray
+    vbo: moderngl.Buffer
+    tex: Optional[moderngl.Texture]
+    base_color: Tuple[float, float, float, float]
+    metallic: float
+    roughness: float
+    clearcoat: float
+    mat_mode: int
+    tint_tex: int
+    is_transparent: bool = False
+
+
+@dataclass
+class LoadedVehicle:
+    config: GlbVehicleConfig
+    parts: List[GpuPart]
+    half_w: float
+    half_len: float
+    height: float
+
+
+def _hint_match(ml: str, hints: Tuple[str, ...]) -> bool:
+    for h in hints:
+        if h.startswith("="):
+            if ml == h[1:]:
+                return True
+        elif h in ml:
+            return True
+    return False
+
+
+def classify_material(
+    mname: str,
+    bcf: Optional[np.ndarray],
+    has_tex: bool,
+    cfg: GlbVehicleConfig,
+    mesh_center_z: float,
+    mesh_center_y: float,
+    car_half_len: float,
+    car_height: float,
+) -> Tuple[int, Tuple[float, float, float, float], float, float, float, int]:
+    """
+    Returns (mat_mode, linear_rgba, metallic, roughness, clearcoat, tint_tex).
+    mat_mode: 0=std, 1=paint, 2=glass, 3=hl, 4=tl, 5=gold, 6=tire, 7=rim
+    """
+    ml = mname.lower()
+    paint_lin = hex_to_linear(cfg.paint_hex)
+
+    # Extract original linear RGBA if present
+    orig_rgba = (0.55, 0.55, 0.55, 1.0)
+    if bcf is not None and len(bcf) >= 3:
+        arr = np.asarray(bcf, dtype=np.float32)
+        if arr.max() > 1.5:
+            arr = arr / 255.0
+        a = float(arr[3]) if len(arr) >= 4 else 1.0
+        orig_rgba = (float(arr[0]) ** 2.2, float(arr[1]) ** 2.2, float(arr[2]) ** 2.2, a)
+
+    # 1. Explicit Taillight match (check BEFORE glass because e.g. LightGlassNormal_Red / GlassRed has 'glass' in name!)
+    if _hint_match(ml, cfg.taillight_mat_hints) or "taillight" in ml or "brake" in ml:
+        return 4, (0.98, 0.08, 0.07, 1.0), 0.0, 0.10, 1.0, 0
+
+    # 2. Explicit Headlight match
+    if _hint_match(ml, cfg.headlight_mat_hints) or "headlight" in ml or "runninglight" in ml:
+        return 3, (1.0, 1.0, 1.0, 1.0), 0.0, 0.08, 1.0, 0
+
+    # 2b. Range Rover Sport shared glass/lamp cover (`rM_Glass_WindowFront_Low1`): clear/crimson at lamps, dark glass in cabin
+    if "windowfront" in ml:
+        return 8, (0.01, 0.015, 0.022, 1.0), 0.0, 0.08, 1.0, 0
+
+    # 3. Explicit Glass match
+    if _hint_match(ml, cfg.glass_mat_hints) or "glass" in ml or "window" in ml or "windshield" in ml or (not has_tex and orig_rgba[3] < 0.85):
+        # Flag Urus shared glass so its rear taillight lens band glows crisp crimson LED red
+        glass_flag = 2 if (cfg.key == "stealth_gold") else 0
+        return 2, (0.01, 0.015, 0.022, 1.0), 0.0, 0.08, 1.0, glass_flag
+
+    # 4. Explicit Body Paint match
+    if _hint_match(ml, cfg.body_mat_hints):
+        tint_flag = 1 if (has_tex and not cfg.strip_body_texture) else 0
+        return 1, (*paint_lin, 1.0), cfg.paint_metallic, cfg.paint_roughness, cfg.clearcoat, tint_flag
+
+    # 5. Tires
+    if _hint_match(ml, cfg.tire_mat_hints) or "tire" in ml or "tyre" in ml or "rubber" in ml:
+        return 6, (0.025, 0.027, 0.030, 1.0), 0.0, 0.55, 0.0, 0
+
+    # 6. Rims / Wheels
+    if _hint_match(ml, cfg.rim_mat_hints) or "rim" in ml or "alloy" in ml:
+        if cfg.gold_accent_hex and "wheel" in ml and has_tex:
+            # Textured wheel+light atlas (stealth_gold Urus) -> subtle Sahl Gold rim accents + crisp lights!
+            g_lin = hex_to_linear(cfg.gold_accent_hex)
+            return 5, (*g_lin, 1.0), 0.85, 0.22, 0.5, 0
+        if cfg.rim_dark:
+            return 7, (0.14, 0.15, 0.17, 1.0), 0.85, 0.20, 0.5, 0
+        return 7, (0.64, 0.67, 0.70, 1.0), 0.88, 0.16, 0.6, 0
+
+    # 7. Gold accent trim on Stealth Gold
+    if cfg.gold_accent_hex and (_hint_match(ml, cfg.trim_accent_hints) or "chrome" in ml or "badge" in ml):
+        g_lin = hex_to_linear(cfg.gold_accent_hex)
+        return 5, (*g_lin, 1.0), 0.90, 0.20, 0.5, 0
+
+    # 8. Red non-textured taillight or caliper material
+    if not has_tex and orig_rgba[0] > 0.25 and orig_rgba[1] < 0.08 and orig_rgba[2] < 0.08 and "caliper" not in ml and "engine" not in ml:
+        return 4, (0.98, 0.08, 0.07, 1.0), 0.0, 0.10, 1.0, 0
+
+    # 9. Default standard material
+    if has_tex:
+        return 0, (1.0, 1.0, 1.0, 1.0), 0.15, 0.35, 0.2, 0
+    lum = 0.299 * orig_rgba[0] + 0.587 * orig_rgba[1] + 0.114 * orig_rgba[2]
+    metal = 0.72 if lum > 0.32 else 0.15
+    rough = 0.22 if lum > 0.32 else 0.42
+    return 0, orig_rgba, metal, rough, 0.2, 0
+
+
+def load_glb_vehicle(ctx: moderngl.Context, prog: moderngl.Program, models_dir: Path, cfg: GlbVehicleConfig) -> LoadedVehicle:
+    glb_path = models_dir / cfg.glb_name
+    if not glb_path.exists():
+        raise FileNotFoundError(f"Missing GLB model: {glb_path}")
+
+    sc = trimesh.load(str(glb_path))
+    raw_items: List[Tuple[trimesh.Trimesh, str, Optional[np.ndarray], Optional[Image.Image]]] = []
+
+    if isinstance(sc, trimesh.Trimesh):
+        sc_nodes = [(np.eye(4), sc, "body")]
     else:
-        # Clean v2.39 Chase 3D camera (35 deg elevation matching MapLibre 55 deg tilt)
-        dist = spec.cam_dist_chase
-        fov_scale = spec.fov_chase
-        center_px_y = (GROUND_CENTER_Y_3D / float(SPRITE_SIZE)) * h
+        sc_nodes = []
+        for node_name in sc.graph.nodes_geometry:
+            tf, geom_name = sc.graph[node_name]
+            g = sc.geometry[geom_name]
+            if isinstance(g, trimesh.Trimesh) and len(g.faces) > 0:
+                sc_nodes.append((tf, g, geom_name))
 
-    cam_pos = np.array([cam_dir_x * dist, cam_dir_y * dist, cam_dir_z * dist], dtype=np.float32)
-    look_at = np.array([0.0, 0.0, 0.0], dtype=np.float32)
+    # First pass: collect transformed meshes, filtering out stray flat floor quads (e.g. Land Cruiser floor!)
+    prelim: List[Tuple[trimesh.Trimesh, np.ndarray, str, Optional[np.ndarray], Optional[Image.Image]]] = []
+    for tf, g, geom_name in sc_nodes:
+        verts = trimesh.transform_points(g.vertices, tf).astype(np.float32)
+        ext = verts.max(axis=0) - verts.min(axis=0)
+        # Drop huge flat ground-plane quads (tiny height, <= 16 faces)
+        if len(g.faces) <= 16 and ext[1] < 0.005 * max(float(ext.max()), 1e-6):
+            continue
+        mat = getattr(g.visual, "material", None)
+        mname = getattr(mat, "name", None) or geom_name
+        bcf = getattr(mat, "baseColorFactor", None)
+        tex_img = getattr(mat, "baseColorTexture", None)
+        if tex_img is not None and not isinstance(tex_img, Image.Image):
+            tex_img = None
+        prelim.append((g, verts, mname, bcf, tex_img))
 
-    fwd = look_at - cam_pos
-    fwd /= np.linalg.norm(fwd)
+    # Compute overall bounds in glTF Y-up space
+    all_min = np.min([v.min(axis=0) for _, v, _, _, _ in prelim], axis=0)
+    all_max = np.max([v.max(axis=0) for _, v, _, _, _ in prelim], axis=0)
+    ext = all_max - all_min
 
-    if elevation_deg > 85.0:
-        world_up = np.array([-math.sin(yaw_rad), math.cos(yaw_rad), 0.0], dtype=np.float32)
-    else:
-        world_up = np.array([0.0, 0.0, 1.0], dtype=np.float32)
+    # Ensure longest horizontal axis is Z (+Z = front, -Z = rear)
+    swap_xz = bool(ext[0] > ext[2] * 1.15)
 
-    right = np.cross(fwd, world_up)
-    right /= np.linalg.norm(right)
-    up = np.cross(right, fwd)
-    up /= np.linalg.norm(up)
+    center_x = 0.5 * (all_min[0] + all_max[0])
+    min_y = all_min[1]
+    center_z = 0.5 * (all_min[2] + all_max[2])
+    raw_len = float(ext[0] if swap_xz else ext[2])
+    scale = cfg.target_length / max(raw_len, 1e-6)
 
-    xs = (np.arange(w, dtype=np.float32) + 0.5 - 0.5 * w) / (0.5 * w)
-    ys = (center_px_y - (np.arange(h, dtype=np.float32) + 0.5)) / (0.5 * h)
-    uu, vv = np.meshgrid(xs, ys)
+    yaw_rad = math.radians(cfg.yaw_offset_deg)
+    cy, sy = math.cos(yaw_rad), math.sin(yaw_rad)
 
-    rdx = fwd[0] + right[0] * (uu * fov_scale) + up[0] * (vv * fov_scale)
-    rdy = fwd[1] + right[1] * (uu * fov_scale) + up[1] * (vv * fov_scale)
-    rdz = fwd[2] + right[2] * (uu * fov_scale) + up[2] * (vv * fov_scale)
-    inv_len = 1.0 / np.sqrt(rdx * rdx + rdy * rdy + rdz * rdz)
-    rdx *= inv_len
-    rdy *= inv_len
-    rdz *= inv_len
+    def xform_pts(pts: np.ndarray) -> np.ndarray:
+        p = pts.copy()
+        p[:, 0] -= center_x
+        p[:, 1] -= min_y
+        p[:, 2] -= center_z
+        p *= scale
+        if swap_xz:
+            # Rotate +90 deg around Y: (x, y, z) -> (-z, y, x)
+            p = np.stack([-p[:, 2], p[:, 1], p[:, 0]], axis=1)
+        if abs(cfg.yaw_offset_deg) > 1e-3:
+            nx = p[:, 0] * cy + p[:, 2] * sy
+            nz = -p[:, 0] * sy + p[:, 2] * cy
+            p[:, 0] = nx
+            p[:, 2] = nz
+        return p.astype(np.float32)
 
-    ocx = cam_pos[0]
-    ocy = cam_pos[1]
-    ocz = cam_pos[2] - spec.bound_center_z
-    b_proj = ocx * rdx + ocy * rdy + ocz * rdz
-    c_val = ocx * ocx + ocy * ocy + ocz * ocz - (spec.bound_radius * spec.bound_radius)
-    disc = b_proj * b_proj - c_val
-    active_mask = disc >= 0.0
+    def xform_norms(nrms: np.ndarray) -> np.ndarray:
+        n = nrms.copy()
+        if swap_xz:
+            n = np.stack([-n[:, 2], n[:, 1], n[:, 0]], axis=1)
+        if abs(cfg.yaw_offset_deg) > 1e-3:
+            nx = n[:, 0] * cy + n[:, 2] * sy
+            nz = -n[:, 0] * sy + n[:, 2] * cy
+            n[:, 0] = nx
+            n[:, 2] = nz
+        ln = np.linalg.norm(n, axis=1, keepdims=True)
+        return (n / np.maximum(ln, 1e-6)).astype(np.float32)
 
-    rgba = np.zeros((h, w, 4), dtype=np.float32)
-    if not np.any(active_mask):
-        return Image.fromarray((rgba * 255).astype(np.uint8), mode="RGBA").resize((size, size), Image.Resampling.LANCZOS)
+    # Final normalized extents
+    norm_mins, norm_maxs = [], []
+    norm_meshes = []
+    for g, verts, mname, bcf, tex_img in prelim:
+        v_norm = xform_pts(verts)
+        norm_mins.append(v_norm.min(axis=0))
+        norm_maxs.append(v_norm.max(axis=0))
 
-    idx = np.flatnonzero(active_mask)
-    dx = rdx.ravel()[idx]
-    dy = rdy.ravel()[idx]
-    dz = rdz.ravel()[idx]
-    b_act = b_proj.ravel()[idx]
-    sqrt_d = np.sqrt(np.maximum(disc.ravel()[idx], 0.0))
+        # Build smooth vertex normals in normalized car space
+        tm = trimesh.Trimesh(vertices=v_norm, faces=g.faces, process=False)
+        try:
+            vn = tm.vertex_normals.astype(np.float32)
+        except Exception:
+            vn = np.zeros_like(v_norm)
+            vn[:, 1] = 1.0
 
-    t_near = np.maximum(-b_act - sqrt_d, 0.1)
-    t_far = -b_act + sqrt_d
+        uv = None
+        if hasattr(g.visual, "uv") and g.visual.uv is not None and len(g.visual.uv) == len(verts):
+            uv = np.asarray(g.visual.uv, dtype=np.float32)
+            # Flip V for OpenGL texture coordinates
+            uv = np.stack([uv[:, 0], 1.0 - uv[:, 1]], axis=1)
+        else:
+            uv = np.zeros((len(verts), 2), dtype=np.float32)
 
-    t = t_near.copy()
-    hit = np.zeros(idx.shape[0], dtype=bool)
-    alive = np.ones(idx.shape[0], dtype=bool)
+        norm_meshes.append((v_norm, vn, uv, g.faces.astype(np.int32), mname, bcf, tex_img))
 
-    for _ in range(72):
-        if not np.any(alive):
-            break
-        ai = np.flatnonzero(alive)
-        px = cam_pos[0] + dx[ai] * t[ai]
-        py = cam_pos[1] + dy[ai] * t[ai]
-        pz = cam_pos[2] + dz[ai] * t[ai]
-        d, _ = evaluate_vehicle_sdf(px, py, pz, spec, need_material=False)
-        newly_hit = d < 0.0018
-        if np.any(newly_hit):
-            hit_sub = ai[newly_hit]
-            hit[hit_sub] = True
-            alive[hit_sub] = False
-        still = ~newly_hit
-        if np.any(still):
-            st_sub = ai[still]
-            t[st_sub] += d[still] * 0.90
-            alive[st_sub] = t[st_sub] <= t_far[st_sub]
+    bmin = np.min(norm_mins, axis=0)
+    bmax = np.max(norm_maxs, axis=0)
+    half_w = float(0.5 * (bmax[0] - bmin[0]))
+    half_len = float(0.5 * (bmax[2] - bmin[2]))
+    height = float(bmax[1] - bmin[1])
 
-    hit_local = np.flatnonzero(hit)
-    if hit_local.size == 0:
-        return Image.fromarray((rgba * 255).astype(np.uint8), mode="RGBA").resize((size, size), Image.Resampling.LANCZOS)
+    parts: List[GpuPart] = []
+    tex_cache: Dict[int, moderngl.Texture] = {}
 
-    hx = cam_pos[0] + dx[hit_local] * t[hit_local]
-    hy = cam_pos[1] + dy[hit_local] * t[hit_local]
-    hz = cam_pos[2] + dz[hit_local] * t[hit_local]
-    vdx = -dx[hit_local]
-    vdy = -dy[hit_local]
-    vdz = -dz[hit_local]
+    for v_norm, vn, uv, faces, mname, bcf, tex_img in norm_meshes:
+        m_center = 0.5 * (v_norm.min(axis=0) + v_norm.max(axis=0))
+        has_tex = tex_img is not None
+        mat_mode, rgba, metallic, roughness, clearcoat, tint_tex = classify_material(
+            mname, bcf, has_tex, cfg, float(m_center[2]), float(m_center[1]), half_len, height
+        )
 
-    _, mat = evaluate_vehicle_sdf(hx, hy, hz, spec, need_material=True)
-    nx, ny, nz = estimate_normals(hx, hy, hz, spec)
-    ao = compute_ao(hx, hy, hz, nx, ny, nz, spec)
+        # Strip texture when paint is overridden to solid clean metallic clearcoat
+        use_tex_img = tex_img if (has_tex and not (mat_mode == 1 and cfg.strip_body_texture) and mat_mode not in (2, 3, 4, 6, 8)) else None
 
-    key_l = (-right * 0.48 + up * 0.66 - fwd * 0.58)
-    key_l /= np.linalg.norm(key_l)
-    fill_l = (right * 0.70 + up * 0.42 - fwd * 0.57)
-    fill_l /= np.linalg.norm(fill_l)
+        gl_tex = None
+        if use_tex_img is not None:
+            tid = id(use_tex_img)
+            gl_tex = tex_cache.get(tid)
+            if gl_tex is None:
+                im = use_tex_img.convert("RGBA")
+                gl_tex = ctx.texture(im.size, 4, im.tobytes())
+                gl_tex.build_mipmaps()
+                gl_tex.filter = (moderngl.LINEAR_MIPMAP_LINEAR, moderngl.LINEAR)
+                tex_cache[tid] = gl_tex
 
-    sh_key = compute_soft_shadow(hx, hy, hz, float(key_l[0]), float(key_l[1]), float(key_l[2]), spec)
+        # Flatten per-face vertices for clean VBO upload
+        f_flat = faces.ravel()
+        pos_f = v_norm[f_flat]
+        norm_f = vn[f_flat]
+        uv_f = uv[f_flat]
+        interleaved = np.hstack([pos_f, norm_f, uv_f]).astype(np.float32)
 
-    ndotl_key = np.maximum(nx * key_l[0] + ny * key_l[1] + nz * key_l[2], 0.0)
-    ndotl_fill = np.maximum(nx * fill_l[0] + ny * fill_l[1] + nz * fill_l[2], 0.0)
-    ndotv = np.maximum(nx * vdx + ny * vdy + nz * vdz, 0.0)
+        vbo = ctx.buffer(interleaved.tobytes())
+        vao = ctx.vertex_array(prog, [(vbo, "3f 3f 2f", "in_pos", "in_norm", "in_uv")])
+        parts.append(GpuPart(
+            vao=vao,
+            vbo=vbo,
+            tex=gl_tex,
+            base_color=rgba,
+            metallic=metallic,
+            roughness=roughness,
+            clearcoat=clearcoat,
+            mat_mode=mat_mode,
+            tint_tex=tint_tex,
+            is_transparent=(rgba[3] < 0.99),
+        ))
 
-    hkx, hky, hkz = key_l[0] + vdx, key_l[1] + vdy, key_l[2] + vdz
-    hk_inv = 1.0 / np.maximum(np.sqrt(hkx * hkx + hky * hky + hkz * hkz), 1e-6)
-    ndoth_key = np.maximum((nx * hkx + ny * hky + nz * hkz) * hk_inv, 0.0)
-
-    hfx, hfy, hfz = fill_l[0] + vdx, fill_l[1] + vdy, fill_l[2] + vdz
-    hf_inv = 1.0 / np.maximum(np.sqrt(hfx * hfx + hfy * hfy + hfz * hfz), 1e-6)
-    ndoth_fill = np.maximum((nx * hfx + ny * hfy + nz * hfz) * hf_inv, 0.0)
-
-    rdotn = 2.0 * (nx * vdx + ny * vdy + nz * vdz)
-    refx = rdotn * nx - vdx
-    refy = rdotn * ny - vdy
-    refz = rdotn * nz - vdz
-    env_r, env_g, env_b = sample_studio_env(refx, refy, refz)
-
-    fresnel = (1.0 - ndotv) ** 4.0
-
-    # --- 1. Clearcoat / Satin Metallic Paint (rich saturated automotive shading) ---
-    door_seam = (
-        np.exp(-((hy - 0.56) / 0.014) ** 2)
-        + np.exp(-((hy + 0.16) / 0.014) ** 2)
-        + np.exp(-((hy + 1.02) / 0.014) ** 2)
-    ) * ((hz > spec.body_z_bot + 0.07) & (hz < spec.body_z_top) & (np.abs(hx) > spec.body_half_w - 0.22))
-    hood_seam = np.exp(-((hy - (spec.hood_start_y + 0.10)) / 0.016) ** 2) * (hz > spec.body_z_top - 0.24) * (np.abs(hx) < spec.body_half_w - 0.16)
-    roof_ribs = (
-        np.exp(-((np.abs(hx) - 0.19) / 0.026) ** 2)
-        + np.exp(-((np.abs(hx) - 0.37) / 0.026) ** 2)
-    ) * (hz > spec.cab_base_z + spec.cab_height - 0.09) * (hy < spec.sr_y_min - 0.04) * (hy > spec.cab_rear_y + 0.25)
-    seam_shade = np.clip(1.0 - 0.28 * np.minimum(door_seam + hood_seam, 1.0) - (0.06 if spec.archetype.startswith("suv") else 0.0) * roof_ribs, 0.68, 1.0)
-
-    pr, pg, pb = spec.paint_rgb
-    diff_term = (spec.paint_diff_base + spec.paint_diff_key * ndotl_key * sh_key + spec.paint_diff_fill * ndotl_fill) * ao
-    spec_key = (ndoth_key ** spec.paint_spec_pow) * spec.paint_spec_gain * sh_key
-    spec_fill = (ndoth_fill ** (22.0 if spec.paint_is_satin else 28.0)) * (0.05 if spec.paint_is_satin else 0.09)
-    env_weight = spec.paint_env_base + spec.paint_env_fresnel * fresnel
-    # Subtle tinted metallic clearcoat reflection preserves deep paint saturation (maroon, orange, gold, black)
-    env_tint_r = 0.52 + 0.48 * min(1.0, pr * 2.2)
-    env_tint_g = 0.52 + 0.48 * min(1.0, pg * 2.2)
-    env_tint_b = 0.52 + 0.48 * min(1.0, pb * 2.2)
-    env_scale = 0.42 if spec.paint_is_satin else 0.72
-    paint_r = pr * diff_term * seam_shade + env_r * env_weight * env_scale * env_tint_r + spec_key + spec_fill
-    paint_g = pg * diff_term * seam_shade + env_g * env_weight * env_scale * env_tint_g + spec_key + spec_fill
-    paint_b = pb * diff_term * seam_shade + env_b * env_weight * env_scale * env_tint_b + spec_key * 0.96 + spec_fill
-
-    # --- 2. Deep Obsidian-Tinted Automotive Glass with Crisp Sky Ribbon ---
-    sky_grad = np.clip(refz * 0.65 + 0.35, 0.0, 1.0)
-    glass_diag = np.exp(-((refx * 0.55 + refy * 0.35 - refz * 0.75 + 0.24) / 0.14) ** 2) * 0.20
-    glass_refl = 0.04 + 0.22 * fresnel
-    glass_r = 0.004 * ao + env_r * glass_refl * 0.36 + glass_diag * 0.30 + sky_grad * 0.015 + (ndoth_key ** 130) * 0.68 * sh_key
-    glass_g = 0.007 * ao + env_g * glass_refl * 0.44 + glass_diag * 0.38 + sky_grad * 0.025 + (ndoth_key ** 130) * 0.72 * sh_key
-    glass_b = 0.012 * ao + env_b * glass_refl * 0.54 + glass_diag * 0.46 + sky_grad * 0.042 + (ndoth_key ** 130) * 0.78 * sh_key
-
-    # --- 3. Satin Charcoal Trim ---
-    trim_d = (0.20 + 0.48 * ndotl_key * sh_key + 0.16 * ndotl_fill) * ao
-    trim_r = 0.062 * trim_d + (ndoth_key ** 22) * 0.14 + env_r * 0.06 * fresnel
-    trim_g = 0.072 * trim_d + (ndoth_key ** 22) * 0.14 + env_g * 0.06 * fresnel
-    trim_b = 0.076 * trim_d + (ndoth_key ** 22) * 0.14 + env_b * 0.06 * fresnel
-
-    # --- 4. Brushed Chrome ---
-    chr_r = 0.34 * ao + env_r * 0.80 + (ndoth_key ** 76) * 0.78
-    chr_g = 0.35 * ao + env_g * 0.82 + (ndoth_key ** 76) * 0.78
-    chr_b = 0.38 * ao + env_b * 0.84 + (ndoth_key ** 76) * 0.80
-
-    # --- 5. Deep Rubber Tires (high contrast against road & route stripe) ---
-    tire_d = (0.18 + 0.36 * ndotl_key * sh_key + 0.12 * ndotl_fill) * ao
-    tire_r = 0.026 * tire_d + (ndoth_key ** 14) * 0.03
-    tire_g = 0.029 * tire_d + (ndoth_key ** 14) * 0.03
-    tire_b = 0.032 * tire_d + (ndoth_key ** 14) * 0.03
-
-    # --- 6. Crisp 5-Twin-Spoke Alloy Wheels ---
-    wy_local = np.where(hy >= 0.0, hy - spec.axle_front_y, hy + spec.axle_rear_y)
-    wz_local = hz - spec.wheel_z
-    wr = np.sqrt(wy_local * wy_local + wz_local * wz_local)
-    wang = np.arctan2(wz_local, wy_local)
-    spokes = 0.5 + 0.5 * np.cos(5.0 * wang)
-    rim_ring = (wr > spec.rim_r * 0.80) | (wr < spec.rim_r * 0.25)
-    spoke_bright = np.where(rim_ring, 0.96, 0.14 + 0.84 * (spokes ** 1.4))
-    rim_base = 0.24 if spec.rim_is_dark else 0.46
-    alloy_r = spoke_bright * (rim_base * ao + env_r * 0.62 + (ndoth_key ** 44) * 0.62)
-    alloy_g = spoke_bright * (rim_base * ao + env_g * 0.65 + (ndoth_key ** 44) * 0.62)
-    alloy_b = spoke_bright * ((rim_base + 0.02) * ao + env_b * 0.68 + (ndoth_key ** 44) * 0.65)
-    if spec.rim_gold_ring:
-        is_lip = (wr > spec.rim_r * 0.85) & (wr < spec.rim_r * 0.98)
-        alloy_r = np.where(is_lip, 0.88 * ao + env_r * 0.35, alloy_r)
-        alloy_g = np.where(is_lip, 0.69 * ao + env_g * 0.28, alloy_g)
-        alloy_b = np.where(is_lip, 0.28 * ao + env_b * 0.12, alloy_b)
-
-    # --- 7. Ice-White LED Headlights ---
-    hl_r = np.full_like(hx, 1.38)
-    hl_g = np.full_like(hx, 1.45)
-    hl_b = np.full_like(hx, 1.58)
-
-    # --- 8. Gloss Ruby Taillight Housing ---
-    th_d = (0.25 + 0.52 * ndotl_key * sh_key) * ao
-    th_r = 0.50 * th_d + 0.18 + (ndoth_key ** 64) * 0.46
-    th_g = 0.022 * th_d + (ndoth_key ** 64) * 0.24
-    th_b = 0.022 * th_d + (ndoth_key ** 64) * 0.24
-
-    # --- 9. Vivid Glowing Crimson LED Taillights ---
-    tl_r = np.full_like(hx, 1.75)
-    tl_g = np.full_like(hx, 0.04)
-    tl_b = np.full_like(hx, 0.03)
-
-    # --- 10. Satin Metallic Skid Plates ---
-    sk_d = (0.28 + 0.55 * ndotl_key * sh_key + 0.20 * ndotl_fill) * ao
-    sk_r = 0.50 * sk_d + env_r * 0.28
-    sk_g = 0.52 * sk_d + env_g * 0.29
-    sk_b = 0.54 * sk_d + env_b * 0.30
-
-    # --- 11. Brushed Champagne Gold Accent Trim (Stealth Gold) ---
-    gd_d = (0.30 + 0.65 * ndotl_key * sh_key + 0.20 * ndotl_fill) * ao
-    gd_r = 0.72 * gd_d + env_r * 0.24 + (ndoth_key ** 60) * 0.42
-    gd_g = 0.50 * gd_d + env_g * 0.16 + (ndoth_key ** 60) * 0.32
-    gd_b = 0.10 * gd_d + env_b * 0.05 + (ndoth_key ** 60) * 0.12
-
-    cr = np.zeros_like(hx)
-    cg = np.zeros_like(hx)
-    cb = np.zeros_like(hx)
-    for mid, rr, gg, bb in (
-        (MAT_PAINT, paint_r, paint_g, paint_b),
-        (MAT_GLASS, glass_r, glass_g, glass_b),
-        (MAT_TRIM_DARK, trim_r, trim_g, trim_b),
-        (MAT_CHROME, chr_r, chr_g, chr_b),
-        (MAT_TIRE, tire_r, tire_g, tire_b),
-        (MAT_ALLOY, alloy_r, alloy_g, alloy_b),
-        (MAT_HEADLIGHT, hl_r, hl_g, hl_b),
-        (MAT_TAIL_HOUSING, th_r, th_g, th_b),
-        (MAT_TAILLIGHT, tl_r, tl_g, tl_b),
-        (MAT_SKID, sk_r, sk_g, sk_b),
-        (MAT_GOLD_ACCENT, gd_r, gd_g, gd_b),
-    ):
-        m = mat == mid
-        cr = np.where(m, rr, cr)
-        cg = np.where(m, gg, cg)
-        cb = np.where(m, bb, cb)
-
-    def tonemap(x: np.ndarray) -> np.ndarray:
-        x = np.maximum(x, 0.0)
-        mapped = (x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14)
-        return np.clip(mapped, 0.0, 1.0) ** (1.0 / 2.2)
-
-    edge_def = 1.0 - spec.paint_edge_dark * ((1.0 - ndotv) ** 4.5) * (mat == MAT_PAINT)
-    out_r = tonemap(cr * edge_def)
-    out_g = tonemap(cg * edge_def)
-    out_b = tonemap(cb * edge_def)
-
-    # Preserve rich glowing crimson LED taillights (never washed out by ACES tonemap)
-    is_emissive_tl = mat == MAT_TAILLIGHT
-    out_r = np.where(is_emissive_tl, 0.98, out_r)
-    out_g = np.where(is_emissive_tl, 0.08, out_g)
-    out_b = np.where(is_emissive_tl, 0.07, out_b)
-
-    flat_rgba = rgba.reshape(-1, 4)
-    hit_global = idx[hit_local]
-    flat_rgba[hit_global, 0] = out_r
-    flat_rgba[hit_global, 1] = out_g
-    flat_rgba[hit_global, 2] = out_b
-    flat_rgba[hit_global, 3] = 1.0
-
-    img_hi = Image.fromarray(np.clip(rgba * 255.0 + 0.5, 0, 255).astype(np.uint8), mode="RGBA")
-    return img_hi.resize((size, size), Image.Resampling.LANCZOS)
+    # Draw opaque parts before transparent ones
+    parts.sort(key=lambda p: 1 if p.is_transparent else 0)
+    return LoadedVehicle(config=cfg, parts=parts, half_w=half_w, half_len=half_len, height=height)
 
 
-def render_contact_shadow(spec: VehicleSpec, size: int = SPRITE_SIZE) -> Image.Image:
-    """Renders a soft north-up elliptical AO contact shadow matched to vehicle footprint."""
+# ---------------------------------------------------------------------------
+# GPU Frame Renderer & Contact Shadow
+# ---------------------------------------------------------------------------
+
+class GpuTurntableRenderer:
+    def __init__(self, render_size: int = RENDER_SIZE_DEFAULT):
+        self.render_size = render_size
+        self.ctx = moderngl.create_standalone_context()
+        self.ctx.enable(moderngl.DEPTH_TEST | moderngl.BLEND)
+        self.ctx.blend_func = (moderngl.SRC_ALPHA, moderngl.ONE_MINUS_SRC_ALPHA)
+        self.prog = self.ctx.program(vertex_shader=VERTEX_SHADER, fragment_shader=FRAGMENT_SHADER)
+
+        # 4x MSAA offscreen renderbuffer + resolve framebuffer for razor-sharp edges
+        self.msaa_color = self.ctx.renderbuffer((render_size, render_size), 4, samples=4)
+        self.msaa_depth = self.ctx.depth_renderbuffer((render_size, render_size), samples=4)
+        self.msaa_fbo = self.ctx.framebuffer([self.msaa_color], self.msaa_depth)
+
+        self.res_tex = self.ctx.texture((render_size, render_size), 4)
+        self.res_fbo = self.ctx.framebuffer([self.res_tex])
+
+    def render_frame(
+        self,
+        veh: LoadedVehicle,
+        yaw_deg: float,
+        elevation_deg: float,
+        is_topdown: bool = False,
+        out_size: int = SPRITE_SIZE,
+    ) -> Image.Image:
+        """
+        Screen-space sign convention matching MapLibre + VehicleTurntableCatalog:
+          - yaw = 0:   car nose (+Z) points UP away from camera; camera sits at -Z looking at rear.
+          - yaw = +30: car nose turns RIGHT (CW 30 deg); camera orbits to (-sin, -cos) in GL right-handed space.
+          - yaw = +90: car nose points RIGHT; camera sees left flank.
+          - yaw = 180: car nose points DOWN toward camera; camera sits at +Z looking at front.
+        """
+        yaw_rad = math.radians(yaw_deg)
+        elev_rad = math.radians(elevation_deg)
+        horiz = math.cos(elev_rad)
+
+        # In GL Y-up (+Z = front, +X = left of car when viewed from rear):
+        # At yaw=0, cam at (0, sin(e), -cos(e)) looking at (0,0,0), right vector is (-1, 0, 0).
+        # Rotating car CW by +yaw on screen == orbiting camera CCW around +Y:
+        # cam_x = -sin(yaw)*horiz, cam_z = -cos(yaw)*horiz -> nose (+Z) projects to screen RIGHT!
+        cam_dir = np.array([
+            -math.sin(yaw_rad) * horiz,
+            math.sin(elev_rad),
+            -math.cos(yaw_rad) * horiz,
+        ], dtype=np.float32)
+
+        if is_topdown:
+            dist = 13.6 * veh.config.cam_scale
+            fov_deg = 24.5
+            shift_y = 0.0
+        elif elevation_deg > 54.0:
+            dist = 11.2 * veh.config.cam_scale
+            fov_deg = 29.5
+            # Shift NDC center so ground origin (0,0,0) maps to pixel y = GROUND_CENTER_Y_3D (92/144)
+            shift_y = (2.0 * (GROUND_CENTER_Y_3D / float(SPRITE_SIZE)) - 1.0)
+        else:
+            dist = 10.6 * veh.config.cam_scale
+            fov_deg = 30.0
+            shift_y = (2.0 * (GROUND_CENTER_Y_3D / float(SPRITE_SIZE)) - 1.0)
+
+        cam_pos = cam_dir * dist
+        target = np.array([0.0, 0.0, 0.0], dtype=np.float32)
+        if elevation_deg > 85.0:
+            world_up = np.array([math.sin(yaw_rad), 0.0, math.cos(yaw_rad)], dtype=np.float32)
+        else:
+            world_up = np.array([0.0, 1.0, 0.0], dtype=np.float32)
+
+        view = look_at_matrix(cam_pos, target, world_up)
+        proj = perspective_matrix(fov_deg, 1.0, 0.5, 60.0, shift_y=shift_y)
+        model = np.eye(4, dtype=np.float32)
+        mvp = proj @ view @ model
+
+        fwd = target - cam_pos
+        fwd /= np.linalg.norm(fwd)
+        right = np.cross(fwd, world_up)
+        right /= np.linalg.norm(right)
+        up = np.cross(right, fwd)
+        up /= np.linalg.norm(up)
+
+        self.msaa_fbo.use()
+        self.ctx.viewport = (0, 0, self.render_size, self.render_size)
+        self.ctx.clear(0.0, 0.0, 0.0, 0.0, depth=1.0)
+
+        self.prog["u_mvp"].write(mvp.T.tobytes())
+        self.prog["u_model"].write(model.T.tobytes())
+        self.prog["u_cam_pos"].value = tuple(float(x) for x in cam_pos)
+        self.prog["u_cam_right"].value = tuple(float(x) for x in right)
+        self.prog["u_cam_up"].value = tuple(float(x) for x in up)
+        self.prog["u_cam_fwd"].value = tuple(float(x) for x in fwd)
+        self.prog["u_car_half_len"].value = veh.half_len
+        self.prog["u_car_height"].value = veh.height
+
+        for part in veh.parts:
+            self.prog["u_base_color"].value = part.base_color
+            self.prog["u_metallic"].value = part.metallic
+            self.prog["u_roughness"].value = part.roughness
+            self.prog["u_clearcoat"].value = part.clearcoat
+            self.prog["u_mat_mode"].value = part.mat_mode
+            self.prog["u_tint_tex"].value = part.tint_tex
+            if part.tex is not None:
+                part.tex.use(location=0)
+                self.prog["u_has_tex"].value = 1
+                self.prog["u_tex"].value = 0
+            else:
+                self.prog["u_has_tex"].value = 0
+            part.vao.render(moderngl.TRIANGLES)
+
+        self.ctx.copy_framebuffer(self.res_fbo, self.msaa_fbo)
+        raw = self.res_tex.read()
+        img = Image.frombytes("RGBA", (self.render_size, self.render_size), raw)
+        img = img.transpose(Image.Transpose.FLIP_TOP_BOTTOM)
+        return img.resize((out_size, out_size), Image.Resampling.LANCZOS)
+
+
+def render_contact_shadow(veh: LoadedVehicle, size: int = SPRITE_SIZE) -> Image.Image:
+    """Soft, grounded elliptical AO contact shadow sized to each GLB's exact footprint."""
     xs = (np.arange(size, dtype=np.float32) + 0.5 - 0.5 * size) / (0.5 * size)
     ys = (np.arange(size, dtype=np.float32) + 0.5 - 0.5 * size) / (0.5 * size)
     xx, yy = np.meshgrid(xs, ys)
 
-    r_outer = np.sqrt((xx / spec.shadow_rx_outer) ** 2 + (yy / spec.shadow_ry_outer) ** 2)
-    r_core = np.sqrt((xx / spec.shadow_rx_core) ** 2 + (yy / spec.shadow_ry_core) ** 2)
+    rx_o = float(np.clip(veh.half_w * 0.48, 0.42, 0.52))
+    ry_o = float(np.clip(veh.half_len * 0.36, 0.78, 0.88))
+    rx_c = rx_o * 0.74
+    ry_c = ry_o * 0.80
 
-    penumbra = np.exp(-2.8 * (r_outer ** 2)) * 0.40
-    core = np.exp(-3.2 * (r_core ** 2)) * spec.shadow_core_alpha
+    r_outer = np.sqrt((xx / rx_o) ** 2 + (yy / ry_o) ** 2)
+    r_core = np.sqrt((xx / rx_c) ** 2 + (yy / ry_c) ** 2)
+
+    penumbra = np.exp(-2.5 * (r_outer ** 2)) * 0.44
+    core = np.exp(-2.9 * (r_core ** 2)) * 0.66
     tire_ao = np.zeros_like(xx)
-    for wx in (-spec.shadow_tire_x, spec.shadow_tire_x):
-        for wy in (-spec.shadow_tire_y, spec.shadow_tire_y):
-            d2 = ((xx - wx) / 0.11) ** 2 + ((yy - wy) / 0.15) ** 2
-            tire_ao += np.exp(-2.2 * d2) * 0.22
+    for wx in (-rx_c * 0.72, rx_c * 0.72):
+        for wy in (-ry_c * 0.60, ry_c * 0.60):
+            d2 = ((xx - wx) / 0.12) ** 2 + ((yy - wy) / 0.16) ** 2
+            tire_ao += np.exp(-2.1 * d2) * 0.28
 
-    alpha = np.clip(penumbra + core + tire_ao, 0.0, 0.80)
+    alpha = np.clip(penumbra + core + tire_ao, 0.0, 0.90)
     edge_fade = np.clip(1.0 - np.maximum(np.abs(xx), np.abs(yy)) ** 6, 0.0, 1.0)
     alpha *= edge_fade
 
     rgba = np.zeros((size, size, 4), dtype=np.uint8)
-    rgba[..., 0] = 6
-    rgba[..., 1] = 14
-    rgba[..., 2] = 12
+    rgba[..., 0] = 4
+    rgba[..., 1] = 10
+    rgba[..., 2] = 9
     rgba[..., 3] = np.clip(alpha * 255.0 + 0.5, 0, 255).astype(np.uint8)
     return Image.fromarray(rgba, mode="RGBA")
 
@@ -1787,42 +930,31 @@ def yaw_file_tag(deg: int) -> str:
     return f"m{abs(deg)}"
 
 
-def _render_job(args: Tuple[str, str, float, float, bool, str, int, int]) -> int:
-    veh_key, out_file, yaw, elev, is_topdown, _, ssaa, quality = args
-    spec = FLEET_SPECS[veh_key]
-    img = render_frame(spec=spec, yaw_deg=yaw, elevation_deg=elev, is_topdown=is_topdown, ssaa=ssaa)
-    img.save(out_file, "WEBP", quality=quality, method=6)
-    return Path(out_file).stat().st_size
-
-
 def build_fleet_preview_sheet(
-    assets_root: Path,
     preview_path: Path,
     vehicle_keys: List[str],
+    frame_lookup: Dict[Tuple[str, int], Image.Image],
+    shadow_lookup: Dict[str, Image.Image],
+    assets_root: Optional[Path] = None,
 ) -> None:
-    """
-    Generates a high-resolution visual QA contact sheet showing every vehicle at
-    yaw = 0, 30, 90, 180 deg composited with its ground shadow over BOTH a dark
-    navigation road (#1A2622) and a light navigation road (#D8DDD9).
-    """
     angles = [
-        ("0 deg (Rear)", "chase_0.webp", 0),
-        ("30 deg (Turn)", "chase_p30.webp", 30),
-        ("90 deg (Side)", "chase_p90.webp", 90),
-        ("180 deg (Front)", "chase_p180.webp", 180),
+        ("0 deg (Rear)", 0),
+        ("30 deg (Turn)", 30),
+        ("90 deg (Side)", 90),
+        ("180 deg (Front)", 180),
     ]
     dark_bg = (26, 38, 34, 255)      # #1A2622
     dark_lane = (38, 54, 48, 255)
     light_bg = (216, 221, 217, 255)  # #D8DDD9
     light_lane = (200, 206, 201, 255)
 
-    cell_w, cell_h = 160, 160
-    label_w = 175
+    cell_w, cell_h = 168, 168
+    label_w = 185
     pad = 8
     header_h = 68
     group_gap = 18
 
-    cols = len(angles) * 2  # Dark 4 + Light 4
+    cols = len(angles) * 2
     sheet_w = label_w + cols * cell_w + (cols + 1) * pad + group_gap
     sheet_h = header_h + len(vehicle_keys) * (cell_h + pad) + pad + 12
 
@@ -1830,7 +962,7 @@ def build_fleet_preview_sheet(
     draw = ImageDraw.Draw(sheet)
     draw.text(
         (pad + 6, 12),
-        "SahlMaps 3D Vehicle Fleet Preview (24 deg chase elevation, flush taillights, visible rear tires, 4x SSAA -> 144x144 WebP q=88)",
+        f"SahlMaps Real 3D .GLB Fleet Preview ({CHASE_ELEVATION_DEG:.0f} deg chase, GPU PBR Clearcoat, 512px 4x MSAA -> 144px Lanczos WebP q={DEFAULT_QUALITY})",
         fill=(229, 188, 84, 255),
     )
 
@@ -1838,48 +970,45 @@ def build_fleet_preview_sheet(
     light_x0 = label_w + pad + len(angles) * (cell_w + pad) + group_gap
     draw.text((dark_x0, 34), "DARK ROAD (#1A2622)", fill=(160, 232, 205, 255))
     draw.text((light_x0, 34), "LIGHT ROAD (#D8DDD9)", fill=(230, 234, 230, 255))
-    for i, (alabel, _, _) in enumerate(angles):
+    for i, (alabel, _) in enumerate(angles):
         draw.text((dark_x0 + i * (cell_w + pad) + 34, 50), alabel, fill=(210, 216, 213, 255))
         draw.text((light_x0 + i * (cell_w + pad) + 34, 50), alabel, fill=(210, 216, 213, 255))
 
     for r_idx, key in enumerate(vehicle_keys):
-        spec = FLEET_SPECS[key]
-        vdir = assets_root / key
+        cfg = FLEET_CONFIGS[key]
         y0 = header_h + r_idx * (cell_h + pad)
 
-        # Row label box
         draw.rectangle([pad, y0, label_w - 4, y0 + cell_h], fill=(24, 34, 31, 255), outline=(48, 72, 64, 255))
-        draw.text((pad + 10, y0 + 52), spec.display_name, fill=(245, 243, 236, 255))
-        draw.text((pad + 10, y0 + 72), f"id: {key}", fill=(168, 190, 182, 255))
-        size_kb = sum(p.stat().st_size for p in vdir.glob("*.webp")) / 1024.0
-        draw.text((pad + 10, y0 + 92), f"56 WebP: {size_kb:.0f} KB", fill=(229, 188, 84, 255))
+        draw.text((pad + 10, y0 + 50), cfg.display_name, fill=(245, 243, 236, 255))
+        draw.text((pad + 10, y0 + 70), f"id: {key}", fill=(168, 190, 182, 255))
+        if assets_root is not None and (assets_root / key).exists():
+            size_kb = sum(p.stat().st_size for p in (assets_root / key).glob("*.webp")) / 1024.0
+            draw.text((pad + 10, y0 + 90), f"56 WebP: {size_kb:.0f} KB", fill=(229, 188, 84, 255))
+        else:
+            draw.text((pad + 10, y0 + 90), "GLB Preview QA", fill=(229, 188, 84, 255))
 
-        sh_path = vdir / "shadow.webp"
-        shadow_img = Image.open(sh_path).convert("RGBA") if sh_path.exists() else None
-
+        shadow_img = shadow_lookup.get(key)
         for mode_idx, (bg, lane, base_x) in enumerate(
             ((dark_bg, dark_lane, dark_x0), (light_bg, light_lane, light_x0))
         ):
-            for c_idx, (_, fname, yaw) in enumerate(angles):
+            for c_idx, (_, yaw) in enumerate(angles):
                 x0 = base_x + c_idx * (cell_w + pad)
                 tile = Image.new("RGBA", (cell_w, cell_h), bg)
                 td = ImageDraw.Draw(tile)
-                # Subtle road lane + emerald nav stripe center
-                td.rectangle([cell_w // 2 - 44, 0, cell_w // 2 + 44, cell_h], fill=lane)
+                td.rectangle([cell_w // 2 - 46, 0, cell_w // 2 + 46, cell_h], fill=lane)
                 td.rectangle([cell_w // 2 - 7, 0, cell_w // 2 + 7, cell_h], fill=(31, 209, 153, 255))
 
                 cx = cell_w // 2
-                anchor_y = cell_h // 2 + 12
+                anchor_y = cell_h // 2 + 14
                 if shadow_img is not None:
                     sh_rot = shadow_img.rotate(-yaw, resample=Image.Resampling.BICUBIC, expand=False)
-                    cos_tilt = max(0.35, math.cos(math.radians(55.0)))
+                    cos_tilt = max(0.35, math.cos(math.radians(90.0 - CHASE_ELEVATION_DEG)))
                     sh_h = max(16, int(round(sh_rot.height * cos_tilt)))
                     sh_persp = sh_rot.resize((sh_rot.width, sh_h), Image.Resampling.LANCZOS)
                     tile.alpha_composite(sh_persp, (cx - sh_persp.width // 2, anchor_y - sh_persp.height // 2))
 
-                car_path = vdir / fname
-                if car_path.exists():
-                    car_img = Image.open(car_path).convert("RGBA")
+                car_img = frame_lookup.get((key, yaw))
+                if car_img is not None:
                     car_y = anchor_y - GROUND_CENTER_Y_3D
                     tile.alpha_composite(car_img, (cx - car_img.width // 2, car_y))
 
@@ -1891,68 +1020,62 @@ def build_fleet_preview_sheet(
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Render SahlMaps 2.5D 3D vehicle fleet turntables.")
-    parser.add_argument(
-        "--assets-root",
-        type=Path,
-        default=Path("app/src/main/assets/vehicles"),
-        help="Root output directory for vehicle WebP folders.",
-    )
-    parser.add_argument(
-        "--preview",
-        type=Path,
-        default=Path("tools/vehicle_preview_sheet.png"),
-        help="Output path for the dual dark/light QA contact sheet PNG.",
-    )
-    parser.add_argument(
-        "--vehicles",
-        type=str,
-        default="all",
-        help="Comma-separated vehicle keys or 'all' (default: all).",
-    )
-    parser.add_argument("--ssaa", type=int, default=DEFAULT_SSAA, help=f"Supersampling factor (default: {DEFAULT_SSAA}).")
-    parser.add_argument("--quality", type=int, default=DEFAULT_QUALITY, help=f"WebP quality (default: {DEFAULT_QUALITY}).")
-    parser.add_argument("--workers", type=int, default=max(1, min(12, os.cpu_count() or 4)), help="Parallel worker processes.")
+    parser = argparse.ArgumentParser(description="Render SahlMaps real 3D .glb vehicle turntables on GPU.")
+    parser.add_argument("--models-dir", type=Path, default=Path("tools/vehicle_models"))
+    parser.add_argument("--assets-root", type=Path, default=Path("app/src/main/assets/vehicles"))
+    parser.add_argument("--preview", type=Path, default=Path("tools/vehicle_preview_sheet.png"))
+    parser.add_argument("--vehicles", type=str, default="all")
+    parser.add_argument("--render-size", type=int, default=RENDER_SIZE_DEFAULT)
+    parser.add_argument("--quality", type=int, default=DEFAULT_QUALITY)
+    parser.add_argument("--preview-only", action="store_true")
     args = parser.parse_args()
 
     if args.vehicles.strip().lower() == "all":
-        vehicle_keys = list(FLEET_SPECS.keys())
+        vehicle_keys = list(FLEET_CONFIGS.keys())
     else:
         vehicle_keys = [k.strip() for k in args.vehicles.split(",") if k.strip()]
-        for k in vehicle_keys:
-            if k not in FLEET_SPECS:
-                raise SystemExit(f"Unknown vehicle key '{k}'. Valid: {list(FLEET_SPECS.keys())}")
 
     t0 = time.time()
-    jobs: List[Tuple[str, str, float, float, bool, str, int, int]] = []
+    renderer = GpuTurntableRenderer(render_size=args.render_size)
+
+    frame_lookup: Dict[Tuple[str, int], Image.Image] = {}
+    shadow_lookup: Dict[str, Image.Image] = {}
 
     for key in vehicle_keys:
-        out_dir = args.assets_root / key
-        out_dir.mkdir(parents=True, exist_ok=True)
+        cfg = FLEET_CONFIGS[key]
+        veh = load_glb_vehicle(renderer.ctx, renderer.prog, args.models_dir, cfg)
+        sh = render_contact_shadow(veh, SPRITE_SIZE)
+        shadow_lookup[key] = sh
 
-        # Render shadow.webp immediately (super fast)
-        shadow = render_contact_shadow(FLEET_SPECS[key], SPRITE_SIZE)
-        shadow.save(out_dir / "shadow.webp", "WEBP", quality=args.quality, method=6)
+        if args.preview_only:
+            for yaw in (0, 30, 90, 180):
+                frame_lookup[(key, yaw)] = renderer.render_frame(veh, float(yaw), CHASE_ELEVATION_DEG, is_topdown=False)
+            print(f"  Rendered preview {key:14s} ({len(veh.parts)} GPU mesh parts)")
+        else:
+            out_dir = args.assets_root / key
+            out_dir.mkdir(parents=True, exist_ok=True)
+            sh.save(out_dir / "shadow.webp", "WEBP", quality=args.quality, method=6)
+            for yaw in CHASE_YAW_ANGLES:
+                im = renderer.render_frame(veh, float(yaw), CHASE_ELEVATION_DEG, is_topdown=False)
+                im.save(out_dir / f"chase_{yaw_file_tag(yaw)}.webp", "WEBP", quality=args.quality, method=6)
+                if yaw in (0, 30, 90, 180):
+                    frame_lookup[(key, yaw)] = im
+            for yaw in BIRDSEYE_YAW_ANGLES:
+                im = renderer.render_frame(veh, float(yaw), 66.0, is_topdown=False)
+                im.save(out_dir / f"birdseye_{yaw_file_tag(yaw)}.webp", "WEBP", quality=args.quality, method=6)
+            td = renderer.render_frame(veh, 0.0, 90.0, is_topdown=True)
+            td.save(out_dir / "topdown.webp", "WEBP", quality=min(94, args.quality + 4), method=6)
+            total_kb = sum(p.stat().st_size for p in out_dir.glob("*.webp")) / 1024.0
+            print(f"  {key:14s}: 56 WebP files, {total_kb:6.1f} KB")
 
-        for yaw in CHASE_YAW_ANGLES:
-            jobs.append((key, str(out_dir / f"chase_{yaw_file_tag(yaw)}.webp"), float(yaw), 24.0, False, "chase", args.ssaa, args.quality))
-        for yaw in BIRDSEYE_YAW_ANGLES:
-            jobs.append((key, str(out_dir / f"birdseye_{yaw_file_tag(yaw)}.webp"), float(yaw), 65.0, False, "be", args.ssaa, args.quality))
-        jobs.append((key, str(out_dir / "topdown.webp"), 0.0, 90.0, True, "td", args.ssaa, min(94, args.quality + 4)))
-
-    print(f"Rendering {len(jobs)} frames across {len(vehicle_keys)} vehicles at {args.ssaa}x SSAA ({SPRITE_SIZE * args.ssaa}px -> {SPRITE_SIZE}px WebP q={args.quality}) using {args.workers} workers...")
-    with ProcessPoolExecutor(max_workers=args.workers) as pool:
-        list(pool.map(_render_job, jobs))
-
-    build_fleet_preview_sheet(args.assets_root, args.preview, list(FLEET_SPECS.keys()))
-
-    elapsed = time.time() - t0
-    for key in vehicle_keys:
-        vdir = args.assets_root / key
-        total_kb = sum(p.stat().st_size for p in vdir.glob("*.webp")) / 1024.0
-        count = len(list(vdir.glob("*.webp")))
-        print(f"  {key:14s}: {count:2d} WebP files, {total_kb:6.1f} KB")
-    print(f"Done in {elapsed:.1f}s! Preview sheet -> {args.preview}")
+    build_fleet_preview_sheet(
+        args.preview,
+        vehicle_keys,
+        frame_lookup,
+        shadow_lookup,
+        assets_root=None if args.preview_only else args.assets_root,
+    )
+    print(f"Done in {time.time() - t0:.2f}s -> {args.preview}")
 
 
 if __name__ == "__main__":
