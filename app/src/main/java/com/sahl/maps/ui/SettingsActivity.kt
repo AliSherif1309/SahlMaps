@@ -882,8 +882,6 @@ class SettingsActivity : AppCompatActivity() {
             })
         })
 
-        beginSection(getString(R.string.settings_group_offline), SettingsAccordionPolicy.isExpandedOnOpen(SettingsAccordionPolicy.Section.OFFLINE_AND_CAMERAS, false))
-
         addCard(card(getString(R.string.settings_prayer_section)) {
             addView(navToggleRow(
                 R.drawable.ic_mosque,
@@ -900,6 +898,8 @@ class SettingsActivity : AppCompatActivity() {
                 prefs.gentleRemembranceEnabled
             ) { prefs.gentleRemembranceEnabled = it })
         })
+
+        beginSection(getString(R.string.settings_group_offline), SettingsAccordionPolicy.isExpandedOnOpen(SettingsAccordionPolicy.Section.OFFLINE_AND_CAMERAS, false))
 
         // Offline Maps Card
         val offlineCard = card(getString(R.string.offline_title)) {
