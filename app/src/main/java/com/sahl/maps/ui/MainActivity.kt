@@ -328,7 +328,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
     private lateinit var incidentBannerCard: MaterialCardView
     private lateinit var tvIncidentBanner: TextView
     private val phoneIncidentDeduplicator = com.sahl.maps.nav.IncidentAlertDeduplicator()
-    private val gentleRemembrancePolicy = com.sahl.maps.nav.GentleRemembrancePolicy()
+    private val gentleRemembrancePolicy get() = app.gentleRemembrancePolicy
     private var lastRemembranceMode: NavMode = NavMode.EXPLORE
     private var lastRemembranceRouteId: Long = Long.MIN_VALUE
     private var dhikrSnackbar: Snackbar? = null
