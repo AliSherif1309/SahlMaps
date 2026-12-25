@@ -211,7 +211,10 @@ class RoadTestFixPackV243Test {
         )
         val card = CarNavigationScreen.buildArrivalCardContent(ctx, st)
         assertFalse("Arrived card must not contain stale 'min' suffix: ${card.text}", card.text.contains("min", ignoreCase = true))
-        assertFalse("Arrived card must not contain bullet separator with minutes: ${card.text}", card.text.contains("·"))
+        assertEquals(
+            "Al Rayyan, Doha · ${ctx.getString(com.sahl.maps.R.string.safe_arrival_subtitle)}",
+            card.text
+        )
     }
 
     @Test

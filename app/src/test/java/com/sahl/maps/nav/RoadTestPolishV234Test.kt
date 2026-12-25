@@ -542,7 +542,7 @@ class RoadTestPolishV234Test {
         val tplHomeEn = screenEn.onGetTemplate() as NavigationTemplate
         val msgHomeEn = tplHomeEn.navigationInfo as MessageInfo
         assertEquals("Arrived · Home", msgHomeEn.title.toString())
-        assertEquals("Building 3, St 991", msgHomeEn.text.toString())
+        assertEquals("Building 3, St 991 · Arrived safely, Alhamdulillah.", msgHomeEn.text.toString())
         assertEquals(3, tplHomeEn.actionStrip!!.actions.size)
 
         // Arabic locale Arrival state
