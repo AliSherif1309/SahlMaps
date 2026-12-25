@@ -200,6 +200,7 @@
     <string name="offline_requires_internet">Internet connection is required for online search, routing, and live traffic.</string>
     <string name="offline_default_area_fmt">Area %1$s</string>
     <string name="settings_nav_avatar_title">Navigation Arrow</string>
+    <string name="settings_nav_avatar_summary">Tap to customize the 3D pointer style and size.</string>
     <string name="avatar_style_label">Avatar Style</string>
     <string name="avatar_color_label">Body Color</string>
     <string name="avatar_style_floating_arrow">3D Arrow</string>
