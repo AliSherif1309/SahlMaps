@@ -577,4 +577,20 @@
     <string name="speed_bump_undo">Undo</string>
     <string name="speed_bump_ahead_fmt">Speed bump · %1$s</string>
     <string name="speed_bump_ahead_voice">Speed bump ahead</string>
+
+    <string name="place_details_save">Save</string>
+    <string name="place_details_saved">Saved</string>
+    <string name="place_details_open_now">Open now</string>
+    <string name="place_details_closed">Closed</string>
+    <string name="place_details_hours_title">Opening hours</string>
+    <string name="place_details_show_hours">Weekly hours</string>
+    <string name="place_details_hide_hours">Hide hours</string>
+    <string name="place_details_reviews_fmt">%1$d reviews</string>
+    <string name="place_details_reviews_section">Reviews</string>
+    <string name="place_details_address_copied">Address copied</string>
+    <string name="place_details_loading">Loading place details…</string>
+    <string name="place_details_source_osm">OpenStreetMap</string>
+    <string name="place_details_close">Close</string>
+    <string name="place_details_read_more">More</string>
+    <string name="place_details_read_less">Less</string>
 </resources>

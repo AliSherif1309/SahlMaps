@@ -577,4 +577,20 @@
     <string name="speed_bump_undo">تراجع</string>
     <string name="speed_bump_ahead_fmt">مطب · %1$s</string>
     <string name="speed_bump_ahead_voice">مطب أمامك</string>
+
+    <string name="place_details_save">حفظ</string>
+    <string name="place_details_saved">محفوظ</string>
+    <string name="place_details_open_now">مفتوح الآن</string>
+    <string name="place_details_closed">مغلق</string>
+    <string name="place_details_hours_title">ساعات العمل</string>
+    <string name="place_details_show_hours">الجدول الأسبوعي</string>
+    <string name="place_details_hide_hours">إخفاء الساعات</string>
+    <string name="place_details_reviews_fmt">%1$d تقييم</string>
+    <string name="place_details_reviews_section">التقييمات</string>
+    <string name="place_details_address_copied">تم نسخ العنوان</string>
+    <string name="place_details_loading">جارٍ تحميل تفاصيل المكان…</string>
+    <string name="place_details_source_osm">OpenStreetMap</string>
+    <string name="place_details_close">إغلاق</string>
+    <string name="place_details_read_more">المزيد</string>
+    <string name="place_details_read_less">أقل</string>
 </resources>

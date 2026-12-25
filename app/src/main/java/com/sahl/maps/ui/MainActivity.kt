@@ -1251,6 +1251,42 @@ class MainActivity : AppCompatActivity(), LocationListener {
                     return@addOnMapClickListener true
                 }
             }
+
+            // Explore mode only: tap-on-map POI detection (never interrupts active navigation/preview)
+            if (st.mode == NavMode.EXPLORE) {
+                val tapScreen = runCatching { mlMap.projection.toScreenLocation(latLng) }.getOrNull()
+                if (tapScreen != null) {
+                    val hitHalfPx = dp(this, 18f).toFloat()
+                    val hitBox = android.graphics.RectF(
+                        tapScreen.x - hitHalfPx,
+                        tapScreen.y - hitHalfPx,
+                        tapScreen.x + hitHalfPx,
+                        tapScreen.y + hitHalfPx
+                    )
+                    val features = runCatching { mlMap.queryRenderedFeatures(hitBox) }.getOrDefault(emptyList())
+                    val preferArabic = Locale.getDefault().language.lowercase(Locale.ROOT).startsWith("ar")
+                    val tappedPoi = extractTappedPoi(features, tapPt, preferArabic)
+                    rootContainer.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+                    if (tappedPoi != null) {
+                        mlMap.getStyle { style -> MapRouteRenderer.animateDroppedPin(style, tappedPoi.point) }
+                        showTappedPoiDetailsSheet(tappedPoi, preferArabic)
+                    } else {
+                        mlMap.getStyle { style -> MapRouteRenderer.animateDroppedPin(style, tapPt) }
+                        lifecycleScope.launch {
+                            val place = app.navEngine.reverseGeocode(tapPt.lat, tapPt.lon).getOrElse {
+                                PlaceResult(
+                                    id = "pin:${tapPt.lat},${tapPt.lon}",
+                                    name = getString(R.string.dropped_pin_title),
+                                    address = String.format(Locale.US, "%.5f, %.5f", tapPt.lat, tapPt.lon),
+                                    point = tapPt
+                                )
+                            }
+                            showPlaceActionSheet(place)
+                        }
+                    }
+                    return@addOnMapClickListener true
+                }
+            }
             false
         }
 
@@ -3300,6 +3336,126 @@ class MainActivity : AppCompatActivity(), LocationListener {
     /**
      * Quick on-map Layers & Theme Sheet (Auto / Doha Dusk / Daylight Cream + Traffic + Route Avoids).
      */
+    private data class TappedPoi(
+        val name: String,
+        val category: String?,
+        val point: GeoPoint
+    )
+
+    private fun extractTappedPoi(
+        features: List<org.maplibre.geojson.Feature>,
+        fallbackPoint: GeoPoint,
+        preferArabic: Boolean
+    ): TappedPoi? {
+        for (feature in features) {
+            val geom = feature.geometry()
+            // Ignore non-point background polygons/lines when detecting POI symbols
+            if (geom != null && geom.type() != "Point" && geom.type() != "MultiPoint") continue
+
+            val props = feature.properties() ?: continue
+            // Skip Sahl's internal overlay features
+            if (props.has("routeIndex") || props.has("cameraType")) continue
+
+            val nameAr = readPropString(props, "name:ar")
+            val nameEn = readPropString(props, "name:en")
+            val nameRaw = readPropString(props, "name")
+            val chosenName = if (preferArabic) {
+                nameAr ?: nameRaw ?: nameEn
+            } else {
+                nameEn ?: nameRaw ?: nameAr
+            } ?: continue
+
+            val rawCategory = readPropString(props, "subclass")
+                ?: readPropString(props, "category")
+                ?: readPropString(props, "amenity")
+                ?: readPropString(props, "shop")
+                ?: readPropString(props, "tourism")
+                ?: readPropString(props, "poi_class")
+                ?: readPropString(props, "class")
+
+            // Require at least a POI-like category tag so bare city/neighborhood labels aren't treated as POIs
+            val catLower = rawCategory?.lowercase(Locale.ROOT).orEmpty()
+            val isPlaceLabelOnly = catLower in setOf(
+                "city", "town", "village", "suburb", "neighbourhood", "neighborhood",
+                "hamlet", "country", "state", "region", "continent", "ocean", "sea"
+            )
+            if (isPlaceLabelOnly || rawCategory == null) continue
+
+            val pt = if (geom is org.maplibre.geojson.Point) {
+                GeoPoint(geom.latitude(), geom.longitude())
+            } else {
+                fallbackPoint
+            }
+            val prettyCategory = rawCategory
+                .replace('_', ' ')
+                .replaceFirstChar { if (it.isLowerCase()) it.titlecase(Locale.getDefault()) else it.toString() }
+
+            return TappedPoi(name = chosenName, category = prettyCategory, point = pt)
+        }
+        return null
+    }
+
+    private fun readPropString(props: com.google.gson.JsonObject, key: String): String? {
+        if (!props.has(key)) return null
+        val el = props.get(key)
+        if (el == null || el.isJsonNull || !el.isJsonPrimitive) return null
+        return el.asString.trim().takeIf { it.isNotEmpty() }
+    }
+
+    private fun showTappedPoiDetailsSheet(poi: TappedPoi, preferArabic: Boolean) {
+        val st = app.navEngine.state.value
+        val distMeters = GeoMath.distanceMeters(st.displayLocation, poi.point).toInt()
+        val initialPlace = PlaceResult(
+            id = "poi:${String.format(Locale.US, "%.5f,%.5f", poi.point.lat, poi.point.lon)}",
+            name = poi.name,
+            address = String.format(Locale.US, "%.5f, %.5f", poi.point.lat, poi.point.lon),
+            point = poi.point,
+            category = poi.category
+        )
+        var fetchJob: kotlinx.coroutines.Job? = null
+        lateinit var sheet: PlaceDetailsSheet
+        sheet = PlaceDetailsSheet(
+            context = this,
+            initialName = poi.name,
+            initialCategory = poi.category,
+            initialDistanceMeters = distMeters,
+            initialLat = poi.point.lat,
+            initialLon = poi.point.lon,
+            isSavedInitially = app.savedPlaces.isFavorite(initialPlace),
+            onDirections = { place ->
+                app.navEngine.previewRouteTo(place)
+            },
+            onSave = { place ->
+                showSaveEditPlaceSheet(place) {
+                    sheet.setSavedState(app.savedPlaces.isFavorite(place))
+                    refreshRecents()
+                    if (searchOverlay.visibility == View.VISIBLE) refreshOverlayRecents()
+                }
+            },
+            onDismissCallback = {
+                fetchJob?.cancel()
+                map?.getStyle { MapRouteRenderer.updateDroppedPin(it, null) }
+            }
+        )
+        sheet.show()
+
+        fetchJob = lifecycleScope.launch {
+            val details = app.placeDetailsRepository.fetchDetails(
+                poiName = poi.name,
+                lat = poi.point.lat,
+                lon = poi.point.lon,
+                categoryHint = poi.category,
+                languageCode = if (preferArabic) "ar" else "en",
+                googleApiKey = app.prefs.googlePlacesApiKey,
+                isSimulating = app.navEngine.state.value.isSimulating
+            )
+            if (sheet.isShowing()) {
+                sheet.updateDetails(details)
+                sheet.setSavedState(app.savedPlaces.isFavorite(details.toPlaceResult()))
+            }
+        }
+    }
+
     /**
      * Sahl-styled BottomSheetDialog for dropped pins & long-pressed places:
      * 4 primary actions (Directions, Save/Unsave, Share Location, Park Here) + Save as Home/Work.
