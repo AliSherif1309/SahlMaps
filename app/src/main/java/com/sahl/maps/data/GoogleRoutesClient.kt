@@ -11,8 +11,10 @@ import java.net.HttpURLConnection
 import java.net.SocketTimeoutException
 import java.net.URL
 
-class GoogleRoutesQuotaException(message: String) : IllegalStateException(message)
-class GoogleRoutesAuthException(message: String) : IllegalStateException(message)
+class GoogleRoutesQuotaException(message: String, val httpCode: Int = 429, val apiStatus: String? = null) : IllegalStateException(message)
+class GoogleRoutesAuthException(message: String, val httpCode: Int = 403, val apiStatus: String? = null) : IllegalStateException(message)
+class GoogleRoutesBadRequestException(message: String, val httpCode: Int = 400, val apiStatus: String? = null) : IllegalStateException(message)
+class GoogleRoutesLocalCapException(val dailyCount: Int, val dailyCap: Int, message: String = "Local Google Routes safety cap reached ($dailyCount/$dailyCap)") : IllegalStateException(message)
 
 /**
  * Lightweight zero-dependency client for Google Routes API v2 (`computeRoutes`).
@@ -82,11 +84,7 @@ class GoogleRoutesClient {
             val stream = if (code in 200..299) conn.inputStream else conn.errorStream
             val body = stream?.use { BufferedReader(InputStreamReader(it, Charsets.UTF_8)).readText() }.orEmpty()
             if (code !in 200..299) {
-                throw when (code) {
-                    401, 403 -> GoogleRoutesAuthException("Google Routes API unauthorized (HTTP $code)")
-                    429 -> GoogleRoutesQuotaException("Google Routes API quota reached (HTTP 429)")
-                    else -> IllegalStateException("Google Routes API error (HTTP $code)")
-                }
+                throw classifyHttpError(code, body)
             }
             return body
         } catch (e: SocketTimeoutException) {
@@ -106,6 +104,33 @@ class GoogleRoutesClient {
             "routes.duration,routes.staticDuration,routes.distanceMeters," +
                 "routes.polyline.encodedPolyline,routes.legs.steps," +
                 "routes.routeLabels,routes.travelAdvisory.speedReadingIntervals"
+
+        /**
+         * Accurately classifies Google Routes API HTTP errors by HTTP status code and JSON error.status:
+         * - HTTP 429 or RESOURCE_EXHAUSTED -> [GoogleRoutesQuotaException]
+         * - HTTP 401/403 or PERMISSION_DENIED/UNAUTHENTICATED -> [GoogleRoutesAuthException]
+         * - HTTP 400 or INVALID_ARGUMENT -> [GoogleRoutesBadRequestException]
+         * - Other errors -> [IllegalStateException]
+         */
+        fun classifyHttpError(code: Int, errorBody: String): Throwable {
+            val (apiStatus, apiMessage) = runCatching {
+                val root = JSONObject(errorBody)
+                val err = root.optJSONObject("error")
+                val st = err?.optString("status", "")?.trim()?.takeIf { it.isNotEmpty() }
+                val msg = err?.optString("message", "")?.trim()?.takeIf { it.isNotEmpty() }
+                st to msg
+            }.getOrDefault(null to null)
+            val detail = listOfNotNull("HTTP $code", apiStatus, apiMessage).joinToString(" · ")
+            return when {
+                code == 429 || apiStatus.equals("RESOURCE_EXHAUSTED", ignoreCase = true) ->
+                    GoogleRoutesQuotaException("Google Routes API quota reached ($detail)", httpCode = code, apiStatus = apiStatus)
+                code == 401 || code == 403 || apiStatus.equals("PERMISSION_DENIED", ignoreCase = true) || apiStatus.equals("UNAUTHENTICATED", ignoreCase = true) ->
+                    GoogleRoutesAuthException("Google Routes API unauthorized ($detail)", httpCode = code, apiStatus = apiStatus)
+                code == 400 || apiStatus.equals("INVALID_ARGUMENT", ignoreCase = true) ->
+                    GoogleRoutesBadRequestException("Google Routes API bad request ($detail)", httpCode = code, apiStatus = apiStatus)
+                else -> IllegalStateException("Google Routes API error ($detail)")
+            }
+        }
 
         fun normalizeLanguageCode(language: String): String =
             if (language.startsWith("ar", ignoreCase = true)) "ar" else "en"
@@ -146,6 +171,7 @@ class GoogleRoutesClient {
                     })
                 }
                 put("computeAlternativeRoutes", computeAlternatives && waypoints.isEmpty())
+                // Verified: HIGH_QUALITY is compatible with TRAFFIC_AWARE + TRAFFIC_ON_POLYLINE and stays in Compute Routes Pro SKU.
                 put("polylineQuality", "HIGH_QUALITY")
                 put("languageCode", normalizeLanguageCode(language))
                 put("units", "METRIC")

@@ -112,8 +112,8 @@ class TunnelHysteresisAndArrivalSideTest {
                 offRouteSustainedMs = 2_500L
             )
         )
-        // Triggers once sustained >= 4s even at 2 fixes
-        assertTrue(
+        // Still holds off at 2 fixes even at 4s; requires >= 3 fixes AND >= 4s sustained on parallel road
+        assertFalse(
             NavigationEngine.shouldTriggerOffRouteReroute(
                 distOffRouteMeters = 40.0,
                 hasValidBearing = true,
@@ -123,7 +123,7 @@ class TunnelHysteresisAndArrivalSideTest {
                 offRouteSustainedMs = 4_000L
             )
         )
-        // Triggers once >= 3 consecutive fixes even if < 4s
+        // Triggers once >= 3 consecutive fixes AND >= 4s sustained
         assertTrue(
             NavigationEngine.shouldTriggerOffRouteReroute(
                 distOffRouteMeters = 40.0,
@@ -131,15 +131,15 @@ class TunnelHysteresisAndArrivalSideTest {
                 bearingDeg = 105f,
                 segBearingDeg = 90f,
                 consecutiveOffRouteFixes = 3,
-                offRouteSustainedMs = 2_000L
+                offRouteSustainedMs = 4_000L
             )
         )
     }
 
     @Test
     fun genuineTurnAway_andSevereOffRoute_reroutePromptly() {
-        // Heading divergence 50 deg (> 45 deg) and distance 32m (> 28m) -> immediate reroute on fix 1
-        assertTrue(
+        // Heading divergence 50 deg (> 45 deg) and distance 32m (> 28m): 0ms glitch absorbed, >= 3s sustained triggers
+        assertFalse(
             NavigationEngine.shouldTriggerOffRouteReroute(
                 distOffRouteMeters = 32.0,
                 hasValidBearing = true,
@@ -149,7 +149,17 @@ class TunnelHysteresisAndArrivalSideTest {
                 offRouteSustainedMs = 0L
             )
         )
-        // Severe off-route (> 60m) even with aligned heading: 1 spike absorbed, 2nd fix triggers promptly
+        assertTrue(
+            NavigationEngine.shouldTriggerOffRouteReroute(
+                distOffRouteMeters = 32.0,
+                hasValidBearing = true,
+                bearingDeg = 140f,
+                segBearingDeg = 90f,
+                consecutiveOffRouteFixes = 2,
+                offRouteSustainedMs = 3_100L
+            )
+        )
+        // Severe off-route (> 60m) even with aligned heading: 1 spike absorbed, 2nd fix after >= 3s triggers
         assertFalse(
             NavigationEngine.shouldTriggerOffRouteReroute(
                 distOffRouteMeters = 65.0,
@@ -167,7 +177,7 @@ class TunnelHysteresisAndArrivalSideTest {
                 bearingDeg = 95f,
                 segBearingDeg = 90f,
                 consecutiveOffRouteFixes = 2,
-                offRouteSustainedMs = 1_000L
+                offRouteSustainedMs = 3_100L
             )
         )
         // Invalid/NaN inputs never trigger false reroute
@@ -199,8 +209,12 @@ class TunnelHysteresisAndArrivalSideTest {
         engine.onLocationUpdate(p2, bearingDeg = 93f, speedMps = 16f, accuracyMeters = 8f, hasBearing = true)
         assertFalse("2nd parallel aligned fix must hold off", engine.state.value.isRerouting)
 
+        // Simulate >= 4s sustained on parallel service road
+        NavigationEngine::class.java.getDeclaredField("offRouteSinceMs")
+            .apply { isAccessible = true }
+            .setLong(engine, System.currentTimeMillis() - 4_200L)
         engine.onLocationUpdate(p3, bearingDeg = 91f, speedMps = 16f, accuracyMeters = 8f, hasBearing = true)
-        assertTrue("3rd consecutive parallel off-route fix should trigger reroute", engine.state.value.isRerouting)
+        assertTrue("3rd consecutive parallel off-route fix after >= 4s should trigger reroute", engine.state.value.isRerouting)
     }
 
     @Test
@@ -210,8 +224,16 @@ class TunnelHysteresisAndArrivalSideTest {
 
         // Turn 60 deg north-east (bearing 30 deg vs route 90 deg -> 60 deg divergence) at 35m off-route
         val turnedPt = offsetMeters(eastRoutePoints[10], eastMeters = 0.0, northMeters = 35.0)
+        // Single glitch (< 3s) is held back by v2.44 quota debounce
         engine.onLocationUpdate(turnedPt, bearingDeg = 30f, speedMps = 12f, accuracyMeters = 8f, hasBearing = true)
-        assertTrue("Genuine turn away (> 45 deg, > 28m) should reroute promptly", engine.state.value.isRerouting)
+        assertFalse("Single-fix turn glitch must wait for >= 3s sustained confirmation", engine.state.value.isRerouting)
+
+        // Once sustained >= 3s, genuine turn away reroutes promptly
+        NavigationEngine::class.java.getDeclaredField("offRouteSinceMs")
+            .apply { isAccessible = true }
+            .setLong(engine, System.currentTimeMillis() - 3_200L)
+        engine.onLocationUpdate(turnedPt, bearingDeg = 30f, speedMps = 12f, accuracyMeters = 8f, hasBearing = true)
+        assertTrue("Sustained genuine turn away (> 45 deg, > 28m, >= 3s) should reroute", engine.state.value.isRerouting)
     }
 
     // -------------------------------------------------------------------------

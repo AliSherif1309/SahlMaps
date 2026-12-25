@@ -412,10 +412,16 @@ class NavigationEngine(
         val route = _state.value.route ?: return
         if (route.points.size < 2) return
         stopSimulation()
+        // Cancel any in-flight live routing / alternative-route requests so simulation never burns API calls.
+        routingJob?.cancel()
+        routingJob = null
+        fasterRouteJob?.cancel()
+        fasterRouteJob = null
+        _state.update { it.copy(isSimulating = true, isRerouting = false) }
         if (_state.value.mode != NavMode.NAVIGATING) {
             startNavigation()
         }
-        _state.update { it.copy(isSimulating = true) }
+        _state.update { it.copy(isSimulating = true, isRerouting = false) }
 
         simulationJob = computeScope.launch {
             val pts = route.points
@@ -492,6 +498,7 @@ class NavigationEngine(
 
     fun refreshIncidentsIfDue(minLon: Double, minLat: Double, maxLon: Double, maxLat: Double, force: Boolean = false) {
         val cur = _state.value
+        if (!shouldAllowNetworkCallDuringNav(cur.isSimulating, fromSimulation = false)) return
         if (!cur.showTraffic || prefs.tomtomApiKey.isBlank()) return
         val now = System.currentTimeMillis()
         if (!force && (now - lastIncidentsFetchMs) < INCIDENTS_REFRESH_MS) return
@@ -586,6 +593,9 @@ class NavigationEngine(
         travelModeOverride: TravelMode? = null,
         isReroute: Boolean = false
     ) {
+        if (isReroute && !shouldAllowNetworkCallDuringNav(_state.value.isSimulating, fromSimulation = false)) {
+            return
+        }
         val tomtomKey = prefs.tomtomApiKey
         val googleKey = prefs.googlePlacesApiKey
         val requestedEngine = prefs.routingEngine
@@ -628,7 +638,7 @@ class NavigationEngine(
             if (isReroute && (_state.value.mode != NavMode.NAVIGATING || _state.value.routeId != prevRouteId)) {
                 return@launch
             }
-            emitFallbackNoticeIfNeeded(outcome.fallbackReason)
+            emitFallbackNoticeIfNeeded(outcome)
             outcome.result.onSuccess { plans ->
                 rerouteFailureCount = 0
                 val withWp = plans.map { it.copy(waypoints = waypoints) }
@@ -643,7 +653,13 @@ class NavigationEngine(
                     is TomTomQuotaException -> appContext.getString(R.string.route_error_quota)
                     is TomTomAuthException -> appContext.getString(R.string.route_error_auth)
                     is GoogleRoutesQuotaException -> appContext.getString(R.string.route_error_quota)
+                    is GoogleRoutesLocalCapException -> appContext.getString(
+                        R.string.routing_fallback_google_local_cap,
+                        err.dailyCount,
+                        err.dailyCap
+                    )
                     is GoogleRoutesAuthException -> appContext.getString(R.string.route_error_auth)
+                    is GoogleRoutesBadRequestException -> appContext.getString(R.string.routing_fallback_google_bad_request)
                     else -> err.message ?: appContext.getString(R.string.route_error)
                 }
                 _state.update {
@@ -656,15 +672,27 @@ class NavigationEngine(
         }
     }
 
-    private fun emitFallbackNoticeIfNeeded(reason: RoutingCoordinator.FallbackReason?) {
-        if (reason == null) return
-        val resId = when (reason) {
-            RoutingCoordinator.FallbackReason.MISSING_GOOGLE_KEY -> R.string.routing_fallback_google_missing_key
-            RoutingCoordinator.FallbackReason.GOOGLE_QUOTA -> R.string.routing_fallback_google_quota
-            RoutingCoordinator.FallbackReason.GOOGLE_AUTH -> R.string.routing_fallback_google_auth
-            RoutingCoordinator.FallbackReason.GOOGLE_UNAVAILABLE -> R.string.routing_fallback_google_unavailable
+    private fun emitFallbackNoticeIfNeeded(outcome: RoutingCoordinator.RouteOutcome) {
+        val reason = outcome.fallbackReason ?: return
+        val msg = when (reason) {
+            RoutingCoordinator.FallbackReason.MISSING_GOOGLE_KEY ->
+                appContext.getString(R.string.routing_fallback_google_missing_key)
+            RoutingCoordinator.FallbackReason.GOOGLE_QUOTA ->
+                appContext.getString(R.string.routing_fallback_google_quota)
+            RoutingCoordinator.FallbackReason.GOOGLE_LOCAL_CAP ->
+                appContext.getString(
+                    R.string.routing_fallback_google_local_cap,
+                    outcome.localCapCount ?: 0,
+                    outcome.localCapLimit ?: 0
+                )
+            RoutingCoordinator.FallbackReason.GOOGLE_AUTH ->
+                appContext.getString(R.string.routing_fallback_google_auth)
+            RoutingCoordinator.FallbackReason.GOOGLE_BAD_REQUEST ->
+                appContext.getString(R.string.routing_fallback_google_bad_request)
+            RoutingCoordinator.FallbackReason.GOOGLE_UNAVAILABLE ->
+                appContext.getString(R.string.routing_fallback_google_unavailable)
         }
-        _notices.tryEmit(appContext.getString(resId))
+        _notices.tryEmit(msg)
     }
 
     fun selectAlternativeRoute(index: Int, silentAutoAdopt: Boolean = false) {
@@ -1375,7 +1403,8 @@ class NavigationEngine(
         }
         val offRouteSustainedMs = if (offRouteSinceMs > 0L) (now - offRouteSinceMs).coerceAtLeast(0L) else 0L
         val rerouteCooldownMs = (REROUTE_COOLDOWN_MS * (1L shl rerouteFailureCount.coerceAtMost(2))).coerceAtMost(60_000L)
-        val offRouteTriggered = if (fromSimulation || (wasTunnelDr && consecutiveOffRouteFixes <= 1 && consecutiveWrongWayFixes <= 1)) {
+        val allowNetwork = shouldAllowNetworkCallDuringNav(cur.isSimulating, fromSimulation)
+        val offRouteTriggered = if (!allowNetwork || (wasTunnelDr && consecutiveOffRouteFixes <= 1 && consecutiveWrongWayFixes <= 1)) {
             false
         } else {
             shouldTriggerOffRouteReroute(
@@ -1390,10 +1419,10 @@ class NavigationEngine(
                 inRoundaboutZone = inRoundaboutZone
             )
         }
-        val shouldReroute = !fromSimulation &&
+        val shouldReroute = allowNetwork &&
             offRouteTriggered &&
             !cur.isRerouting &&
-            (now - lastRerouteTimeMs) > rerouteCooldownMs
+            (now - lastRerouteTimeMs) >= rerouteCooldownMs
 
         val effectiveTraversed = if (wasTunnelDr && snapAligned && isOnRoute) {
             snap.segmentIndex
@@ -1792,7 +1821,7 @@ class NavigationEngine(
         val cur = _state.value
         if (cur.travelMode != TravelMode.CAR) return
         val route = cur.route ?: return
-        if (cur.mode != NavMode.NAVIGATING || cur.isSimulating || cur.isRerouting) return
+        if (cur.mode != NavMode.NAVIGATING || !shouldAllowNetworkCallDuringNav(cur.isSimulating, fromSimulation = false) || cur.isRerouting) return
         if (cur.waypoints.isNotEmpty()) return
         if (cur.remainingDistanceMeters < ALT_REFRESH_MIN_REMAINING_M) return
         if (!shouldPollAlternatives(cur.speedKmh.toFloat())) return
@@ -1829,7 +1858,7 @@ class NavigationEngine(
                 tomtomClient = client,
                 googleClient = googleClient
             )
-            emitFallbackNoticeIfNeeded(outcome.fallbackReason)
+            emitFallbackNoticeIfNeeded(outcome)
             outcome.result.onSuccess { plans ->
                 val doneAt = System.currentTimeMillis()
                 lastFasterRouteCheckMs = doneAt
@@ -2578,7 +2607,8 @@ class NavigationEngine(
         const val SEVERE_OFF_ROUTE_DIST_M = 60.0
         const val WRONG_WAY_ANGLE_DEG = 110f
         const val STOP_REACHED_M = 80.0
-        const val REROUTE_COOLDOWN_MS = 4_000L
+        const val REROUTE_COOLDOWN_MS = 15_000L
+        const val REROUTE_MIN_SUSTAINED_OFF_ROUTE_MS = 3_000L
         const val TUNNEL_DR_MIN_SPEED_KMH = 20f
         const val TUNNEL_DR_ACTIVATION_GAP_MS = 2_500L
         const val TUNNEL_DR_MAX_DURATION_MS = 20_000L
@@ -2631,14 +2661,23 @@ class NavigationEngine(
         }
 
         /**
+         * Strictly blocks all live routing, traffic, speed-limit, and alternative-route network
+         * calls while route simulation is active.
+         */
+        internal fun shouldAllowNetworkCallDuringNav(
+            isSimulating: Boolean,
+            fromSimulation: Boolean = false
+        ): Boolean = !isSimulating && !fromSimulation
+
+        /**
          * Heading-weighted off-route hysteresis for overpasses, parallel service roads, and roundabouts:
-         * - Inside a roundabout zone: suppresses single-fix heading-divergence reroutes (roundabout arcs
-         *   naturally swing 90-270 deg) and requires sustained off-route (> 55m for >= 3 consecutive fixes).
+         * - Requires sustained off-route confirmation (>= 3s) before ANY automatic off-route reroute
+         *   so a single GPS glitch or roundabout arc never burns a Google Routes API call.
+         * - Inside a roundabout zone: suppresses heading-divergence reroutes and requires sustained
+         *   off-route (> 55m, >= 3 consecutive fixes, and >= 3s sustained).
+         * - Wrong-way driving requires >= 3 consecutive wrong-way fixes (~3s at 1 Hz GPS).
          * - Moderate off-route (25-55m) with heading aligned <= 35 deg holds off rerouting until
-         *   sustained >= 4s or >= 3 consecutive fixes.
-         * - Genuine turns away (heading divergence > 45 deg and distance > 28m, or > 55 deg and > 22m)
-         *   reroute immediately outside roundabouts.
-         * - Severe off-route (> 60m) or unaligned off-route reroutes promptly after 2 consecutive fixes.
+         *   sustained >= 4s and >= 3 consecutive fixes.
          */
         internal fun shouldTriggerOffRouteReroute(
             distOffRouteMeters: Double,
@@ -2655,9 +2694,13 @@ class NavigationEngine(
             if (inRoundaboutZone) {
                 val rbLimit = maxOf(offRouteLimitMeters, ROUNDABOUT_OFF_ROUTE_THRESHOLD_M)
                 return distOffRouteMeters > rbLimit &&
-                    consecutiveOffRouteFixes >= ROUNDABOUT_OFF_ROUTE_CONSECUTIVE_FIXES
+                    consecutiveOffRouteFixes >= ROUNDABOUT_OFF_ROUTE_CONSECUTIVE_FIXES &&
+                    offRouteSustainedMs >= REROUTE_MIN_SUSTAINED_OFF_ROUTE_MS
             }
-            if (consecutiveWrongWayFixes >= OFF_ROUTE_CONSECUTIVE_FIXES) return true
+            if (consecutiveWrongWayFixes >= ROUNDABOUT_OFF_ROUTE_CONSECUTIVE_FIXES) return true
+
+            // Sustained off-route debounce (>= 3s): a single GPS or roundabout glitch never burns a route call.
+            if (offRouteSustainedMs < REROUTE_MIN_SUSTAINED_OFF_ROUTE_MS) return false
 
             val headingDeltaDeg: Float? = if (
                 hasValidBearing && segBearingDeg != null && bearingDeg.isFinite() && segBearingDeg.isFinite()
@@ -2667,7 +2710,7 @@ class NavigationEngine(
                 null
             }
 
-            // Genuine turn away from the active route: prompt immediate reroute
+            // Genuine turn away from the active route (already confirmed >= 3s sustained)
             if (headingDeltaDeg != null &&
                 ((headingDeltaDeg > GENUINE_TURN_HEADING_DIV_DEG && distOffRouteMeters > GENUINE_TURN_OFF_ROUTE_DIST_M) ||
                     (headingDeltaDeg > IMMEDIATE_OFF_ROUTE_HEADING_DEG && distOffRouteMeters > IMMEDIATE_OFF_ROUTE_DIST_M))
@@ -2675,7 +2718,7 @@ class NavigationEngine(
                 return true
             }
 
-            // Severe off-route (> 60m): bypass parallel-road hold and reroute promptly
+            // Severe off-route (> 60m) with >= 3s sustained confirmation
             if (distOffRouteMeters > SEVERE_OFF_ROUTE_DIST_M) {
                 return consecutiveOffRouteFixes >= OFF_ROUTE_CONSECUTIVE_FIXES
             }
@@ -2688,7 +2731,7 @@ class NavigationEngine(
                 if (distOffRouteMeters <= offRouteLimitMeters && consecutiveOffRouteFixes < PARALLEL_CONSECUTIVE_FIXES) {
                     return false
                 }
-                return offRouteSustainedMs >= PARALLEL_HOLD_DURATION_MS ||
+                return offRouteSustainedMs >= PARALLEL_HOLD_DURATION_MS &&
                     consecutiveOffRouteFixes >= PARALLEL_CONSECUTIVE_FIXES
             }
 

@@ -106,6 +106,7 @@ object MapRouteRenderer {
     private const val IMG_FORK_DOT_SAME_DARK = "sahl-fork-dot-same-dark"
     private const val IMG_FORK_DOT_SAME_DAY = "sahl-fork-dot-same-day"
     internal const val IMG_TRAFFIC_SIGNAL = "sahl-traffic-signal-img"
+    internal const val IMG_DEST_PIN_3D = "sahl-dest-pin-3d"
 
     private const val SRC_ALT_ROUTES = "sahl-alt-routes-src"
     private const val SRC_ALT_FORK_DOTS = "sahl-alt-fork-dots-src"
@@ -124,6 +125,7 @@ object MapRouteRenderer {
     private const val SRC_SAVED_PINS = "sahl-saved-pins-src"
     private const val SRC_USER = "sahl-user-src"
     private const val SRC_DEST = "sahl-dest-src"
+    private const val SRC_DEST_CONNECTOR = "sahl-dest-connector-src"
     private const val SRC_DROPPED_PIN = "sahl-dropped-pin-src"
 
     const val LYR_ALT_ROUTES_CASING = "sahl-alt-routes-casing"
@@ -149,9 +151,11 @@ object MapRouteRenderer {
     const val LYR_TRAFFIC_SIGNALS = "sahl-traffic-signals"
     internal const val TRAFFIC_SIGNAL_MIN_ZOOM = 15.2f
     private const val LYR_SAVED_PINS = "sahl-saved-pins"
-    private const val LYR_DEST_GLOW = "sahl-dest-glow"
-    private const val LYR_DEST_RING = "sahl-dest-ring"
-    private const val LYR_DEST_DOT = "sahl-dest-dot"
+    internal const val LYR_DEST_CONNECTOR = "sahl-dest-connector"
+    internal const val LYR_DEST_GLOW = "sahl-dest-glow"
+    internal const val LYR_DEST_RING = "sahl-dest-ring"
+    internal const val LYR_DEST_PIN = "sahl-dest-pin"
+    internal const val DEST_CONNECTOR_MIN_DISTANCE_M = 6.0
     private const val LYR_DROPPED_RING = "sahl-dropped-ring"
     private const val LYR_DROPPED_DOT = "sahl-dropped-dot"
     internal const val LYR_USER_HALO = "sahl-user-halo"
@@ -163,6 +167,13 @@ object MapRouteRenderer {
     internal const val CAMERA_ICON_IGNORE_PLACEMENT = true
     internal const val ALT_PILL_ICON_ALLOW_OVERLAP = true
     internal const val ALT_PILL_ICON_IGNORE_PLACEMENT = true
+    internal const val DEST_PIN_ICON_ALLOW_OVERLAP = true
+    internal const val DEST_PIN_ICON_IGNORE_PLACEMENT = true
+    internal val DESTINATION_PIN_LAYER_IDS: List<String> = listOf(
+        LYR_DEST_GLOW,
+        LYR_DEST_RING,
+        LYR_DEST_PIN
+    )
     internal val PUCK_LAYER_IDS: List<String> = listOf(
         LYR_USER_HALO,
         LYR_USER_CONE,
@@ -3116,6 +3127,7 @@ object MapRouteRenderer {
             addImageIfValid(style, IMG_FORK_DOT_SAME_DARK, forkDotBitmap(deltaTone = AlternativeRoutePolicy.AltRouteDeltaTone.SAME_ETA, isDark = true))
             addImageIfValid(style, IMG_FORK_DOT_SAME_DAY, forkDotBitmap(deltaTone = AlternativeRoutePolicy.AltRouteDeltaTone.SAME_ETA, isDark = false))
             addImageIfValid(style, IMG_TRAFFIC_SIGNAL, createTrafficSignalBitmap())
+            addImageIfValid(style, IMG_DEST_PIN_3D, createDestinationPinBitmap())
 
             addSourceIfMissing(style, GeoJsonSource(SRC_ALT_ROUTES))
             addSourceIfMissing(style, GeoJsonSource(SRC_ALT_FORK_DOTS))
@@ -3132,6 +3144,7 @@ object MapRouteRenderer {
             addSourceIfMissing(style, GeoJsonSource(SRC_TRAFFIC_SIGNALS))
             addSourceIfMissing(style, GeoJsonSource(SRC_CAMERAS))
             addSourceIfMissing(style, GeoJsonSource(SRC_SAVED_PINS))
+            addSourceIfMissing(style, GeoJsonSource(SRC_DEST_CONNECTOR))
             addSourceIfMissing(style, GeoJsonSource(SRC_DEST))
             addSourceIfMissing(style, GeoJsonSource(SRC_DROPPED_PIN))
             addSourceIfMissing(style, GeoJsonSource(SRC_USER))
@@ -3193,6 +3206,18 @@ object MapRouteRenderer {
                 addRouteLayer(layer)
             }
 
+            // Short dotted gold last-meter connector when destination pin sits > 6m off the driving road
+            addRouteLayer(
+                LineLayer(LYR_DEST_CONNECTOR, SRC_DEST_CONNECTOR).withProperties(
+                    lineColor("#E5BC54"),
+                    lineOpacity(0.92f),
+                    lineWidth(zoomWidthExpr(1.2f, 12 to 3.0f, 15 to 4.2f, 18 to 5.4f)),
+                    lineDasharray(arrayOf(0.8f, 1.8f)),
+                    lineCap(Property.LINE_CAP_ROUND),
+                    lineJoin(Property.LINE_JOIN_ROUND)
+                )
+            )
+
             // Live TomTom Traffic Incidents markers
             addLayerIfMissing(
                 style,
@@ -3226,35 +3251,6 @@ object MapRouteRenderer {
                 )
             )
 
-            // Destination gold pin + soft pulse halo
-            addLayerIfMissing(
-                style,
-                CircleLayer(LYR_DEST_GLOW, SRC_DEST).withProperties(
-                    circleRadius(18f),
-                    circleColor("#D4A359"),
-                    circleOpacity(0.30f),
-                    circleBlur(0.8f),
-                    circlePitchAlignment(Property.CIRCLE_PITCH_ALIGNMENT_MAP)
-                )
-            )
-            addLayerIfMissing(
-                style,
-                CircleLayer(LYR_DEST_RING, SRC_DEST).withProperties(
-                    circleRadius(10f),
-                    circleColor("#D4A359"),
-                    circleStrokeColor("#0E4D3B"),
-                    circleStrokeWidth(2.5f),
-                    circlePitchAlignment(Property.CIRCLE_PITCH_ALIGNMENT_MAP)
-                )
-            )
-            addLayerIfMissing(
-                style,
-                CircleLayer(LYR_DEST_DOT, SRC_DEST).withProperties(
-                    circleRadius(3.5f),
-                    circleColor("#0E4D3B"),
-                    circlePitchAlignment(Property.CIRCLE_PITCH_ALIGNMENT_MAP)
-                )
-            )
 
             // Long-press dropped pin
             addLayerIfMissing(
@@ -3297,9 +3293,33 @@ object MapRouteRenderer {
                 )
             )
 
-            // Offline/bundled & personal enforcement cameras — strictly at top of style stack,
-            // above all base map/traffic/label/pin layers and immediately below the navigation puck.
+            // Offline/bundled & personal enforcement cameras — above all base map/traffic/label/pin layers
             addLayerIfMissing(style, buildCameraSymbolLayer(st.camerasVisible))
+
+            // Premium upright 3D destination pin + MAP-aligned ground shadow & gold anchor ring:
+            // placed strictly ABOVE all basemap POI/label/signal/camera layers and immediately BELOW the user puck.
+            addLayerIfMissing(
+                style,
+                CircleLayer(LYR_DEST_GLOW, SRC_DEST).withProperties(
+                    circleRadius(11.5f),
+                    circleColor("#040D0A"),
+                    circleOpacity(0.55f),
+                    circleBlur(0.65f),
+                    circlePitchAlignment(Property.CIRCLE_PITCH_ALIGNMENT_MAP)
+                )
+            )
+            addLayerIfMissing(
+                style,
+                CircleLayer(LYR_DEST_RING, SRC_DEST).withProperties(
+                    circleRadius(7.2f),
+                    circleColor("#091E18"),
+                    circleOpacity(0.78f),
+                    circleStrokeColor("#E5BC54"),
+                    circleStrokeWidth(2.4f),
+                    circlePitchAlignment(Property.CIRCLE_PITCH_ALIGNMENT_MAP)
+                )
+            )
+            addLayerIfMissing(style, buildDestinationPinLayer())
 
             // User location subtle accuracy halo + directional heading cone + emerald/gold chevron
             addLayerIfMissing(
@@ -3551,6 +3571,154 @@ object MapRouteRenderer {
 
         badgeCache[IMG_TRAFFIC_SIGNAL] = bmp
         return bmp
+    }
+
+    /**
+     * Upright 3D destination pin SymbolLayer: viewport-pitched, bottom-anchored, overlap-allowed,
+     * placed strictly above all basemap POI/label layers and immediately below the user puck.
+     */
+    internal fun buildDestinationPinLayer(): SymbolLayer {
+        return SymbolLayer(LYR_DEST_PIN, SRC_DEST).withProperties(
+            iconImage(IMG_DEST_PIN_3D),
+            iconSize(
+                Expression.interpolate(
+                    Expression.linear(),
+                    Expression.zoom(),
+                    Expression.stop(10f, 0.56f),
+                    Expression.stop(14f, 0.76f),
+                    Expression.stop(17f, 0.92f),
+                    Expression.stop(19f, 1.0f)
+                )
+            ),
+            iconAnchor(Property.ICON_ANCHOR_BOTTOM),
+            iconOffset(arrayOf(0f, -2f)),
+            iconPitchAlignment(Property.ICON_PITCH_ALIGNMENT_VIEWPORT),
+            iconRotationAlignment(Property.ICON_ROTATION_ALIGNMENT_VIEWPORT),
+            iconAllowOverlap(DEST_PIN_ICON_ALLOW_OVERLAP),
+            iconIgnorePlacement(DEST_PIN_ICON_IGNORE_PLACEMENT)
+        )
+    }
+
+    /**
+     * High-DPI upright 3D Sahl Gold teardrop destination pin with dark emerald outline (#071A14),
+     * subtle 3D specular highlight, and a crisp checkered-flag emblem (zero emoji).
+     */
+    internal fun createDestinationPinBitmap(): Bitmap {
+        badgeCache[IMG_DEST_PIN_3D]?.let { if (!it.isRecycled) return it }
+        val w = 128
+        val h = 160
+        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+        val cx = w / 2f
+        val headCy = 52f
+        val headR = 42f
+        val tipY = h - 6f
+
+        // Teardrop silhouette path anchored at (cx, tipY)
+        val pinPath = Path().apply {
+            moveTo(cx, tipY)
+            cubicTo(cx - 8f, tipY - 26f, cx - headR - 3f, headCy + 26f, cx - headR, headCy)
+            arcTo(RectF(cx - headR, headCy - headR, cx + headR, headCy + headR), 180f, 180f, false)
+            cubicTo(cx + headR + 3f, headCy + 26f, cx + 8f, tipY - 26f, cx, tipY)
+            close()
+        }
+
+        // 3D Sahl Gold body gradient
+        val bodyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+            shader = LinearGradient(
+                cx - headR, headCy - headR, cx + headR, tipY,
+                intArrayOf(0xFFF7DF94.toInt(), 0xFFE5BC54.toInt(), 0xFFB7892E.toInt()),
+                floatArrayOf(0f, 0.52f, 1f),
+                Shader.TileMode.CLAMP
+            )
+        }
+        canvas.drawPath(pinPath, bodyPaint)
+
+        // Subtle 3D top-left specular highlight crescent
+        val highlightPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 5f
+            strokeCap = Paint.Cap.ROUND
+            color = 0x80FFF9E6.toInt()
+        }
+        val hiRect = RectF(cx - headR + 8f, headCy - headR + 8f, cx + headR - 8f, headCy + headR - 8f)
+        canvas.drawArc(hiRect, 200f, 75f, false, highlightPaint)
+
+        // Crisp dark emerald outer outline (#071A14)
+        val outlinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 5.5f
+            strokeJoin = Paint.Join.ROUND
+            color = 0xFF071A14.toInt()
+        }
+        canvas.drawPath(pinPath, outlinePaint)
+
+        // Inner dark emerald medallion
+        val innerR = 26f
+        val medallionPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+            color = 0xFF071A14.toInt()
+        }
+        canvas.drawCircle(cx, headCy, innerR, medallionPaint)
+
+        val innerRimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 2.2f
+            color = 0xCCF5DC92.toInt()
+        }
+        canvas.drawCircle(cx, headCy, innerR - 1.5f, innerRimPaint)
+
+        // Clean checkered-flag destination emblem inside medallion (zero emoji)
+        val poleX = cx - 10f
+        val poleTop = headCy - 13f
+        val poleBottom = headCy + 14f
+        val polePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 3.2f
+            strokeCap = Paint.Cap.ROUND
+            color = 0xFFE5BC54.toInt()
+        }
+        canvas.drawLine(poleX, poleTop, poleX, poleBottom, polePaint)
+
+        val flagLeft = poleX + 2.5f
+        val flagTop = poleTop + 1f
+        val cellW = 7f
+        val cellH = 6.5f
+        val lightCellPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFF8F7F2.toInt(); style = Paint.Style.FILL }
+        val darkCellPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF143C31.toInt(); style = Paint.Style.FILL }
+        for (row in 0 until 2) {
+            for (col in 0 until 3) {
+                val l = flagLeft + col * cellW
+                val t = flagTop + row * cellH
+                val paint = if ((row + col) % 2 == 0) lightCellPaint else darkCellPaint
+                canvas.drawRect(l, t, l + cellW, t + cellH, paint)
+            }
+        }
+        val flagBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 1.5f
+            color = 0xFFE5BC54.toInt()
+        }
+        canvas.drawRect(flagLeft, flagTop, flagLeft + 3 * cellW, flagTop + 2 * cellH, flagBorderPaint)
+
+        badgeCache[IMG_DEST_PIN_3D] = bmp
+        return bmp
+    }
+
+    /**
+     * Returns a 2-point last-meter connector from the end of the driving route polyline to the
+     * destination pin whenever the destination lies > 6m off the driving road; empty otherwise.
+     */
+    internal fun buildDestinationConnectorPoints(
+        routePoints: List<GeoPoint>,
+        destination: GeoPoint?
+    ): List<GeoPoint> {
+        if (destination == null || routePoints.isEmpty()) return emptyList()
+        val roadEnd = routePoints.last()
+        val distM = GeoMath.distanceMeters(roadEnd, destination)
+        if (!distM.isFinite() || distM <= DEST_CONNECTOR_MIN_DISTANCE_M) return emptyList()
+        return listOf(roadEnd, destination)
     }
 
     fun updateTrafficSignals(style: Style, signals: List<GeoPoint>) {
@@ -4148,6 +4316,7 @@ object MapRouteRenderer {
                 style.getSourceAs<GeoJsonSource>(SRC_ROUTE_TRAFFIC_MOD)?.setGeoJson(emptyFeatureCollection)
                 style.getSourceAs<GeoJsonSource>(SRC_ROUTE_TRAFFIC_SLOW)?.setGeoJson(emptyFeatureCollection)
                 style.getSourceAs<GeoJsonSource>(SRC_ROUTE_TRAFFIC_HEAVY)?.setGeoJson(emptyFeatureCollection)
+                style.getSourceAs<GeoJsonSource>(SRC_DEST_CONNECTOR)?.setGeoJson(emptyFeatureCollection)
                 style.getSourceAs<GeoJsonSource>(SRC_DEST)?.setGeoJson(emptyFeatureCollection)
                 style.getSourceAs<GeoJsonSource>(SRC_TURN_ARROW_LINE)?.setGeoJson(emptyFeatureCollection)
                 style.getSourceAs<GeoJsonSource>(SRC_TURN_ARROW_HEAD)?.setGeoJson(emptyFeatureCollection)
@@ -4368,6 +4537,10 @@ object MapRouteRenderer {
                 bands.heavy.map { pts -> Feature.fromGeometry(LineString.fromLngLats(pts.map { Point.fromLngLat(it.lon, it.lat) })) }
             )
             val destFeature = Feature.fromGeometry(Point.fromLngLat(destPt!!.lon, destPt.lat))
+            val destConnectorPts = buildDestinationConnectorPoints(validRoutePts, destPt)
+            val destConnectorFeature = if (destConnectorPts.size >= 2) {
+                Feature.fromGeometry(LineString.fromLngLats(destConnectorPts.map { Point.fromLngLat(it.lon, it.lat) }))
+            } else null
             val initialAlongM = if (proj != null) {
                 computeAlongDistance(cache.smoothedPoints, cache.smoothedCumulativeDistances, proj.segmentIndex, proj.projected)
             } else {
@@ -4416,6 +4589,12 @@ object MapRouteRenderer {
                     style.getSourceAs<GeoJsonSource>(SRC_ROUTE_TRAFFIC_MOD)?.setGeoJson(modCollection)
                     style.getSourceAs<GeoJsonSource>(SRC_ROUTE_TRAFFIC_SLOW)?.setGeoJson(slowCollection)
                     style.getSourceAs<GeoJsonSource>(SRC_ROUTE_TRAFFIC_HEAVY)?.setGeoJson(heavyCollection)
+                }
+                val connSrc = style.getSourceAs<GeoJsonSource>(SRC_DEST_CONNECTOR)
+                if (destConnectorFeature != null) {
+                    connSrc?.setGeoJson(destConnectorFeature)
+                } else {
+                    connSrc?.setGeoJson(emptyFeatureCollection)
                 }
                 style.getSourceAs<GeoJsonSource>(SRC_DEST)?.setGeoJson(destFeature)
                 if (proj != null) {

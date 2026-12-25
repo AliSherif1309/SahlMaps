@@ -431,8 +431,10 @@
     <string name="engine_map_tomtom_fallback_note">مفتاح TomTom غير موجود؛ سيُستخدم OpenFreeMap حتى حفظ المفتاح</string>
     <string name="engine_routing_google_missing_note">مفتاح Google غير موجود؛ سيعود التوجيه إلى TomTom حتى حفظ المفتاح</string>
     <string name="routing_fallback_google_missing_key">مفتاح Google غير موجود؛ تم التبديل إلى توجيه TomTom</string>
-    <string name="routing_fallback_google_quota">تم بلوغ حصة Google Routes؛ تم التبديل إلى توجيه TomTom</string>
-    <string name="routing_fallback_google_auth">مفتاح Google Routes غير مصرّح به؛ تم التبديل إلى توجيه TomTom</string>
+    <string name="routing_fallback_google_quota">تم بلوغ حصة Google Routes (429)؛ تم التبديل إلى توجيه TomTom</string>
+    <string name="routing_fallback_google_local_cap">تم بلوغ الحد اليومي المحلي لـ Google Routes (%1$d/%2$d)؛ تم التبديل إلى توجيه TomTom</string>
+    <string name="routing_fallback_google_auth">مفتاح Google Routes غير مصرّح به (403)؛ تم التبديل إلى توجيه TomTom</string>
+    <string name="routing_fallback_google_bad_request">رفض Google Routes الطلب (400)؛ تم التبديل إلى توجيه TomTom</string>
     <string name="routing_fallback_google_unavailable">تعذر الاتصال بـ Google Routes؛ تم التبديل إلى توجيه TomTom</string>
     <string name="arrival_side_right">على يمينك</string>
     <string name="arrival_side_left">على يسارك</string>
