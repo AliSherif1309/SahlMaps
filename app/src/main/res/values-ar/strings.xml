@@ -200,6 +200,7 @@
     <string name="offline_requires_internet">يتطلب البحث وحساب المسار وحركة المرور المباشرة اتصالًا بالإنترنت.</string>
     <string name="offline_default_area_fmt">منطقة %1$s</string>
     <string name="settings_nav_avatar_title">سهم الملاحة</string>
+    <string name="settings_nav_avatar_summary">اضغط لتخصيص شكل مؤشر الملاحة ثلاثي الأبعاد وحجمه.</string>
     <string name="avatar_style_label">شكل الرمز</string>
     <string name="avatar_color_label">لون الهيكل</string>
     <string name="avatar_style_floating_arrow">سهم ثلاثي</string>
