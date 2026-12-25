@@ -9,6 +9,7 @@ import com.sahl.maps.data.CrashLogStore
 import com.sahl.maps.data.MapsPrefs
 import com.sahl.maps.data.RoadReportsStore
 import com.sahl.maps.data.SavedPlacesStore
+import com.sahl.maps.nav.GentleRemembrancePolicy
 import com.sahl.maps.nav.NavigationEngine
 import com.sahl.maps.ui.NavAvatarRenderer
 import org.maplibre.android.MapLibre
@@ -29,6 +30,9 @@ class SahlMapsApp : Application() {
 
     lateinit var navEngine: NavigationEngine
         private set
+
+    /** Shared across Phone and Android Auto so the dhikr cooldown cannot double-fire. */
+    val gentleRemembrancePolicy = GentleRemembrancePolicy()
 
     val cloudSync: CloudSyncManager
         get() = CloudSyncManager.get(this)
