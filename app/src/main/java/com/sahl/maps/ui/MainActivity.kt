@@ -3914,6 +3914,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
 
     private fun updateGentleRemembrance(st: NavState) {
         val enabled = app.prefs.gentleRemembranceEnabled
+        if (st.mode != NavMode.NAVIGATING) gentleRemembrancePolicy.onNavigationEnded()
         if (!enabled) {
             dhikrSnackbar?.dismiss()
             dhikrSnackbar = null
