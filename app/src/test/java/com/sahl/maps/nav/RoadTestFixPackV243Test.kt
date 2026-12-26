@@ -272,9 +272,9 @@ class RoadTestFixPackV243Test {
 
         val same = AlternativeRoutePolicy.classifyAltRouteEmphasis(altTravelSeconds = 610, activeTravelSeconds = 600)
         assertEquals(AlternativeRoutePolicy.AltRouteDeltaTone.SAME_ETA, same.deltaTone)
-        assertEquals("#FFA726", MapRouteRenderer.resolveAltRouteLineColor(same.deltaTone, isDark = true))
+        assertEquals("#7DA2CE", MapRouteRenderer.resolveAltRouteLineColor(same.deltaTone, isDark = true))
         val samePill = MapRouteRenderer.resolveForkGatePalette(isSelected = false, isDark = true, isFaster = false, deltaTone = same.deltaTone)
-        assertEquals("#FFA726", samePill.borderHex)
+        assertEquals("#7DA2CE", samePill.borderHex)
 
         val slower = AlternativeRoutePolicy.classifyAltRouteEmphasis(altTravelSeconds = 780, activeTravelSeconds = 600)
         assertEquals(AlternativeRoutePolicy.AltRouteDeltaTone.SLOWER, slower.deltaTone)

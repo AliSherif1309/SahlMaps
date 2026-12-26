@@ -282,7 +282,7 @@ class TomTomClient {
             val altParam = if (maxAlternatives > 0 && waypoints.isEmpty()) {
                 "&maxAlternatives=${maxAlternatives.coerceAtMost(2)}"
             } else ""
-            val trafficParam = if (isCar) "traffic=true" else "traffic=false"
+            val trafficParam = if (isCar) "traffic=true&departAt=now" else "traffic=false"
             val sectionParams = if (isCar) "&sectionType=traffic&sectionType=speedLimit&sectionType=lanes&computeTravelTimeFor=all" else ""
             val modeParam = when (travelMode) {
                 TravelMode.CAR -> ""
@@ -293,7 +293,7 @@ class TomTomClient {
                 vehicleHeadingDeg?.let { "&vehicleHeading=${((it % 360) + 360) % 360}" }.orEmpty()
             } else ""
             return "https://api.tomtom.com/routing/1/calculateRoute/$coords/json" +
-                "?key=$apiKey&$trafficParam&routeType=fastest&instructionsType=text" +
+                "?key=$apiKey&$trafficParam&routeType=fastest&routeRepresentation=polyline&instructionsType=text" +
                 "$sectionParams&language=$language$avoidParams$altParam$modeParam$headingParam"
         }
 
@@ -674,7 +674,11 @@ class TomTomClient {
                         humanizeManeuver(rawManeuver, isArabic = isArabic)
                     }
                     val street = ins.optString("street", "")
-                    val maneuver = mapManeuver(rawManeuver)
+                    val turnAngleDeg = if (ins.has("turnAngleInDecimalDegrees")) {
+                        ins.optDouble("turnAngleInDecimalDegrees", Double.NaN)
+                            .takeIf { it.isFinite() }?.toFloat()
+                    } else null
+                    val maneuver = mapManeuver(rawManeuver, turnAngleDeg = turnAngleDeg, instruction = message)
                     val rawExitNum = if (ins.has("roundaboutExitNumber")) {
                         ins.optInt("roundaboutExitNumber").takeIf { it > 0 }
                     } else null
@@ -724,6 +728,13 @@ class TomTomClient {
                     )
                 }
             }
+
+            val cumulativeDist = DoubleArray(points.size)
+            for (pi in 1 until points.size) {
+                cumulativeDist[pi] = cumulativeDist[pi - 1] + GeoMath.distanceMeters(points[pi - 1], points[pi])
+            }
+            val geomLen = cumulativeDist.lastOrNull()?.takeIf { it > 1.0 } ?: lengthMeters.toDouble().coerceAtLeast(1.0)
+            val laneOffsetScale = if (lengthMeters > 0) lengthMeters.toDouble() / geomLen else 1.0
 
             val trafficSections = mutableListOf<TrafficSection>()
             val speedLimitSections = mutableListOf<SpeedLimitSection>()
@@ -779,17 +790,27 @@ class TomTomClient {
                     } else if (type.equals("LANES", ignoreCase = true) && steps.isNotEmpty() && points.isNotEmpty()) {
                         val laneHints = parseLanes(sec.optJSONArray("lanes"))
                         if (laneHints.isNotEmpty()) {
-                            val endPt = points[eIdx.coerceIn(0, points.lastIndex)]
+                            val clampedEnd = eIdx.coerceIn(0, points.lastIndex)
+                            val endPt = points[clampedEnd]
+                            val endAlongM = cumulativeDist[clampedEnd] * laneOffsetScale
                             var bestStepIdx = -1
-                            var bestDist = Double.MAX_VALUE
+                            var bestScore = Double.MAX_VALUE
                             for (si in steps.indices) {
-                                val d = GeoMath.distanceMeters(endPt, steps[si].point)
-                                if (d < bestDist) {
-                                    bestDist = d
+                                val st = steps[si]
+                                val euclid = GeoMath.distanceMeters(endPt, st.point)
+                                if (euclid > 120.0) continue
+                                val alongDiff = if (st.routeOffsetMeters > 0) {
+                                    kotlin.math.abs(st.routeOffsetMeters - endAlongM)
+                                } else euclid
+                                if (alongDiff > 160.0) continue
+                                val junctionBonus = if (st.maneuver == ManeuverKind.STRAIGHT || st.maneuver == ManeuverKind.DEPART) 25.0 else 0.0
+                                val score = alongDiff * 0.7 + euclid * 0.3 + junctionBonus
+                                if (score < bestScore) {
+                                    bestScore = score
                                     bestStepIdx = si
                                 }
                             }
-                            if (bestStepIdx >= 0 && bestDist <= 120.0 && steps[bestStepIdx].lanes.isEmpty()) {
+                            if (bestStepIdx >= 0 && steps[bestStepIdx].lanes.isEmpty()) {
                                 steps[bestStepIdx] = steps[bestStepIdx].copy(lanes = laneHints)
                             }
                         }
@@ -797,7 +818,7 @@ class TomTomClient {
                 }
             }
 
-            return RoutePlan(
+            val rawPlan = RoutePlan(
                 destination = destination,
                 points = points,
                 steps = steps,
@@ -807,6 +828,7 @@ class TomTomClient {
                 trafficDelaySeconds = trafficDelaySeconds,
                 speedLimitSections = speedLimitSections
             )
+            return com.sahl.maps.nav.RouteStepAligner.alignRoutePlan(rawPlan)
         }
 
         fun mapTrafficLevel(
@@ -875,7 +897,13 @@ class TomTomClient {
             }
         }
 
-        fun mapManeuver(raw: String): ManeuverKind = when (raw.uppercase(Locale.ROOT)) {
+        fun mapManeuver(raw: String): ManeuverKind = mapManeuver(raw, turnAngleDeg = null, instruction = null)
+
+        fun mapManeuver(
+            raw: String,
+            turnAngleDeg: Float? = null,
+            instruction: String? = null
+        ): ManeuverKind = when (raw.uppercase(Locale.ROOT)) {
             "TURN_LEFT" -> ManeuverKind.TURN_LEFT
             "TURN_RIGHT" -> ManeuverKind.TURN_RIGHT
             "SLIGHT_LEFT", "BEAR_LEFT", "KEEP_LEFT", "FORK_LEFT", "MERGE_LEFT_LANE" -> ManeuverKind.SLIGHT_LEFT
@@ -885,8 +913,18 @@ class TomTomClient {
             "MAKE_UTURN", "TRY_MAKE_UTURN" -> ManeuverKind.UTURN
             "ROUNDABOUT_LEFT", "ROUNDABOUT_RIGHT", "ROUNDABOUT_STRAIGHT", "ROUNDABOUT_BACK",
             "ROUNDABOUT_CROSS", "EXIT_ROUNDABOUT" -> ManeuverKind.ROUNDABOUT
-            "TAKE_EXIT", "MOTORWAY_EXIT_RIGHT", "EXIT_MOTORWAY_RIGHT" -> ManeuverKind.EXIT_RIGHT
-            "MOTORWAY_EXIT_LEFT", "EXIT_MOTORWAY_LEFT" -> ManeuverKind.EXIT_LEFT
+            "TAKE_EXIT", "MOTORWAY_EXIT_RIGHT", "EXIT_MOTORWAY_RIGHT", "RAMP_RIGHT", "OFF_RAMP_RIGHT" -> ManeuverKind.EXIT_RIGHT
+            "MOTORWAY_EXIT_LEFT", "EXIT_MOTORWAY_LEFT", "RAMP_LEFT", "OFF_RAMP_LEFT" -> ManeuverKind.EXIT_LEFT
+            "SWITCH_PARALLEL_ROAD" -> when (com.sahl.maps.nav.RouteStepAligner.inferDirectionSign(instruction, turnAngleDeg)) {
+                -1 -> ManeuverKind.EXIT_LEFT
+                else -> ManeuverKind.EXIT_RIGHT
+            }
+            "SWITCH_MAIN_ROAD", "ENTER_MOTORWAY", "ENTER_FREEWAY", "ENTER_HIGHWAY", "ENTRANCE_RAMP" ->
+                when (com.sahl.maps.nav.RouteStepAligner.inferDirectionSign(instruction, turnAngleDeg)) {
+                    1 -> ManeuverKind.SLIGHT_RIGHT
+                    -1 -> ManeuverKind.SLIGHT_LEFT
+                    else -> ManeuverKind.STRAIGHT
+                }
             "ARRIVE", "ARRIVE_LEFT", "ARRIVE_RIGHT",
             "WAYPOINT_REACHED", "WAYPOINT_LEFT", "WAYPOINT_RIGHT" -> ManeuverKind.ARRIVE
             "DEPART" -> ManeuverKind.DEPART

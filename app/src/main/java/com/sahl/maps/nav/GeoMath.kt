@@ -86,6 +86,16 @@ object PuckAntiJumpFilter {
             return NavFixFilterResult(rawPoint, isSuppressedSpike = false, keepSnapped = false)
         }
 
+        // Consistent monotonic divergence away from the route (e.g. taking a highway exit ramp)
+        // is a real off-route departure, NOT a random single-fix GPS spike — never suppress it!
+        val monotonicallyDiverging = offRouteM > 22.0 &&
+            prevOffRouteMeters.isFinite() &&
+            prevOffRouteMeters > 10.0 &&
+            offRouteM > prevOffRouteMeters + 4.0
+        if (monotonicallyDiverging) {
+            return NavFixFilterResult(rawPoint, isSuppressedSpike = false, keepSnapped = false)
+        }
+
         val alignedWithSegment = !hasValidBearing ||
             segBearingDeg == null ||
             !segBearingDeg.isFinite() ||
@@ -238,10 +248,16 @@ object GeoMath {
         return sampled to segIdx
     }
 
+    private const val MIN_LOCAL_FORWARD_SEGMENTS = 4
+
     /**
      * Distance-bounded, bearing-aware map-matching onto a precomputed route polyline.
      * Prevents U-turn, roundabout, and overpass return-leg snapping jumps by scoring
      * candidate segments with off-route distance + heading mismatch + backward penalty.
+     *
+     * Uses [hintAlongMeters] (when provided) and guarantees at least [MIN_LOCAL_FORWARD_SEGMENTS]
+     * segments ahead of [hintSegmentIndex] are always scanned so long straight highway segments
+     * (> 260m) or pre-roundabout segments (> 70m) never freeze the puck at a turn vertex.
      */
     fun snapToPolylineBearingAware(
         point: GeoPoint,
@@ -249,7 +265,9 @@ object GeoMath {
         hintSegmentIndex: Int?,
         bearingDeg: Float,
         hasValidBearing: Boolean,
-        maxForwardWindowMeters: Double = 260.0
+        maxForwardWindowMeters: Double = 260.0,
+        hintAlongMeters: Double? = null,
+        speedMps: Float = 0f
     ): PolylineSnap {
         val polyline = geom.points
         if (polyline.isEmpty()) return PolylineSnap(point, 0, Double.MAX_VALUE, 0.0, 0.0)
@@ -262,19 +280,51 @@ object GeoMath {
 
         if (hintSegmentIndex != null) {
             val clampedHint = hintSegmentIndex.coerceIn(0, segCount - 1)
-            val hintAlong = cumDist[clampedHint]
+            val segStartAlong = cumDist[clampedHint]
+            val effectiveHintAlong = if (hintAlongMeters != null && hintAlongMeters.isFinite() && hintAlongMeters >= segStartAlong) {
+                hintAlongMeters.coerceAtMost(totalLen)
+            } else {
+                segStartAlong
+            }
             var startSeg = clampedHint
-            while (startSeg > 0 && hintAlong - cumDist[startSeg] < 35.0) startSeg--
+            while (startSeg > 0 && effectiveHintAlong - cumDist[startSeg] < 35.0) startSeg--
             var endSeg = clampedHint
-            while (endSeg < segCount - 1 && cumDist[endSeg + 1] - hintAlong < fwdWindowM) endSeg++
+            while (endSeg < segCount - 1 && cumDist[endSeg + 1] - effectiveHintAlong < fwdWindowM) endSeg++
+            // Always scan at least MIN_LOCAL_FORWARD_SEGMENTS past clampedHint so a single long
+            // segment (> fwdWindowM) never hides the upcoming turn/exit/roundabout leg.
+            endSeg = maxOf(endSeg, (clampedHint + MIN_LOCAL_FORWARD_SEGMENTS).coerceAtMost(segCount - 1))
 
-            val localSnap = scanRangeWeighted(point, geom, startSeg, endSeg, hintAlong, bearingDeg, hasValidBearing)
-            if (localSnap.distanceOffRouteMeters <= 65.0) {
+            val localSnap = scanRangeWeighted(
+                point = point,
+                geom = geom,
+                startSeg = startSeg,
+                endSeg = endSeg,
+                hintAlongMeters = effectiveHintAlong,
+                bearingDeg = bearingDeg,
+                hasValidBearing = hasValidBearing,
+                speedMps = speedMps
+            )
+            val localSegBrng = geom.segmentBearings.getOrNull(localSnap.segmentIndex)?.takeIf { it.isFinite() }
+            val severeHeadingMismatch = hasValidBearing && bearingDeg.isFinite() && localSegBrng != null &&
+                abs(shortestAngleDelta(bearingDeg, localSegBrng)) > 65f
+            if (localSnap.distanceOffRouteMeters <= 65.0 &&
+                !(localSnap.distanceOffRouteMeters > 28.0 && severeHeadingMismatch)
+            ) {
                 return localSnap
             }
         }
-        val hintAlong = hintSegmentIndex?.let { cumDist[it.coerceIn(0, segCount - 1)] }
-        return scanRangeWeighted(point, geom, 0, segCount - 1, hintAlong, bearingDeg, hasValidBearing)
+        val fallbackHintAlong = hintAlongMeters?.takeIf { it.isFinite() }
+            ?: hintSegmentIndex?.let { cumDist[it.coerceIn(0, segCount - 1)] }
+        return scanRangeWeighted(
+            point = point,
+            geom = geom,
+            startSeg = 0,
+            endSeg = segCount - 1,
+            hintAlongMeters = fallbackHintAlong,
+            bearingDeg = bearingDeg,
+            hasValidBearing = hasValidBearing,
+            speedMps = speedMps
+        )
     }
 
     private fun scanRangeWeighted(
@@ -284,7 +334,8 @@ object GeoMath {
         endSeg: Int,
         hintAlongMeters: Double?,
         bearingDeg: Float,
-        hasValidBearing: Boolean
+        hasValidBearing: Boolean,
+        speedMps: Float = 0f
     ): PolylineSnap {
         val polyline = geom.points
         val cumDist = geom.cumulativeDistances
@@ -301,6 +352,10 @@ object GeoMath {
         val px = point.lon * cosLat
         val py = point.lat
         val validBrng = hasValidBearing && bearingDeg.isFinite()
+        val unpenalizedForwardM = max(
+            35.0,
+            if (speedMps.isFinite() && speedMps > 0f) speedMps.toDouble() * 2.5 else 0.0
+        )
 
         for (i in startSeg..endSeg) {
             val a = polyline[i]
@@ -339,10 +394,10 @@ object GeoMath {
             if (hintAlongMeters != null) {
                 if (along < hintAlongMeters - 8.0) {
                     cost += ((hintAlongMeters - along) * 0.25).coerceAtMost(35.0)
-                } else if (along > hintAlongMeters + 35.0) {
+                } else if (along > hintAlongMeters + unpenalizedForwardM) {
                     // Prevent leaping across tight roundabout arcs or hairpin loops straight onto
                     // the exit leg when the exit chord lies physically close to the entry leg.
-                    cost += ((along - hintAlongMeters - 35.0) * 0.40).coerceAtMost(55.0)
+                    cost += ((along - hintAlongMeters - unpenalizedForwardM) * 0.40).coerceAtMost(55.0)
                 }
             }
 

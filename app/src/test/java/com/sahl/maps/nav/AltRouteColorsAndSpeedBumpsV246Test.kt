@@ -23,25 +23,25 @@ class AltRouteColorsAndSpeedBumpsV246Test {
     // --- 1. Alternative Route Colors & Pill Palettes ---
 
     @Test
-    fun altRouteColors_matchExactFasterMint_SameOrange_SlowerRedSpec() {
+    fun altRouteColors_matchExactCoolBlueNonCollidingSpec() {
         val faster = AlternativeRoutePolicy.AltRouteDeltaTone.FASTER
         val same = AlternativeRoutePolicy.AltRouteDeltaTone.SAME_ETA
         val slower = AlternativeRoutePolicy.AltRouteDeltaTone.SLOWER
 
-        assertEquals("#00E676", MapRouteRenderer.resolveAltRouteLineColor(faster, isDark = true))
-        assertEquals("#00E676", MapRouteRenderer.resolveAltRouteLineColor(faster, isDark = false))
-        assertEquals("#FFA726", MapRouteRenderer.resolveAltRouteLineColor(same, isDark = true))
-        assertEquals("#FFA726", MapRouteRenderer.resolveAltRouteLineColor(same, isDark = false))
-        assertEquals("#EF5350", MapRouteRenderer.resolveAltRouteLineColor(slower, isDark = true))
-        assertEquals("#EF5350", MapRouteRenderer.resolveAltRouteLineColor(slower, isDark = false))
+        assertEquals("#38BDF8", MapRouteRenderer.resolveAltRouteLineColor(faster, isDark = true))
+        assertEquals("#0284C7", MapRouteRenderer.resolveAltRouteLineColor(faster, isDark = false))
+        assertEquals("#7DA2CE", MapRouteRenderer.resolveAltRouteLineColor(same, isDark = true))
+        assertEquals("#5A82B0", MapRouteRenderer.resolveAltRouteLineColor(same, isDark = false))
+        assertEquals("#647C96", MapRouteRenderer.resolveAltRouteLineColor(slower, isDark = true))
+        assertEquals("#687E96", MapRouteRenderer.resolveAltRouteLineColor(slower, isDark = false))
 
         // Fork gate badge borders match line colors on both dark and light themes
-        assertEquals("#00E676", MapRouteRenderer.resolveForkGatePalette(false, isDark = true, isFaster = true, deltaTone = faster).borderHex)
-        assertEquals("#00E676", MapRouteRenderer.resolveForkGatePalette(false, isDark = false, isFaster = true, deltaTone = faster).borderHex)
-        assertEquals("#FFA726", MapRouteRenderer.resolveForkGatePalette(false, isDark = true, isFaster = false, deltaTone = same).borderHex)
-        assertEquals("#FFA726", MapRouteRenderer.resolveForkGatePalette(false, isDark = false, isFaster = false, deltaTone = same).borderHex)
-        assertEquals("#EF5350", MapRouteRenderer.resolveForkGatePalette(false, isDark = true, isFaster = false, deltaTone = slower).borderHex)
-        assertEquals("#EF5350", MapRouteRenderer.resolveForkGatePalette(false, isDark = false, isFaster = false, deltaTone = slower).borderHex)
+        assertEquals("#38BDF8", MapRouteRenderer.resolveForkGatePalette(false, isDark = true, isFaster = true, deltaTone = faster).borderHex)
+        assertEquals("#0284C7", MapRouteRenderer.resolveForkGatePalette(false, isDark = false, isFaster = true, deltaTone = faster).borderHex)
+        assertEquals("#7DA2CE", MapRouteRenderer.resolveForkGatePalette(false, isDark = true, isFaster = false, deltaTone = same).borderHex)
+        assertEquals("#5A82B0", MapRouteRenderer.resolveForkGatePalette(false, isDark = false, isFaster = false, deltaTone = same).borderHex)
+        assertEquals("#647C96", MapRouteRenderer.resolveForkGatePalette(false, isDark = true, isFaster = false, deltaTone = slower).borderHex)
+        assertEquals("#687E96", MapRouteRenderer.resolveForkGatePalette(false, isDark = false, isFaster = false, deltaTone = slower).borderHex)
 
         // Stroke styling & dash array remain completely unchanged
         assertEquals(3.0f, MapRouteRenderer.ALT_ROUTE_DASH_ARRAY[0], 0.001f)

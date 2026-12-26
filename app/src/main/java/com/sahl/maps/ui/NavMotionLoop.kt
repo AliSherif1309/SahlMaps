@@ -1006,7 +1006,11 @@ class ChoreographerNavLoop(
             outPitch = cameraPitch
         }
 
-        val pulseScale = 1f + 0.06f * kotlin.math.sin((frameTimeNanos / 1_000_000_000.0) * 2.4).toFloat()
+        // Keep halo steady during active driving to avoid pointless per-frame GeoJSON churn
+        // (map GPU wakes only for real puck/camera motion).
+        val pulseScale = if (isActiveNav || isMoving) 1f else {
+            1f + 0.06f * kotlin.math.sin((frameTimeNanos / 1_000_000_000.0) * 2.4).toFloat()
+        }
         val relYawDeg = VehicleTurntableCatalog.computeRelativeYawDeg(outBearing, puckB)
 
         onFrame(

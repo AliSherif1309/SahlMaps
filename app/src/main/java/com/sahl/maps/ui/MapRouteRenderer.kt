@@ -572,6 +572,11 @@ object MapRouteRenderer {
         var lastUserBearingDeg: Float = 0f
         var lastUserAccuracyM: Float = 15f
         var lastUserHaloPulse: Float = 1f
+        var lastEmittedUserPoint: GeoPoint? = null
+        var lastEmittedUserBearingDeg: Float = Float.NaN
+        var lastEmittedUserAccuracyM: Float = Float.NaN
+        var lastEmittedUserHaloPulse: Float = Float.NaN
+        var lastEmittedUserIconId: String? = null
         var lastIncidentsSig: Int = 0
         var lastReportsSig: Int = 0
         var lastCamerasSig: Long = Long.MIN_VALUE
@@ -1694,20 +1699,20 @@ object MapRouteRenderer {
         val arrowHex: String
     )
 
-    internal const val FORK_GATE_DAY_BG = "#FFF0F0"
-    internal const val FORK_GATE_DAY_TEXT = "#4E0B0B"
-    internal const val FORK_GATE_DAY_BORDER = "#EF5350"
-    internal const val FORK_GATE_NIGHT_BG = "#2B1010"
-    internal const val FORK_GATE_NIGHT_TEXT = "#FFEBEE"
-    internal const val FORK_GATE_NIGHT_BORDER = "#EF5350"
-    internal const val FORK_GATE_FASTER_ACCENT = "#00E676"
-    internal const val FORK_GATE_FASTER_DAY_ACCENT = "#00E676"
-    internal const val FORK_GATE_FASTER_NIGHT_BG = "#082618"
-    internal const val FORK_GATE_FASTER_DAY_BG = "#E8FFF3"
-    internal const val FORK_GATE_SAME_ACCENT = "#FFA726"
-    internal const val FORK_GATE_SAME_DAY_ACCENT = "#FFA726"
-    internal const val FORK_GATE_SAME_NIGHT_BG = "#2A1B08"
-    internal const val FORK_GATE_SAME_DAY_BG = "#FFF5E6"
+    internal const val FORK_GATE_DAY_BG = "#F1F5F9"
+    internal const val FORK_GATE_DAY_TEXT = "#334155"
+    internal const val FORK_GATE_DAY_BORDER = "#687E96"
+    internal const val FORK_GATE_NIGHT_BG = "#141E29"
+    internal const val FORK_GATE_NIGHT_TEXT = "#D8E4F0"
+    internal const val FORK_GATE_NIGHT_BORDER = "#647C96"
+    internal const val FORK_GATE_FASTER_ACCENT = "#38BDF8"
+    internal const val FORK_GATE_FASTER_DAY_ACCENT = "#0284C7"
+    internal const val FORK_GATE_FASTER_NIGHT_BG = "#0B2233"
+    internal const val FORK_GATE_FASTER_DAY_BG = "#E6F6FE"
+    internal const val FORK_GATE_SAME_ACCENT = "#7DA2CE"
+    internal const val FORK_GATE_SAME_DAY_ACCENT = "#5A82B0"
+    internal const val FORK_GATE_SAME_NIGHT_BG = "#132132"
+    internal const val FORK_GATE_SAME_DAY_BG = "#EDF4FB"
 
     internal fun resolveForkGatePalette(
         isSelected: Boolean,
@@ -1723,25 +1728,25 @@ object MapRouteRenderer {
         )
         deltaTone == AlternativeRoutePolicy.AltRouteDeltaTone.FASTER && isDark -> ForkGatePalette(
             bgHex = FORK_GATE_FASTER_NIGHT_BG,
-            textHex = "#E8FFF6",
+            textHex = "#E0F7FF",
             borderHex = FORK_GATE_FASTER_ACCENT,
             arrowHex = FORK_GATE_FASTER_ACCENT
         )
         deltaTone == AlternativeRoutePolicy.AltRouteDeltaTone.FASTER -> ForkGatePalette(
             bgHex = FORK_GATE_FASTER_DAY_BG,
-            textHex = "#083326",
+            textHex = "#073552",
             borderHex = FORK_GATE_FASTER_DAY_ACCENT,
             arrowHex = FORK_GATE_FASTER_DAY_ACCENT
         )
         deltaTone == AlternativeRoutePolicy.AltRouteDeltaTone.SAME_ETA && isDark -> ForkGatePalette(
             bgHex = FORK_GATE_SAME_NIGHT_BG,
-            textHex = "#FFF4E2",
+            textHex = "#E2EEF9",
             borderHex = FORK_GATE_SAME_ACCENT,
             arrowHex = FORK_GATE_SAME_ACCENT
         )
         deltaTone == AlternativeRoutePolicy.AltRouteDeltaTone.SAME_ETA -> ForkGatePalette(
             bgHex = FORK_GATE_SAME_DAY_BG,
-            textHex = "#4A2600",
+            textHex = "#1E3A5F",
             borderHex = FORK_GATE_SAME_DAY_ACCENT,
             arrowHex = FORK_GATE_SAME_DAY_ACCENT
         )
@@ -1792,8 +1797,8 @@ object MapRouteRenderer {
         val coreHex = resolveAltRouteLineColor(deltaTone, isDark)
         val glowRgb = Color.parseColor(coreHex) and 0x00FFFFFF
         val casingHex = when (deltaTone) {
-            AlternativeRoutePolicy.AltRouteDeltaTone.FASTER -> "#06291A"
-            AlternativeRoutePolicy.AltRouteDeltaTone.SAME_ETA -> "#3A2006"
+            AlternativeRoutePolicy.AltRouteDeltaTone.FASTER -> "#082940"
+            AlternativeRoutePolicy.AltRouteDeltaTone.SAME_ETA -> "#162A42"
             AlternativeRoutePolicy.AltRouteDeltaTone.SLOWER -> if (isDark) NIGHT_ALT_ROUTE_CASING_COLOR else DAY_ALT_ROUTE_CASING_COLOR
         }
 
@@ -3006,7 +3011,7 @@ object MapRouteRenderer {
                         buildingSourceId!!
                     ).apply {
                         sourceLayer = buildingSourceLayer!!
-                        minZoom = 14f
+                        minZoom = 15.6f
                         setProperties(
                             fillExtrusionColor(palette.buildingMid),
                             fillExtrusionHeight(
@@ -3995,7 +4000,9 @@ object MapRouteRenderer {
             st.lastUserAccuracyM = accuracyMeters
             st.lastUserHaloPulse = haloPulseScale
 
-            val activeTurntable = st.activeTurntableStyle
+        val activeTurntable = st.activeTurntableStyle
+            val nextIconId: String?
+            val nextShadowId: String?
             if (activeTurntable != null) {
                 val effectivePitch = if (cameraPitch.isFinite()) {
                     cameraPitch
@@ -4011,24 +4018,42 @@ object MapRouteRenderer {
                     cameraPitchDeg = effectivePitch
                 )
                 st.lastVehicleAtlasIconId = atlasIconId
-                emitUserLocationFeature(
-                    style = style,
-                    point = point,
-                    bearingDeg = safeBearing,
-                    accuracyMeters = accuracyMeters,
-                    haloPulseScale = haloPulseScale,
-                    iconId = atlasIconId,
-                    shadowIconId = VehicleTurntableCatalog.shadowAtlasImageId(activeTurntable)
-                )
+                nextIconId = atlasIconId
+                nextShadowId = VehicleTurntableCatalog.shadowAtlasImageId(activeTurntable)
             } else {
-                emitUserLocationFeature(
-                    style = style,
-                    point = point,
-                    bearingDeg = safeBearing,
-                    accuracyMeters = accuracyMeters,
-                    haloPulseScale = haloPulseScale
-                )
+                nextIconId = null
+                nextShadowId = null
             }
+
+            // Skip redundant JNI GeoJSON uploads when puck position, bearing, accuracy, and icon
+            // have not meaningfully changed (major GPU/CPU battery saver).
+            val prevPt = st.lastEmittedUserPoint
+            val unchanged = prevPt != null &&
+                GeoMath.distanceMeters(prevPt, point) < 0.25 &&
+                st.lastEmittedUserBearingDeg.isFinite() &&
+                kotlin.math.abs(GeoMath.shortestAngleDelta(st.lastEmittedUserBearingDeg, safeBearing)) < 0.35f &&
+                st.lastEmittedUserAccuracyM.isFinite() &&
+                kotlin.math.abs(st.lastEmittedUserAccuracyM - accuracyMeters) < 2.0f &&
+                st.lastEmittedUserHaloPulse.isFinite() &&
+                kotlin.math.abs(st.lastEmittedUserHaloPulse - haloPulseScale) < 0.01f &&
+                st.lastEmittedUserIconId == nextIconId
+            if (unchanged) return@runOnMainIfLoaded
+
+            st.lastEmittedUserPoint = point
+            st.lastEmittedUserBearingDeg = safeBearing
+            st.lastEmittedUserAccuracyM = accuracyMeters
+            st.lastEmittedUserHaloPulse = haloPulseScale
+            st.lastEmittedUserIconId = nextIconId
+
+            emitUserLocationFeature(
+                style = style,
+                point = point,
+                bearingDeg = safeBearing,
+                accuracyMeters = accuracyMeters,
+                haloPulseScale = haloPulseScale,
+                iconId = nextIconId,
+                shadowIconId = nextShadowId
+            )
         }
     }
 
@@ -4107,6 +4132,22 @@ object MapRouteRenderer {
     internal const val TRIM_MIN_MOVE_M = 2.0
     internal const val TRIM_FAST_MOVE_M = 4.0
     internal const val TRIM_MIN_INTERVAL_MS = 100L
+    // Battery-friendly structural GeoJSON re-tessellation throttle: avoids uploading a 3,000-point
+    // LineString + 6 GPU gradient textures 10x/sec at highway speed while keeping vertex 0 cleanly
+    // tucked beneath the vehicle puck.
+    internal const val GEOJSON_TRIM_MIN_MOVE_M = 8.0
+    internal const val GEOJSON_TRIM_FAST_MOVE_M = 30.0
+    internal const val GEOJSON_TRIM_MIN_INTERVAL_MS = 750L
+
+    internal fun shouldPerformGeoJsonRouteTrim(
+        elapsedMs: Long,
+        movedMeters: Double,
+        isInitialTrim: Boolean = false
+    ): Boolean {
+        if (isInitialTrim) return true
+        if (!movedMeters.isFinite() || movedMeters < GEOJSON_TRIM_MIN_MOVE_M) return false
+        return movedMeters >= GEOJSON_TRIM_FAST_MOVE_M || elapsedMs >= GEOJSON_TRIM_MIN_INTERVAL_MS
+    }
     internal const val GRADIENT_TRIM_MIN_MOVE_M = 0.75
     internal const val STRUCTURAL_TRIM_MIN_MOVE_M = 50.0
     internal const val STRUCTURAL_TRIM_MIN_INTERVAL_MS = 2_000L
@@ -4141,15 +4182,17 @@ object MapRouteRenderer {
     internal const val DAY_ROUTE_CASING_COLOR = ROUTE_CASING_COLOR
     internal const val NIGHT_ROUTE_CLEAR_COLOR = "#1FD199"
     internal const val DAY_ROUTE_CLEAR_COLOR = "#007A5E"
-    internal const val NIGHT_ALT_ROUTE_CASING_COLOR = "#0B1F1A"
-    internal const val DAY_ALT_ROUTE_CASING_COLOR = "#6E5A28"
+    // Calm cool-blue alternative route palette — unmistakably subordinate to the active Emerald
+    // route and NEVER colliding with traffic Amber/Orange/Red bands.
+    internal const val NIGHT_ALT_ROUTE_CASING_COLOR = "#0F1D2B"
+    internal const val DAY_ALT_ROUTE_CASING_COLOR = "#2B4058"
     internal const val ALT_ROUTE_CASING_COLOR = NIGHT_ALT_ROUTE_CASING_COLOR
-    internal const val NIGHT_ALT_ROUTE_COLOR = "#EF5350"
-    internal const val DAY_ALT_ROUTE_COLOR = "#EF5350"
-    internal const val NIGHT_ALT_FASTER_COLOR = "#00E676"
-    internal const val DAY_ALT_FASTER_COLOR = "#00E676"
-    internal const val NIGHT_ALT_SAME_ETA_COLOR = "#FFA726"
-    internal const val DAY_ALT_SAME_ETA_COLOR = "#FFA726"
+    internal const val NIGHT_ALT_ROUTE_COLOR = "#647C96"
+    internal const val DAY_ALT_ROUTE_COLOR = "#687E96"
+    internal const val NIGHT_ALT_FASTER_COLOR = "#38BDF8"
+    internal const val DAY_ALT_FASTER_COLOR = "#0284C7"
+    internal const val NIGHT_ALT_SAME_ETA_COLOR = "#7DA2CE"
+    internal const val DAY_ALT_SAME_ETA_COLOR = "#5A82B0"
 
     internal fun resolveAltRouteLineColor(
         deltaTone: AlternativeRoutePolicy.AltRouteDeltaTone,
@@ -4778,8 +4821,7 @@ object MapRouteRenderer {
         }
         val movedSinceTrimM = if (st.lastTrimmedAlongM >= 0.0) anchorAlongM - st.lastTrimmedAlongM else Double.MAX_VALUE
         val elapsedMs = nowMs - st.lastTrimTimeMs
-        if (movedSinceTrimM < TRIM_MIN_MOVE_M) return
-        if (movedSinceTrimM < TRIM_FAST_MOVE_M && elapsedMs < TRIM_MIN_INTERVAL_MS) return
+        if (!shouldPerformGeoJsonRouteTrim(elapsedMs, movedSinceTrimM, isInitialTrim = st.lastTrimmedAlongM < 0.0)) return
 
         val jobRouteKey = cache.key
         st.trimJob?.cancel()

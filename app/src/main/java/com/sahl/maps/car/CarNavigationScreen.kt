@@ -946,14 +946,15 @@ class CarNavigationScreen(
             fallbackTitle: String,
             context: CarContext? = null
         ): RoutingInfo {
-            if (st.isRerouting) {
+            if (st.isRerouting || st.isOffRoute) {
                 return RoutingInfo.Builder().setLoading(true).build()
             }
             val carStep = CarNavModelMapper.buildCarStep(
                 fallbackTitle,
                 st.currentStep,
                 context,
-                distanceToStepMeters = st.distanceToNextStepMeters
+                distanceToStepMeters = st.distanceToNextStepMeters,
+                speedKmh = st.speedKmh
             )
             val dist = CarNavModelMapper.toCarDistance(st.distanceToNextStepMeters)
             val infoBuilder = RoutingInfo.Builder()

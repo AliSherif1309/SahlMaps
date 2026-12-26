@@ -122,8 +122,12 @@ class NavigationEngine(
     @Volatile private var lastValidNavSpeedKmh: Float = 0f
     @Volatile private var lastValidNavFixWallMs: Long = 0L
     @Volatile private var lastValidNavAlongMeters: Double = -1.0
+    @Volatile private var lastMovingBearingDeg: Float = Float.NaN
+    @Volatile private var lastMovingBearingWallMs: Long = 0L
     @Volatile private var isTunnelDeadReckoning: Boolean = false
     @Volatile private var cachedActiveReports: List<RoadReport> = roadReports?.getActiveReports().orEmpty()
+    @Volatile private var cachedMergedBumpsKey: Long = Long.MIN_VALUE
+    @Volatile private var cachedMergedBumps: List<GeoPoint> = emptyList()
     private var simulationJob: Job? = null
     private var tunnelDrJob: Job? = null
 
@@ -617,6 +621,7 @@ class NavigationEngine(
         if (!isReroute) {
             savedPlaces.addRecent(destination)
         }
+        val effectiveHeadingDeg = vehicleHeadingDeg ?: resolveLiveHeadingForRouting()
         routingJob?.cancel()
         val reqGen = routingGeneration.incrementAndGet()
         val prevRouteId = _state.value.routeId
@@ -634,7 +639,7 @@ class NavigationEngine(
                 travelMode = mode,
                 maxAlternatives = if (waypoints.isNotEmpty()) 0 else 2,
                 waypoints = waypoints.map { it.point },
-                vehicleHeadingDeg = vehicleHeadingDeg,
+                vehicleHeadingDeg = effectiveHeadingDeg,
                 tomtomClient = client,
                 googleClient = googleClient
             )
@@ -726,6 +731,31 @@ class NavigationEngine(
         selectAlternativeRoute(nextIdx)
     }
 
+    private fun resolveLiveHeadingForRouting(nowMs: Long = System.currentTimeMillis()): Int? {
+        val st = _state.value
+        if (st.hasValidBearing && st.speedKmh >= 5 && st.bearingDegrees.isFinite()) {
+            return st.bearingDegrees.roundToInt()
+        }
+        val recent = lastMovingBearingDeg
+        if (recent.isFinite() && lastMovingBearingWallMs > 0L && (nowMs - lastMovingBearingWallMs) <= RECENT_HEADING_MAX_AGE_MS) {
+            return recent.roundToInt()
+        }
+        return null
+    }
+
+    private fun getCachedMergedBumps(routeBumps: List<GeoPoint>): List<GeoPoint> {
+        val savedList = savedBumpsStore?.getAll().orEmpty()
+        var key = routeBumps.size.toLong() * 31L + savedList.size.toLong()
+        routeBumps.firstOrNull()?.let { key = key * 31L + (it.lat * 1e5).toLong() + (it.lon * 1e5).toLong() }
+        savedList.firstOrNull()?.let { key = key * 31L + it.id.hashCode().toLong() }
+        savedList.lastOrNull()?.let { key = key * 31L + it.id.hashCode().toLong() }
+        if (key == cachedMergedBumpsKey) return cachedMergedBumps
+        val merged = RouteTrafficSignalEnricher.mergeBumps(routeBumps, savedList.map { it.point })
+        cachedMergedBumps = merged
+        cachedMergedBumpsKey = key
+        return merged
+    }
+
     private fun applySelectedRoute(
         plans: List<RoutePlan>,
         index: Int,
@@ -735,7 +765,9 @@ class NavigationEngine(
         preserveTripStart: Boolean = false,
         snapImmediatelyPoint: GeoPoint? = null
     ) {
-        val plan = plans.getOrNull(index) ?: return
+        val rawPlan = plans.getOrNull(index) ?: return
+        val plan = RouteStepAligner.alignRoutePlan(rawPlan)
+        val alignedPlans = plans.mapIndexed { i, p -> if (i == index) plan else p }
         resetPromptTracking()
         consecutiveOffRouteFixes = 0
         offRouteSinceMs = 0L
@@ -760,7 +792,11 @@ class NavigationEngine(
 
         var initialTraversed = 0
         var initialSnapped: GeoPoint? = null
-        var firstStepIdx = if (plan.steps.size > 1 && plan.steps[0].maneuver == ManeuverKind.DEPART) 1 else 0
+        var firstStepIdx = if (
+            plan.steps.size > 1 &&
+            (plan.steps[0].maneuver == ManeuverKind.DEPART ||
+                (plan.steps[0].routeOffsetMeters == 0 && plan.steps[0].maneuver == ManeuverKind.STRAIGHT))
+        ) 1 else 0
         var remainingDist = plan.lengthMeters
         var remainingSec = plan.travelTimeSeconds
         if (snapImmediatelyPoint != null && plan.points.size >= 2) {
@@ -799,7 +835,7 @@ class NavigationEngine(
                 mode = if (autoStart) NavMode.NAVIGATING else NavMode.PREVIEW,
                 routeId = newRouteId,
                 route = plan,
-                alternatives = plans,
+                alternatives = alignedPlans,
                 selectedRouteIndex = index,
                 waypoints = waypoints,
                 traversedPointIndex = initialTraversed,
@@ -822,6 +858,7 @@ class NavigationEngine(
                 isOverSpeedLimit = false,
                 speedAlertLevel = SpeedAlertLevel.NORMAL,
                 isRerouting = false,
+                isOffRoute = false,
                 destinationSide = destSide,
                 arrivalSideCue = null,
                 routeTrafficSignals = RouteTrafficSignalEnricher.extractRedLightCameraSignals(
@@ -985,6 +1022,7 @@ class NavigationEngine(
                 isOverSpeedLimit = false,
                 speedAlertLevel = SpeedAlertLevel.NORMAL,
                 isRerouting = false,
+                isOffRoute = false,
                 destinationSide = DestinationSide.AHEAD,
                 arrivalSideCue = null,
                 routeTrafficSignals = emptyList(),
@@ -1046,6 +1084,10 @@ class NavigationEngine(
         val curRouteId = cur.routeId
         // Due-North (0.0f) is valid when the Location explicitly reports hasBearing == true
         val hasValidBearing = speedKmh >= MIN_BEARING_SPEED_KMH && hasBearing && safeBearing.isFinite()
+        if (!fromSimulation && hasValidBearing && speedKmh >= 8) {
+            lastMovingBearingDeg = safeBearing
+            lastMovingBearingWallMs = System.currentTimeMillis()
+        }
 
         if (cur.mode != NavMode.NAVIGATING || cur.route == null) {
             val isCarMode = cur.travelMode == TravelMode.CAR
@@ -1102,8 +1144,7 @@ class NavigationEngine(
             val freeLevel = if (isCarMode) SpeedHudPolicy.alertLevel(speedKmh, freeLimit) else SpeedAlertLevel.NORMAL
             val freeOverLimit = freeLevel == SpeedAlertLevel.OVER_RED
             val freeBumpAlert = if (isCarMode && prefs.speedBumpsEnabled) {
-                val savedPts = savedBumpsStore?.getAll().orEmpty().map { it.point }
-                val mergedBumps = RouteTrafficSignalEnricher.mergeBumps(cur.routeSpeedBumps, savedPts)
+                val mergedBumps = getCachedMergedBumps(cur.routeSpeedBumps)
                 speedBumpPolicy.evaluate(
                     userPoint = point,
                     speedKmh = speedKmh.toDouble(),
@@ -1178,7 +1219,9 @@ class NavigationEngine(
             hintSegmentIndex = cur.traversedPointIndex,
             bearingDeg = safeBearing,
             hasValidBearing = hasValidBearing,
-            maxForwardWindowMeters = if (inRoundaboutZone) ROUNDABOUT_SNAP_FORWARD_WINDOW_M else 260.0
+            maxForwardWindowMeters = if (inRoundaboutZone) ROUNDABOUT_SNAP_FORWARD_WINDOW_M else 260.0,
+            hintAlongMeters = lastSnappedAlongMeters.takeIf { it >= 0.0 },
+            speedMps = effectiveSpeedMps
         )
         val rawSegBearing = geom.segmentBearings.getOrNull(rawSnap.segmentIndex)?.takeIf { it.isFinite() }
         val dtSec = if (prevNavFixWallMs > 0L) ((now - prevNavFixWallMs) / 1000.0).coerceAtLeast(0.0) else 0.0
@@ -1213,7 +1256,8 @@ class NavigationEngine(
                 activeStep = activeStepBeforeSnap,
                 currentBearingDeg = safeBearing,
                 hasValidBearing = hasValidBearing,
-                speedMps = effectiveSpeedMps
+                speedMps = effectiveSpeedMps,
+                hintSegmentIndex = cur.traversedPointIndex
             )
         } else null
         val snap = postTurnLock ?: rawSnap
@@ -1273,20 +1317,33 @@ class NavigationEngine(
             routeTravelSeconds = route.travelTimeSeconds
         )
 
-        // Advance steps only when aligned with route (prevents skipping turns on loops/overpasses)
+        // Advance steps only when aligned with route and genuinely PAST the maneuver point
+        // (never prematurely 22m before an intersection while approaching or stopped at a light!).
         var stepIdx = cur.currentStepIndex.coerceIn(0, max(0, route.steps.lastIndex))
-        if (postTurnLock != null && stepIdx < route.steps.lastIndex) {
+        val lockedStepAdvanced = postTurnLock != null && stepIdx < route.steps.lastIndex
+        if (lockedStepAdvanced) {
             stepIdx++
         }
         if (snapAligned || isOnRoute) {
+            var advancesInLoop = 0
             while (stepIdx < route.steps.lastIndex) {
                 val step = route.steps[stepIdx]
-                val passedDepart = stepIdx == 0 && step.maneuver == ManeuverKind.DEPART && scaledAlong > 25.0
-                val passedByOffset = step.routeOffsetMeters > 0 && scaledAlong >= (step.routeOffsetMeters + STEP_ADVANCE_AFTER_M)
-                val passedByProximity = abs(scaledAlong - step.routeOffsetMeters) <= 75.0 &&
-                    GeoMath.distanceMeters(snappedPos, step.point) <= STEP_PROXIMITY_ADVANCE_M
-                if (passedDepart || passedByOffset || passedByProximity) {
+                val nextStepOutgoingBearing = outgoingBearingAfterStep(geom, step, stepIdx, cur.traversedPointIndex)
+                val incomingStepBearing = incomingBearingBeforeStep(geom, step, cur.traversedPointIndex)
+                val shouldAdvance = shouldAdvanceStep(
+                    step = step,
+                    stepIndex = stepIdx,
+                    scaledAlongMeters = scaledAlong,
+                    snappedPos = snappedPos,
+                    vehicleBearingDeg = safeBearing,
+                    hasValidBearing = hasValidBearing,
+                    incomingBearingDeg = incomingStepBearing,
+                    outgoingBearingDeg = nextStepOutgoingBearing,
+                    allowProximityAdvance = !(lockedStepAdvanced && advancesInLoop == 0)
+                )
+                if (shouldAdvance) {
                     stepIdx++
+                    advancesInLoop++
                 } else {
                     break
                 }
@@ -1446,8 +1503,14 @@ class NavigationEngine(
             consecutiveWrongWayFixes = 0
         }
         val offRouteSustainedMs = if (offRouteSinceMs > 0L) (now - offRouteSinceMs).coerceAtLeast(0L) else 0L
-        val rerouteCooldownMs = (REROUTE_COOLDOWN_MS * (1L shl rerouteFailureCount.coerceAtMost(2))).coerceAtMost(60_000L)
+        val rerouteCooldownMs = when (rerouteFailureCount) {
+            0 -> REROUTE_COOLDOWN_MS
+            1 -> 20_000L
+            else -> 30_000L
+        }
         val allowNetwork = shouldAllowNetworkCallDuringNav(cur.isSimulating, fromSimulation)
+        val isOffRouteNow = (!isOnRoute && (consecutiveOffRouteFixes >= 2 || snap.distanceOffRouteMeters > offRouteLimit * 1.35)) ||
+            (isWrongWay && consecutiveWrongWayFixes >= 2)
         val offRouteTriggered = if (!allowNetwork || (wasTunnelDr && consecutiveOffRouteFixes <= 1 && consecutiveWrongWayFixes <= 1)) {
             false
         } else {
@@ -1573,8 +1636,7 @@ class NavigationEngine(
             ((smoothedSpeedKmh ?: (effectiveSpeedMps * 3.6f)) / 3.6f).coerceAtLeast(0f)
         }
         val navBumpAlert = if (isCarMode && prefs.speedBumpsEnabled) {
-            val savedPts = savedBumpsStore?.getAll().orEmpty().map { it.point }
-            val mergedBumps = RouteTrafficSignalEnricher.mergeBumps(cur.routeSpeedBumps, savedPts)
+            val mergedBumps = getCachedMergedBumps(cur.routeSpeedBumps)
             speedBumpPolicy.evaluate(
                 userPoint = snappedPos,
                 speedKmh = speedKmh.toDouble(),
@@ -1620,6 +1682,7 @@ class NavigationEngine(
                 distanceToUpcomingSpeedBumpMeters = navBumpAlert?.distanceMeters,
                 fasterRoute = if (clearStaleFasterRoute) null else it.fasterRoute,
                 isRerouting = it.isRerouting || shouldReroute,
+                isOffRoute = isOffRouteNow || shouldReroute,
                 destinationSide = destSide,
                 arrivalSideCue = arrivalSideCue
             )
@@ -2017,7 +2080,14 @@ class NavigationEngine(
         tunnelDrJob?.cancel()
         tunnelDrJob = computeScope.launch {
             while (isActive) {
-                delay(TUNNEL_DR_TICK_MS)
+                val lastFixMs = lastValidNavFixWallMs
+                val gapMs = if (lastFixMs > 0L) (System.currentTimeMillis() - lastFixMs).coerceAtLeast(0L) else 0L
+                val sleepMs = if (gapMs < TUNNEL_DR_ACTIVATION_GAP_MS) {
+                    (TUNNEL_DR_ACTIVATION_GAP_MS - gapMs + 100L).coerceIn(TUNNEL_DR_TICK_MS, TUNNEL_DR_ACTIVATION_GAP_MS)
+                } else {
+                    TUNNEL_DR_TICK_MS
+                }
+                delay(sleepMs)
                 val st = _state.value
                 if (st.mode != NavMode.NAVIGATING || st.route == null) break
                 tickTunnelDeadReckoning()
@@ -2129,11 +2199,22 @@ class NavigationEngine(
             isHighway = isHighway,
             isRoundabout = isRoundabout,
             isArrivalApproach = isArrivalApproach,
-            spokenTiers = spokenTiersForStep
+            spokenTiers = spokenTiersForStep,
+            speedKmh = st.speedKmh
         ) ?: return
 
         val isArabic = isArabicLocale()
-        val baseSpoken = formatSpokenStep(step, isArabic)
+        val includeCompound = tier == TIER_500_M || tier == TIER_150_M || tier == TIER_NOW_M
+        val baseSpoken = if (includeCompound && !isArrivalApproach) {
+            formatCompoundSpokenStep(
+                step = step,
+                nextStep = st.nextStep,
+                speedKmh = st.speedKmh,
+                isArabic = isArabic
+            )
+        } else {
+            formatSpokenStep(step, isArabic)
+        }
         val spoken = if (isArrivalApproach) {
             VoiceGuidance.appendArrivalSideCue(baseSpoken, st.arrivalSideCue, isArabic)
         } else {
@@ -2496,15 +2577,22 @@ class NavigationEngine(
             isHighway: Boolean,
             isRoundabout: Boolean,
             isArrivalApproach: Boolean,
-            spokenTiers: MutableSet<Int>
+            spokenTiers: MutableSet<Int>,
+            speedKmh: Int = 0
         ): Int? {
+            val fastMotorway = isHighway && speedKmh >= 95
             val tierNow = when {
                 isArrivalApproach -> ARRIVAL_SIDE_CALLOUT_MAX_M
+                fastMotorway -> 115
                 isHighway -> 85
                 else -> 55
             }
-            val tierNear = if (isHighway || isRoundabout) 250 else 180
-            val tierMid = if (isHighway) 600 else 500
+            val tierNear = when {
+                fastMotorway -> 320
+                isHighway || isRoundabout -> 250
+                else -> 180
+            }
+            val tierMid = if (fastMotorway) 700 else if (isHighway) 600 else 500
             val tierFar = if (isHighway) 1500 else 900
 
             val tier = when {
@@ -2577,7 +2665,147 @@ class NavigationEngine(
             if (step.maneuver == ManeuverKind.SLIGHT_LEFT && base.isBlank()) {
                 return if (isArabic) "الزم اليسار" else "Keep left"
             }
+            // Weave OSM-enriched or structured highway exit numbers into voice guidance when
+            // the provider instruction omitted the exit number.
+            val exitNum = HighwayExitHelper.normalizeExitToken(step.exitNumber)
+            if (exitNum.isNotEmpty() &&
+                step.maneuver != ManeuverKind.ROUNDABOUT &&
+                !base.contains(exitNum, ignoreCase = true)
+            ) {
+                val exitPhrase = if (isArabic) "مخرج $exitNum" else "Exit $exitNum"
+                return if (base.isNotBlank()) "$base$sep$exitPhrase" else exitPhrase
+            }
             return base
+        }
+
+        const val COMPOUND_PROMPT_URBAN_MAX_GAP_M = 220
+        const val COMPOUND_PROMPT_HIGHWAY_MAX_GAP_M = 400
+
+        /**
+         * Formats compound back-to-back maneuver voice prompts when [nextStep] follows closely
+         * after [step] (e.g., `"Take exit 14, then turn left"` / `"اسلك مخرج 14، ثم انعطف يسارًا"`)
+         * so drivers have advance warning to pick the right lane before the first turn.
+         */
+        internal fun formatCompoundSpokenStep(
+            step: NavStep,
+            nextStep: NavStep?,
+            speedKmh: Int = 0,
+            isArabic: Boolean
+        ): String {
+            val primary = formatSpokenStep(step, isArabic)
+            if (primary.isBlank() || nextStep == null) return primary
+            if (nextStep.maneuver == ManeuverKind.DEPART || nextStep.maneuver == ManeuverKind.STRAIGHT) {
+                return primary
+            }
+            // Don't duplicate if provider already included a combined "then ..." clause
+            if (primary.contains(" then ", ignoreCase = true) || primary.contains(" ثم ")) {
+                return primary
+            }
+            val gapMeters = if (step.routeOffsetMeters >= 0 && nextStep.routeOffsetMeters > step.routeOffsetMeters) {
+                nextStep.routeOffsetMeters - step.routeOffsetMeters
+            } else {
+                GeoMath.distanceMeters(step.point, nextStep.point).roundToInt()
+            }
+            val isHighwayOrExit = speedKmh >= 75 ||
+                step.maneuver == ManeuverKind.EXIT_RIGHT ||
+                step.maneuver == ManeuverKind.EXIT_LEFT
+            val maxGap = if (isHighwayOrExit) COMPOUND_PROMPT_HIGHWAY_MAX_GAP_M else COMPOUND_PROMPT_URBAN_MAX_GAP_M
+            if (gapMeters !in 1..maxGap) return primary
+
+            val secondary = formatSpokenStep(nextStep, isArabic).trim()
+            if (secondary.isBlank()) return primary
+            return if (isArabic) {
+                "$primary، ثم $secondary"
+            } else {
+                val lowered = secondary.replaceFirstChar { it.lowercase(Locale.ROOT) }
+                "$primary, then $lowered"
+            }
+        }
+
+        internal const val RECENT_HEADING_MAX_AGE_MS = 30_000L
+
+        internal fun incomingBearingBeforeStep(
+            geom: PrecomputedRouteGeometry,
+            step: NavStep,
+            hintSegIdx: Int
+        ): Float? {
+            if (geom.points.size < 2) return null
+            val snap = GeoMath.snapToPolyline(step.point, geom.points, hintSegmentIndex = hintSegIdx)
+            val preIdx = (snap.segmentIndex - 1).coerceAtLeast(0)
+            return geom.segmentBearings.getOrNull(preIdx)?.takeIf { it.isFinite() }
+                ?: geom.segmentBearings.getOrNull(snap.segmentIndex)?.takeIf { it.isFinite() }
+        }
+
+        internal fun outgoingBearingAfterStep(
+            geom: PrecomputedRouteGeometry,
+            step: NavStep,
+            stepIndex: Int,
+            hintSegIdx: Int
+        ): Float? {
+            if (geom.points.size < 2) return null
+            val snap = GeoMath.snapToPolyline(step.point, geom.points, hintSegmentIndex = hintSegIdx)
+            val segCount = geom.points.size - 1
+            val vIdx = snap.segmentIndex.coerceIn(0, segCount - 1)
+            val nearEnd = (geom.cumulativeDistances[vIdx + 1] - snap.distanceAlongRouteMeters) <= 3.0
+            val outIdx = if (nearEnd && vIdx < segCount - 1) vIdx + 1 else (vIdx + 1).coerceAtMost(segCount - 1)
+            return geom.segmentBearings.getOrNull(outIdx)?.takeIf { it.isFinite() }
+        }
+
+        /**
+         * Strict post-maneuver step progression preventing premature advances 22m BEFORE a turn:
+         * - `DEPART` / 0-offset initial `STRAIGHT`: advances after moving > 20m along route.
+         * - Offset-based advance: advances cleanly once `scaledAlong >= routeOffsetMeters + 12m`.
+         * - Proximity advance: ONLY fires once at or past `routeOffsetMeters - 3m` (never 22m early!),
+         *   and for actual turns requires vehicle heading to already align with the outgoing leg
+         *   (`<= 35°` and closer to outgoing than incoming).
+         */
+        internal fun shouldAdvanceStep(
+            step: NavStep,
+            stepIndex: Int,
+            scaledAlongMeters: Double,
+            snappedPos: GeoPoint,
+            vehicleBearingDeg: Float,
+            hasValidBearing: Boolean,
+            incomingBearingDeg: Float?,
+            outgoingBearingDeg: Float?,
+            allowProximityAdvance: Boolean = true
+        ): Boolean {
+            val passedDepart = stepIndex == 0 &&
+                (step.maneuver == ManeuverKind.DEPART ||
+                    (step.routeOffsetMeters == 0 && step.maneuver == ManeuverKind.STRAIGHT)) &&
+                scaledAlongMeters > 20.0
+            if (passedDepart) return true
+
+            val passedByOffset = step.routeOffsetMeters > 0 &&
+                scaledAlongMeters >= (step.routeOffsetMeters + STEP_ADVANCE_AFTER_M)
+            if (passedByOffset) return true
+
+            if (!allowProximityAdvance) return false
+            if (step.maneuver == ManeuverKind.ARRIVE) return false
+
+            val reachedManeuverOffset = step.routeOffsetMeters <= 0 || scaledAlongMeters >= (step.routeOffsetMeters - 3.0)
+            if (!reachedManeuverOffset) return false
+
+            val distToStepPt = GeoMath.distanceMeters(snappedPos, step.point)
+            if (distToStepPt > STEP_PROXIMITY_ADVANCE_M) return false
+
+            val isNonTurning = step.maneuver == ManeuverKind.STRAIGHT || step.maneuver == ManeuverKind.DEPART
+            if (isNonTurning) return true
+
+            if (hasValidBearing && vehicleBearingDeg.isFinite() && outgoingBearingDeg != null && outgoingBearingDeg.isFinite()) {
+                val outDelta = abs(GeoMath.shortestAngleDelta(vehicleBearingDeg, outgoingBearingDeg))
+                if (outDelta <= POST_TURN_LOCK_BEARING_TOL_DEG) {
+                    if (incomingBearingDeg != null && incomingBearingDeg.isFinite()) {
+                        val turnAngle = abs(GeoMath.shortestAngleDelta(incomingBearingDeg, outgoingBearingDeg))
+                        if (turnAngle >= 25f) {
+                            val inDelta = abs(GeoMath.shortestAngleDelta(vehicleBearingDeg, incomingBearingDeg))
+                            return outDelta < inDelta
+                        }
+                    }
+                    return true
+                }
+            }
+            return false
         }
 
         const val ARRIVAL_THRESHOLD_M = 40.0
@@ -3131,7 +3359,8 @@ class NavigationEngine(
             activeStep: NavStep?,
             currentBearingDeg: Float,
             hasValidBearing: Boolean,
-            speedMps: Float
+            speedMps: Float,
+            hintSegmentIndex: Int? = null
         ): PolylineSnap? {
             if (activeStep == null || !hasValidBearing || !currentBearingDeg.isFinite()) return null
             if (!speedMps.isFinite() || speedMps < DR_MIN_SPEED_MPS) return null
@@ -3145,7 +3374,7 @@ class NavigationEngine(
             val distToVertex = GeoMath.distanceMeters(point, activeStep.point)
             if (distToVertex > POST_TURN_LOCK_MAX_DIST_M) return null
 
-            val vertexSnap = GeoMath.snapToPolyline(activeStep.point, geom.points)
+            val vertexSnap = GeoMath.snapToPolyline(activeStep.point, geom.points, hintSegmentIndex = hintSegmentIndex)
             val segCount = geom.points.size - 1
             val vIdx = vertexSnap.segmentIndex.coerceIn(0, segCount - 1)
             val vSegStart = geom.cumulativeDistances[vIdx]

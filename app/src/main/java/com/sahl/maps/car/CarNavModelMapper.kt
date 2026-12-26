@@ -30,67 +30,28 @@ internal object CarNavModelMapper {
     fun buildCarStep(context: Context, step: NavStep?): Step =
         buildCarStep(context.getString(R.string.car_navigate_title), step, context = context)
 
-    internal const val LANE_GUIDANCE_VISIBILITY_M = 600
+    internal const val LANE_GUIDANCE_VISIBILITY_M = com.sahl.maps.nav.LaneGuidancePolicy.URBAN_VISIBILITY_M
 
     /**
-     * Resolves lane guidance for an Android Auto [Step]:
-     * - Returns routing-provided lanes when present and within [LANE_GUIDANCE_VISIBILITY_M] (600 m),
-     *   or when [distanceToStepMeters] is unspecified (`<= 0`).
-     * - When the routing API omits lanes on an approaching turn or highway exit (`1..600 m`),
-     *   safely infers crisp lane hints for clear directional turn/exit maneuvers.
+     * Resolves lane guidance for an Android Auto [Step] via shared [com.sahl.maps.nav.LaneGuidancePolicy].
      */
     internal fun resolveEffectiveLanes(
         step: NavStep?,
-        distanceToStepMeters: Int
-    ): List<com.sahl.maps.data.LaneHint> {
-        if (step == null) return emptyList()
-        val showLanes = distanceToStepMeters <= 0 || distanceToStepMeters <= LANE_GUIDANCE_VISIBILITY_M
-        if (!showLanes) return emptyList()
-
-        val explicit = step.lanes.filter { it.directions.isNotEmpty() }
-        if (explicit.isNotEmpty()) return explicit
-
-        if (distanceToStepMeters !in 1..LANE_GUIDANCE_VISIBILITY_M) return emptyList()
-        return when (step.maneuver) {
-            ManeuverKind.EXIT_RIGHT -> listOf(
-                com.sahl.maps.data.LaneHint(listOf(LaneArrow.STRAIGHT), recommended = false),
-                com.sahl.maps.data.LaneHint(listOf(LaneArrow.STRAIGHT), recommended = false),
-                com.sahl.maps.data.LaneHint(listOf(LaneArrow.SLIGHT_RIGHT), recommended = true)
-            )
-            ManeuverKind.EXIT_LEFT -> listOf(
-                com.sahl.maps.data.LaneHint(listOf(LaneArrow.SLIGHT_LEFT), recommended = true),
-                com.sahl.maps.data.LaneHint(listOf(LaneArrow.STRAIGHT), recommended = false),
-                com.sahl.maps.data.LaneHint(listOf(LaneArrow.STRAIGHT), recommended = false)
-            )
-            ManeuverKind.TURN_RIGHT, ManeuverKind.SHARP_RIGHT -> listOf(
-                com.sahl.maps.data.LaneHint(listOf(LaneArrow.STRAIGHT), recommended = false),
-                com.sahl.maps.data.LaneHint(listOf(LaneArrow.RIGHT), recommended = true)
-            )
-            ManeuverKind.TURN_LEFT, ManeuverKind.SHARP_LEFT -> listOf(
-                com.sahl.maps.data.LaneHint(listOf(LaneArrow.LEFT), recommended = true),
-                com.sahl.maps.data.LaneHint(listOf(LaneArrow.STRAIGHT), recommended = false)
-            )
-            ManeuverKind.SLIGHT_RIGHT -> listOf(
-                com.sahl.maps.data.LaneHint(listOf(LaneArrow.STRAIGHT), recommended = false),
-                com.sahl.maps.data.LaneHint(listOf(LaneArrow.SLIGHT_RIGHT), recommended = true)
-            )
-            ManeuverKind.SLIGHT_LEFT -> listOf(
-                com.sahl.maps.data.LaneHint(listOf(LaneArrow.SLIGHT_LEFT), recommended = true),
-                com.sahl.maps.data.LaneHint(listOf(LaneArrow.STRAIGHT), recommended = false)
-            )
-            ManeuverKind.UTURN -> listOf(
-                com.sahl.maps.data.LaneHint(listOf(LaneArrow.UTURN), recommended = true),
-                com.sahl.maps.data.LaneHint(listOf(LaneArrow.STRAIGHT), recommended = false)
-            )
-            else -> emptyList()
-        }
-    }
+        distanceToStepMeters: Int,
+        speedKmh: Int = 0
+    ): List<com.sahl.maps.data.LaneHint> =
+        com.sahl.maps.nav.LaneGuidancePolicy.resolveEffectiveLanes(
+            step = step,
+            distanceToStepMeters = distanceToStepMeters,
+            speedKmh = speedKmh
+        )
 
     internal fun buildCarStep(
         fallbackInstruction: String,
         step: NavStep?,
         context: Context? = null,
-        distanceToStepMeters: Int = -1
+        distanceToStepMeters: Int = -1,
+        speedKmh: Int = 0
     ): Step {
         val maneuver = buildManeuver(step?.maneuver, step?.roundaboutExitNumber, context)
         val instruction = step?.instruction?.takeIf { it.isNotBlank() } ?: fallbackInstruction
@@ -122,7 +83,7 @@ internal object CarNavModelMapper {
         // STRICT Car App Library Invariant: build both Lane list and LanesImage icon atomically
         // BEFORE mutating Step.Builder so addLane(...) and setLanesImage(...) are ALWAYS paired
         // or BOTH omitted safely on any error.
-        val validLanes = resolveEffectiveLanes(step, distanceToStepMeters)
+        val validLanes = resolveEffectiveLanes(step, distanceToStepMeters, speedKmh)
         if (validLanes.isNotEmpty()) {
             val laneBundle = runCatching {
                 val lanesIcon = CarLaneGuidanceRenderer.buildLanesIcon(validLanes) ?: return@runCatching null

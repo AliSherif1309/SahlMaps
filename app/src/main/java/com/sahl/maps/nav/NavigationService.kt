@@ -405,15 +405,26 @@ class NavigationService : Service(), LocationListener {
         activeHighAccuracyProvider = null
         val isNavigating = (application as? SahlMapsApp)?.navEngine?.state?.value?.mode ==
             com.sahl.maps.data.NavMode.NAVIGATING
-        val minTime = if (isNavigating) 1000L else profile.minTimeMs
-        val minDist = if (isNavigating) 0f else profile.minDistanceM
+        // Relax GNSS during sustained active-nav stops (red lights / jams > 15s) to 2.5s / 3m,
+        // snapping back instantly to 1s / 0m the moment movement resumes.
+        val isNavStationary = isNavigating && profile == GpsThrottle.STATIONARY
+        val minTime = when {
+            isNavStationary -> GpsThrottle.NAV_STATIONARY.minTimeMs
+            isNavigating -> 1000L
+            else -> profile.minTimeMs
+        }
+        val minDist = when {
+            isNavStationary -> GpsThrottle.NAV_STATIONARY.minDistanceM
+            isNavigating -> 0f
+            else -> profile.minDistanceM
+        }
         val looper = Looper.getMainLooper()
 
         // Single active primary high-accuracy provider (FUSED_PROVIDER on API 31+ when available,
-        // else GPS_PROVIDER) at native 1 Hz (`1000ms / 1000ms / 0ms delay / 0m`).
+        // else GPS_PROVIDER) at native 1 Hz (`1000ms / 1000ms / 0ms delay / 0m`) while moving.
         // Never register both simultaneously (eliminates paired double-beat bursts & extra GNSS wakeups).
         // The secondary provider is activated strictly by the 4s stall watchdog.
-        val navReq = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && isNavigating) {
+        val navReq = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && isNavigating && !isNavStationary) {
             runCatching {
                 android.location.LocationRequest.Builder(1000L)
                     .setQuality(android.location.LocationRequest.QUALITY_HIGH_ACCURACY)
@@ -515,7 +526,7 @@ class NavigationService : Service(), LocationListener {
         val isNavigating = engine.state.value.mode == com.sahl.maps.data.NavMode.NAVIGATING
         val hasSpeed = location.hasSpeed() && location.speed.isFinite()
         val hasBearing = location.hasBearing() && location.bearing.isFinite()
-        if (!isNavigating && hasSpeed) {
+        if (hasSpeed) {
             gpsThrottle.onSpeedSample(location.speed * 3.6f, now)?.let { startLocationUpdates(it) }
         }
 
@@ -622,7 +633,7 @@ class NavigationService : Service(), LocationListener {
         private const val ACTION_END_NAV = "com.sahl.maps.END_NAV"
         private const val ACTION_CAR_CONNECTED = "com.sahl.maps.CAR_CONNECTED"
         private const val ACTION_CAR_DISCONNECTED = "com.sahl.maps.CAR_DISCONNECTED"
-        private const val WATCHDOG_INTERVAL_MS = 2_000L
+        private const val WATCHDOG_INTERVAL_MS = 4_000L
         internal const val WATCHDOG_STALE_MS = 4_000L
         internal const val WATCHDOG_FREE_DRIVE_MOVING_STALE_MS = 20_000L
         internal const val PRIMARY_RECOVERY_PROBE_MS = 60_000L

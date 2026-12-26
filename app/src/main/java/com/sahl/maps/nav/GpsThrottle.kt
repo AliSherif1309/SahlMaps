@@ -31,6 +31,7 @@ class GpsThrottle {
         const val STATIONARY_AFTER_MS = 15_000L
         val MOVING = Profile(1000L, 1f)
         val STATIONARY = Profile(3000L, 5f)
+        val NAV_STATIONARY = Profile(2500L, 0f)
     }
 }
 

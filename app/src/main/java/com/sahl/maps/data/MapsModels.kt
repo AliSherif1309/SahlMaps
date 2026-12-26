@@ -235,6 +235,7 @@ data class NavState(
     val isSimulating: Boolean = false,
     val tripSummary: TripSummary? = null,
     val isRerouting: Boolean = false,
+    val isOffRoute: Boolean = false,
     val voiceMuted: Boolean = false,
     val showTraffic: Boolean = true,
     val travelMode: TravelMode = TravelMode.CAR,
