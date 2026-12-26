@@ -99,7 +99,17 @@ public final class ArabicFonts {
     /** Also used for service overlays and separately created dialog windows. */
     public static void watchRoot(View root) {
         if (regular == null || roots.put(root, true) != null) return;
-        root.getViewTreeObserver().addOnGlobalLayoutListener(() -> applyTree(root));
+        final boolean[] scheduled = new boolean[]{false};
+        final Runnable pass = () -> {
+            scheduled[0] = false;
+            applyTree(root);
+        };
+        root.getViewTreeObserver().addOnGlobalLayoutListener(() -> {
+            if (!scheduled[0]) {
+                scheduled[0] = true;
+                root.postDelayed(pass, 180L);
+            }
+        });
         applyTree(root);
     }
 

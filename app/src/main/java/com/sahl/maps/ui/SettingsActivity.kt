@@ -135,15 +135,22 @@ class SettingsActivity : AppCompatActivity() {
             if (uri == null) return@registerForActivityResult
             val app = application as SahlMapsApp
             val fileName = resolveDocumentDisplayName(uri)
-            runCatching {
-                contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
-                    ?: throw IllegalStateException("Unable to read selected file.")
-            }.onSuccess { content ->
-                app.cameraStore.importCustomFileDetailed(content, fileNameHint = fileName)
-                    .onSuccess { report ->
+        val lines = runCatching {
+            // Async import keeps large CSV/GeoJSON/KML files off the main thread.
+            lifecycleScope.launch(Dispatchers.IO) {
+                val readRes = runCatching {
+                    contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+                        ?: throw IllegalStateException("Unable to read selected file.")
+                }
+                val importRes = readRes.mapCatching { content ->
+                    app.cameraStore.importCustomFileDetailed(content, fileNameHint = fileName).getOrThrow()
+                }
+                withContext(Dispatchers.Main) {
+                    if (isFinishing || isDestroyed) return@withContext
+                    importRes.onSuccess { report ->
                         refreshCameraStatus(app)
                         Toast.makeText(
-                            this,
+                            this@SettingsActivity,
                             getString(
                                 R.string.settings_cameras_import_report_fmt,
                                 report.format,
@@ -153,23 +160,20 @@ class SettingsActivity : AppCompatActivity() {
                             ),
                             Toast.LENGTH_LONG
                         ).show()
-                    }
-                    .onFailure { err ->
+                    }.onFailure { err ->
                         val reason = err.message?.take(140).orEmpty().ifBlank { "Unsupported format" }
                         Toast.makeText(
-                            this,
+                            this@SettingsActivity,
                             getString(R.string.settings_cameras_import_failed_fmt, reason),
                             Toast.LENGTH_LONG
                         ).show()
                     }
-            }.onFailure { err ->
-                val reason = err.message?.take(140).orEmpty().ifBlank { "Read error" }
-                Toast.makeText(
-                    this,
-                    getString(R.string.settings_cameras_import_failed_fmt, reason),
-                    Toast.LENGTH_LONG
-                ).show()
+                }
             }
+        }
+        lines.onFailure {
+            Toast.makeText(this, getString(R.string.settings_cameras_import_failed_fmt, "Read error"), Toast.LENGTH_LONG).show()
+        }
         }
 
     private val importTakeoutLauncher =
@@ -1198,11 +1202,42 @@ class SettingsActivity : AppCompatActivity() {
                     if (persist) prefs.cameraIconScale = nextScale
                     invalidate()
                 }
+                private fun isRtlSlider(): Boolean = layoutDirection == View.LAYOUT_DIRECTION_RTL
                 private fun updateFromX(x: Float) {
                     val left = paddingLeft.toFloat()
                     val right = (width - paddingRight).toFloat()
-                    val fraction = if (right <= left) 0f else ((x - left) / (right - left)).coerceIn(0f, 1f)
+                    val rawFrac = if (right <= left) 0f else ((x - left) / (right - left)).coerceIn(0f, 1f)
+                    val fraction = if (isRtlSlider()) 1f - rawFrac else rawFrac
                     setStep((fraction * maxSteps).roundToInt(), persist = true)
+                }
+                override fun onInitializeAccessibilityNodeInfo(info: android.view.accessibility.AccessibilityNodeInfo) {
+                    super.onInitializeAccessibilityNodeInfo(info)
+                    info.className = android.widget.SeekBar::class.java.name
+                    info.rangeInfo = android.view.accessibility.AccessibilityNodeInfo.RangeInfo.obtain(
+                        android.view.accessibility.AccessibilityNodeInfo.RangeInfo.RANGE_TYPE_INT,
+                        0f,
+                        maxSteps.toFloat(),
+                        sliderStep.toFloat()
+                    )
+                    if (sliderStep < maxSteps) {
+                        info.addAction(android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_FORWARD)
+                    }
+                    if (sliderStep > 0) {
+                        info.addAction(android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_BACKWARD)
+                    }
+                }
+                override fun performAccessibilityAction(action: Int, arguments: Bundle?): Boolean {
+                    return when (action) {
+                        android.view.accessibility.AccessibilityNodeInfo.ACTION_SCROLL_FORWARD -> {
+                            setStep(sliderStep + 1, persist = true)
+                            true
+                        }
+                        android.view.accessibility.AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD -> {
+                            setStep(sliderStep - 1, persist = true)
+                            true
+                        }
+                        else -> super.performAccessibilityAction(action, arguments)
+                    }
                 }
                 override fun onDraw(canvas: Canvas) {
                     super.onDraw(canvas)
@@ -1210,11 +1245,16 @@ class SettingsActivity : AppCompatActivity() {
                     val right = (width - paddingRight).toFloat()
                     val centerY = height / 2f
                     val fraction = if (maxSteps == 0) 0f else sliderStep.toFloat() / maxSteps
-                    val thumbX = left + (right - left) * fraction
+                    val rtl = isRtlSlider()
+                    val thumbX = if (rtl) right - (right - left) * fraction else left + (right - left) * fraction
                     trackPaint.color = pal.hairline
                     canvas.drawLine(left, centerY, right, centerY, trackPaint)
                     trackPaint.color = pal.gold
-                    canvas.drawLine(left, centerY, thumbX, centerY, trackPaint)
+                    if (rtl) {
+                        canvas.drawLine(thumbX, centerY, right, centerY, trackPaint)
+                    } else {
+                        canvas.drawLine(left, centerY, thumbX, centerY, trackPaint)
+                    }
                     thumbPaint.color = pal.gold
                     canvas.drawCircle(thumbX, centerY, dp(this@SettingsActivity, 8f).toFloat(), thumbPaint)
                     thumbPaint.color = pal.cardSurface
@@ -1779,7 +1819,7 @@ class SettingsActivity : AppCompatActivity() {
                 text = getString(R.string.settings_licenses_body)
                 setTextColor(pal.textSecondary)
                 textSize = 12f
-                lineHeight = dp(this@SettingsActivity, 18f)
+                setLineSpacing(dp(this@SettingsActivity, 3f).toFloat(), 1.0f)
                 textAlignment = View.TEXT_ALIGNMENT_VIEW_START
             })
         }

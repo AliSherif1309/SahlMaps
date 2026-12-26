@@ -104,7 +104,7 @@ class PlaceDetailsSheet(
             cardSurface = bgDark,
             hairline = hairline
         )
-        val sheetRoot = createSheetRoot(context, pal).apply {
+        val sheetRoot = createSheetRoot(context, pal, horizontalPaddingDp = 0).apply {
             setPadding(0, dp(context, 10f), 0, 0)
         }
 

@@ -263,7 +263,12 @@ class SahlCarSession(private val isCluster: Boolean = false) : Session() {
             }
             .build()
 
-        val step = CarNavModelMapper.buildCarStep(carContext, st.currentStep)
+        val step = CarNavModelMapper.buildCarStep(
+            fallbackInstruction = carContext.getString(com.sahl.maps.R.string.car_navigate_title),
+            step = st.currentStep,
+            context = carContext,
+            distanceToStepMeters = st.distanceToNextStepMeters
+        )
         val tripBuilder = Trip.Builder()
             .setLoading(st.isRerouting)
         st.waypoints.forEach { wp ->

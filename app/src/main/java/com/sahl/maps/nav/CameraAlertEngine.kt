@@ -171,7 +171,7 @@ object CameraAlertEngine {
         upcomingTurnPoints: List<GeoPoint>? = null
     ): CameraAlertState? {
         if (cameras.isEmpty() || !currentPos.lat.isFinite() || !currentPos.lon.isFinite()) return null
-        if (speedKmh.isFinite() && speedKmh < 8f) return null
+        if (activeCameraId == null && speedKmh.isFinite() && speedKmh < 8f) return null
 
         val useCorridor = routePoints != null && routePoints.size >= 2
         val startIdx = if (useCorridor) traversedPointIndex.coerceIn(0, (routePoints!!.lastIndex - 1).coerceAtLeast(0)) else 0

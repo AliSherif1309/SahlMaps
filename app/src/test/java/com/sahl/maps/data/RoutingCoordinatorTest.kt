@@ -8,6 +8,11 @@ import org.junit.Test
 
 class RoutingCoordinatorTest {
 
+    @org.junit.Before
+    fun setUp() {
+        RoutingCoordinator.resetCircuitBreakers()
+    }
+
     private val dest = PlaceResult(
         id = "d",
         name = "West Bay",
@@ -92,6 +97,7 @@ class RoutingCoordinatorTest {
         assertTrue(quotaOutcome.result.isSuccess)
         assertEquals(RoutingCoordinator.FallbackReason.GOOGLE_QUOTA, quotaOutcome.fallbackReason)
 
+        RoutingCoordinator.resetCircuitBreakers()
         val authOutcome = RoutingCoordinator.calculateRoutesWithProviders(
             requestedEngine = MapsPrefs.RoutingEngine.GOOGLE_ROUTES,
             googleApiKey = "g-key",

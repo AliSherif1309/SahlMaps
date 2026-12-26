@@ -726,6 +726,21 @@ class CarMapSurfaceRenderer(
                 MapRouteRenderer.updateIncidents(style, st.incidents)
                 MapRouteRenderer.updateRoadReports(style, st.roadReports)
                 MapRouteRenderer.updateCameras(style, app.cameraStore.getAllCameras())
+                MapRouteRenderer.updateTrafficSignals(
+                    style,
+                    if (st.mode == NavMode.NAVIGATING || st.mode == NavMode.PREVIEW) st.routeTrafficSignals else emptyList()
+                )
+                MapRouteRenderer.updateSpeedBumps(
+                    style,
+                    if (app.prefs.speedBumpsEnabled) {
+                        com.sahl.maps.nav.RouteTrafficSignalEnricher.mergeBumps(
+                            st.routeSpeedBumps,
+                            app.savedBumps.getAll().map { it.point }
+                        )
+                    } else {
+                        emptyList()
+                    }
+                )
                 MapRouteRenderer.updateCameraIconScale(style, app.prefs.cameraIconScale)
                 MapRouteRenderer.setOverlayVisibility(
                     style = style,
@@ -969,8 +984,9 @@ class CarMapSurfaceRenderer(
         if (mv.width <= 0 || mv.height <= 0) return
         val builder = LatLngBounds.Builder()
         points.forEach { builder.include(LatLng(it.lat, it.lon)) }
+        val padPx = (36f * carContext.resources.displayMetrics.density).toInt().coerceAtLeast(36)
         runCatching {
-            mlMap.animateCamera(CameraUpdateFactory.newLatLngBounds(builder.build(), 72), 450)
+            mlMap.animateCamera(CameraUpdateFactory.newLatLngBounds(builder.build(), padPx), 450)
         }
     }
 

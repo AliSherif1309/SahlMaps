@@ -13,8 +13,8 @@ import kotlin.math.abs
  */
 object HorizonHazePolicy {
 
-    const val DARK_RGB: Int = 0x071813
-    const val DAY_RGB: Int = 0xE9F0EE
+    const val DARK_RGB: Int = 0x121D1A
+    const val DAY_RGB: Int = 0xD6C4A0
 
     /** Android Auto Night haze matches the raised-contrast charcoal-slate car land (`#172220`). */
     const val CAR_NIGHT_RGB: Int = 0x172220

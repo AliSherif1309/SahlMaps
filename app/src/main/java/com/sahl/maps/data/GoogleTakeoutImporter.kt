@@ -102,11 +102,7 @@ object GoogleTakeoutImporter {
     fun isGoogleMapsUrl(rawUrl: String?): Boolean {
         val cleaned = stripInvisibleAndNormalize(rawUrl)
         if (cleaned.isEmpty()) return false
-        val lower = cleaned.lowercase(Locale.ROOT)
-        if (!lower.startsWith("http://") && !lower.startsWith("https://")) return false
-        return lower.contains("google.com/maps") ||
-            lower.contains("maps.google.com") ||
-            lower.contains("maps.app.goo.gl")
+        return SearchLinkResolver.isSafeRedirectTarget(cleaned)
     }
 
     fun categoryFromCsvFilename(fileName: String?): String {

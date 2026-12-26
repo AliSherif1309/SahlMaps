@@ -320,6 +320,8 @@ class FederatedSearchEngine(
         }
     }
 
+    @Volatile private var googlePlacesCooldownUntilMs: Long = 0L
+
     private suspend fun queryGooglePlaces(
         query: String,
         biasPoint: GeoPoint?,
@@ -327,9 +329,21 @@ class FederatedSearchEngine(
         context: SearchContext
     ): List<PlaceResult> = withContext(Dispatchers.IO) {
         if (context.googlePlacesApiKey.isBlank()) return@withContext emptyList()
-        runCatching {
-            googlePlacesProvider(query, biasPoint, lang, context.googlePlacesApiKey)
-        }.getOrDefault(emptyList())
+        if (context.isTypeahead) return@withContext emptyList()
+        val now = System.currentTimeMillis()
+        if (now < googlePlacesCooldownUntilMs) return@withContext emptyList()
+        try {
+            val res = googlePlacesProvider(query, biasPoint, lang, context.googlePlacesApiKey)
+            googlePlacesCooldownUntilMs = 0L
+            res
+        } catch (e: GooglePlacesApiException) {
+            if (e.httpCode == 401 || e.httpCode == 403 || e.httpCode == 429) {
+                googlePlacesCooldownUntilMs = now + 15 * 60 * 1_000L
+            }
+            emptyList()
+        } catch (_: Exception) {
+            emptyList()
+        }
     }
 
     private suspend fun queryTomTom(
@@ -570,9 +584,15 @@ class FederatedSearchEngine(
                 if (place.id.isNotBlank() && !seenIds.add(place.id)) return@mapNotNull null
                 val normName = SearchCoordinateHelper.normalizePlaceName(place.name)
                 val normAddr = SearchCoordinateHelper.normalizePlaceName(place.address)
-                val combined = "$normName $normAddr"
+                val normCustom = SearchCoordinateHelper.normalizePlaceName(place.customName.orEmpty())
+                val normNote = SearchCoordinateHelper.normalizePlaceName(place.note.orEmpty())
+                val normCat = SearchCoordinateHelper.normalizePlaceName(place.favoriteCategory.orEmpty())
+                val combined = "$normName $normAddr $normCustom $normNote $normCat"
                 val matches = normName.contains(normQuery) ||
                     normAddr.contains(normQuery) ||
+                    normCustom.contains(normQuery) ||
+                    normNote.contains(normQuery) ||
+                    normCat.contains(normQuery) ||
                     tokens.all { combined.contains(it) }
                 if (matches) {
                     val score = scoreTextMatch(normQuery, tokens, normName, normAddr)
@@ -931,7 +951,7 @@ class FederatedSearchEngine(
                 setRequestProperty("Content-Type", "application/json; charset=UTF-8")
                 setRequestProperty("Accept", "application/json")
                 setRequestProperty("X-Goog-Api-Key", apiKey)
-                setRequestProperty("X-Goog-FieldMask", "places.displayName,places.formattedAddress,places.location")
+                setRequestProperty("X-Goog-FieldMask", "places.id,places.displayName,places.shortFormattedAddress,places.formattedAddress,places.location")
                 setRequestProperty("X-Android-Package", packageName)
                 if (!certSha1.isNullOrBlank()) {
                     setRequestProperty("X-Android-Cert", certSha1)

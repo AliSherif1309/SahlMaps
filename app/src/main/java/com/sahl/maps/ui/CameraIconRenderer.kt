@@ -51,12 +51,18 @@ object CameraIconRenderer {
         return com.sahl.maps.nav.SpeedHudPolicy.sanitizeSpeedLimitForLocation(v, lat, lon)
     }
 
+    private val speedSignCache = object : android.util.LruCache<String, Bitmap>(24) {}
+
     /**
      * Renders a crisp red-bordered circular white speed-limit sign badge (e.g. `80`, `100`, `120`)
      * for Android Auto speed camera alert banners.
      */
     fun renderSpeedLimitSignIcon(speedLimitKmh: Int, sizePx: Int = 128): Bitmap {
         val safeSize = sizePx.coerceAtLeast(48)
+        val cacheKey = "${speedLimitKmh}_$safeSize"
+        synchronized(speedSignCache) {
+            speedSignCache.get(cacheKey)?.let { if (!it.isRecycled) return it }
+        }
         val bmp = Bitmap.createBitmap(safeSize, safeSize, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
         val cx = safeSize / 2f
@@ -86,6 +92,9 @@ object CameraIconRenderer {
         }
         val fm = textPaint.fontMetrics
         canvas.drawText(label, cx, cy - (fm.ascent + fm.descent) / 2f, textPaint)
+        synchronized(speedSignCache) {
+            speedSignCache.put(cacheKey, bmp)
+        }
         return bmp
     }
 

@@ -740,6 +740,9 @@ class CloudSyncManager private constructor(private val app: Context) {
             val placesToPush = mutableListOf<Pair<String, Map<String, Any?>>>()
             val recentsToPush = mutableListOf<Pair<String, Map<String, Any?>>>()
             val camerasToPush = mutableListOf<Pair<String, Map<String, Any?>>>()
+            val pendingPlaceStamps = HashMap<String, SyncedStamp>()
+            val pendingRecentStamps = HashMap<String, SyncedStamp>()
+            val pendingCameraStamps = HashMap<String, SyncedStamp>()
 
             val placeTombstones = savedPlaces.getPlaceTombstones()
             val activePlaceDocs = LinkedHashMap<String, Pair<CloudSyncEngine.PlaceType, PlaceResult>>()
@@ -754,7 +757,7 @@ class CloudSyncManager private constructor(private val app: Context) {
                 val stamp = SyncedStamp(CloudSyncEngine.effectivePlaceUpdatedAt(place).coerceAtLeast(1L), false)
                 if (pushedPlaces[docId] != stamp) {
                     placesToPush.add(docId to CloudSyncEngine.placeToFirestoreMap(docId, type, place))
-                    pushedPlaces[docId] = stamp
+                    pendingPlaceStamps[docId] = stamp
                 }
             }
             for ((docId, deletedAt) in placeTombstones) {
@@ -768,7 +771,7 @@ class CloudSyncManager private constructor(private val app: Context) {
                         else -> CloudSyncEngine.PlaceType.FAVORITE
                     }
                     placesToPush.add(docId to CloudSyncEngine.placeTombstoneToFirestoreMap(docId, type, deletedAt))
-                    pushedPlaces[docId] = stamp
+                    pendingPlaceStamps[docId] = stamp
                 }
             }
 
@@ -781,7 +784,7 @@ class CloudSyncManager private constructor(private val app: Context) {
                 val stamp = SyncedStamp(CloudSyncEngine.effectivePlaceUpdatedAt(rec).coerceAtLeast(1L), false)
                 if (pushedRecents[docId] != stamp) {
                     recentsToPush.add(docId to CloudSyncEngine.recentToFirestoreMap(docId, rec))
-                    pushedRecents[docId] = stamp
+                    pendingRecentStamps[docId] = stamp
                 }
             }
             for ((docId, deletedAt) in recentTombstones) {
@@ -790,20 +793,23 @@ class CloudSyncManager private constructor(private val app: Context) {
                 val prev = pushedRecents[docId]
                 if (prev != null && prev != stamp) {
                     recentsToPush.add(docId to CloudSyncEngine.recentTombstoneToFirestoreMap(docId, deletedAt))
-                    pushedRecents[docId] = stamp
+                    pendingRecentStamps[docId] = stamp
                 }
             }
 
             val cameraTombstones = cameraStore.getCameraTombstones()
             val activeCamDocs = LinkedHashMap<String, CameraPin>()
             cameraStore.getCustomCameras().forEach { cam ->
-                activeCamDocs[CloudSyncEngine.cameraDocId(cam)] = cam
+                // Exclude bulk imported camera packs (imp_*) from Firestore to avoid quota exhaustion.
+                if (!cam.id.startsWith("imp_")) {
+                    activeCamDocs[CloudSyncEngine.cameraDocId(cam)] = cam
+                }
             }
             for ((docId, cam) in activeCamDocs) {
                 val stamp = SyncedStamp(CloudSyncEngine.effectiveCameraUpdatedAt(cam).coerceAtLeast(1L), false)
                 if (pushedCameras[docId] != stamp) {
                     camerasToPush.add(docId to CloudSyncEngine.cameraToFirestoreMap(docId, cam))
-                    pushedCameras[docId] = stamp
+                    pendingCameraStamps[docId] = stamp
                 }
             }
             for ((docId, deletedAt) in cameraTombstones) {
@@ -812,16 +818,15 @@ class CloudSyncManager private constructor(private val app: Context) {
                 val prev = pushedCameras[docId]
                 if (prev != null && prev != stamp) {
                     camerasToPush.add(docId to CloudSyncEngine.cameraTombstoneToFirestoreMap(docId, deletedAt))
-                    pushedCameras[docId] = stamp
+                    pendingCameraStamps[docId] = stamp
                 }
             }
 
             val localPrefs = mapsPrefs.readSyncedPreferences()
-            val prefsToPush = if (localPrefs.updatedAt > 0L && localPrefs.updatedAt != pushedPrefsUpdatedAt) {
-                pushedPrefsUpdatedAt = localPrefs.updatedAt
+            val pendingPrefsUpdatedAt: Long? =
+                if (localPrefs.updatedAt > 0L && localPrefs.updatedAt != pushedPrefsUpdatedAt) localPrefs.updatedAt else null
+            val prefsToPush = pendingPrefsUpdatedAt?.let {
                 CloudSyncEngine.preferencesToFirestoreMap(localPrefs)
-            } else {
-                null
             }
 
             if (placesToPush.isEmpty() && recentsToPush.isEmpty() &&
@@ -840,6 +845,13 @@ class CloudSyncManager private constructor(private val app: Context) {
                     preferences = prefsToPush,
                 ) { ok, err ->
                     if (ok) {
+                        // Advance synced stamps ONLY after Firestore commits the batch.
+                        pushedPlaces.putAll(pendingPlaceStamps)
+                        pushedRecents.putAll(pendingRecentStamps)
+                        pushedCameras.putAll(pendingCameraStamps)
+                        if (pendingPrefsUpdatedAt != null && pendingPrefsUpdatedAt > pushedPrefsUpdatedAt) {
+                            pushedPrefsUpdatedAt = pendingPrefsUpdatedAt
+                        }
                         if (isOnline()) markSynced() else updateState(SyncState.OFFLINE)
                     } else if (!isOnline()) {
                         updateState(SyncState.OFFLINE)

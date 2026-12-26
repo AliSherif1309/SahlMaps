@@ -283,7 +283,9 @@ class VoiceGuidance : TextToSpeech.OnInitListener {
             if (fb != null && requestedFreshFocus) {
                 val granted = runCatching { fb.requestFocus(focusChangeListener) }
                     .getOrDefault(AudioManager.AUDIOFOCUS_REQUEST_GRANTED)
-                if (granted == AudioManager.AUDIOFOCUS_REQUEST_FAILED) {
+                if (granted == AudioManager.AUDIOFOCUS_REQUEST_FAILED ||
+                    granted == AudioManager.AUDIOFOCUS_REQUEST_DELAYED
+                ) {
                     return
                 }
                 hasAudioFocus = true
@@ -321,12 +323,10 @@ class VoiceGuidance : TextToSpeech.OnInitListener {
                 isSpeakingInFlight = true
                 activePriority = if (queueMode == TextToSpeech.QUEUE_FLUSH) {
                     priority
-                } else if (priority.level > activePriority.level) {
-                    priority
                 } else {
-                    activePriority
+                    priority
                 }
-                val extraDelay = if (queueMode == TextToSpeech.QUEUE_ADD) WATCHDOG_QUEUE_EXTRA_MS else 0L
+                val extraDelay = if (queueMode == TextToSpeech.QUEUE_ADD) WATCHDOG_QUEUE_EXTRA_MS + (bounded.length * 60L) else 0L
                 scheduleWatchdogLocked(uttId, bounded.length, extraDelay)
             } else {
                 // Failed to queue speech: cancel any silent preamble and release AudioFocus
