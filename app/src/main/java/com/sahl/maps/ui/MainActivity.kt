@@ -4678,6 +4678,31 @@ class MainActivity : AppCompatActivity(), LocationListener {
             HudCraftAnimator.setAlertBannerVisible(incidentBannerCard, visible = false, slideOffsetPx = alertSlidePx)
         }
 
+        if (isNav) {
+            val activeSlot = com.sahl.maps.nav.NavAlertPriorityQueue.selectActiveSlot(
+                hasCamera = cameraAlertCard.visibility == View.VISIBLE,
+                hasReport = reportAlertCard.visibility == View.VISIBLE,
+                hasIncident = incidentBannerCard.visibility == View.VISIBLE,
+                hasFasterRoute = fasterRouteCard.visibility == View.VISIBLE,
+                hasSpeedBump = speedBumpAlertPill.visibility == View.VISIBLE,
+                hasJamAhead = jamAheadPill?.visibility == View.VISIBLE,
+                hasPrayerEta = prayerEtaPillCard.visibility == View.VISIBLE,
+                hasMosqueOnRoute = mosqueOnRouteCard.visibility == View.VISIBLE,
+                hasGpsOff = gpsOffBannerCard.visibility == View.VISIBLE,
+                hasOffline = offlineBannerCard.visibility == View.VISIBLE
+            )
+            if (activeSlot != com.sahl.maps.nav.NavAlertPriorityQueue.AlertSlot.CAMERA) cameraAlertCard.visibility = View.GONE
+            if (activeSlot != com.sahl.maps.nav.NavAlertPriorityQueue.AlertSlot.REPORT) reportAlertCard.visibility = View.GONE
+            if (activeSlot != com.sahl.maps.nav.NavAlertPriorityQueue.AlertSlot.INCIDENT) incidentBannerCard.visibility = View.GONE
+            if (activeSlot != com.sahl.maps.nav.NavAlertPriorityQueue.AlertSlot.FASTER_ROUTE) fasterRouteCard.visibility = View.GONE
+            if (activeSlot != com.sahl.maps.nav.NavAlertPriorityQueue.AlertSlot.SPEED_BUMP) speedBumpAlertPill.visibility = View.GONE
+            if (activeSlot != com.sahl.maps.nav.NavAlertPriorityQueue.AlertSlot.JAM_AHEAD) jamAheadPill?.visibility = View.GONE
+            if (activeSlot != com.sahl.maps.nav.NavAlertPriorityQueue.AlertSlot.PRAYER_ETA) prayerEtaPillCard.visibility = View.GONE
+            if (activeSlot != com.sahl.maps.nav.NavAlertPriorityQueue.AlertSlot.MOSQUE_ON_ROUTE) mosqueOnRouteCard.visibility = View.GONE
+            if (activeSlot != com.sahl.maps.nav.NavAlertPriorityQueue.AlertSlot.GPS_OFF) gpsOffBannerCard.visibility = View.GONE
+            if (activeSlot != com.sahl.maps.nav.NavAlertPriorityQueue.AlertSlot.OFFLINE) offlineBannerCard.visibility = View.GONE
+        }
+
         // Smooth 60fps puck interpolation + route, road report & incident layers update
         val useCompass = bearingSelector.shouldUseCompass(st.speedKmh, st.isSimulating, compassFollowMode)
         val compass = lastCompassBearing
