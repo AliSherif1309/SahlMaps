@@ -128,7 +128,11 @@ class SahlCarSession(private val isCluster: Boolean = false) : Session() {
         }
 
         handleCarIntent(app, intent)
-        return CarNavigationScreen(carContext, app, renderer)
+        return if (isCluster) {
+            CarClusterScreen(carContext, app)
+        } else {
+            CarNavigationScreen(carContext, app, renderer)
+        }
     }
 
     private fun maybeRegisterBackupCarGps(app: SahlMapsApp) {
