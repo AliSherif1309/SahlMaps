@@ -990,7 +990,7 @@ class FederatedSearchEngine(
         }
 
         @Suppress("DEPRECATION")
-        private fun readSigningCertSha1(context: Context, packageName: String): String? = runCatching {
+        internal fun readSigningCertSha1(context: Context, packageName: String): String? = runCatching {
             val pm = context.packageManager
             val signatures = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 val info = pm.getPackageInfo(packageName, PackageManager.GET_SIGNING_CERTIFICATES)

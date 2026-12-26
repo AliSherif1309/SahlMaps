@@ -22,7 +22,10 @@ class GoogleRoutesLocalCapException(val dailyCount: Int, val dailyCap: Int, mess
  * Uses a strict `X-Goog-FieldMask` scoped to the Compute Routes Pro SKU (5,000 free calls/mo)
  * with `TRAFFIC_AWARE` routingPreference and never requests Enterprise-tier fields.
  */
-class GoogleRoutesClient {
+class GoogleRoutesClient(
+    private val androidPackageName: String? = defaultAndroidPackageName,
+    private val androidCertSha1: String? = defaultAndroidCertSha1
+) {
 
     suspend fun calculateRoutes(
         origin: GeoPoint,
@@ -74,6 +77,12 @@ class GoogleRoutesClient {
             setRequestProperty("Accept", "application/json")
             setRequestProperty("X-Goog-Api-Key", apiKey)
             setRequestProperty("X-Goog-FieldMask", PRO_TIER_FIELD_MASK)
+            if (!androidPackageName.isNullOrBlank()) {
+                setRequestProperty("X-Android-Package", androidPackageName)
+            }
+            if (!androidCertSha1.isNullOrBlank()) {
+                setRequestProperty("X-Android-Cert", androidCertSha1)
+            }
         }
         try {
             OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { writer ->
@@ -95,6 +104,14 @@ class GoogleRoutesClient {
     }
 
     companion object {
+        @Volatile private var defaultAndroidPackageName: String? = null
+        @Volatile private var defaultAndroidCertSha1: String? = null
+
+        fun configureAndroidIdentity(packageName: String?, certSha1: String?) {
+            defaultAndroidPackageName = packageName?.takeIf { it.isNotBlank() }
+            defaultAndroidCertSha1 = certSha1?.takeIf { it.isNotBlank() }
+        }
+
         const val COMPUTE_ROUTES_URL = "https://routes.googleapis.com/directions/v2:computeRoutes"
 
         /**
