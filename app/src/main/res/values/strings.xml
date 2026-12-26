@@ -593,4 +593,8 @@
     <string name="place_details_close">Close</string>
     <string name="place_details_read_more">More</string>
     <string name="place_details_read_less">Less</string>
+    <string name="offline_download_qatar_btn">Download all of Qatar</string>
+    <string name="offline_region_qatar">Qatar (Full)</string>
+    <string name="offline_download_corridor_btn">Download active route corridor</string>
+    <string name="offline_region_corridor">Route Corridor</string>
 </resources>

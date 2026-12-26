@@ -593,4 +593,8 @@
     <string name="place_details_close">إغلاق</string>
     <string name="place_details_read_more">المزيد</string>
     <string name="place_details_read_less">أقل</string>
+    <string name="offline_download_qatar_btn">تنزيل خريطة قطر بالكامل</string>
+    <string name="offline_region_qatar">قطر (كاملة)</string>
+    <string name="offline_download_corridor_btn">تنزيل مسار الرحلة الحالي</string>
+    <string name="offline_region_corridor">مسار الرحلة</string>
 </resources>

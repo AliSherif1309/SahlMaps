@@ -105,6 +105,22 @@ internal fun MainActivity.showOfflineMapsSheet() {
             minHeight = dp(this@showOfflineMapsSheet, 46f)
         }
     } else null
+    val downloadQatarBtn = sahlOutlinedButton(getString(R.string.offline_download_qatar_btn), pal) {}.apply {
+        setIconResource(R.drawable.ic_download)
+        iconTint = ColorStateList.valueOf(accent)
+        setTextColor(accent)
+        minHeight = dp(this@showOfflineMapsSheet, 46f)
+    }
+    val activeRoutePoints = app.navEngine.state.value.route?.points.orEmpty()
+    val corridorBounds = OfflineRegionManager.buildRouteCorridorBounds(activeRoutePoints)
+    val downloadCorridorBtn = if (corridorBounds != null) {
+        sahlOutlinedButton(getString(R.string.offline_download_corridor_btn), pal) {}.apply {
+            setIconResource(R.drawable.ic_download)
+            iconTint = ColorStateList.valueOf(accent)
+            setTextColor(accent)
+            minHeight = dp(this@showOfflineMapsSheet, 46f)
+        }
+    } else null
     val listContainer = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
     }
@@ -112,6 +128,8 @@ internal fun MainActivity.showOfflineMapsSheet() {
     fun setDownloadButtonsEnabled(enabled: Boolean) {
         downloadBtn.isEnabled = enabled
         downloadHomeBtn?.isEnabled = enabled
+        downloadQatarBtn.isEnabled = enabled
+        downloadCorridorBtn?.isEnabled = enabled
     }
 
     lateinit var refreshRegions: () -> Unit
@@ -318,6 +336,47 @@ internal fun MainActivity.showOfflineMapsSheet() {
         }
     }
 
+    downloadQatarBtn.setOnClickListener {
+        val qatarBounds = OfflineRegionManager.FULL_QATAR_BOUNDS
+        val qatarName = getString(R.string.offline_region_qatar)
+        beginTrackedDownload { onProgress, onComplete ->
+            OfflineRegionManager.downloadBounds(
+                context = this,
+                name = qatarName,
+                bounds = qatarBounds,
+                minZoom = 8.0,
+                maxZoom = 14.0,
+                onProgress = onProgress,
+                onComplete = onComplete
+            )
+        }
+    }
+
+    downloadCorridorBtn?.setOnClickListener {
+        val bounds = corridorBounds ?: return@setOnClickListener
+        val tileCount = OfflineRegionManager.estimateTileCount(bounds)
+        if (tileCount > OfflineRegionManager.MAX_TILES_PER_REGION) {
+            statusView.visibility = View.VISIBLE
+            statusView.text = getString(R.string.offline_area_too_large_fmt, tileCount)
+            Toast.makeText(
+                this,
+                getString(R.string.offline_area_too_large_fmt, tileCount),
+                Toast.LENGTH_LONG
+            ).show()
+            return@setOnClickListener
+        }
+        val corridorName = getString(R.string.offline_region_corridor)
+        beginTrackedDownload { onProgress, onComplete ->
+            OfflineRegionManager.downloadBounds(
+                context = this,
+                name = corridorName,
+                bounds = bounds,
+                onProgress = onProgress,
+                onComplete = onComplete
+            )
+        }
+    }
+
     root.addView(statusView)
     root.addView(progressBar, LinearLayout.LayoutParams(
         LinearLayout.LayoutParams.MATCH_PARENT,
@@ -327,6 +386,16 @@ internal fun MainActivity.showOfflineMapsSheet() {
         LinearLayout.LayoutParams.MATCH_PARENT,
         LinearLayout.LayoutParams.WRAP_CONTENT
     ))
+    if (downloadCorridorBtn != null) {
+        root.addView(downloadCorridorBtn, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { topMargin = dp(this@showOfflineMapsSheet, 8f) })
+    }
+    root.addView(downloadQatarBtn, LinearLayout.LayoutParams(
+        LinearLayout.LayoutParams.MATCH_PARENT,
+        LinearLayout.LayoutParams.WRAP_CONTENT
+    ).apply { topMargin = dp(this@showOfflineMapsSheet, 8f) })
     if (downloadHomeBtn != null) {
         root.addView(downloadHomeBtn, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT,
