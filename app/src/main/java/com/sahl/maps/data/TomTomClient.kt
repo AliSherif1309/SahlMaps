@@ -7,10 +7,6 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
-import java.io.BufferedReader
-import java.io.InputStreamReader
-import java.net.HttpURLConnection
-import java.net.URL
 import java.net.URLEncoder
 import java.time.LocalDate
 import java.time.LocalTime
@@ -231,32 +227,27 @@ class TomTomClient {
         }
     }
 
-    private fun httpGet(
+    private suspend fun httpGet(
         urlString: String,
         connectTimeoutMs: Int = 10_000,
         readTimeoutMs: Int = 12_000
     ): String {
-        val conn = (URL(urlString).openConnection() as HttpURLConnection).apply {
-            requestMethod = "GET"
-            connectTimeout = connectTimeoutMs
-            readTimeout = readTimeoutMs
-            setRequestProperty("Accept", "application/json")
-        }
-        try {
-            val code = conn.responseCode
-            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-            val body = stream?.use { BufferedReader(InputStreamReader(it)).readText() }.orEmpty()
-            if (code !in 200..299) {
-                throw when (code) {
-                    401, 403 -> TomTomAuthException("TomTom API key rejected or unauthorized (HTTP $code)")
-                    429 -> TomTomQuotaException("Daily TomTom API quota reached (HTTP 429)")
-                    else -> IllegalStateException("TomTom service error (HTTP $code)")
-                }
+        val res = SahlHttpClient.request(
+            url = urlString,
+            method = "GET",
+            headers = mapOf("Accept" to "application/json"),
+            connectTimeoutMs = connectTimeoutMs,
+            readTimeoutMs = readTimeoutMs,
+            maxRetries = 1
+        )
+        if (res.code !in 200..299) {
+            throw when (res.code) {
+                401, 403 -> TomTomAuthException("TomTom API key rejected or unauthorized (HTTP ${res.code})")
+                429 -> TomTomQuotaException("Daily TomTom API quota reached (HTTP 429)")
+                else -> IllegalStateException("TomTom service error (HTTP ${res.code})")
             }
-            return body
-        } finally {
-            conn.disconnect()
         }
+        return res.body
     }
 
     companion object {

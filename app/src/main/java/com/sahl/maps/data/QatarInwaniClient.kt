@@ -4,10 +4,6 @@ import com.sahl.maps.nav.GeoMath
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
-import java.io.BufferedReader
-import java.io.InputStreamReader
-import java.net.HttpURLConnection
-import java.net.URL
 import java.net.URLEncoder
 import java.util.Locale
 
@@ -214,24 +210,21 @@ object QatarInwaniClient {
         )
     }
 
-    private fun httpGet(urlString: String): String {
-        val conn = (URL(urlString).openConnection() as HttpURLConnection).apply {
-            requestMethod = "GET"
-            connectTimeout = TIMEOUT_MS
-            readTimeout = TIMEOUT_MS
-            setRequestProperty("Accept", "application/json")
-            setRequestProperty("User-Agent", USER_AGENT)
+    private suspend fun httpGet(urlString: String): String {
+        val res = SahlHttpClient.request(
+            url = urlString,
+            method = "GET",
+            headers = mapOf(
+                "Accept" to "application/json",
+                "User-Agent" to USER_AGENT
+            ),
+            connectTimeoutMs = TIMEOUT_MS,
+            readTimeoutMs = TIMEOUT_MS,
+            maxRetries = 1
+        )
+        if (res.code !in 200..299) {
+            throw IllegalStateException("CGIS HTTP ${res.code}")
         }
-        try {
-            val code = conn.responseCode
-            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-            val body = stream?.use { BufferedReader(InputStreamReader(it, Charsets.UTF_8)).readText() }.orEmpty()
-            if (code !in 200..299) {
-                throw IllegalStateException("CGIS HTTP $code")
-            }
-            return body
-        } finally {
-            conn.disconnect()
-        }
+        return res.body
     }
 }
