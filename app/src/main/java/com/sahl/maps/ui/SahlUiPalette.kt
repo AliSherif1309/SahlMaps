@@ -167,8 +167,12 @@ fun topRoundedSheetDrawable(
  * Builds a flagship 28dp top-rounded modal bottom sheet root with centered pill drag handle
  * and safe-area bottom inset padding.
  */
-fun createSheetRoot(context: Context, palette: SahlUiPalette): LinearLayout {
-    val hPad = dp(context, 20f)
+fun createSheetRoot(
+    context: Context,
+    palette: SahlUiPalette,
+    horizontalPaddingDp: Int = 20
+): LinearLayout {
+    val hPad = dp(context, horizontalPaddingDp.toFloat())
     val tPad = dp(context, 12f)
     val bPadBase = dp(context, 20f)
     return LinearLayout(context).apply {
@@ -176,8 +180,12 @@ fun createSheetRoot(context: Context, palette: SahlUiPalette): LinearLayout {
         background = topRoundedSheetDrawable(palette.cardSurface, palette.hairline, context)
         setPadding(hPad, tPad, hPad, bPadBase)
         ViewCompat.setOnApplyWindowInsetsListener(this) { v, insets ->
-            val bars = insets.getInsets(WindowInsetsCompat.Type.navigationBars())
-            v.setPadding(hPad, tPad, hPad, bPadBase + bars.bottom)
+            val bars = insets.getInsets(
+                WindowInsetsCompat.Type.navigationBars() or
+                    WindowInsetsCompat.Type.displayCutout() or
+                    WindowInsetsCompat.Type.ime()
+            )
+            v.setPadding(hPad + bars.left, tPad, hPad + bars.right, bPadBase + bars.bottom)
             insets
         }
         val handle = View(context).apply {

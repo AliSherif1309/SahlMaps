@@ -34,6 +34,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -42,7 +43,7 @@ import kotlinx.coroutines.launch
 
 class NavigationService : Service(), LocationListener {
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var locationManager: LocationManager? = null
     private var lastGpsFixMs: Long = 0L
     private var lastCallbackElapsedMs: Long = 0L
@@ -109,10 +110,12 @@ class NavigationService : Service(), LocationListener {
 
                 if (!carSessionActive && !phoneUiForeground && isNav && !st.isSimulating) {
                     val curPos = st.displayLocation
-                    val movedEnough = pocketAnchorPoint?.let {
+                    val noRecentFix = (nowElapsed - lastCallbackElapsedMs) > POCKET_STALE_FIX_RESET_MS
+                    val movedEnough = !noRecentFix && (pocketAnchorPoint?.let {
                         GeoMath.distanceMeters(it, curPos) >= POCKET_MOVE_RESET_METERS
-                    } ?: false
-                    if (st.speedKmh >= GpsThrottle.MOVING_THRESHOLD_KMH.toInt() || movedEnough) {
+                    } ?: false)
+                    val effectivelyMoving = !noRecentFix && st.speedKmh >= GpsThrottle.MOVING_THRESHOLD_KMH.toInt()
+                    if (effectivelyMoving || movedEnough) {
                         pocketStationarySinceElapsedMs = -1L
                         pocketAnchorPoint = curPos
                     } else {
@@ -222,10 +225,11 @@ class NavigationService : Service(), LocationListener {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        ensureActiveScope()
         val engine = (application as? SahlMapsApp)?.navEngine
         when (intent?.action) {
             ACTION_CAR_CONNECTED -> {
-                if (activeMainCarSessions.get() == 0) activeMainCarSessions.incrementAndGet()
+                activeMainCarSessions.compareAndSet(0, 1)
             }
             ACTION_CAR_DISCONNECTED -> {
                 activeMainCarSessions.set(0)
@@ -282,6 +286,13 @@ class NavigationService : Service(), LocationListener {
             return START_NOT_STICKY
         }
         return START_NOT_STICKY
+    }
+
+    private fun ensureActiveScope(): CoroutineScope {
+        if (!scope.isActive) {
+            scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+        }
+        return scope
     }
 
     private fun stopForegroundAndSelf() {
@@ -492,11 +503,13 @@ class NavigationService : Service(), LocationListener {
         }
         if (isGps && accuracy <= GpsFilter.MAX_ACCURACY_WHEN_RECENT_GPS_M) {
             lastGpsFixMs = now
+            hasPriorValidFix = true
             if (networkBootstrapActive) {
                 startLocationUpdates(gpsThrottle.current)
             }
+        } else {
+            hasPriorValidFix = true
         }
-        hasPriorValidFix = true
 
         val engine = (application as? SahlMapsApp)?.navEngine ?: return
         val isNavigating = engine.state.value.mode == com.sahl.maps.data.NavMode.NAVIGATING
@@ -614,12 +627,14 @@ class NavigationService : Service(), LocationListener {
         internal const val WATCHDOG_FREE_DRIVE_MOVING_STALE_MS = 20_000L
         internal const val PRIMARY_RECOVERY_PROBE_MS = 60_000L
         internal const val POCKET_AUTO_STOP_MS = 10 * 60 * 1_000L
+        private const val POCKET_STALE_FIX_RESET_MS = 60_000L
         internal const val POCKET_MOVE_RESET_METERS = 30.0
 
         /**
          * Single-provider selector preventing simultaneous `GPS_PROVIDER` + `FUSED_PROVIDER`
          * double-beat bursts while keeping automatic fallback on a 4s stall.
          */
+        @android.annotation.SuppressLint("InlinedApi")
         internal fun resolveActiveHighAccuracyProvider(
             sdkInt: Int,
             hasFinePermission: Boolean,
@@ -775,9 +790,7 @@ class NavigationService : Service(), LocationListener {
                 postLocationErrorNotification(context)
                 return false
             }
-            if (activeMainCarSessions.get() == 0) {
-                activeMainCarSessions.incrementAndGet()
-            }
+            activeMainCarSessions.compareAndSet(0, 1)
             return try {
                 val intent = Intent(context, NavigationService::class.java).setAction(ACTION_CAR_CONNECTED)
                 ContextCompat.startForegroundService(context, intent)
@@ -855,7 +868,9 @@ class NavigationService : Service(), LocationListener {
             if (!hasLocationPermission(context)) return false
             val lm = context.getSystemService(LocationManager::class.java) ?: return false
             return runCatching {
-                lm.isProviderEnabled(LocationManager.GPS_PROVIDER) ||
+                (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && lm.isLocationEnabled) ||
+                    (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && lm.isProviderEnabled(LocationManager.FUSED_PROVIDER)) ||
+                    lm.isProviderEnabled(LocationManager.GPS_PROVIDER) ||
                     lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)
             }.getOrDefault(false)
         }

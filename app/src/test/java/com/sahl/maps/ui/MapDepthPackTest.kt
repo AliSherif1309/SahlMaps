@@ -43,10 +43,10 @@ class MapDepthPackTest {
         assertTrue(darkStops.size >= 3)
         assertTrue(dayStops.size >= 3)
         for (c in darkStops) {
-            assertEquals("Dark haze RGB must match #071813", 0x071813, c and 0x00FFFFFF)
+            assertEquals("Dark haze RGB must match #121D1A", 0x121D1A, c and 0x00FFFFFF)
         }
         for (c in dayStops) {
-            assertEquals("Day haze RGB must match #E9F0EE", 0xE9F0EE, c and 0x00FFFFFF)
+            assertEquals("Day haze RGB must match #D6C4A0", 0xD6C4A0, c and 0x00FFFFFF)
         }
         assertEquals(0, (darkStops.last() ushr 24) and 0xFF)
         assertEquals(0, (dayStops.last() ushr 24) and 0xFF)

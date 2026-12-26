@@ -298,7 +298,7 @@ class CarNavigationScreen(
                     )
                 ) {
                     isCameraUpdate = true
-                    sig to buildActiveAlert(st)
+                    sig to runCatching { buildActiveAlert(st) }.getOrNull()
                 } else {
                     (lastShownAlertSig ?: sig) to null
                 }
@@ -309,7 +309,7 @@ class CarNavigationScreen(
                 if (sig == lastShownAlertSig) {
                     sig to null
                 } else if (alertDeduplicator.shouldShowReport(rep.id, rep.point.lat, rep.point.lon, rep.kind.name, st.routeId)) {
-                    sig to buildActiveAlert(st)
+                    sig to runCatching { buildActiveAlert(st) }.getOrNull()
                 } else {
                     null to null
                 }
@@ -326,7 +326,7 @@ class CarNavigationScreen(
                         lon = jamPt?.lon ?: Double.NaN
                     )
                 ) {
-                    sig to buildJamAlert(jamAhead)
+                    sig to runCatching { buildJamAlert(jamAhead) }.getOrNull()
                 } else {
                     null to null
                 }
@@ -337,7 +337,7 @@ class CarNavigationScreen(
                 if (sig == lastShownAlertSig) {
                     sig to null
                 } else if (alertDeduplicator.shouldShowIncident(inc.id, inc.point.lat, inc.point.lon, inc.kind.name, st.routeId)) {
-                    sig to buildActiveAlert(st)
+                    sig to runCatching { buildActiveAlert(st) }.getOrNull()
                 } else {
                     null to null
                 }
@@ -350,8 +350,10 @@ class CarNavigationScreen(
                 val sig = "bump:$keyLat,$keyLon"
                 if (sig == lastShownAlertSig) {
                     sig to null
+                } else if (alertDeduplicator.shouldShowReport(sig, bump.lat, bump.lon, "SPEED_BUMP", st.routeId)) {
+                    sig to runCatching { buildSpeedBumpAlert(dist) }.getOrNull()
                 } else {
-                    sig to buildSpeedBumpAlert(dist)
+                    null to null
                 }
             }
             else -> null to null

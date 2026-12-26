@@ -78,12 +78,22 @@ object RoutingCoordinator {
         )
     }
 
+    private const val PROVIDER_COOLDOWN_MS = 15 * 60 * 1_000L
+    @Volatile private var googleCooldownUntilMs: Long = 0L
+    @Volatile private var tomtomCooldownUntilMs: Long = 0L
+
+    internal fun resetCircuitBreakers() {
+        googleCooldownUntilMs = 0L
+        tomtomCooldownUntilMs = 0L
+    }
+
     suspend fun calculateRoutesWithProviders(
         requestedEngine: MapsPrefs.RoutingEngine,
         googleApiKey: String,
         tomtomApiKey: String,
         googleCall: suspend () -> Result<List<RoutePlan>>,
-        tomtomCall: suspend () -> Result<List<RoutePlan>>
+        tomtomCall: suspend () -> Result<List<RoutePlan>>,
+        nowMs: Long = System.currentTimeMillis()
     ): RouteOutcome {
         if (requestedEngine == MapsPrefs.RoutingEngine.GOOGLE_ROUTES) {
             if (googleApiKey.isBlank()) {
@@ -94,8 +104,17 @@ object RoutingCoordinator {
                     fallbackReason = FallbackReason.MISSING_GOOGLE_KEY
                 )
             }
+            if (nowMs < googleCooldownUntilMs && tomtomApiKey.isNotBlank()) {
+                val fallback = tomtomCall()
+                return RouteOutcome(
+                    result = fallback,
+                    usedEngine = MapsPrefs.RoutingEngine.TOMTOM_ROUTING,
+                    fallbackReason = FallbackReason.GOOGLE_QUOTA
+                )
+            }
             val googleRes = googleCall()
             if (googleRes.isSuccess) {
+                googleCooldownUntilMs = 0L
                 return RouteOutcome(
                     result = googleRes,
                     usedEngine = MapsPrefs.RoutingEngine.GOOGLE_ROUTES,
@@ -106,8 +125,14 @@ object RoutingCoordinator {
             val localCapErr = err as? GoogleRoutesLocalCapException
             val reason = when (err) {
                 is GoogleRoutesLocalCapException -> FallbackReason.GOOGLE_LOCAL_CAP
-                is GoogleRoutesQuotaException -> FallbackReason.GOOGLE_QUOTA
-                is GoogleRoutesAuthException -> FallbackReason.GOOGLE_AUTH
+                is GoogleRoutesQuotaException -> {
+                    googleCooldownUntilMs = nowMs + PROVIDER_COOLDOWN_MS
+                    FallbackReason.GOOGLE_QUOTA
+                }
+                is GoogleRoutesAuthException -> {
+                    googleCooldownUntilMs = nowMs + PROVIDER_COOLDOWN_MS
+                    FallbackReason.GOOGLE_AUTH
+                }
                 is GoogleRoutesBadRequestException -> FallbackReason.GOOGLE_BAD_REQUEST
                 else -> FallbackReason.GOOGLE_UNAVAILABLE
             }
@@ -129,8 +154,37 @@ object RoutingCoordinator {
                 localCapLimit = localCapErr?.dailyCap
             )
         }
+        if (nowMs < tomtomCooldownUntilMs && googleApiKey.isNotBlank() && nowMs >= googleCooldownUntilMs) {
+            val gFallback = googleCall()
+            if (gFallback.isSuccess) {
+                return RouteOutcome(
+                    result = gFallback,
+                    usedEngine = MapsPrefs.RoutingEngine.GOOGLE_ROUTES,
+                    fallbackReason = null
+                )
+            }
+        }
+        val tomtomRes = tomtomCall()
+        if (tomtomRes.isFailure) {
+            val msg = tomtomRes.exceptionOrNull()?.message.orEmpty()
+            if (msg.contains("429") || msg.contains("403")) {
+                tomtomCooldownUntilMs = nowMs + PROVIDER_COOLDOWN_MS
+                if (googleApiKey.isNotBlank() && nowMs >= googleCooldownUntilMs) {
+                    val gFallback = googleCall()
+                    if (gFallback.isSuccess) {
+                        return RouteOutcome(
+                            result = gFallback,
+                            usedEngine = MapsPrefs.RoutingEngine.GOOGLE_ROUTES,
+                            fallbackReason = null
+                        )
+                    }
+                }
+            }
+        } else {
+            tomtomCooldownUntilMs = 0L
+        }
         return RouteOutcome(
-            result = tomtomCall(),
+            result = tomtomRes,
             usedEngine = MapsPrefs.RoutingEngine.TOMTOM_ROUTING,
             fallbackReason = null
         )

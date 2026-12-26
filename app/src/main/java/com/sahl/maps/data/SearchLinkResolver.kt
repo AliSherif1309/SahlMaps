@@ -48,14 +48,15 @@ object SearchLinkResolver {
     private val WAZE_HTML_LL_PARAM_REGEX = Regex("""[?&](?:ll|latlng)=([+-]?\d+(?:\.\d+)?)(?:%2C|,)([+-]?\d+(?:\.\d+)?)""", RegexOption.IGNORE_CASE)
     private val HTML_CENTER_PARAM_REGEX = Regex("""[?&]center=([+-]?\d+(?:\.\d+)?)(?:%2C|,)([+-]?\d+(?:\.\d+)?)""", RegexOption.IGNORE_CASE)
     private val OG_TITLE_REGEX = Regex("""<meta[^>]+(?:property=["']og:title["']|itemprop=["']name["'])[^>]+content=["']([^"']+)["']""", RegexOption.IGNORE_CASE)
-    private val CANONICAL_PLACE_REGEX = Regex("""https?://(?:www\.)?google\.[a-z.]+/maps/place/[^"'<>\s]+""", RegexOption.IGNORE_CASE)
+    private val ALLOWED_GOOGLE_TLDS = """(?:com|com\.qa|com\.sa|com\.eg|com\.kw|com\.bh|com\.om|com\.jo|com\.lb|ae|qa|sa|eg|co\.uk|de|fr|it|es|nl|be|ch|at|ca|com\.au|co\.jp|co\.in|com\.br|com\.tr)"""
+    private val CANONICAL_PLACE_REGEX = Regex("""https?://(?:www\.)?google\.$ALLOWED_GOOGLE_TLDS/maps/place/[^"'<>\s]+""", RegexOption.IGNORE_CASE)
     private val PLACE_PATH_REGEX = Regex("""/maps/(?:place|search)/([^/?#]+)""", RegexOption.IGNORE_CASE)
 
     private val SUPPORTED_HOST_PATTERNS = listOf(
         Regex("""^(?:www\.)?maps\.app\.goo\.gl$""", RegexOption.IGNORE_CASE),
         Regex("""^(?:www\.)?goo\.gl$""", RegexOption.IGNORE_CASE),
-        Regex("""^(?:www\.)?maps\.google\.[a-z.]+$""", RegexOption.IGNORE_CASE),
-        Regex("""^(?:www\.)?google\.[a-z.]+$""", RegexOption.IGNORE_CASE),
+        Regex("""^(?:www\.)?maps\.google\.$ALLOWED_GOOGLE_TLDS$""", RegexOption.IGNORE_CASE),
+        Regex("""^(?:www\.)?google\.$ALLOWED_GOOGLE_TLDS$""", RegexOption.IGNORE_CASE),
         Regex("""^(?:www\.)?waze\.com$""", RegexOption.IGNORE_CASE),
         Regex("""^ul\.waze\.com$""", RegexOption.IGNORE_CASE),
         Regex("""^maps\.apple\.com$""", RegexOption.IGNORE_CASE)
@@ -307,6 +308,7 @@ object SearchLinkResolver {
     private fun followRedirects(startUrl: String): RedirectOutcome? {
         var currentUrl = startUrl
         for (hop in 0 until MAX_HOPS) {
+            if (!isSafeRedirectTarget(currentUrl)) return RedirectOutcome(currentUrl)
             val conn = runCatching {
                 (URL(currentUrl).openConnection() as HttpURLConnection).apply {
                     instanceFollowRedirects = false
@@ -326,6 +328,7 @@ object SearchLinkResolver {
                     if (location.isEmpty()) return RedirectOutcome(currentUrl)
                     val nextUrl = runCatching { URL(URL(currentUrl), location).toString() }
                         .getOrDefault(location)
+                    if (!isSafeRedirectTarget(nextUrl)) return RedirectOutcome(currentUrl)
                     currentUrl = nextUrl
                     if (extractFromUrl(currentUrl) is LinkResolution.ExactCoordinate) {
                         return RedirectOutcome(currentUrl)
@@ -357,6 +360,15 @@ object SearchLinkResolver {
             }
         }
         return RedirectOutcome(currentUrl)
+    }
+
+    internal fun isSafeRedirectTarget(url: String): Boolean {
+        val parsed = runCatching { URL(url) }.getOrNull() ?: return false
+        val scheme = parsed.protocol?.lowercase(java.util.Locale.US) ?: return false
+        if (scheme != "https" && scheme != "http") return false
+        val host = parsed.host?.lowercase(java.util.Locale.US).orEmpty()
+        if (host.isEmpty()) return false
+        return SUPPORTED_HOST_PATTERNS.any { it.matches(host) }
     }
 
     internal fun extractFromHtmlSnippet(html: String, sourceUrl: String): LinkResolution? {

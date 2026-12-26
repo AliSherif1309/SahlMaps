@@ -168,8 +168,17 @@ class CompassHeadingProvider(
         }
     }
 
+    private val displayManager = runCatching {
+        appContext.getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager
+    }.getOrNull()
+    private val windowManager = runCatching {
+        appContext.getSystemService(Context.WINDOW_SERVICE) as? WindowManager
+    }.getOrNull()
+
     fun stop() {
         hostStarted = false
+        drivingPaused = false
+        sensorUnreliable = false
         unregisterInternal(resetFilter = true)
     }
 
@@ -257,15 +266,11 @@ class CompassHeadingProvider(
     }
 
     private fun currentDisplayRotation(): Int {
-        val dm = runCatching {
-            appContext.getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager
-        }.getOrNull()
-        val dmRot = runCatching { dm?.getDisplay(Display.DEFAULT_DISPLAY)?.rotation }.getOrNull()
+        val dmRot = runCatching { displayManager?.getDisplay(Display.DEFAULT_DISPLAY)?.rotation }.getOrNull()
         if (dmRot != null) return dmRot
         @Suppress("DEPRECATION")
         return runCatching {
-            (appContext.getSystemService(Context.WINDOW_SERVICE) as? WindowManager)
-                ?.defaultDisplay?.rotation
+            windowManager?.defaultDisplay?.rotation
         }.getOrNull() ?: Surface.ROTATION_0
     }
 

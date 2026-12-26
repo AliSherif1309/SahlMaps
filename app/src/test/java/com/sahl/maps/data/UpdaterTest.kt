@@ -93,7 +93,7 @@ class UpdaterTest {
         assertTrue(result is Updater.CheckResult.UpdateAvailable)
         val release = (result as Updater.CheckResult.UpdateAvailable).release
         assertEquals("v2.03", release.name)
-        assertEquals("https://example.com/SahlMaps-v2.03.apk", release.apkUrl)
+        assertEquals("https://github.com/AliSherif1309/SahlMaps/releases/download/v2.03/SahlMaps-v2.03.apk", release.apkUrl)
         assertEquals("Fix navigation camera", release.notes)
     }
 

@@ -92,6 +92,7 @@ class NavigationEngine(
     val state: StateFlow<NavState> = _state.asStateFlow()
 
     // Tracks which distance tiers have already been spoken for the current step index
+    private val promptLock = Any()
     @Volatile private var lastPromptStepIndex: Int = -1
     private val spokenTiersForStep = ConcurrentHashMap.newKeySet<Int>()
     private val announcedIncidentIds = ConcurrentHashMap.newKeySet<String>()
@@ -101,8 +102,8 @@ class NavigationEngine(
     private val announcedReportIds = ConcurrentHashMap.newKeySet<String>()
     private val dismissedReportIds = ConcurrentHashMap.newKeySet<String>()
     private val cameraAlertCooldowns = ConcurrentHashMap<String, Long>()
-    private var activeCameraId: String? = null
-    private var activeCameraMinDistMeters: Int? = null
+    @Volatile private var activeCameraId: String? = null
+    @Volatile private var activeCameraMinDistMeters: Int? = null
     private val altRouteTracker = AlternativeRoutePolicy.AutoAdoptTracker()
     private val precomputedGeoms = ConcurrentHashMap<Long, PrecomputedRouteGeometry>()
     @Volatile private var lastIncidentsFetchMs: Long = 0L
@@ -485,6 +486,7 @@ class NavigationEngine(
                     snappedLocation = null,
                     accuracyMeters = real.accuracyMeters,
                     bearingDegrees = real.bearingDeg,
+                    hasValidBearing = real.hasBearing,
                     speedKmh = 0
                 )
             }
@@ -905,7 +907,9 @@ class NavigationEngine(
                 errorMessage = null
             )
         }
-        startTunnelDeadReckoningLoop()
+        if (!isSimulation) {
+            startTunnelDeadReckoningLoop()
+        }
         runCatching { NavigationService.start(appContext) }
         runCatching { announceTieredPromptIfNeeded() }
         runCatching { announceUpcomingIncidentIfNeeded() }
@@ -1888,9 +1892,9 @@ class NavigationEngine(
         val origin = cur.displayLocation
         val elapsedMs = nowMs - lastFasterRouteCheckMs
         val drivenSinceLastM = lastAltRefreshPos?.let { GeoMath.distanceMeters(it, origin) } ?: Double.POSITIVE_INFINITY
-        val dueByTime = elapsedMs >= ALT_REFRESH_INTERVAL_MS
+        val dueByTime = elapsedMs >= FASTER_ROUTE_CHECK_INTERVAL_MS
         val dueByDist = drivenSinceLastM >= ALT_REFRESH_MIN_DRIVEN_M
-        if (!dueByTime && !dueByDist) return
+        if (!dueByTime || !dueByDist) return
 
         val checkRouteId = cur.routeId
         val currentRemainingSec = cur.remainingTimeSeconds
@@ -2058,7 +2062,21 @@ class NavigationEngine(
             routeLengthMeters = route.lengthMeters.toDouble(),
             routeTravelSeconds = route.travelTimeSeconds
         )
-        val activeStep = route.steps.getOrNull(cur.currentStepIndex)
+        var nextStepIdx = cur.currentStepIndex
+        while (nextStepIdx < route.steps.lastIndex) {
+            val step = route.steps[nextStepIdx]
+            val dStep = if (step.routeOffsetMeters > 0) {
+                (step.routeOffsetMeters - scaledAlong).roundToInt()
+            } else {
+                GeoMath.distanceMeters(ext.point, step.point).roundToInt()
+            }
+            if (dStep <= 18 && nextStepIdx < route.steps.lastIndex) {
+                nextStepIdx++
+            } else {
+                break
+            }
+        }
+        val activeStep = route.steps.getOrNull(nextStepIdx)
         val distToStep = if (activeStep != null && activeStep.routeOffsetMeters > 0) {
             (activeStep.routeOffsetMeters - scaledAlong).roundToInt().coerceAtLeast(0)
         } else {
@@ -2070,6 +2088,7 @@ class NavigationEngine(
                 snappedLocation = ext.point,
                 bearingDegrees = ext.bearingDeg,
                 traversedPointIndex = max(st.traversedPointIndex, ext.segmentIndex),
+                currentStepIndex = max(st.currentStepIndex, nextStepIdx),
                 distanceToNextStepMeters = distToStep,
                 remainingDistanceMeters = remainingDist,
                 remainingTimeSeconds = remainingSec
@@ -2079,17 +2098,21 @@ class NavigationEngine(
     }
 
     private fun resetPromptTracking() {
-        lastPromptStepIndex = -1
-        spokenTiersForStep.clear()
+        synchronized(promptLock) {
+            lastPromptStepIndex = -1
+            spokenTiersForStep.clear()
+        }
     }
 
     private fun announceTieredPromptIfNeeded() {
         val st = _state.value
         if (st.voiceMuted || st.mode != NavMode.NAVIGATING) return
         val step = st.currentStep ?: return
-        if (st.currentStepIndex != lastPromptStepIndex) {
-            lastPromptStepIndex = st.currentStepIndex
-            spokenTiersForStep.clear()
+        synchronized(promptLock) {
+            if (st.currentStepIndex != lastPromptStepIndex) {
+                lastPromptStepIndex = st.currentStepIndex
+                spokenTiersForStep.clear()
+            }
         }
         val d = st.distanceToNextStepMeters
         val isHighway = st.speedKmh >= 75

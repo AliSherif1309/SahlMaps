@@ -84,7 +84,14 @@ class CameraStore(private val context: Context) {
     private var autoSyncInFlight = false
 
     @Volatile
-    private var cachedBundled: List<CameraPin> = loadBundledAsset()
+    private var cachedBundled: List<CameraPin>? = null
+
+    private fun getBundled(): List<CameraPin> {
+        cachedBundled?.let { return it }
+        return synchronized(fileLock) {
+            cachedBundled ?: loadBundledAsset().also { cachedBundled = it }
+        }
+    }
 
     @Volatile
     private var cachedOsm: List<CameraPin> = loadList(osmFile, isCustomDefault = false)
@@ -109,7 +116,7 @@ class CameraStore(private val context: Context) {
         return GeoPoint(lat, lon)
     }
 
-    fun getBundledCameras(): List<CameraPin> = cachedBundled
+    fun getBundledCameras(): List<CameraPin> = getBundled()
 
     fun getOsmCameras(): List<CameraPin> = cachedOsm
 
@@ -117,7 +124,7 @@ class CameraStore(private val context: Context) {
 
     fun getBuiltInCameras(): List<CameraPin> {
         cachedBuiltInMerged?.let { return it }
-        val bundled = cachedBundled
+        val bundled = getBundled()
         val osm = cachedOsm
         val merged = when {
             bundled.isEmpty() -> osm
@@ -150,7 +157,7 @@ class CameraStore(private val context: Context) {
         return CameraStats(
             totalActive = total,
             builtInCount = builtIn,
-            bundledCount = cachedBundled.size,
+            bundledCount = getBundled().size,
             osmLiveCount = cachedOsm.size,
             importedCount = imported,
             personalCount = personal

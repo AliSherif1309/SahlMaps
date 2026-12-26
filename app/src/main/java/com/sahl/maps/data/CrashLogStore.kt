@@ -83,11 +83,27 @@ object CrashLogStore {
         sb.append("Thread: ").append(threadName).append("\n\n")
         sb.append(formatThrowableChain(throwable))
 
-        val full = sb.toString()
+        val raw = sb.toString()
+        val full = scrubSecretsAndPii(raw)
         if (full.length <= MAX_REPORT_CHARS) return full
         val suffix = "\n... [truncated]"
         val keep = (MAX_REPORT_CHARS - suffix.length).coerceAtLeast(0)
         return full.substring(0, keep) + suffix
+    }
+
+    private val KEY_PARAM_REGEX = Regex("""([?&](?:key|api[_-]?key|token|access_token)=)[^&\s"'<>]+""", RegexOption.IGNORE_CASE)
+    private val GOOGLE_KEY_REGEX = Regex("""AIza[0-9A-Za-z_\-]{20,}""")
+    private val BEARER_REGEX = Regex("""(Bearer\s+)[A-Za-z0-9._\-]+""", RegexOption.IGNORE_CASE)
+    private val EMAIL_REGEX = Regex("""[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}""")
+    private val COORD_REGEX = Regex("""(?<![\d.])([+-]?\d{1,2}\.\d{4,})\s*,\s*([+-]?\d{1,3}\.\d{4,})(?![\d.])""")
+
+    internal fun scrubSecretsAndPii(input: String): String {
+        var out = KEY_PARAM_REGEX.replace(input, "$1<REDACTED>")
+        out = GOOGLE_KEY_REGEX.replace(out, "AIza<REDACTED>")
+        out = BEARER_REGEX.replace(out, "$1<REDACTED>")
+        out = EMAIL_REGEX.replace(out, "<EMAIL>")
+        out = COORD_REGEX.replace(out, "<LAT>,<LON>")
+        return out
     }
 
     private fun formatThrowableChain(root: Throwable): String {

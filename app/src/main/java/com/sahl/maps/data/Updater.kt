@@ -78,8 +78,12 @@ object Updater {
 
     internal fun versionToCode(tag: String): Int {
         val segs = parseVersionSegments(tag) ?: return 0
-        return segs.fold(0) { acc, s -> acc * 100 + s.coerceIn(0, 99) }
+        return segs.fold(0) { acc, s -> acc * 1000 + s.coerceIn(0, 999) }
     }
+
+    internal fun isTrustedApkUrl(url: String): Boolean =
+        url.startsWith("https://github.com/$REPO/releases/download/", ignoreCase = true) &&
+            url.endsWith(".apk", ignoreCase = true)
 
     internal fun parseTagFromReleaseUrl(url: String): String? {
         val marker = "/releases/tag/"
@@ -169,7 +173,7 @@ object Updater {
                             }
                         }
                     }
-                    if (url.isEmpty()) url = buildDirectApkUrl(tag)
+                    if (url.isEmpty() || !isTrustedApkUrl(url)) url = buildDirectApkUrl(tag)
                     return if (isNewerVersion(tag, currentVersion)) {
                         val firstLine = j.optString("body").lineSequence().firstOrNull { it.isNotBlank() }?.trim().orEmpty()
                         CheckResult.UpdateAvailable(Release(versionToCode(tag), tag, url, firstLine))

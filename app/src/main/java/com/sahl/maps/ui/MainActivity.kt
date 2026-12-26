@@ -778,6 +778,10 @@ class MainActivity : AppCompatActivity(), LocationListener {
                 lp.marginStart = startInset + dp14
                 bottomStartHudGroup.layoutParams = lp
             }
+            (tripTrafficBar.layoutParams as? ViewGroup.MarginLayoutParams)?.let { lp ->
+                lp.marginStart = startInset + dp(this, 4f)
+                tripTrafficBar.layoutParams = lp
+            }
             updateCompassTopMargin()
             insets
         }
@@ -4067,8 +4071,8 @@ class MainActivity : AppCompatActivity(), LocationListener {
                     googleClient = googleClient
                 )
                 outcome.result.getOrNull()?.firstOrNull()?.let { route ->
-                    val mins = (route.travelTimeSeconds / 60).coerceAtLeast(1)
-                    chipHome.text = "${getString(R.string.chip_home)} · ${mins}m"
+                    val dur = Formatters.formatDuration(this@MainActivity, route.travelTimeSeconds)
+                    chipHome.text = "${getString(R.string.chip_home)} · $dur"
                 }
             }
             work?.let { place ->
@@ -4088,8 +4092,8 @@ class MainActivity : AppCompatActivity(), LocationListener {
                     googleClient = googleClient
                 )
                 outcome.result.getOrNull()?.firstOrNull()?.let { route ->
-                    val mins = (route.travelTimeSeconds / 60).coerceAtLeast(1)
-                    chipWork.text = "${getString(R.string.chip_work)} · ${mins}m"
+                    val dur = Formatters.formatDuration(this@MainActivity, route.travelTimeSeconds)
+                    chipWork.text = "${getString(R.string.chip_work)} · $dur"
                 }
             }
         }
@@ -4187,7 +4191,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
         }
         lifecycleScope.launch {
             app.navEngine.notices.collect { notice ->
-                if (!isFinishing && !isDestroyed && notice.isNotBlank()) {
+                if (!isFinishing && !isDestroyed && isUiVisible && notice.isNotBlank()) {
                     Toast.makeText(this@MainActivity, notice, Toast.LENGTH_SHORT).show()
                 }
             }
@@ -5615,8 +5619,33 @@ class MainActivity : AppCompatActivity(), LocationListener {
         mapView.onDestroy()
     }
 
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+        super.onConfigurationChanged(newConfig)
+        if (app.prefs.mapThemeMode == MapsPrefs.MapThemeMode.AUTO) {
+            applyMapStyle()
+        }
+        updateCompassTopMargin()
+    }
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O &&
+            app.navEngine.state.value.mode == NavMode.NAVIGATING &&
+            !isFinishing && !isDestroyed
+        ) {
+            runCatching {
+                val params = android.app.PictureInPictureParams.Builder()
+                    .setAspectRatio(android.util.Rational(16, 9))
+                    .build()
+                enterPictureInPictureMode(params)
+            }
+        }
+    }
+
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
+        outState.putBoolean("state_follow_user", followUser)
+        outState.putBoolean("state_overview_mode", isOverviewMode)
         mapView.onSaveInstanceState(outState)
     }
 

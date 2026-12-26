@@ -19,35 +19,62 @@ class SavedPlacesStore(context: Context) {
     @Volatile var onLocalMutation: (() -> Unit)? = null
     @Volatile private var suppressMutationCallback = false
 
+    private val storeLock = Any()
+    @Volatile private var cachedHome: PlaceResult? = null
+    @Volatile private var homeLoaded = false
+    @Volatile private var cachedWork: PlaceResult? = null
+    @Volatile private var workLoaded = false
     @Volatile private var cachedFavorites: List<PlaceResult>? = null
     @Volatile private var cachedRecents: List<PlaceResult>? = null
 
     var home: PlaceResult?
-        get() = readPlace(KEY_HOME)
+        get() = synchronized(storeLock) {
+            if (!homeLoaded) {
+                cachedHome = readPlace(KEY_HOME)
+                homeLoaded = true
+            }
+            cachedHome
+        }
         set(value) {
-            val now = System.currentTimeMillis()
-            if (value == null) {
-                recordTombstone(KEY_PLACE_TOMBSTONES, CloudSyncEngine.DOC_HOME, now)
-                writePlace(KEY_HOME, null)
-            } else {
-                val stamped = value.copy(updatedAt = if (value.updatedAt > 0L) value.updatedAt else now)
-                clearTombstone(KEY_PLACE_TOMBSTONES, CloudSyncEngine.DOC_HOME)
-                writePlace(KEY_HOME, stamped)
+            synchronized(storeLock) {
+                val now = System.currentTimeMillis()
+                if (value == null) {
+                    recordTombstone(KEY_PLACE_TOMBSTONES, CloudSyncEngine.DOC_HOME, now)
+                    writePlace(KEY_HOME, null)
+                    cachedHome = null
+                } else {
+                    val stamped = value.copy(updatedAt = if (value.updatedAt > 0L) value.updatedAt else now)
+                    clearTombstone(KEY_PLACE_TOMBSTONES, CloudSyncEngine.DOC_HOME)
+                    writePlace(KEY_HOME, stamped)
+                    cachedHome = stamped
+                }
+                homeLoaded = true
             }
             bumpRevisionAndNotify()
         }
 
     var work: PlaceResult?
-        get() = readPlace(KEY_WORK)
+        get() = synchronized(storeLock) {
+            if (!workLoaded) {
+                cachedWork = readPlace(KEY_WORK)
+                workLoaded = true
+            }
+            cachedWork
+        }
         set(value) {
-            val now = System.currentTimeMillis()
-            if (value == null) {
-                recordTombstone(KEY_PLACE_TOMBSTONES, CloudSyncEngine.DOC_WORK, now)
-                writePlace(KEY_WORK, null)
-            } else {
-                val stamped = value.copy(updatedAt = if (value.updatedAt > 0L) value.updatedAt else now)
-                clearTombstone(KEY_PLACE_TOMBSTONES, CloudSyncEngine.DOC_WORK)
-                writePlace(KEY_WORK, stamped)
+            synchronized(storeLock) {
+                val now = System.currentTimeMillis()
+                if (value == null) {
+                    recordTombstone(KEY_PLACE_TOMBSTONES, CloudSyncEngine.DOC_WORK, now)
+                    writePlace(KEY_WORK, null)
+                    cachedWork = null
+                } else {
+                    val stamped = value.copy(updatedAt = if (value.updatedAt > 0L) value.updatedAt else now)
+                    clearTombstone(KEY_PLACE_TOMBSTONES, CloudSyncEngine.DOC_WORK)
+                    writePlace(KEY_WORK, stamped)
+                    cachedWork = stamped
+                }
+                workLoaded = true
             }
             bumpRevisionAndNotify()
         }
@@ -129,24 +156,27 @@ class SavedPlacesStore(context: Context) {
         val cleanedFavCategory = favoriteCategory.trim()
         val existing = findFavorite(place)
         val now = System.currentTimeMillis()
-        val enriched = place.copy(
-            customName = cleanedCustomName,
-            savedCategory = category,
-            favoriteCategory = cleanedFavCategory,
-            note = cleanedNote,
-            visitCount = maxOf(place.visitCount, existing?.visitCount ?: 0),
-            lastVisitedAt = maxOf(place.lastVisitedAt, existing?.lastVisitedAt ?: 0L),
-            updatedAt = now
-        )
-        val remaining = getFavorites().filterNot { samePlace(it, place) }
-        val updated = buildList {
-            add(enriched)
-            addAll(remaining.take(MAX_FAVORITES - 1))
+        val enriched = synchronized(storeLock) {
+            val remaining = getFavorites().filterNot { samePlace(it, place) }
+            val e = place.copy(
+                customName = cleanedCustomName,
+                savedCategory = category,
+                favoriteCategory = cleanedFavCategory,
+                note = cleanedNote,
+                visitCount = maxOf(place.visitCount, existing?.visitCount ?: 0),
+                lastVisitedAt = maxOf(place.lastVisitedAt, existing?.lastVisitedAt ?: 0L),
+                updatedAt = now
+            )
+            val updated = buildList {
+                add(e)
+                addAll(remaining.take(MAX_FAVORITES - 1))
+            }
+            clearTombstone(KEY_PLACE_TOMBSTONES, CloudSyncEngine.favoriteDocId(e))
+            existing?.let { clearTombstone(KEY_PLACE_TOMBSTONES, CloudSyncEngine.favoriteDocId(it)) }
+            cachedFavorites = updated
+            writeList(KEY_FAVORITES, updated)
+            e
         }
-        clearTombstone(KEY_PLACE_TOMBSTONES, CloudSyncEngine.favoriteDocId(enriched))
-        existing?.let { clearTombstone(KEY_PLACE_TOMBSTONES, CloudSyncEngine.favoriteDocId(it)) }
-        cachedFavorites = updated
-        writeList(KEY_FAVORITES, updated)
         bumpRevisionAndNotify()
         return enriched
     }
@@ -344,23 +374,29 @@ class SavedPlacesStore(context: Context) {
         placeTombstones: Map<String, Long>,
         recentTombstones: Map<String, Long>
     ) {
-        suppressMutationCallback = true
-        try {
-            val editor = prefs.edit()
-            if (home == null) editor.remove(KEY_HOME) else editor.putString(KEY_HOME, toJson(home).toString())
-            if (work == null) editor.remove(KEY_WORK) else editor.putString(KEY_WORK, toJson(work).toString())
-            val favArr = JSONArray().apply { favorites.forEach { put(toJson(it)) } }
-            val recArr = JSONArray().apply { recents.forEach { put(toJson(it)) } }
-            editor.putString(KEY_FAVORITES, favArr.toString())
-            editor.putString(KEY_RECENTS, recArr.toString())
-            editor.putString(KEY_PLACE_TOMBSTONES, tombstonesToJson(placeTombstones))
-            editor.putString(KEY_RECENT_TOMBSTONES, tombstonesToJson(recentTombstones))
-            editor.apply()
-            cachedFavorites = favorites
-            cachedRecents = recents
-            _placesRevision.value = _placesRevision.value + 1L
-        } finally {
-            suppressMutationCallback = false
+        synchronized(storeLock) {
+            suppressMutationCallback = true
+            try {
+                val editor = prefs.edit()
+                if (home == null) editor.remove(KEY_HOME) else editor.putString(KEY_HOME, toJson(home).toString())
+                if (work == null) editor.remove(KEY_WORK) else editor.putString(KEY_WORK, toJson(work).toString())
+                val favArr = JSONArray().apply { favorites.forEach { put(toJson(it)) } }
+                val recArr = JSONArray().apply { recents.forEach { put(toJson(it)) } }
+                editor.putString(KEY_FAVORITES, favArr.toString())
+                editor.putString(KEY_RECENTS, recArr.toString())
+                editor.putString(KEY_PLACE_TOMBSTONES, tombstonesToJson(placeTombstones))
+                editor.putString(KEY_RECENT_TOMBSTONES, tombstonesToJson(recentTombstones))
+                editor.apply()
+                cachedHome = home
+                homeLoaded = true
+                cachedWork = work
+                workLoaded = true
+                cachedFavorites = favorites
+                cachedRecents = recents
+                _placesRevision.value = _placesRevision.value + 1L
+            } finally {
+                suppressMutationCallback = false
+            }
         }
     }
 

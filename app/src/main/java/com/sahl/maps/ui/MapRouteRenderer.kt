@@ -3494,10 +3494,10 @@ object MapRouteRenderer {
 
     fun updateRoadReports(style: Style, reports: List<RoadReport>) {
         runOnMainIfLoaded(style) {
-            ensureLayers(style)
             val st = stateFor(style)
             val sig = reports.hashCode()
             if (sig == st.lastReportsSig) return@runOnMainIfLoaded
+            ensureLayers(style)
             st.lastReportsSig = sig
             val src = style.getSourceAs<GeoJsonSource>(SRC_REPORTS) ?: return@runOnMainIfLoaded
             val features = reports.mapNotNull { rep ->
@@ -3521,14 +3521,14 @@ object MapRouteRenderer {
 
     fun updateCameras(style: Style, cameras: List<CameraPin>) {
         runOnMainIfLoaded(style) {
-            ensureLayers(style)
-            ensureCameraLayerOnTop(style)
             val st = stateFor(style)
             var rolling = cameras.size.toLong() * 0x9E3779B97F4A7C15UL.toLong()
             for (c in cameras) {
                 rolling = rolling * 31L + c.id.hashCode() * 17L + c.type.ordinal * 7L + c.label.hashCode()
             }
             if (rolling == st.lastCamerasSig) return@runOnMainIfLoaded
+            ensureLayers(style)
+            ensureCameraLayerOnTop(style)
             st.lastCamerasSig = rolling
             val src = style.getSourceAs<GeoJsonSource>(SRC_CAMERAS) ?: return@runOnMainIfLoaded
             val features = ArrayList<Feature>(cameras.size)
@@ -3754,13 +3754,13 @@ object MapRouteRenderer {
 
     fun updateTrafficSignals(style: Style, signals: List<GeoPoint>) {
         runOnMainIfLoaded(style) {
-            ensureLayers(style)
             val st = stateFor(style)
             var rolling = signals.size.toLong() * 0x9E3779B97F4A7C15UL.toLong()
             for (pt in signals) {
                 rolling = rolling * 31L + (pt.lat * 1e5).toLong() * 17L + (pt.lon * 1e5).toLong()
             }
             if (rolling == st.lastTrafficSignalsSig) return@runOnMainIfLoaded
+            ensureLayers(style)
             st.lastTrafficSignalsSig = rolling
             val src = style.getSourceAs<GeoJsonSource>(SRC_TRAFFIC_SIGNALS) ?: return@runOnMainIfLoaded
             val features = ArrayList<Feature>(signals.size)
@@ -3846,13 +3846,13 @@ object MapRouteRenderer {
 
     fun updateSpeedBumps(style: Style, bumps: List<GeoPoint>) {
         runOnMainIfLoaded(style) {
-            ensureLayers(style)
             val st = stateFor(style)
             var rolling = bumps.size.toLong() * 0x9E3779B97F4A7C15UL.toLong()
             for (pt in bumps) {
                 rolling = rolling * 31L + (pt.lat * 1e5).toLong() * 17L + (pt.lon * 1e5).toLong()
             }
             if (rolling == st.lastSpeedBumpsSig) return@runOnMainIfLoaded
+            ensureLayers(style)
             st.lastSpeedBumpsSig = rolling
             val src = style.getSourceAs<GeoJsonSource>(SRC_SPEED_BUMPS) ?: return@runOnMainIfLoaded
             val features = ArrayList<Feature>(bumps.size)
@@ -3906,7 +3906,6 @@ object MapRouteRenderer {
 
     fun updateSavedPins(style: Style, home: PlaceResult?, work: PlaceResult?, parkedCar: ParkedCar?) {
         runOnMainIfLoaded(style) {
-            ensureLayers(style)
             val st = stateFor(style)
             val sig = listOfNotNull(
                 home?.let { "h:${it.point.lat},${it.point.lon}" },
@@ -3914,6 +3913,7 @@ object MapRouteRenderer {
                 parkedCar?.let { "p:${it.point.lat},${it.point.lon}" }
             ).hashCode()
             if (sig == st.lastSavedPinsSig) return@runOnMainIfLoaded
+            ensureLayers(style)
             st.lastSavedPinsSig = sig
             val src = style.getSourceAs<GeoJsonSource>(SRC_SAVED_PINS) ?: return@runOnMainIfLoaded
             val features = buildList {
@@ -4861,8 +4861,9 @@ object MapRouteRenderer {
         hintSegmentIndex: Int = 0
     ) {
         runOnMainIfLoaded(style) {
-            ensureLayers(style)
             val st = stateFor(style)
+            if (maneuverPoint == null && st.lastTurnArrowSig == "empty") return@runOnMainIfLoaded
+            ensureLayers(style)
             val cache = st.routeCache
             val smoothedPoints = cache?.smoothedPoints.orEmpty()
             val visuals = if (maneuverPoint == null || smoothedPoints.size < 2) {
