@@ -2,6 +2,8 @@ package com.sahl.maps.data
 
 import android.content.Context
 import android.content.SharedPreferences
+import androidx.security.crypto.EncryptedSharedPreferences
+import androidx.security.crypto.MasterKey
 import com.sahl.maps.BuildConfig
 
 class MapsPrefs(context: Context) {
@@ -33,8 +35,18 @@ class MapsPrefs(context: Context) {
         ALL_COMBINED
     }
 
+    private val appContext: Context = context.applicationContext ?: context
+
     private val prefs: SharedPreferences =
-        context.getSharedPreferences("sahl_maps_prefs", Context.MODE_PRIVATE)
+        appContext.getSharedPreferences("sahl_maps_prefs", Context.MODE_PRIVATE)
+
+    /**
+     * Encrypted storage for BYO API keys with safe fallback migration from plaintext prefs
+     * (so existing users keep their keys and Robolectric / broken-keystore devices never crash).
+     */
+    private val securePrefs: SharedPreferences by lazy {
+        createSecurePrefs(appContext, prefs)
+    }
 
     @Volatile var onSyncablePrefChanged: (() -> Unit)? = null
     @Volatile private var suppressSyncCallback = false
@@ -127,24 +139,24 @@ class MapsPrefs(context: Context) {
 
     var tomtomApiKey: String
         get() {
-            val userKey = prefs.getString(KEY_TOMTOM_API, null)?.trim().orEmpty()
+            val userKey = securePrefs.getString(KEY_TOMTOM_API, null)?.trim().orEmpty()
             return userKey.ifEmpty { BuildConfig.DEFAULT_TOMTOM_API_KEY }
         }
         set(value) {
-            prefs.edit().putString(KEY_TOMTOM_API, value.trim()).apply()
+            securePrefs.edit().putString(KEY_TOMTOM_API, value.trim()).apply()
         }
 
     /** User-provided TomTom API key override only (never exposes bundled default key). */
     var customTomtomApiKey: String
-        get() = prefs.getString(KEY_TOMTOM_API, null)?.trim().orEmpty()
+        get() = securePrefs.getString(KEY_TOMTOM_API, null)?.trim().orEmpty()
         set(value) {
-            prefs.edit().putString(KEY_TOMTOM_API, value.trim()).apply()
+            securePrefs.edit().putString(KEY_TOMTOM_API, value.trim()).apply()
         }
 
     var googlePlacesApiKey: String
-        get() = prefs.getString(KEY_GOOGLE_PLACES_API, null)?.trim().orEmpty()
+        get() = securePrefs.getString(KEY_GOOGLE_PLACES_API, null)?.trim().orEmpty()
         set(value) {
-            prefs.edit().putString(KEY_GOOGLE_PLACES_API, value.trim()).apply()
+            securePrefs.edit().putString(KEY_GOOGLE_PLACES_API, value.trim()).apply()
         }
 
     var mapThemeMode: MapThemeMode
@@ -402,8 +414,57 @@ class MapsPrefs(context: Context) {
         const val KEY_THEME = "map_theme"
         const val KEY_LABEL_LANG = "label_language"
         const val KEY_ALWAYS_DARK_ON_CAR = "always_dark_on_car"
+        private const val SECURE_PREFS_NAME = "sahl_maps_secure_prefs"
         private const val KEY_TOMTOM_API = "tomtom_api_key"
         private const val KEY_GOOGLE_PLACES_API = "google_places_api_key"
+
+        private val SENSITIVE_API_KEYS = listOf(KEY_TOMTOM_API, KEY_GOOGLE_PLACES_API)
+
+        private fun createSecurePrefs(
+            context: Context,
+            legacyPrefs: SharedPreferences
+        ): SharedPreferences {
+            val encrypted = runCatching {
+                val masterKey = MasterKey.Builder(context)
+                    .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
+                    .build()
+                EncryptedSharedPreferences.create(
+                    context,
+                    SECURE_PREFS_NAME,
+                    masterKey,
+                    EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
+                    EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
+                )
+            }.getOrNull() ?: return legacyPrefs
+
+            migrateLegacyKeys(legacyPrefs, encrypted)
+            return encrypted
+        }
+
+        internal fun migrateLegacyKeys(
+            legacyPrefs: SharedPreferences,
+            securePrefs: SharedPreferences
+        ) {
+            val legacyEditor = legacyPrefs.edit()
+            val secureEditor = securePrefs.edit()
+            var changedLegacy = false
+            var changedSecure = false
+
+            for (key in SENSITIVE_API_KEYS) {
+                if (legacyPrefs.contains(key)) {
+                    val legacyVal = legacyPrefs.getString(key, null)?.trim().orEmpty()
+                    val existingSecure = securePrefs.getString(key, null)?.trim().orEmpty()
+                    if (legacyVal.isNotEmpty() && existingSecure.isEmpty()) {
+                        secureEditor.putString(key, legacyVal)
+                        changedSecure = true
+                    }
+                    legacyEditor.remove(key)
+                    changedLegacy = true
+                }
+            }
+            if (changedSecure) secureEditor.apply()
+            if (changedLegacy) legacyEditor.apply()
+        }
         private const val KEY_TRAFFIC = "show_traffic"
         const val KEY_TRAFFIC_INCIDENTS = "show_traffic_incidents"
         const val KEY_SPEED_CAMERAS = "show_speed_cameras"

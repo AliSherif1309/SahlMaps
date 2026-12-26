@@ -10,11 +10,6 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
-import java.io.BufferedReader
-import java.io.InputStreamReader
-import java.io.OutputStreamWriter
-import java.net.HttpURLConnection
-import java.net.URL
 import java.net.URLEncoder
 import java.security.MessageDigest
 import java.util.Locale
@@ -82,7 +77,8 @@ class FederatedSearchEngine(
     },
     private val tomTomLocalProvider: (suspend (query: String, near: GeoPoint?, language: String, apiKey: String, countrySet: String?) -> List<PlaceResult>)? = null,
     private val nominatimLocalProvider: (suspend (query: String, near: GeoPoint?, countryCode: String?) -> List<PlaceResult>)? = null,
-    private val defaultSearchProvider: () -> MapsPrefs.SearchProvider = { MapsPrefs.SearchProvider.GOOGLE_AUTO_FALLBACK }
+    private val defaultSearchProvider: () -> MapsPrefs.SearchProvider = { MapsPrefs.SearchProvider.GOOGLE_AUTO_FALLBACK },
+    private val localSearchProvider: ((query: String) -> List<PlaceResult>)? = null
 ) {
 
     suspend fun search(
@@ -96,7 +92,8 @@ class FederatedSearchEngine(
         }
 
         val biasPoint = context.biasPoint
-        val localMatches = matchLocalPlaces(query, localPlacesProvider())
+        val localMatches = localSearchProvider?.invoke(query)?.takeIf { it.isNotEmpty() }
+            ?: matchLocalPlaces(query, localPlacesProvider())
 
         // 1. Offline exact coordinate / DMS / geo: / Plus Code
         val exactPoint = SearchCoordinateHelper.parseCoordinates(query, biasPoint)
@@ -703,7 +700,12 @@ class FederatedSearchEngine(
                 nominatimLocalProvider = { query, near, countryCode ->
                     fetchNominatim(query, near, countryCode)
                 },
-                defaultSearchProvider = { prefs.searchProvider }
+                defaultSearchProvider = { prefs.searchProvider },
+                localSearchProvider = { query ->
+                    savedPlaces.searchPlaces(query, limit = 8)
+                        .map { SearchCoordinateHelper.sanitizeSubtitle(it) }
+                        .take(4)
+                }
             )
         }
 
@@ -943,50 +945,44 @@ class FederatedSearchEngine(
                 }
             }.toString()
 
-            val conn = (URL("https://places.googleapis.com/v1/places:searchText").openConnection() as HttpURLConnection).apply {
-                requestMethod = "POST"
-                connectTimeout = NETWORK_TIMEOUT_MS
-                readTimeout = NETWORK_TIMEOUT_MS
-                doOutput = true
-                setRequestProperty("Content-Type", "application/json; charset=UTF-8")
-                setRequestProperty("Accept", "application/json")
-                setRequestProperty("X-Goog-Api-Key", apiKey)
-                setRequestProperty("X-Goog-FieldMask", "places.id,places.displayName,places.shortFormattedAddress,places.formattedAddress,places.location")
-                setRequestProperty("X-Android-Package", packageName)
+            val headers = buildMap {
+                put("Content-Type", "application/json; charset=UTF-8")
+                put("Accept", "application/json")
+                put("X-Goog-Api-Key", apiKey)
+                put("X-Goog-FieldMask", "places.id,places.displayName,places.shortFormattedAddress,places.formattedAddress,places.location")
+                put("X-Android-Package", packageName)
                 if (!certSha1.isNullOrBlank()) {
-                    setRequestProperty("X-Android-Cert", certSha1)
+                    put("X-Android-Cert", certSha1)
                 }
             }
-            try {
-                OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { it.write(body) }
-                val code = conn.responseCode
-                val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-                val text = stream?.use { BufferedReader(InputStreamReader(it, Charsets.UTF_8)).readText() }.orEmpty()
-                parseGooglePlacesHttpResponse(code, text)
-            } finally {
-                conn.disconnect()
-            }
+            val res = SahlHttpClient.request(
+                url = "https://places.googleapis.com/v1/places:searchText",
+                method = "POST",
+                headers = headers,
+                body = body,
+                connectTimeoutMs = NETWORK_TIMEOUT_MS,
+                readTimeoutMs = NETWORK_TIMEOUT_MS,
+                maxRetries = 1
+            )
+            parseGooglePlacesHttpResponse(res.code, res.body)
         }
 
-        private fun httpGetJson(urlString: String): String {
-            val conn = (URL(urlString).openConnection() as HttpURLConnection).apply {
-                requestMethod = "GET"
-                connectTimeout = NETWORK_TIMEOUT_MS
-                readTimeout = NETWORK_TIMEOUT_MS
-                setRequestProperty("Accept", "application/json")
-                setRequestProperty("User-Agent", USER_AGENT)
+        private suspend fun httpGetJson(urlString: String): String {
+            val res = SahlHttpClient.request(
+                url = urlString,
+                method = "GET",
+                headers = mapOf(
+                    "Accept" to "application/json",
+                    "User-Agent" to USER_AGENT
+                ),
+                connectTimeoutMs = NETWORK_TIMEOUT_MS,
+                readTimeoutMs = NETWORK_TIMEOUT_MS,
+                maxRetries = 1
+            )
+            if (res.code !in 200..299) {
+                throw IllegalStateException("HTTP ${res.code}")
             }
-            try {
-                val code = conn.responseCode
-                val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-                val body = stream?.use { BufferedReader(InputStreamReader(it, Charsets.UTF_8)).readText() }.orEmpty()
-                if (code !in 200..299) {
-                    throw IllegalStateException("HTTP $code")
-                }
-                return body
-            } finally {
-                conn.disconnect()
-            }
+            return res.body
         }
 
         @Suppress("DEPRECATION")

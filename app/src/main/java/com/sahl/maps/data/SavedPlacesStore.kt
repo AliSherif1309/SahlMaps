@@ -10,8 +10,13 @@ import org.json.JSONObject
 
 class SavedPlacesStore(context: Context) {
 
+    private val appContext: Context = context.applicationContext ?: context
     private val prefs: SharedPreferences =
-        context.getSharedPreferences("sahl_maps_places", Context.MODE_PRIVATE)
+        appContext.getSharedPreferences("sahl_maps_places", Context.MODE_PRIVATE)
+    private val searchIndex: SavedPlacesSearchIndex by lazy {
+        SavedPlacesSearchIndex(appContext)
+    }
+    @Volatile private var searchIndexReady = false
 
     private val _placesRevision = MutableStateFlow(0L)
     val placesRevision: StateFlow<Long> = _placesRevision.asStateFlow()
@@ -393,14 +398,66 @@ class SavedPlacesStore(context: Context) {
                 workLoaded = true
                 cachedFavorites = favorites
                 cachedRecents = recents
+                searchIndexReady = false
                 _placesRevision.value = _placesRevision.value + 1L
             } finally {
                 suppressMutationCallback = false
             }
         }
+        rebuildSearchIndex()
+    }
+
+    fun searchPlaces(query: String, limit: Int = 20): List<PlaceResult> {
+        val normQuery = SearchCoordinateHelper.normalizePlaceName(query)
+        if (normQuery.length < 2) return emptyList()
+        val entries = synchronized(storeLock) {
+            val all = buildIndexedEntries()
+            if (!searchIndexReady) {
+                runCatching { searchIndex.replaceAll(all) }
+                searchIndexReady = true
+            }
+            all
+        }
+        if (entries.isEmpty()) return emptyList()
+        val byKey = entries.associateBy({ it.docKey }, { it.place })
+        val matchedKeys = runCatching { searchIndex.searchDocKeys(query, limit) }.getOrNull()
+            ?: return emptyList()
+        val seenIds = HashSet<String>()
+        val results = ArrayList<PlaceResult>(matchedKeys.size)
+        for (key in matchedKeys) {
+            val place = byKey[key] ?: continue
+            if (place.id.isBlank() || seenIds.add(place.id)) {
+                results.add(place)
+            }
+        }
+        return results
+    }
+
+    private fun buildIndexedEntries(): List<SavedPlacesSearchIndex.Entry> {
+        val entries = ArrayList<SavedPlacesSearchIndex.Entry>()
+        home?.let { entries.add(SavedPlacesSearchIndex.Entry("home", it)) }
+        work?.let { entries.add(SavedPlacesSearchIndex.Entry("work", it)) }
+        getFavorites().forEachIndexed { i, p ->
+            entries.add(SavedPlacesSearchIndex.Entry("fav:$i:${p.id}", p))
+        }
+        getRecents().forEachIndexed { i, p ->
+            entries.add(SavedPlacesSearchIndex.Entry("rec:$i:${p.id}", p))
+        }
+        return entries
+    }
+
+    private fun rebuildSearchIndex() {
+        val entries = synchronized(storeLock) { buildIndexedEntries() }
+        runCatching {
+            searchIndex.replaceAll(entries)
+            searchIndexReady = true
+        }.onFailure {
+            searchIndexReady = false
+        }
     }
 
     private fun bumpRevisionAndNotify() {
+        rebuildSearchIndex()
         _placesRevision.value = _placesRevision.value + 1L
         if (!suppressMutationCallback) {
             onLocalMutation?.invoke()

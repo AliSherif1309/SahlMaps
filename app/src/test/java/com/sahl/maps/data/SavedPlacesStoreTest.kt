@@ -158,4 +158,32 @@ class SavedPlacesStoreTest {
         assertEquals(0, counts[PlaceCategory.TRAVEL])
         assertEquals(0, counts[PlaceCategory.SERVICES])
     }
+
+    @Test
+    fun searchPlacesFindsMatchesAcrossNameCustomNameAddressNoteAndCategory() {
+        val (store, _) = freshStore()
+        store.saveOrUpdateFavorite(
+            place = PlaceResult("f_clinic", "Hamad General", "Al Rayyan Road, Doha", GeoPoint(25.29, 51.50)),
+            customName = "Dad Clinic",
+            category = PlaceCategory.SERVICES,
+            note = "Basement gate 3 parking",
+            favoriteCategory = "Medical"
+        )
+        store.saveOrUpdateFavorite(
+            place = PlaceResult("f_souq", "سوق واقف", "الدوحة قطر", GeoPoint(25.287, 51.533)),
+            customName = "Weekend Souq",
+            category = PlaceCategory.FOOD,
+            note = "Best karak near falcon square",
+            favoriteCategory = "Dining"
+        )
+
+        assertEquals("f_clinic", store.searchPlaces("Hamad").firstOrNull()?.id)
+        assertEquals("f_clinic", store.searchPlaces("Dad Clinic").firstOrNull()?.id)
+        assertEquals("f_clinic", store.searchPlaces("Rayyan").firstOrNull()?.id)
+        assertEquals("f_clinic", store.searchPlaces("Basement").firstOrNull()?.id)
+        assertEquals("f_clinic", store.searchPlaces("Medical").firstOrNull()?.id)
+        assertEquals("f_souq", store.searchPlaces("سوق").firstOrNull()?.id)
+        assertEquals("f_souq", store.searchPlaces("karak").firstOrNull()?.id)
+        assertEquals("f_souq", store.searchPlaces("Dining").firstOrNull()?.id)
+    }
 }
