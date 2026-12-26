@@ -317,7 +317,10 @@ object RouteTrafficSignalEnricher {
             signals = clusterTrafficSignals(combinedSignals, pts, CLUSTER_RADIUS_M, MAX_ROUTE_DISTANCE_M),
             speedBumps = clusterSpeedBumps(osmBumps, pts, SPEED_BUMP_CLUSTER_RADIUS_M, MAX_ROUTE_DISTANCE_M)
         )
-        synchronized(routeCache) { routeCache[key] = result }
+        // Never cache empty results from failed Overpass network fetches.
+        if (rawBody != null) {
+            synchronized(routeCache) { routeCache[key] = result }
+        }
         return result
     }
 

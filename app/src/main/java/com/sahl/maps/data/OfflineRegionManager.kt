@@ -392,4 +392,36 @@ object OfflineRegionManager {
             override fun onError(error: String) = onDone()
         })
     }
+
+    /** Preset bounding box covering all of Qatar (z8–z14 stays comfortably within tile caps). */
+    val FULL_QATAR_BOUNDS: LatLngBounds by lazy {
+        LatLngBounds.Builder()
+            .include(LatLng(24.45, 50.72))
+            .include(LatLng(26.20, 51.68))
+            .build()
+    }
+
+    /**
+     * Computes a padded bounding box enclosing an active route corridor for offline caching.
+     */
+    fun buildRouteCorridorBounds(points: List<GeoPoint>, padDeg: Double = 0.04): LatLngBounds? {
+        if (points.isEmpty()) return null
+        var minLat = Double.POSITIVE_INFINITY
+        var maxLat = Double.NEGATIVE_INFINITY
+        var minLon = Double.POSITIVE_INFINITY
+        var maxLon = Double.NEGATIVE_INFINITY
+        for (p in points) {
+            if (!p.lat.isFinite() || !p.lon.isFinite()) continue
+            if (p.lat < minLat) minLat = p.lat
+            if (p.lat > maxLat) maxLat = p.lat
+            if (p.lon < minLon) minLon = p.lon
+            if (p.lon > maxLon) maxLon = p.lon
+        }
+        if (!minLat.isFinite() || !maxLat.isFinite()) return null
+        val safePad = padDeg.coerceIn(0.005, 0.5)
+        return LatLngBounds.Builder()
+            .include(LatLng((minLat - safePad).coerceAtLeast(-85.0), (minLon - safePad).coerceAtLeast(-180.0)))
+            .include(LatLng((maxLat + safePad).coerceAtMost(85.0), (maxLon + safePad).coerceAtMost(180.0)))
+            .build()
+    }
 }

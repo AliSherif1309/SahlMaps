@@ -228,6 +228,8 @@ class SahlCarSession(private val isCluster: Boolean = false) : Session() {
         }
     }
 
+    private var lastTripUpdateElapsedMs: Long = 0L
+
     private fun syncNavigationManager(st: NavState) {
         if (isCluster) return
         val nm = navManager ?: return
@@ -237,11 +239,17 @@ class SahlCarSession(private val isCluster: Boolean = false) : Session() {
                     .onFailure { android.util.Log.w("SahlCarSession", "navigationStarted failed", it) }
                 isCarNavStarted = true
                 lastTripKey = null
+                lastTripUpdateElapsedMs = 0L
             }
             if (st.route != null) {
                 val key = CarTemplateDeduplicator.keyFor(st)
-                if (key != lastTripKey) {
+                val nowElapsed = android.os.SystemClock.elapsedRealtime()
+                val isStepOrRerouteChange = lastTripKey == null ||
+                    key.stepIndex != lastTripKey?.stepIndex ||
+                    key.isRerouting != lastTripKey?.isRerouting
+                if (key != lastTripKey && (isStepOrRerouteChange || nowElapsed - lastTripUpdateElapsedMs >= 1_000L)) {
                     lastTripKey = key
+                    lastTripUpdateElapsedMs = nowElapsed
                     runCatching { nm.updateTrip(buildCarTrip(st)) }
                         .onFailure { android.util.Log.w("SahlCarSession", "updateTrip failed", it) }
                 }
@@ -251,6 +259,7 @@ class SahlCarSession(private val isCluster: Boolean = false) : Session() {
                 .onFailure { android.util.Log.w("SahlCarSession", "navigationEnded failed", it) }
             isCarNavStarted = false
             lastTripKey = null
+            lastTripUpdateElapsedMs = 0L
         }
     }
 
