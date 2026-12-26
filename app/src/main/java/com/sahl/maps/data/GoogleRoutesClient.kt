@@ -61,45 +61,41 @@ class GoogleRoutesClient(
         }
     }
 
-    private fun httpPost(
+    private suspend fun httpPost(
         urlString: String,
         jsonBody: String,
         apiKey: String,
         connectTimeoutMs: Int = 6_000,
         readTimeoutMs: Int = 8_000
     ): String {
-        val conn = (URL(urlString).openConnection() as HttpURLConnection).apply {
-            requestMethod = "POST"
-            connectTimeout = connectTimeoutMs
-            readTimeout = readTimeoutMs
-            doOutput = true
-            setRequestProperty("Content-Type", "application/json; charset=UTF-8")
-            setRequestProperty("Accept", "application/json")
-            setRequestProperty("X-Goog-Api-Key", apiKey)
-            setRequestProperty("X-Goog-FieldMask", PRO_TIER_FIELD_MASK)
+        val headers = buildMap {
+            put("Content-Type", "application/json; charset=UTF-8")
+            put("Accept", "application/json")
+            put("X-Goog-Api-Key", apiKey)
+            put("X-Goog-FieldMask", PRO_TIER_FIELD_MASK)
             if (!androidPackageName.isNullOrBlank()) {
-                setRequestProperty("X-Android-Package", androidPackageName)
+                put("X-Android-Package", androidPackageName)
             }
             if (!androidCertSha1.isNullOrBlank()) {
-                setRequestProperty("X-Android-Cert", androidCertSha1)
+                put("X-Android-Cert", androidCertSha1)
             }
         }
-        try {
-            OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { writer ->
-                writer.write(jsonBody)
-                writer.flush()
+        return try {
+            val res = SahlHttpClient.request(
+                url = urlString,
+                method = "POST",
+                headers = headers,
+                body = jsonBody,
+                connectTimeoutMs = connectTimeoutMs,
+                readTimeoutMs = readTimeoutMs,
+                maxRetries = 1
+            )
+            if (res.code !in 200..299) {
+                throw classifyHttpError(res.code, res.body)
             }
-            val code = conn.responseCode
-            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-            val body = stream?.use { BufferedReader(InputStreamReader(it, Charsets.UTF_8)).readText() }.orEmpty()
-            if (code !in 200..299) {
-                throw classifyHttpError(code, body)
-            }
-            return body
+            res.body
         } catch (e: SocketTimeoutException) {
             throw IllegalStateException("Google Routes API timed out", e)
-        } finally {
-            conn.disconnect()
         }
     }
 
