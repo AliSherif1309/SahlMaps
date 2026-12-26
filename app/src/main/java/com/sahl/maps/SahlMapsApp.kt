@@ -71,8 +71,12 @@ class SahlMapsApp : Application() {
         roadReports = RoadReportsStore(this)
         cameraStore = CameraStore(this)
         savedBumps = SavedBumpsStore(this)
+        val certSha1 = com.sahl.maps.data.FederatedSearchEngine.readSigningCertSha1(this, packageName)
+        com.sahl.maps.data.GoogleRoutesClient.configureAndroidIdentity(packageName, certSha1)
         placeDetailsRepository = PlaceDetailsRepository(
-            cache = PrefsPlaceDetailsCache(this)
+            cache = PrefsPlaceDetailsCache(this),
+            androidPackageName = packageName,
+            androidCertSha1 = certSha1
         )
         CloudSyncManager.install(this)
         val syncManager = CloudSyncManager.get(this)

@@ -234,7 +234,9 @@ class PrefsPlaceDetailsCache(
 class PlaceDetailsRepository(
     private val cache: PlaceDetailsCache = InMemoryPlaceDetailsCache(),
     private val httpClient: PlaceDetailsHttpClient = DefaultPlaceDetailsHttpClient(),
-    private val clockMs: () -> Long = { System.currentTimeMillis() }
+    private val clockMs: () -> Long = { System.currentTimeMillis() },
+    private val androidPackageName: String? = null,
+    private val androidCertSha1: String? = null
 ) {
     @Volatile
     private var googleCooldownUntilMs: Long = 0L
@@ -329,12 +331,18 @@ class PlaceDetailsRepository(
         nowMs: Long
     ): GoogleCallResult {
         val requestJson = buildGoogleSearchTextRequest(poiName, lat, lon, languageCode)
-        val headers = mapOf(
-            "Content-Type" to "application/json; charset=UTF-8",
-            "Accept" to "application/json",
-            "X-Goog-Api-Key" to apiKey,
-            "X-Goog-FieldMask" to GOOGLE_FIELD_MASK
-        )
+        val headers = buildMap {
+            put("Content-Type", "application/json; charset=UTF-8")
+            put("Accept", "application/json")
+            put("X-Goog-Api-Key", apiKey)
+            put("X-Goog-FieldMask", GOOGLE_FIELD_MASK)
+            if (!androidPackageName.isNullOrBlank()) {
+                put("X-Android-Package", androidPackageName)
+            }
+            if (!androidCertSha1.isNullOrBlank()) {
+                put("X-Android-Cert", androidCertSha1)
+            }
+        }
         val response = httpClient.post(GOOGLE_SEARCH_TEXT_URL, requestJson, headers)
         if (response.code == 429 || response.body.contains("RESOURCE_EXHAUSTED", ignoreCase = true)) {
             return GoogleCallResult.Cooldown(COOLDOWN_RATE_LIMIT_MS)
