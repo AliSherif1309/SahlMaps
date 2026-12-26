@@ -166,18 +166,21 @@ object RoutingCoordinator {
         }
         val tomtomRes = tomtomCall()
         if (tomtomRes.isFailure) {
-            val msg = tomtomRes.exceptionOrNull()?.message.orEmpty()
-            if (msg.contains("429") || msg.contains("403")) {
+            val err = tomtomRes.exceptionOrNull()
+            val msg = err?.message.orEmpty()
+            val isQuotaOrAuth = err is TomTomQuotaException || err is TomTomAuthException ||
+                msg.contains("429") || msg.contains("403")
+            if (isQuotaOrAuth) {
                 tomtomCooldownUntilMs = nowMs + PROVIDER_COOLDOWN_MS
-                if (googleApiKey.isNotBlank() && nowMs >= googleCooldownUntilMs) {
-                    val gFallback = googleCall()
-                    if (gFallback.isSuccess) {
-                        return RouteOutcome(
-                            result = gFallback,
-                            usedEngine = MapsPrefs.RoutingEngine.GOOGLE_ROUTES,
-                            fallbackReason = null
-                        )
-                    }
+            }
+            if (googleApiKey.isNotBlank() && nowMs >= googleCooldownUntilMs) {
+                val gFallback = googleCall()
+                if (gFallback.isSuccess) {
+                    return RouteOutcome(
+                        result = gFallback,
+                        usedEngine = MapsPrefs.RoutingEngine.GOOGLE_ROUTES,
+                        fallbackReason = null
+                    )
                 }
             }
         } else {

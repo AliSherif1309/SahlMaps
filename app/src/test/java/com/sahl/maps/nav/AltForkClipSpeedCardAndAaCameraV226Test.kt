@@ -201,10 +201,10 @@ class AltForkClipSpeedCardAndAaCameraV226Test {
 
     @Test
     fun champagneGoldDashStylingTokens_matchSleekSpec() {
-        assertEquals("#EF5350", MapRouteRenderer.NIGHT_ALT_ROUTE_COLOR)
-        assertEquals("#EF5350", MapRouteRenderer.DAY_ALT_ROUTE_COLOR)
-        assertEquals("#0B1F1A", MapRouteRenderer.NIGHT_ALT_ROUTE_CASING_COLOR)
-        assertEquals("#6E5A28", MapRouteRenderer.DAY_ALT_ROUTE_CASING_COLOR)
+        assertEquals("#647C96", MapRouteRenderer.NIGHT_ALT_ROUTE_COLOR)
+        assertEquals("#687E96", MapRouteRenderer.DAY_ALT_ROUTE_COLOR)
+        assertEquals("#0F1D2B", MapRouteRenderer.NIGHT_ALT_ROUTE_CASING_COLOR)
+        assertEquals("#2B4058", MapRouteRenderer.DAY_ALT_ROUTE_CASING_COLOR)
         assertEquals(3.0f, MapRouteRenderer.ALT_ROUTE_DASH_ARRAY[0], 0.001f)
         assertEquals(2.0f, MapRouteRenderer.ALT_ROUTE_DASH_ARRAY[1], 0.001f)
         assertEquals(0.70f, MapRouteRenderer.ALT_ROUTE_WIDTH_RATIO, 0.001f)

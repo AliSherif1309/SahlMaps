@@ -386,7 +386,7 @@ internal class CarSpeedHudView(context: Context) : View(context) {
             overspeedPulseAnimator?.cancel()
             overspeedPulseAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
                 duration = HudCraftAnimator.OVERSPEED_PULSE_PERIOD_MS
-                repeatCount = ValueAnimator.INFINITE
+                repeatCount = 3
                 repeatMode = ValueAnimator.RESTART
                 interpolator = LinearInterpolator()
                 addUpdateListener { anim ->

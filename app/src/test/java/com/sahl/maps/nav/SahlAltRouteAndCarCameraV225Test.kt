@@ -175,11 +175,11 @@ class SahlAltRouteAndCarCameraV225Test {
 
     @Test
     fun goldDashedTrackTokensAndEmphasis_distinguishCompetitiveVsInferiorRoutes() {
-        assertEquals("#EF5350", MapRouteRenderer.NIGHT_ALT_ROUTE_COLOR)
-        assertEquals("#EF5350", MapRouteRenderer.DAY_ALT_ROUTE_COLOR)
-        assertEquals("#0B1F1A", MapRouteRenderer.ALT_ROUTE_CASING_COLOR)
-        assertEquals("#0B1F1A", MapRouteRenderer.NIGHT_ALT_ROUTE_CASING_COLOR)
-        assertEquals("#6E5A28", MapRouteRenderer.DAY_ALT_ROUTE_CASING_COLOR)
+        assertEquals("#647C96", MapRouteRenderer.NIGHT_ALT_ROUTE_COLOR)
+        assertEquals("#687E96", MapRouteRenderer.DAY_ALT_ROUTE_COLOR)
+        assertEquals("#0F1D2B", MapRouteRenderer.ALT_ROUTE_CASING_COLOR)
+        assertEquals("#0F1D2B", MapRouteRenderer.NIGHT_ALT_ROUTE_CASING_COLOR)
+        assertEquals("#2B4058", MapRouteRenderer.DAY_ALT_ROUTE_CASING_COLOR)
         assertEquals(3.0f, MapRouteRenderer.ALT_ROUTE_DASH_ARRAY[0], 0.001f)
         assertEquals(2.0f, MapRouteRenderer.ALT_ROUTE_DASH_ARRAY[1], 0.001f)
         assertTrue(MapRouteRenderer.ALT_PILL_ICON_ALLOW_OVERLAP)
@@ -218,20 +218,20 @@ class SahlAltRouteAndCarCameraV225Test {
         assertEquals("-2د", AlternativeRoutePolicy.formatForkGateDeltaLabel(480, 600, isArabic = true))
         assertEquals("≈", AlternativeRoutePolicy.formatForkGateDeltaLabel(600, 600, isArabic = true))
 
-        // Day & Night high-contrast palettes + emerald faster accent
+        // Day & Night high-contrast cool-blue palettes + cyan faster accent
         val dayStd = MapRouteRenderer.resolveForkGatePalette(isSelected = false, isDark = false, isFaster = false)
-        assertEquals("#FFF0F0", dayStd.bgHex)
-        assertEquals("#4E0B0B", dayStd.textHex)
-        assertEquals("#EF5350", dayStd.borderHex)
+        assertEquals("#F1F5F9", dayStd.bgHex)
+        assertEquals("#334155", dayStd.textHex)
+        assertEquals("#687E96", dayStd.borderHex)
 
         val nightStd = MapRouteRenderer.resolveForkGatePalette(isSelected = false, isDark = true, isFaster = false)
-        assertEquals("#2B1010", nightStd.bgHex)
-        assertEquals("#FFEBEE", nightStd.textHex)
-        assertEquals("#EF5350", nightStd.borderHex)
+        assertEquals("#141E29", nightStd.bgHex)
+        assertEquals("#D8E4F0", nightStd.textHex)
+        assertEquals("#647C96", nightStd.borderHex)
 
         val nightFast = MapRouteRenderer.resolveForkGatePalette(isSelected = false, isDark = true, isFaster = true)
         assertEquals(MapRouteRenderer.FORK_GATE_FASTER_NIGHT_BG, nightFast.bgHex)
-        assertEquals("#E8FFF6", nightFast.textHex)
+        assertEquals("#E0F7FF", nightFast.textHex)
         assertEquals(MapRouteRenderer.FORK_GATE_FASTER_ACCENT, nightFast.borderHex)
         assertEquals(MapRouteRenderer.FORK_GATE_FASTER_ACCENT, nightFast.arrowHex)
 

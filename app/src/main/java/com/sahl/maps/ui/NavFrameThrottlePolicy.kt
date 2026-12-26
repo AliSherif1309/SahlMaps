@@ -11,7 +11,8 @@ package com.sahl.maps.ui
  *   to VSync-aligned 60 FPS (`16ms`) during active turns, `< 150m` maneuvers, or camera swoops.
  */
 object NavFrameThrottlePolicy {
-    const val PHONE_MIN_FRAME_INTERVAL_MS = 16L // 60 FPS VSync-aligned on Phone
+    const val PHONE_MIN_FRAME_INTERVAL_MS = 16L // 60 FPS VSync-aligned on Phone (turns/swoops)
+    const val PHONE_CRUISE_FRAME_INTERVAL_MS = 33L // 30 FPS straight highway cruise on Phone (50% less GPU drain; boosts to 60 FPS on turns/swoops)
     const val CAR_MIN_FRAME_INTERVAL_MS = 33L   // 30 FPS VSync-aligned cruise on Android Auto
     const val PHONE_ACTIVE_MOTION_INTERVAL_MS = 16L // 60 FPS active motion on Phone
     const val CAR_ACTIVE_MOTION_INTERVAL_MS = 16L   // 60 FPS active turn / < 150m / swoop on AA

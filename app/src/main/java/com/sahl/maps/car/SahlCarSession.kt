@@ -173,25 +173,21 @@ class SahlCarSession(private val isCluster: Boolean = false) : Session() {
         }
         backupLocationManager = lm
         backupLocationListener = listener
+        val fusedEnabled = android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S &&
+            runCatching { lm.isProviderEnabled(LocationManager.FUSED_PROVIDER) }.getOrDefault(false)
+        val primaryProvider = if (fusedEnabled && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+            LocationManager.FUSED_PROVIDER
+        } else {
+            LocationManager.GPS_PROVIDER
+        }
         runCatching {
             lm.requestLocationUpdates(
-                LocationManager.GPS_PROVIDER,
+                primaryProvider,
                 1000L,
                 0f,
                 listener,
                 Looper.getMainLooper()
             )
-        }
-        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
-            runCatching {
-                lm.requestLocationUpdates(
-                    LocationManager.FUSED_PROVIDER,
-                    1000L,
-                    0f,
-                    listener,
-                    Looper.getMainLooper()
-                )
-            }
         }
         backupGpsTimeoutJob?.cancel()
         backupGpsTimeoutJob = scope.launch {

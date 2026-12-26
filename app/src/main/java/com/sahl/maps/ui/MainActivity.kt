@@ -210,8 +210,11 @@ class MainActivity : AppCompatActivity(), LocationListener {
     internal fun palette(): SahlUiPalette =
         currentPalette ?: SahlUiPalette.of(this, isSystemDarkMode()).also { currentPalette = it }
 
+    private var lastMergedBumpsKey: Long = Long.MIN_VALUE
+    private var lastMergedBumpsCache: List<GeoPoint> = emptyList()
+
     private val navFrameLoop = ChoreographerNavLoop(
-        minFrameIntervalMs = NavFrameThrottlePolicy.PHONE_MIN_FRAME_INTERVAL_MS
+        minFrameIntervalMs = NavFrameThrottlePolicy.PHONE_CRUISE_FRAME_INTERVAL_MS
     ) { frame ->
         if (isFinishing || isDestroyed) return@ChoreographerNavLoop
         val mlMap = map ?: return@ChoreographerNavLoop
@@ -4239,12 +4242,16 @@ class MainActivity : AppCompatActivity(), LocationListener {
             centerOn(st.displayLocation, zoom = 15.0)
         }
 
-        // Keep screen awake during active turn-by-turn navigation
-        if (isActivelyNavigating) {
+        // Keep screen awake during Phone-only active navigation; never burn phone screen + double
+        // OpenGL GPU when Android Auto is driving the car head-unit display.
+        if (isActivelyNavigating && !NavigationService.carSessionActive) {
             window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-            stopPassiveLocation()
         } else {
             window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+        if (isActivelyNavigating) {
+            stopPassiveLocation()
+        } else {
             autoRecenterJob?.cancel()
             if (isUiVisible && !isPassiveLocationRunning) {
                 startPassiveLocation()
@@ -4474,7 +4481,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
                 else -> Formatters.formatDistance(this, st.distanceToNextStepMeters)
             }
             tvTurnInstruction.text = when {
-                st.isRerouting -> getString(R.string.rerouting)
+                st.isRerouting || st.isOffRoute -> getString(R.string.rerouting)
                 st.mode == NavMode.ARRIVED -> st.route?.destination?.name.orEmpty()
                 else -> Formatters.formatStepInstruction(this, displayStep)
             }
@@ -4552,11 +4559,23 @@ class MainActivity : AppCompatActivity(), LocationListener {
                 turnApproachTrack.visibility = View.GONE
             }
 
+            val curStep = st.currentStep
             val next = st.nextStep
-            if (next != null && st.mode == NavMode.NAVIGATING) {
+            if (next != null && curStep != null && st.mode == NavMode.NAVIGATING && !st.isRerouting && !st.isOffRoute) {
+                val gapMeters = if (curStep.routeOffsetMeters >= 0 && next.routeOffsetMeters > curStep.routeOffsetMeters) {
+                    next.routeOffsetMeters - curStep.routeOffsetMeters
+                } else {
+                    com.sahl.maps.nav.GeoMath.distanceMeters(curStep.point, next.point).toInt()
+                }
+                val showGap = gapMeters in 1..600
                 thenRow.visibility = View.VISIBLE
                 ivThenManeuverIcon.setImageResource(Formatters.maneuverIconRes(next.maneuver))
-                tvThenInstruction.text = "${getString(R.string.then_prefix)}: ${Formatters.formatStepInstruction(this, next)}"
+                val nextText = Formatters.formatStepInstruction(this, next)
+                tvThenInstruction.text = if (showGap) {
+                    "${getString(R.string.then_prefix)} (${Formatters.formatDistance(this, gapMeters)}): $nextText"
+                } else {
+                    "${getString(R.string.then_prefix)}: $nextText"
+                }
             } else {
                 thenRow.visibility = View.GONE
             }
@@ -4564,9 +4583,15 @@ class MainActivity : AppCompatActivity(), LocationListener {
             val activeLanes = if (
                 st.mode == NavMode.NAVIGATING &&
                 clampedOffset == 0 &&
-                st.distanceToNextStepMeters in 1..500
+                !st.isRerouting &&
+                !st.isOffRoute
             ) {
-                st.currentStep?.lanes.orEmpty()
+                com.sahl.maps.nav.LaneGuidancePolicy.resolveEffectiveLanes(
+                    step = st.currentStep,
+                    distanceToStepMeters = st.distanceToNextStepMeters,
+                    speedKmh = st.speedKmh,
+                    nextStep = st.nextStep
+                )
             } else {
                 emptyList()
             }
@@ -5603,10 +5628,19 @@ class MainActivity : AppCompatActivity(), LocationListener {
 
     private fun currentMergedSpeedBumps(st: NavState): List<GeoPoint> {
         if (!app.prefs.speedBumpsEnabled) return emptyList()
-        return com.sahl.maps.nav.RouteTrafficSignalEnricher.mergeBumps(
+        val saved = app.savedBumps.getAll()
+        var key = st.routeSpeedBumps.size.toLong() * 31L + saved.size.toLong()
+        st.routeSpeedBumps.firstOrNull()?.let { key = key * 31L + (it.lat * 1e5).toLong() + (it.lon * 1e5).toLong() }
+        saved.firstOrNull()?.let { key = key * 31L + it.id.hashCode().toLong() }
+        saved.lastOrNull()?.let { key = key * 31L + it.id.hashCode().toLong() }
+        if (key == lastMergedBumpsKey) return lastMergedBumpsCache
+        val merged = com.sahl.maps.nav.RouteTrafficSignalEnricher.mergeBumps(
             st.routeSpeedBumps,
-            app.savedBumps.getAll().map { it.point }
+            saved.map { it.point }
         )
+        lastMergedBumpsKey = key
+        lastMergedBumpsCache = merged
+        return merged
     }
 
     private fun refreshMapSpeedBumps() {

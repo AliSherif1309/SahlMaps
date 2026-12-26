@@ -246,19 +246,26 @@ class GoogleRoutesClient(
             return poly
         }
 
-        fun mapManeuver(raw: String?): ManeuverKind = when (raw?.uppercase()) {
+        fun mapManeuver(raw: String?): ManeuverKind = mapManeuver(raw, instruction = null)
+
+        fun mapManeuver(raw: String?, instruction: String?): ManeuverKind = when (raw?.uppercase()) {
             "DEPART" -> ManeuverKind.DEPART
             "STRAIGHT", "NAME_CHANGE" -> ManeuverKind.STRAIGHT
-            "TURN_SLIGHT_LEFT", "FORK_LEFT", "MERGE" -> ManeuverKind.SLIGHT_LEFT
-            "TURN_SLIGHT_RIGHT", "FORK_RIGHT" -> ManeuverKind.SLIGHT_RIGHT
+            "TURN_SLIGHT_LEFT", "FORK_LEFT", "KEEP_LEFT", "MERGE_LEFT" -> ManeuverKind.SLIGHT_LEFT
+            "TURN_SLIGHT_RIGHT", "FORK_RIGHT", "KEEP_RIGHT", "MERGE_RIGHT" -> ManeuverKind.SLIGHT_RIGHT
+            "MERGE" -> when (com.sahl.maps.nav.RouteStepAligner.inferDirectionSign(instruction)) {
+                1 -> ManeuverKind.SLIGHT_RIGHT
+                -1 -> ManeuverKind.SLIGHT_LEFT
+                else -> ManeuverKind.STRAIGHT
+            }
             "TURN_LEFT" -> ManeuverKind.TURN_LEFT
             "TURN_RIGHT" -> ManeuverKind.TURN_RIGHT
             "TURN_SHARP_LEFT" -> ManeuverKind.SHARP_LEFT
             "TURN_SHARP_RIGHT" -> ManeuverKind.SHARP_RIGHT
             "UTURN_LEFT", "UTURN_RIGHT" -> ManeuverKind.UTURN
             "ROUNDABOUT_LEFT", "ROUNDABOUT_RIGHT" -> ManeuverKind.ROUNDABOUT
-            "RAMP_LEFT", "OFF_RAMP_LEFT" -> ManeuverKind.EXIT_LEFT
-            "RAMP_RIGHT", "OFF_RAMP_RIGHT" -> ManeuverKind.EXIT_RIGHT
+            "RAMP_LEFT", "OFF_RAMP_LEFT", "ON_RAMP_LEFT" -> ManeuverKind.EXIT_LEFT
+            "RAMP_RIGHT", "OFF_RAMP_RIGHT", "ON_RAMP_RIGHT" -> ManeuverKind.EXIT_RIGHT
             "ARRIVE" -> ManeuverKind.ARRIVE
             else -> ManeuverKind.STRAIGHT
         }
@@ -397,6 +404,11 @@ class GoogleRoutesClient(
                 // Steps across legs
                 val steps = mutableListOf<NavStep>()
                 val legs = r.optJSONArray("legs")
+                val trafficTimeScale = if (staticDurationSec > 0 && durationSec > 0) {
+                    durationSec.toDouble() / staticDurationSec.toDouble()
+                } else {
+                    1.0
+                }
                 var offsetMeters = 0
                 var offsetSeconds = 0
                 if (legs != null) {
@@ -419,7 +431,19 @@ class GoogleRoutesClient(
                             }
                             val stepDist = s.optInt("distanceMeters", 0).coerceAtLeast(0)
                             val stepDur = parseDurationSeconds(s.optString("staticDuration"))
-                            val maneuverKind = mapManeuver(rawManeuver)
+                            val mappedKind = mapManeuver(rawManeuver, instruction)
+                            // Google Routes v2 frequently omits maneuver or emits STRAIGHT on steps[0]
+                            // ("Head north on ..."). Mark as DEPART so navigation never stalls on step 0.
+                            val maneuverKind = if (
+                                li == 0 && si == 0 &&
+                                (rawManeuver.isNullOrBlank() ||
+                                    rawManeuver.equals("DEPART", ignoreCase = true) ||
+                                    rawManeuver.equals("STRAIGHT", ignoreCase = true))
+                            ) {
+                                ManeuverKind.DEPART
+                            } else {
+                                mappedKind
+                            }
                             val exitNum = if (maneuverKind == ManeuverKind.ROUNDABOUT) {
                                 com.sahl.maps.nav.RoundaboutExitHelper.extractExitNumber(instruction)
                             } else null
@@ -432,16 +456,19 @@ class GoogleRoutesClient(
                                 maneuver = maneuverKind
                             )
                             val parsedLanes = parseStepLanes(s.optJSONArray("lanes") ?: navInstr?.optJSONArray("lanes"))
+                            val extractedStreet = com.sahl.maps.nav.RouteStepAligner.extractStreetFromInstruction(instruction)
+                            val scaledOffsetSec = kotlin.math.round(offsetSeconds * trafficTimeScale).toInt()
+                                .coerceIn(0, durationSec.coerceAtLeast(offsetSeconds))
                             steps.add(
                                 NavStep(
                                     point = stepPt,
                                     routeOffsetMeters = offsetMeters,
                                     maneuver = maneuverKind,
                                     instruction = instruction,
-                                    street = "",
+                                    street = extractedStreet,
                                     roundaboutExitNumber = exitNum,
                                     lanes = parsedLanes,
-                                    routeOffsetSeconds = offsetSeconds,
+                                    routeOffsetSeconds = scaledOffsetSec,
                                     signpostText = signpostText,
                                     exitNumber = highwayExit
                                 )
@@ -463,16 +490,17 @@ class GoogleRoutesClient(
                     )
                 }
 
+                val rawPlan = RoutePlan(
+                    destination = destination,
+                    points = points,
+                    steps = steps,
+                    trafficSections = trafficSections,
+                    lengthMeters = lengthMeters,
+                    travelTimeSeconds = durationSec,
+                    trafficDelaySeconds = trafficDelaySec
+                )
                 parsed.add(
-                    isDefault to RoutePlan(
-                        destination = destination,
-                        points = points,
-                        steps = steps,
-                        trafficSections = trafficSections,
-                        lengthMeters = lengthMeters,
-                        travelTimeSeconds = durationSec,
-                        trafficDelaySeconds = trafficDelaySec
-                    )
+                    isDefault to com.sahl.maps.nav.RouteStepAligner.alignRoutePlan(rawPlan)
                 )
             }
 
