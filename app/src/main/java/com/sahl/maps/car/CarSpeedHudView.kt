@@ -490,7 +490,8 @@ internal class CarSpeedHudView(context: Context) : View(context) {
         cardRect.set(shadowPadPx, shadowPadPx, w - shadowPadPx, h - shadowPadPx)
         canvas.drawRoundRect(cardRect, corner, corner, shadowPaint)
 
-        cardRect.set(strokeHalf, strokeHalf, w - strokeHalf, h - strokeHalf)
+        val bgInset = (shadowPadPx * 0.65f).coerceAtLeast(strokeHalf)
+        cardRect.set(bgInset, bgInset, w - bgInset, h - bgInset)
         canvas.drawRoundRect(cardRect, corner, corner, bgPaint)
         canvas.drawRoundRect(cardRect, corner, corner, borderPaint)
 

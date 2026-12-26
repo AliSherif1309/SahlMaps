@@ -139,17 +139,21 @@ class CarNavigationScreen(
                         val nowElapsedMs = SystemClock.elapsedRealtime()
                         val nonCamChanged = nonCamKey != lastTemplateKey ||
                             (st.mode == NavMode.NAVIGATING && lastTemplateKey == null)
+                        val modeOrStepChanged = lastTemplateKey == null ||
+                            nonCamKey.mode != lastTemplateKey?.mode ||
+                            nonCamKey.stepIndex != lastTemplateKey?.stepIndex ||
+                            nonCamKey.isRerouting != lastTemplateKey?.isRerouting
                         val camStepDue = shouldInvalidateForCameraCountdown(
                             prevBucket = lastInvalidatedCameraDistBucket,
                             nextBucket = fullKey.upcomingCameraDistBucket,
                             nowElapsedMs = nowElapsedMs,
                             lastInvalidateElapsedMs = lastCameraInvalidateMs
                         )
-                        if (nonCamChanged || camStepDue) {
+                        if ((nonCamChanged && (modeOrStepChanged || nowElapsedMs - lastCameraInvalidateMs >= 1_000L)) || camStepDue) {
                             lastTemplateKey = nonCamKey
+                            lastCameraInvalidateMs = nowElapsedMs
                             if (fullKey.upcomingCameraDistBucket != lastInvalidatedCameraDistBucket) {
                                 lastInvalidatedCameraDistBucket = fullKey.upcomingCameraDistBucket
-                                lastCameraInvalidateMs = nowElapsedMs
                             }
                             safeInvalidate()
                         }
