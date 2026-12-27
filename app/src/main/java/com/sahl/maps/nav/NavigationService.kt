@@ -230,9 +230,11 @@ class NavigationService : Service(), LocationListener {
         when (intent?.action) {
             ACTION_CAR_CONNECTED -> {
                 activeMainCarSessions.compareAndSet(0, 1)
+                _carSessionActiveFlow.value = activeMainCarSessions.get() > 0
             }
             ACTION_CAR_DISCONNECTED -> {
                 activeMainCarSessions.set(0)
+                _carSessionActiveFlow.value = false
                 if (releaseWakeLockOnDisconnectIfNeeded(
                         wakeLock = heldWakeLock,
                         isCarSessionActive = carSessionActive,
@@ -697,6 +699,9 @@ class NavigationService : Service(), LocationListener {
 
         private val activeMainCarSessions = AtomicInteger(0)
 
+        private val _carSessionActiveFlow = MutableStateFlow(false)
+        val carSessionActiveFlow: StateFlow<Boolean> = _carSessionActiveFlow.asStateFlow()
+
         private val _backgroundLocationBlocked = MutableStateFlow(false)
         val backgroundLocationBlockedFlow: StateFlow<Boolean> = _backgroundLocationBlocked.asStateFlow()
 
@@ -802,6 +807,7 @@ class NavigationService : Service(), LocationListener {
                 return false
             }
             activeMainCarSessions.compareAndSet(0, 1)
+            _carSessionActiveFlow.value = activeMainCarSessions.get() > 0
             return try {
                 val intent = Intent(context, NavigationService::class.java).setAction(ACTION_CAR_CONNECTED)
                 ContextCompat.startForegroundService(context, intent)
@@ -841,6 +847,7 @@ class NavigationService : Service(), LocationListener {
 
         fun onCarSessionDisconnected(context: Context, currentMode: com.sahl.maps.data.NavMode? = null) {
             val remaining = activeMainCarSessions.updateAndGet { if (it > 0) it - 1 else 0 }
+            _carSessionActiveFlow.value = remaining > 0
             if (releaseWakeLockOnDisconnectIfNeeded(
                     wakeLock = activeWakeLockHandle,
                     isCarSessionActive = remaining > 0,

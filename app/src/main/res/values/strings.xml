@@ -701,4 +701,15 @@
     <string name="share_my_location_title">Share my location</string>
     <string name="share_my_location_fmt">My current location: %1$s</string>
     <string name="location_unavailable_toast">Current location is not available yet</string>
+    <string name="settings_high_fps_motion">Ultra-smooth 60 FPS motion</string>
+    <string name="settings_high_fps_motion_sub">Constant 60 FPS on Phone and Android Auto. Off saves battery with adaptive 30/60 FPS.</string>
+    <string name="settings_pause_phone_map_on_car">Pause phone map on Android Auto</string>
+    <string name="settings_pause_phone_map_on_car_sub">Saves battery and avoids double GPU rendering by showing a lightweight companion screen while connected.</string>
+    <string name="aa_companion_title">Connected to Android Auto</string>
+    <string name="aa_companion_subtitle">Phone map is paused to save battery and prevent heat. Search or manage your trip right here.</string>
+    <string name="aa_companion_search">Search or paste destination</string>
+    <string name="aa_companion_settings">Settings</string>
+    <string name="aa_companion_show_map">Show map on phone</string>
+    <string name="aa_companion_start_on_car">Start on car</string>
+    <string name="aa_companion_end_nav">End navigation</string>
 </resources>

@@ -55,7 +55,9 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import com.aly.typography.ArabicDialogBuilder
 import com.google.android.material.bottomsheet.BottomSheetBehavior
 import com.google.android.material.bottomsheet.BottomSheetDialog
@@ -231,6 +233,9 @@ class MainActivity : AppCompatActivity(), LocationListener {
     private var lastCompassBearing: Float? = null
     private var compassFollowMode = false
     private var isUiVisible = false
+    private var activityResumed = false
+    private var phoneMapResumed = false
+    private var userOverridePhoneMapDuringCar = false
 
     private var pendingJumpBounds: LatLngBounds? = null
     internal var activeOfflineDownload: OfflineRegionManager.DownloadHandle? = null
@@ -250,7 +255,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
     private var lastCameraRouteId: Long = -1L
 
     private val navFrameLoop = ChoreographerNavLoop(
-        minFrameIntervalMs = NavFrameThrottlePolicy.PHONE_MIN_FRAME_INTERVAL_MS,
+        minFrameIntervalMs = NavFrameThrottlePolicy.PHONE_CRUISE_FRAME_INTERVAL_MS,
         cameraTargetProvider = phoneCameraController
     ) { frame ->
         if (isFinishing || isDestroyed) return@ChoreographerNavLoop
@@ -507,6 +512,17 @@ class MainActivity : AppCompatActivity(), LocationListener {
     private lateinit var btnClearAllRecents: TextView
     private lateinit var searchOverlayRecentsList: LinearLayout
     private lateinit var searchOverlayResultsList: LinearLayout
+    private lateinit var aaCompanionOverlay: LinearLayout
+    private lateinit var ivAaCompanionIcon: ImageView
+    private lateinit var tvAaCompanionTitle: TextView
+    private lateinit var tvAaCompanionSubtitle: TextView
+    private lateinit var aaCompanionTripCard: MaterialCardView
+    private lateinit var tvAaCompanionDest: TextView
+    private lateinit var tvAaCompanionEta: TextView
+    private lateinit var btnAaCompanionTripAction: MaterialButton
+    private lateinit var btnAaCompanionSearch: MaterialButton
+    private lateinit var btnAaCompanionSettings: MaterialButton
+    private lateinit var btnAaCompanionShowMap: MaterialButton
 
     private enum class PlacesTab { RECENT, FAVORITES, CATEGORIES }
     private var activePlacesTab: PlacesTab = PlacesTab.RECENT
@@ -895,6 +911,17 @@ class MainActivity : AppCompatActivity(), LocationListener {
         btnClearAllRecents = findViewById(R.id.btnClearAllRecents)
         searchOverlayRecentsList = findViewById(R.id.searchOverlayRecentsList)
         searchOverlayResultsList = findViewById(R.id.searchOverlayResultsList)
+        aaCompanionOverlay = findViewById(R.id.aaCompanionOverlay)
+        ivAaCompanionIcon = findViewById(R.id.ivAaCompanionIcon)
+        tvAaCompanionTitle = findViewById(R.id.tvAaCompanionTitle)
+        tvAaCompanionSubtitle = findViewById(R.id.tvAaCompanionSubtitle)
+        aaCompanionTripCard = findViewById(R.id.aaCompanionTripCard)
+        tvAaCompanionDest = findViewById(R.id.tvAaCompanionDest)
+        tvAaCompanionEta = findViewById(R.id.tvAaCompanionEta)
+        btnAaCompanionTripAction = findViewById(R.id.btnAaCompanionTripAction)
+        btnAaCompanionSearch = findViewById(R.id.btnAaCompanionSearch)
+        btnAaCompanionSettings = findViewById(R.id.btnAaCompanionSettings)
+        btnAaCompanionShowMap = findViewById(R.id.btnAaCompanionShowMap)
     }
 
     private fun applyEdgeToEdgeInsets() {
@@ -918,6 +945,10 @@ class MainActivity : AppCompatActivity(), LocationListener {
             exploreSheetBehavior?.peekHeight = dp(this, 96f) + bars.bottom
             searchOverlay.setPadding(
                 bars.left + dp14, bars.top + dp14, bars.right + dp14, maxOf(bars.bottom, ime.bottom)
+            )
+            val dp24 = dp(this, 24f)
+            aaCompanionOverlay.setPadding(
+                bars.left + dp24, bars.top + dp18, bars.right + dp24, bars.bottom + dp18
             )
             val isRtl = rootContainer.layoutDirection == View.LAYOUT_DIRECTION_RTL
             val startInset = if (isRtl) bars.right else bars.left
@@ -1196,6 +1227,24 @@ class MainActivity : AppCompatActivity(), LocationListener {
         tvSearchPasteLocationLabel.setTextColor(pal.textPrimary)
         tvSearchOverlayRecentsTitle.setTextColor(pal.textPrimary)
         btnClearAllRecents.setTextColor(pal.textSecondary)
+
+        aaCompanionOverlay.setBackgroundColor(pal.innerBg)
+        ivAaCompanionIcon.background = SahlDesignComponents.tonalCircleDrawable(this, pal, accentColor)
+        ivAaCompanionIcon.imageTintList = ColorStateList.valueOf(accentColor)
+        tvAaCompanionTitle.setTextColor(pal.textPrimary)
+        tvAaCompanionSubtitle.setTextColor(pal.textSecondary)
+        aaCompanionTripCard.setCardBackgroundColor(pal.cardSurface)
+        aaCompanionTripCard.strokeColor = if (isDark) pal.gold else pal.emerald
+        tvAaCompanionDest.setTextColor(pal.textPrimary)
+        tvAaCompanionEta.setTextColor(pal.textSecondary)
+        btnAaCompanionSearch.backgroundTintList = ColorStateList.valueOf(pal.emerald)
+        btnAaCompanionSearch.setTextColor(ContextCompat.getColor(this, android.R.color.white))
+        btnAaCompanionSearch.iconTint = ColorStateList.valueOf(ContextCompat.getColor(this, android.R.color.white))
+        btnAaCompanionSettings.setTextColor(pal.textPrimary)
+        btnAaCompanionSettings.iconTint = ColorStateList.valueOf(accentColor)
+        btnAaCompanionSettings.strokeColor = ColorStateList.valueOf(pal.hairline)
+        btnAaCompanionShowMap.setTextColor(pal.textPrimary)
+        btnAaCompanionShowMap.strokeColor = ColorStateList.valueOf(pal.hairline)
 
         tvRecentTitle.setTextColor(pal.textPrimary)
         val isArUi = resources.configuration.locales.get(0)?.language?.equals("ar", true) == true
@@ -1606,6 +1655,30 @@ class MainActivity : AppCompatActivity(), LocationListener {
     private fun setupControls() {
         btnSettings.setOnClickListener {
             startActivity(Intent(this, SettingsActivity::class.java))
+        }
+
+        listOf(
+            btnAaCompanionSearch,
+            btnAaCompanionSettings,
+            btnAaCompanionShowMap,
+            btnAaCompanionTripAction
+        ).forEach { it.attachSahlPressSpring() }
+        btnAaCompanionSearch.setOnClickListener {
+            openSearchOverlay(SearchOverlayMode.NAVIGATE)
+        }
+        btnAaCompanionSettings.setOnClickListener {
+            startActivity(Intent(this, SettingsActivity::class.java))
+        }
+        btnAaCompanionShowMap.setOnClickListener {
+            userOverridePhoneMapDuringCar = true
+            syncPhoneMapCarCompanionState()
+        }
+        btnAaCompanionTripAction.setOnClickListener {
+            when (app.navEngine.state.value.mode) {
+                NavMode.PREVIEW -> app.navEngine.startNavigation()
+                NavMode.NAVIGATING, NavMode.ARRIVED -> app.navEngine.stopNavigation()
+                else -> Unit
+            }
         }
 
         // Tactile press-spring on chips, dock buttons, FABs, and primary action button
@@ -4933,9 +5006,21 @@ class MainActivity : AppCompatActivity(), LocationListener {
 
     private fun observeNavState() {
         lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                NavigationService.carSessionActiveFlow.collect {
+                    if (!isFinishing && !isDestroyed) {
+                        syncPhoneMapCarCompanionState()
+                    }
+                }
+            }
+        }
+        lifecycleScope.launch {
             app.navEngine.state.collectLatest { st ->
-                if (!isFinishing && !isDestroyed && isUiVisible) {
+                if (isFinishing || isDestroyed) return@collectLatest
+                if (isUiVisible) {
                     renderState(st)
+                } else if (aaCompanionOverlay.visibility == View.VISIBLE) {
+                    renderAaCompanionTripCard(st)
                 }
             }
         }
@@ -4986,6 +5071,9 @@ class MainActivity : AppCompatActivity(), LocationListener {
 
     private fun renderState(st: NavState) {
         updateGentleRemembrance(st)
+        if (aaCompanionOverlay.visibility == View.VISIBLE) {
+            renderAaCompanionTripCard(st)
+        }
         st.errorMessage?.let { msg ->
             Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
             app.navEngine.clearError()
@@ -6689,22 +6777,82 @@ class MainActivity : AppCompatActivity(), LocationListener {
         registerLocationProviderReceiver()
     }
 
-    override fun onResume() {
-        super.onResume()
+    private fun syncPhoneMapCarCompanionState() {
+        if (!NavigationService.carSessionActive) {
+            userOverridePhoneMapDuringCar = false
+        }
+        if (!activityResumed || isFinishing || isDestroyed) return
+
         val pm = getSystemService(android.os.PowerManager::class.java)
         val screenInteractive = pm?.isInteractive ?: true
-        // Zero double-rendering on Android Auto: never resume Phone MapView while screen is off during AA
-        val skipPhoneMapRender = NavigationService.carSessionActive && !screenInteractive
-        if (!skipPhoneMapRender) {
-            isUiVisible = true
-            navFrameLoop.setHostActive(true)
-            mapView.onResume()
-            compassProvider.start()
-        } else {
+        val pauseForCar = MapsPrefs.shouldPausePhoneMapForCar(
+            carSessionActive = NavigationService.carSessionActive,
+            pausePhoneMapPref = app.prefs.pausePhoneMapOnCar,
+            userTemporarilyShowedMap = userOverridePhoneMapDuringCar
+        )
+
+        if (pauseForCar || !screenInteractive) {
             isUiVisible = false
             navFrameLoop.setHostActive(false)
             compassProvider.stop()
+            if (phoneMapResumed) {
+                mapView.onPause()
+                phoneMapResumed = false
+            }
+            aaCompanionOverlay.visibility = if (pauseForCar) View.VISIBLE else View.GONE
+            if (pauseForCar) {
+                renderAaCompanionTripCard(app.navEngine.state.value)
+            }
+        } else {
+            aaCompanionOverlay.visibility = View.GONE
+            isUiVisible = true
+            navFrameLoop.setHostActive(true)
+            if (!phoneMapResumed) {
+                mapView.onResume()
+                phoneMapResumed = true
+            }
+            compassProvider.start()
+            renderState(app.navEngine.state.value)
         }
+    }
+
+    private fun renderAaCompanionTripCard(st: NavState) {
+        val route = st.route
+        val showCard = (st.mode == NavMode.PREVIEW || st.mode == NavMode.NAVIGATING) && route != null
+        if (!showCard || route == null) {
+            aaCompanionTripCard.visibility = View.GONE
+            return
+        }
+        aaCompanionTripCard.visibility = View.VISIBLE
+        val destName = route.destination.displayTitle.ifBlank { route.destination.name }
+        tvAaCompanionDest.text = destName
+
+        val etaText = Formatters.formatDuration(this, st.remainingTimeSeconds)
+        val distText = Formatters.formatDistance(this, st.remainingDistanceMeters)
+        val arrivalClock = Formatters.formatArrivalClock(st.remainingTimeSeconds)
+        tvAaCompanionEta.text = "$etaText · $distText · $arrivalClock"
+
+        val pal = palette()
+        if (st.mode == NavMode.PREVIEW) {
+            btnAaCompanionTripAction.setText(R.string.aa_companion_start_on_car)
+            btnAaCompanionTripAction.backgroundTintList = ColorStateList.valueOf(pal.emerald)
+            btnAaCompanionTripAction.setTextColor(ContextCompat.getColor(this, android.R.color.white))
+        } else {
+            btnAaCompanionTripAction.setText(R.string.aa_companion_end_nav)
+            btnAaCompanionTripAction.backgroundTintList = ColorStateList.valueOf(
+                ContextCompat.getColor(this, R.color.sahl_traffic_red)
+            )
+            btnAaCompanionTripAction.setTextColor(ContextCompat.getColor(this, android.R.color.white))
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        activityResumed = true
+        navFrameLoop.setBaseMinFrameIntervalMs(
+            app.prefs.resolveBaseFrameIntervalMs(isCarSurface = false)
+        )
+        syncPhoneMapCarCompanionState()
         syncPreviewAvoidChips()
         syncTravelModeChips(app.prefs.travelMode)
         applyMapStyle()
@@ -6780,6 +6928,11 @@ class MainActivity : AppCompatActivity(), LocationListener {
             return
         }
         isUiVisible = false
+        activityResumed = false
+        val pm = getSystemService(android.os.PowerManager::class.java)
+        if (pm?.isInteractive == false) {
+            userOverridePhoneMapDuringCar = false
+        }
         solarRecheckHandler.removeCallbacks(solarRecheckRunnable)
         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         compassProvider.stop()
@@ -6789,7 +6942,10 @@ class MainActivity : AppCompatActivity(), LocationListener {
         approachProgressAnimator = null
         phoneSpeedCardController?.stopPulse()
         cameraAlertPulseController?.stop()
-        mapView.onPause()
+        if (phoneMapResumed) {
+            mapView.onPause()
+            phoneMapResumed = false
+        }
     }
 
     override fun onStop() {

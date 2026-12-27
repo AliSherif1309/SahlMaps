@@ -5,6 +5,7 @@ import android.content.SharedPreferences
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
 import com.sahl.maps.BuildConfig
+import com.sahl.maps.ui.NavFrameThrottlePolicy
 
 class MapsPrefs(context: Context) {
 
@@ -414,6 +415,31 @@ class MapsPrefs(context: Context) {
             markSyncablePrefChanged()
         }
 
+    var highFrameRateMotion: Boolean
+        get() = prefs.getBoolean(KEY_HIGH_FPS_MOTION, false)
+        set(value) {
+            prefs.edit().putBoolean(KEY_HIGH_FPS_MOTION, value).apply()
+            markSyncablePrefChanged()
+        }
+
+    var pausePhoneMapOnCar: Boolean
+        get() = prefs.getBoolean(KEY_PAUSE_PHONE_MAP_ON_CAR, true)
+        set(value) {
+            prefs.edit().putBoolean(KEY_PAUSE_PHONE_MAP_ON_CAR, value).apply()
+            markSyncablePrefChanged()
+        }
+
+    fun resolveBaseFrameIntervalMs(isCarSurface: Boolean): Long {
+        if (highFrameRateMotion) {
+            return NavFrameThrottlePolicy.PHONE_MIN_FRAME_INTERVAL_MS
+        }
+        return if (isCarSurface) {
+            NavFrameThrottlePolicy.CAR_MIN_FRAME_INTERVAL_MS
+        } else {
+            NavFrameThrottlePolicy.PHONE_CRUISE_FRAME_INTERVAL_MS
+        }
+    }
+
     var mapBaseEngine: MapBaseEngine
         get() {
             val raw = prefs.getString(KEY_MAP_BASE_ENGINE, MapBaseEngine.OPEN_FREE_MAP.name)
@@ -516,6 +542,14 @@ class MapsPrefs(context: Context) {
         private const val KEY_PRAYER_ETA = "prayer_eta_enabled"
         private const val KEY_GENTLE_REMEMBRANCE = "gentle_remembrance_enabled"
         const val KEY_SPEED_BUMPS = "speed_bumps_enabled"
+        const val KEY_HIGH_FPS_MOTION = "high_fps_motion"
+        const val KEY_PAUSE_PHONE_MAP_ON_CAR = "pause_phone_map_on_car"
+
+        fun shouldPausePhoneMapForCar(
+            carSessionActive: Boolean,
+            pausePhoneMapPref: Boolean,
+            userTemporarilyShowedMap: Boolean
+        ): Boolean = carSessionActive && pausePhoneMapPref && !userTemporarilyShowedMap
         private const val KEY_AVOID_TOLLS = "avoid_tolls"
         private const val KEY_AVOID_HIGHWAYS = "avoid_highways"
         private const val KEY_AVOID_FERRIES = "avoid_ferries"
