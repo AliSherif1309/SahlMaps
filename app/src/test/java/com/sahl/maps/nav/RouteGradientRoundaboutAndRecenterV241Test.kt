@@ -67,8 +67,8 @@ class RouteGradientRoundaboutAndRecenterV241Test {
             isDark = true,
             routeLengthMeters = totalLen
         ).toString()
-        assertTrue("Traffic moderate amber band must remain preserved ahead of puck", exprStr.contains("255.0, 179.0, 0.0, 1.0"))
-        assertTrue("Traffic heavy red band must remain preserved ahead of puck", exprStr.contains("255.0, 59.0, 48.0, 1.0"))
+        assertTrue("Traffic moderate amber band must remain preserved ahead of puck", exprStr.contains("255.0, 212.0, 59.0, 1.0"))
+        assertTrue("Traffic heavy red band must remain preserved ahead of puck", exprStr.contains("255.0, 45.0, 45.0, 1.0"))
 
         val solidAtZero = MapRouteRenderer.buildSolidTrimGradientExpression(
             progressFrac = 0.0,

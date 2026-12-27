@@ -15,16 +15,47 @@ object LaneGuidancePolicy {
     const val URBAN_VISIBILITY_M = 600
     const val HIGHWAY_VISIBILITY_M = 850
     const val HIGHWAY_SPEED_THRESHOLD_KMH = 80
+    const val CHAINED_NEXT_STEP_MAX_M = 180
+    const val THEN_STEP_URBAN_MAX_M = 250
+    const val THEN_STEP_HIGHWAY_MAX_M = 450
 
     fun visibilityRangeMeters(step: NavStep?, speedKmh: Int = 0): Int {
         val isHighwayExit = step?.maneuver == ManeuverKind.EXIT_LEFT ||
             step?.maneuver == ManeuverKind.EXIT_RIGHT ||
-            !step?.exitNumber.isNullOrBlank()
+            !step?.exitNumber.isNullOrBlank() ||
+            speedKmh >= HIGHWAY_SPEED_THRESHOLD_KMH
         return if (isHighwayExit) {
             HIGHWAY_VISIBILITY_M
         } else {
             URBAN_VISIBILITY_M
         }
+    }
+
+    /**
+     * Shared "Then" sub-row gating between Phone and Android Auto:
+     * shows [nextStep] when it follows within 250m (urban) or 450m (highway) of [curStep].
+     */
+    fun shouldIncludeNextStep(curStep: NavStep, nextStep: NavStep?, speedKmh: Double): Boolean {
+        if (nextStep == null) return false
+        if (nextStep.maneuver == ManeuverKind.ARRIVE || nextStep.maneuver == ManeuverKind.DEPART) return false
+        val gapMeters = nextStep.routeOffsetMeters - curStep.routeOffsetMeters
+        val maxGap = if (speedKmh >= HIGHWAY_SPEED_THRESHOLD_KMH) THEN_STEP_HIGHWAY_MAX_M else THEN_STEP_URBAN_MAX_M
+        return gapMeters in 1..maxGap
+    }
+
+    /**
+     * Returns true when [arrowDir] matches the turn direction of [maneuver].
+     * Callers displaying shared recommended lanes (e.g. straight+right) can highlight only the
+     * matching arrows, falling back to highlighting all arrows if none in that lane match.
+     */
+    fun matchesManeuverDirection(arrowDir: LaneArrow, maneuver: ManeuverKind): Boolean = when (maneuver) {
+        ManeuverKind.TURN_RIGHT, ManeuverKind.SHARP_RIGHT -> arrowDir == LaneArrow.RIGHT || arrowDir == LaneArrow.SLIGHT_RIGHT
+        ManeuverKind.SLIGHT_RIGHT, ManeuverKind.EXIT_RIGHT -> arrowDir == LaneArrow.SLIGHT_RIGHT || arrowDir == LaneArrow.RIGHT
+        ManeuverKind.TURN_LEFT, ManeuverKind.SHARP_LEFT -> arrowDir == LaneArrow.LEFT || arrowDir == LaneArrow.SLIGHT_LEFT
+        ManeuverKind.SLIGHT_LEFT, ManeuverKind.EXIT_LEFT -> arrowDir == LaneArrow.SLIGHT_LEFT || arrowDir == LaneArrow.LEFT
+        ManeuverKind.UTURN -> arrowDir == LaneArrow.UTURN
+        ManeuverKind.STRAIGHT, ManeuverKind.DEPART -> arrowDir == LaneArrow.STRAIGHT
+        ManeuverKind.ROUNDABOUT, ManeuverKind.ARRIVE -> true
     }
 
     /**
@@ -48,6 +79,14 @@ object LaneGuidancePolicy {
 
         val explicit = step.lanes.filter { it.directions.isNotEmpty() }
         if (explicit.isNotEmpty()) return explicit
+
+        if (nextStep != null && step.maneuver == ManeuverKind.STRAIGHT) {
+            val gap = nextStep.routeOffsetMeters - step.routeOffsetMeters
+            val nextExplicit = nextStep.lanes.filter { it.directions.isNotEmpty() }
+            if (gap in 1..CHAINED_NEXT_STEP_MAX_M && nextExplicit.isNotEmpty()) {
+                return nextExplicit
+            }
+        }
 
         if (distanceToStepMeters !in 1..maxVis) return emptyList()
 

@@ -74,11 +74,15 @@ class VoiceGuidance : TextToSpeech.OnInitListener {
     private var configuredLangTag: String? = null
     private var activeUtteranceId: String? = null
     private var activePriority: Priority = Priority.LOW
+    private val inFlightQueue = ArrayDeque<Pair<String, Priority>>()
     private var isSpeakingInFlight = false
     private var hasAudioFocus = false
     private var pendingUtterance: PendingUtterance? = null
     private var utteranceSeq = 0L
     private var watchdogToken: Runnable? = null
+    private var focusReleaseToken: Runnable? = null
+    private var lastQueuedText: String? = null
+    private var lastQueuedAtMs: Long = 0L
 
     constructor(context: Context) {
         val appContext = context.applicationContext
@@ -163,7 +167,9 @@ class VoiceGuidance : TextToSpeech.OnInitListener {
     private fun handleAudioFocusLoss() {
         synchronized(stateLock) {
             cancelWatchdogLocked()
+            cancelFocusReleaseLocked()
             pendingUtterance = null
+            inFlightQueue.clear()
             activeUtteranceId = null
             activePriority = Priority.LOW
             isSpeakingInFlight = false
@@ -174,14 +180,53 @@ class VoiceGuidance : TextToSpeech.OnInitListener {
 
     internal fun onUtteranceEnded(utteranceId: String?) {
         synchronized(stateLock) {
-            if (activeUtteranceId == null) return
-            if (utteranceId == null || utteranceId == activeUtteranceId) {
+            if (inFlightQueue.isEmpty() && activeUtteranceId == null) return
+            if (utteranceId == null) {
+                inFlightQueue.clear()
+            } else {
+                val idx = inFlightQueue.indexOfFirst { it.first == utteranceId }
+                if (idx >= 0) {
+                    inFlightQueue.removeAt(idx)
+                } else if (utteranceId != activeUtteranceId) {
+                    return
+                }
+            }
+            if (inFlightQueue.isEmpty()) {
                 activeUtteranceId = null
                 activePriority = Priority.LOW
                 isSpeakingInFlight = false
                 cancelWatchdogLocked()
-                abandonFocusSafelyLocked()
+                scheduleFocusReleaseLocked()
+            } else {
+                activeUtteranceId = inFlightQueue.last().first
+                activePriority = inFlightQueue.maxOf { it.second }
+                isSpeakingInFlight = true
             }
+        }
+    }
+
+    private fun cancelFocusReleaseLocked() {
+        val token = focusReleaseToken ?: return
+        focusReleaseToken = null
+        runCatching { watchdogScheduler.cancel(token) }
+    }
+
+    private fun scheduleFocusReleaseLocked() {
+        cancelFocusReleaseLocked()
+        if (!hasAudioFocus) return
+        val action = Runnable {
+            synchronized(stateLock) {
+                focusReleaseToken = null
+                if (inFlightQueue.isEmpty() && !isSpeakingInFlight) {
+                    abandonFocusSafelyLocked()
+                }
+            }
+        }
+        focusReleaseToken = runCatching {
+            watchdogScheduler.schedule(BT_TAIL_RELEASE_MS, action)
+        }.getOrNull()
+        if (focusReleaseToken == null) {
+            abandonFocusSafelyLocked()
         }
     }
 
@@ -205,10 +250,12 @@ class VoiceGuidance : TextToSpeech.OnInitListener {
         val action = Runnable {
             synchronized(stateLock) {
                 if (activeUtteranceId == uttId) {
+                    inFlightQueue.clear()
                     activeUtteranceId = null
                     activePriority = Priority.LOW
                     isSpeakingInFlight = false
                     watchdogToken = null
+                    cancelFocusReleaseLocked()
                     runCatching { tts?.stop() }
                     abandonFocusSafelyLocked(force = true)
                 }
@@ -261,6 +308,12 @@ class VoiceGuidance : TextToSpeech.OnInitListener {
                 .coerceAtLeast(200)
             val bounded = if (text.length > maxLen) text.take(maxLen) else text
 
+            val nowMs = System.nanoTime() / 1_000_000L
+            val normalizedText = text.trim()
+            if (normalizedText == lastQueuedText && (nowMs - lastQueuedAtMs) in 0L..DUPLICATE_SUPPRESS_WINDOW_MS) {
+                return
+            }
+
             val engineSpeaking = runCatching { engine.isSpeaking() }.getOrDefault(false)
             val isSpeakingNow = isSpeakingInFlight || (activeUtteranceId != null && engineSpeaking)
 
@@ -269,6 +322,11 @@ class VoiceGuidance : TextToSpeech.OnInitListener {
                     return
                 }
                 if (priority.level <= activePriority.level) {
+                    // Cap queued NORMAL extras behind active speech so alerts never pile up.
+                    if (priority == Priority.NORMAL) {
+                        val queuedNormalCount = inFlightQueue.count { it.second == Priority.NORMAL }
+                        if (queuedNormalCount >= MAX_QUEUED_NORMAL_EXTRAS) return
+                    }
                     // Never flush equal- or higher-priority active/in-flight alerts; queue cleanly.
                     TextToSpeech.QUEUE_ADD
                 } else {
@@ -278,6 +336,7 @@ class VoiceGuidance : TextToSpeech.OnInitListener {
                 TextToSpeech.QUEUE_FLUSH
             }
 
+            cancelFocusReleaseLocked()
             val requestedFreshFocus = !hasAudioFocus
             val fb = focusBackend
             if (fb != null && requestedFreshFocus) {
@@ -319,23 +378,27 @@ class VoiceGuidance : TextToSpeech.OnInitListener {
             }.getOrDefault(TextToSpeech.ERROR)
 
             if (speakResult == TextToSpeech.SUCCESS) {
+                if (queueMode == TextToSpeech.QUEUE_FLUSH) {
+                    inFlightQueue.clear()
+                }
+                inFlightQueue.addLast(uttId to priority)
                 activeUtteranceId = uttId
                 isSpeakingInFlight = true
-                activePriority = if (queueMode == TextToSpeech.QUEUE_FLUSH) {
-                    priority
-                } else {
-                    priority
-                }
+                activePriority = inFlightQueue.maxOf { it.second }
+                lastQueuedText = normalizedText
+                lastQueuedAtMs = nowMs
                 val extraDelay = if (queueMode == TextToSpeech.QUEUE_ADD) WATCHDOG_QUEUE_EXTRA_MS + (bounded.length * 60L) else 0L
                 scheduleWatchdogLocked(uttId, bounded.length, extraDelay)
             } else {
                 // Failed to queue speech: cancel any silent preamble and release AudioFocus
                 // unless an earlier utterance is still active on a failed QUEUE_ADD.
                 if (queueMode == TextToSpeech.QUEUE_FLUSH || !isSpeakingNow) {
+                    inFlightQueue.clear()
                     activeUtteranceId = null
                     activePriority = Priority.LOW
                     isSpeakingInFlight = false
                     cancelWatchdogLocked()
+                    cancelFocusReleaseLocked()
                     runCatching { engine.stop() }
                     abandonFocusSafelyLocked(force = true)
                 }
@@ -350,10 +413,13 @@ class VoiceGuidance : TextToSpeech.OnInitListener {
     fun stop() {
         synchronized(stateLock) {
             cancelWatchdogLocked()
+            cancelFocusReleaseLocked()
             pendingUtterance = null
+            inFlightQueue.clear()
             activeUtteranceId = null
             activePriority = Priority.LOW
             isSpeakingInFlight = false
+            lastQueuedText = null
             runCatching { tts?.stop() }
             abandonFocusSafelyLocked(force = true)
         }
@@ -364,10 +430,13 @@ class VoiceGuidance : TextToSpeech.OnInitListener {
             shutdownCalled = true
             ready = false
             cancelWatchdogLocked()
+            cancelFocusReleaseLocked()
             pendingUtterance = null
+            inFlightQueue.clear()
             activeUtteranceId = null
             activePriority = Priority.LOW
             isSpeakingInFlight = false
+            lastQueuedText = null
             abandonFocusSafelyLocked(force = true)
             runCatching { tts?.stop() }
             runCatching { tts?.shutdown() }
@@ -436,11 +505,17 @@ class VoiceGuidance : TextToSpeech.OnInitListener {
 
     companion object {
         const val BT_PREAMBLE_SILENCE_MS = 200L
+        const val BT_TAIL_RELEASE_MS = 350L
+        const val DUPLICATE_SUPPRESS_WINDOW_MS = 2_500L
+        const val MAX_QUEUED_NORMAL_EXTRAS = 2
         const val WATCHDOG_MIN_MS = 10_000L
         const val WATCHDOG_MAX_MS = 25_000L
         const val WATCHDOG_BASE_MS = 8_000L
         const val WATCHDOG_PER_CHAR_MS = 90L
         const val WATCHDOG_QUEUE_EXTRA_MS = 6_000L
+
+        private val EN_SIDE_CUE_REGEX = Regex("""(?i)\bon\s+(?:the|your)\s+(?:right|left)\b""")
+        private val AR_SIDE_CUE_REGEX = Regex("""على\s+(?:اليمين|يمينك|اليسار|يسارك)""")
 
         internal fun computeWatchdogTimeoutMs(textLength: Int, extraDelayMs: Long = 0L): Long {
             val raw = WATCHDOG_BASE_MS + textLength.coerceAtLeast(0) * WATCHDOG_PER_CHAR_MS + extraDelayMs.coerceAtLeast(0L)
@@ -457,6 +532,9 @@ class VoiceGuidance : TextToSpeech.OnInitListener {
             if (trimmedCue.isEmpty()) return trimmedBase
             if (trimmedBase.isEmpty()) return trimmedCue
             if (trimmedBase.contains(trimmedCue, ignoreCase = true)) return trimmedBase
+            if (EN_SIDE_CUE_REGEX.containsMatchIn(trimmedBase) || AR_SIDE_CUE_REGEX.containsMatchIn(trimmedBase)) {
+                return trimmedBase
+            }
             val sep = if (isArabic) "، " else ", "
             return "$trimmedBase$sep$trimmedCue"
         }

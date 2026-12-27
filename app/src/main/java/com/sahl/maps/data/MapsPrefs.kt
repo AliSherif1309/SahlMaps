@@ -8,7 +8,9 @@ import com.sahl.maps.BuildConfig
 
 class MapsPrefs(context: Context) {
 
-    enum class LabelLanguage { AUTO, ARABIC, ENGLISH }
+    enum class LabelLanguage { AUTO, ARABIC, ENGLISH, BILINGUAL }
+
+    enum class VoiceMode { ALL, ALERTS_ONLY, MUTED }
 
     enum class MapThemeMode { AUTO, DAY, NIGHT }
 
@@ -234,10 +236,35 @@ class MapsPrefs(context: Context) {
             markSyncablePrefChanged()
         }
 
+    var voiceMode: VoiceMode
+        get() {
+            val raw = prefs.getString(KEY_VOICE_MODE, null)
+            if (raw != null) {
+                return runCatching { VoiceMode.valueOf(raw) }.getOrDefault(VoiceMode.ALL)
+            }
+            return if (prefs.getBoolean(KEY_VOICE, true)) VoiceMode.ALL else VoiceMode.MUTED
+        }
+        set(value) {
+            prefs.edit()
+                .putString(KEY_VOICE_MODE, value.name)
+                .putBoolean(KEY_VOICE, value != VoiceMode.MUTED)
+                .apply()
+            markSyncablePrefChanged()
+        }
+
     var voiceEnabled: Boolean
         get() = prefs.getBoolean(KEY_VOICE, true)
         set(value) {
-            prefs.edit().putBoolean(KEY_VOICE, value).apply()
+            val mode = if (value) {
+                val cur = runCatching { VoiceMode.valueOf(prefs.getString(KEY_VOICE_MODE, "") ?: "") }.getOrNull()
+                if (cur == null || cur == VoiceMode.MUTED) VoiceMode.ALL else cur
+            } else {
+                VoiceMode.MUTED
+            }
+            prefs.edit()
+                .putBoolean(KEY_VOICE, value)
+                .putString(KEY_VOICE_MODE, mode.name)
+                .apply()
             markSyncablePrefChanged()
         }
 
@@ -470,6 +497,7 @@ class MapsPrefs(context: Context) {
         const val KEY_SPEED_CAMERAS = "show_speed_cameras"
         private const val KEY_AUTO_SAVE_PARKING_CAR = "auto_save_parking_car_disconnect"
         private const val KEY_VOICE = "voice_enabled"
+        const val KEY_VOICE_MODE = "voice_mode"
         private const val KEY_PRAYER_ETA = "prayer_eta_enabled"
         private const val KEY_GENTLE_REMEMBRANCE = "gentle_remembrance_enabled"
         const val KEY_SPEED_BUMPS = "speed_bumps_enabled"

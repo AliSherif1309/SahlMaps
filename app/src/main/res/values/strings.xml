@@ -442,8 +442,8 @@
     <string name="arrival_side_spoken_fmt">%1$s, %2$s</string>
     <string name="voice_now_fmt">Now, %1$s</string>
     <string name="camera_ahead_now_spoken">%1$s ahead now</string>
-    <string name="camera_ahead_with_speed_spoken">%1$s ahead, %2$d</string>
-    <string name="camera_ahead_now_with_speed_spoken">%1$s ahead now, %2$d</string>
+    <string name="camera_ahead_with_speed_spoken">%1$s ahead, limit %2$d</string>
+    <string name="camera_ahead_now_with_speed_spoken">%1$s ahead now, limit %2$d</string>
     <string name="report_ahead_now_spoken">%1$s reported ahead now</string>
     <string name="faster_route_spoken_duration_fmt">Faster route found, saving %1$s</string>
     <string name="car_add_camera_action">Add Camera</string>
@@ -617,4 +617,11 @@
     <string name="map_layers_subtitle">Switch map style, live overlays &amp; route rules</string>
     <string name="map_layers_overlays_title">Live Map Overlays</string>
     <string name="map_layers_routing_title">Route Preferences</string>
+    <string name="voice_mode_all">Voice: All</string>
+    <string name="voice_mode_alerts_only">Alerts only</string>
+    <string name="voice_mode_muted">Muted</string>
+    <string name="calculating_route">Calculating route…</string>
+    <string name="parking_note_title">Parking Note</string>
+    <string name="label_lang_bilingual">Bilingual (Ar + En)</string>
+    <string name="jam_ahead_spoken">Heavy traffic ahead in %1$s, about %2$d minutes delay</string>
 </resources>

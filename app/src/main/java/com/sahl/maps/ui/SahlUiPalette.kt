@@ -185,9 +185,22 @@ fun createSheetRoot(
                     WindowInsetsCompat.Type.displayCutout() or
                     WindowInsetsCompat.Type.ime()
             )
-            v.setPadding(hPad + bars.left, tPad, hPad + bars.right, bPadBase + bars.bottom)
+            val topBars = insets.getInsets(
+                WindowInsetsCompat.Type.statusBars() or
+                    WindowInsetsCompat.Type.displayCutout()
+            )
+            val loc = IntArray(2)
+            v.getLocationInWindow(loc)
+            val extraTop = if (loc[1] < topBars.top) (topBars.top - loc[1]).coerceAtLeast(0) else 0
+            v.setPadding(hPad + bars.left, tPad + extraTop, hPad + bars.right, bPadBase + bars.bottom)
             insets
         }
+        addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(v: View) {
+                ViewCompat.requestApplyInsets(v)
+            }
+            override fun onViewDetachedFromWindow(v: View) = Unit
+        })
         val handle = View(context).apply {
             background = ContextCompat.getDrawable(context, R.drawable.bg_drag_handle)
         }

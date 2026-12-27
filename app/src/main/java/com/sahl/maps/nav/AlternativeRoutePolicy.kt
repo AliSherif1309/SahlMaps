@@ -178,21 +178,60 @@ object AlternativeRoutePolicy {
         tapPoint: GeoPoint,
         alternatives: List<RoutePlan>,
         selectedIndex: Int,
-        maxDistanceMeters: Double
+        maxDistanceMeters: Double,
+        activeRoute: RoutePlan? = null
     ): Int {
         if (alternatives.size < 2 || !tapPoint.lat.isFinite() || !tapPoint.lon.isFinite()) return -1
         if (!maxDistanceMeters.isFinite() || maxDistanceMeters <= 0.0) return -1
+        val distToActive = if (activeRoute != null && activeRoute.points.size >= 2) {
+            GeoMath.distanceToPolylineMeters(tapPoint, activeRoute.points)
+        } else null
+        if (distToActive != null && distToActive < FORK_DIVERGENCE_THRESHOLD_M) {
+            return -1
+        }
         var bestIdx = -1
         var bestDist = maxDistanceMeters
         alternatives.forEachIndexed { idx, alt ->
             if (idx == selectedIndex || alt.points.size < 2) return@forEachIndexed
-            val d = GeoMath.distanceToPolylineMeters(tapPoint, alt.points)
+            val candidatePoints = if (activeRoute != null && activeRoute.points.size >= 2) {
+                clipAltRouteFromFork(alt.points, activeRoute.points)?.points ?: alt.points
+            } else {
+                alt.points
+            }
+            val d = GeoMath.distanceToPolylineMeters(tapPoint, candidatePoints)
+            if (distToActive != null && d + 15.0 >= distToActive) return@forEachIndexed
             if (d <= bestDist) {
                 bestDist = d
                 bestIdx = idx
             }
         }
         return bestIdx
+    }
+
+    /**
+     * Apples-to-apples ETA delta (in seconds) between an alternative route and the active route's
+     * remaining travel time. During active navigation, if the alternative does not start near
+     * [snappedLocation] (~250m), estimates remaining time along [alt] from the snapped point.
+     */
+    fun computeAltDeltaSeconds(
+        alt: RoutePlan,
+        activeRemainingSeconds: Int,
+        snappedLocation: GeoPoint?,
+        isNavigating: Boolean
+    ): Int {
+        if (!isNavigating || snappedLocation == null || alt.points.size < 2 || alt.lengthMeters <= 0) {
+            return alt.travelTimeSeconds - activeRemainingSeconds
+        }
+        val distFromStart = GeoMath.distanceMeters(snappedLocation, alt.points.first())
+        val altRemainingSec = if (distFromStart <= 250.0) {
+            alt.travelTimeSeconds
+        } else {
+            val snap = GeoMath.snapToPolyline(snappedLocation, alt.points)
+            val totalLen = snap.totalRouteLengthMeters.coerceAtLeast(alt.lengthMeters.toDouble()).coerceAtLeast(1.0)
+            val frac = (snap.remainingDistanceMeters / totalLen).coerceIn(0.0, 1.0)
+            (alt.travelTimeSeconds * frac).roundToInt()
+        }
+        return altRemainingSec - activeRemainingSeconds
     }
 
     /**
@@ -867,7 +906,8 @@ object AlternativeRoutePolicy {
             alternatives: List<RoutePlan>,
             activeRouteIndex: Int,
             currentBearingDeg: Float? = null,
-            accuracyMeters: Float = 10f
+            accuracyMeters: Float = 10f,
+            activeRemainingSeconds: Int? = null
         ): Int? {
             if (alternatives.size < 2 || !currentPos.lat.isFinite() || !currentPos.lon.isFinite()) {
                 reset()
@@ -875,7 +915,9 @@ object AlternativeRoutePolicy {
             }
             if (accuracyMeters > 35f) return null
 
-            val activeTravelSec = alternatives.getOrNull(activeRouteIndex)?.travelTimeSeconds ?: Int.MAX_VALUE
+            val activeTravelSec = activeRemainingSeconds
+                ?: alternatives.getOrNull(activeRouteIndex)?.travelTimeSeconds
+                ?: Int.MAX_VALUE
             var bestIdx = -1
             var bestDist = Double.POSITIVE_INFINITY
             var bestAlong = 0.0
@@ -885,7 +927,12 @@ object AlternativeRoutePolicy {
                 val alt = alternatives[i]
                 if (alt.points.size < 2) continue
                 // Never silently adopt a dramatically slower route (> +10 min)
-                if (activeTravelSec != Int.MAX_VALUE && alt.travelTimeSeconds - activeTravelSec > 600) continue
+                val deltaSec = if (activeRemainingSeconds != null) {
+                    computeAltDeltaSeconds(alt, activeRemainingSeconds, currentPos, isNavigating = true)
+                } else {
+                    alt.travelTimeSeconds - activeTravelSec
+                }
+                if (activeTravelSec != Int.MAX_VALUE && deltaSec > 600) continue
                 val snap = GeoMath.snapToPolyline(currentPos, alt.points, hintSegmentIndex = 0)
                 if (currentBearingDeg != null && currentBearingDeg.isFinite()) {
                     val segBrng = GeoMath.segmentBearingDegrees(alt.points, snap.segmentIndex)

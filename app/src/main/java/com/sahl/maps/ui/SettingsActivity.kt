@@ -1212,7 +1212,8 @@ class SettingsActivity : AppCompatActivity() {
             val langs = listOf(
                 MapsPrefs.LabelLanguage.AUTO to getString(R.string.label_lang_auto),
                 MapsPrefs.LabelLanguage.ARABIC to getString(R.string.label_lang_ar),
-                MapsPrefs.LabelLanguage.ENGLISH to getString(R.string.label_lang_en)
+                MapsPrefs.LabelLanguage.ENGLISH to getString(R.string.label_lang_en),
+                MapsPrefs.LabelLanguage.BILINGUAL to getString(R.string.label_lang_bilingual)
             )
             val segTrack = LinearLayout(this@SettingsActivity).apply {
                 orientation = LinearLayout.HORIZONTAL

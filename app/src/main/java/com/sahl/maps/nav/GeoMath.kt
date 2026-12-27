@@ -267,7 +267,8 @@ object GeoMath {
         hasValidBearing: Boolean,
         maxForwardWindowMeters: Double = 260.0,
         hintAlongMeters: Double? = null,
-        speedMps: Float = 0f
+        speedMps: Float = 0f,
+        relaxForwardPenalty: Boolean = false
     ): PolylineSnap {
         val polyline = geom.points
         if (polyline.isEmpty()) return PolylineSnap(point, 0, Double.MAX_VALUE, 0.0, 0.0)
@@ -302,12 +303,17 @@ object GeoMath {
                 hintAlongMeters = effectiveHintAlong,
                 bearingDeg = bearingDeg,
                 hasValidBearing = hasValidBearing,
-                speedMps = speedMps
+                speedMps = speedMps,
+                relaxForwardPenalty = relaxForwardPenalty
             )
             val localSegBrng = geom.segmentBearings.getOrNull(localSnap.segmentIndex)?.takeIf { it.isFinite() }
             val severeHeadingMismatch = hasValidBearing && bearingDeg.isFinite() && localSegBrng != null &&
                 abs(shortestAngleDelta(bearingDeg, localSegBrng)) > 65f
-            if (localSnap.distanceOffRouteMeters <= 65.0 &&
+            val clampedToWindowEnd = localSnap.segmentIndex == endSeg &&
+                endSeg < segCount - 1 &&
+                localSnap.distanceOffRouteMeters > 12.0
+            if (!clampedToWindowEnd &&
+                localSnap.distanceOffRouteMeters <= 65.0 &&
                 !(localSnap.distanceOffRouteMeters > 28.0 && severeHeadingMismatch)
             ) {
                 return localSnap
@@ -323,7 +329,8 @@ object GeoMath {
             hintAlongMeters = fallbackHintAlong,
             bearingDeg = bearingDeg,
             hasValidBearing = hasValidBearing,
-            speedMps = speedMps
+            speedMps = speedMps,
+            relaxForwardPenalty = relaxForwardPenalty
         )
     }
 
@@ -335,7 +342,8 @@ object GeoMath {
         hintAlongMeters: Double?,
         bearingDeg: Float,
         hasValidBearing: Boolean,
-        speedMps: Float = 0f
+        speedMps: Float = 0f,
+        relaxForwardPenalty: Boolean = false
     ): PolylineSnap {
         val polyline = geom.points
         val cumDist = geom.cumulativeDistances
@@ -394,7 +402,7 @@ object GeoMath {
             if (hintAlongMeters != null) {
                 if (along < hintAlongMeters - 8.0) {
                     cost += ((hintAlongMeters - along) * 0.25).coerceAtMost(35.0)
-                } else if (along > hintAlongMeters + unpenalizedForwardM) {
+                } else if (!relaxForwardPenalty && along > hintAlongMeters + unpenalizedForwardM) {
                     // Prevent leaping across tight roundabout arcs or hairpin loops straight onto
                     // the exit leg when the exit chord lies physically close to the entry leg.
                     cost += ((along - hintAlongMeters - unpenalizedForwardM) * 0.40).coerceAtMost(55.0)

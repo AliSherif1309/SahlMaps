@@ -317,15 +317,18 @@ class RoadTestPolishV232Test {
         assertEquals("#8DB685", day.parkDeep)
         assertEquals("#7EBAD9", day.water)
         assertEquals("#C2B08C", day.building)
-        assertEquals("#F5F1E8", day.roadPrimary)
-        assertEquals("#B5A382", day.roadCasing)
+        assertEquals("#FFFFFF", day.roadPrimary)
+        assertEquals("#F7F3EA", day.roadSecondary)
+        assertEquals("#EDE7D9", day.roadMinor)
+        assertEquals("#9A8868", day.roadCasing)
+        assertEquals("#BDB094", day.roadCasingMinor)
 
         val dayJson = SahlMapStyles.buildStyleJson(
             theme = SahlMapStyles.MapTheme.DAYLIGHT_CREAM,
             showTraffic = false,
             tomtomApiKey = ""
         )
-        for (hex in listOf("#D6C4A0", "#CCBA94", "#9EC496", "#8DB685", "#7EBAD9", "#C2B08C", "#F5F1E8", "#B5A382")) {
+        for (hex in listOf("#D6C4A0", "#CCBA94", "#9EC496", "#8DB685", "#7EBAD9", "#C2B08C", "#FFFFFF", "#F7F3EA", "#EDE7D9", "#9A8868", "#BDB094")) {
             assertTrue("Expected Qatar Desert hex $hex in Day style JSON", dayJson.contains(hex))
         }
 
@@ -462,21 +465,21 @@ class RoadTestPolishV232Test {
         assertTrue("Expected inferred lanes within 600m", inferredStep.lanes.isNotEmpty())
         assertNotNull("Expected paired lanesImage with inferred lanes", inferredStep.lanesImage)
 
-        // Omitted lanes (> 600m away) & non-exit turn step -> BOTH lanes and lanesImage omitted + Bundleable check
+        // Omitted lanes (> 850m highway range) & non-exit turn step -> BOTH lanes and lanesImage omitted + Bundleable check
         val plainTurnStep = NavStep(
             point = p0,
-            routeOffsetMeters = 900,
+            routeOffsetMeters = 1000,
             maneuver = ManeuverKind.TURN_RIGHT,
             instruction = "Turn right onto Al Corniche St",
             street = "Al Corniche St",
             routeOffsetSeconds = 40
         )
         val routeFar = routeEn.copy(steps = listOf(plainTurnStep, routeEn.steps.last()))
-        screenEn.setStateForTest(navStateNear.copy(route = routeFar, alternatives = listOf(routeFar), distanceToNextStepMeters = 850))
+        screenEn.setStateForTest(navStateNear.copy(route = routeFar, alternatives = listOf(routeFar), distanceToNextStepMeters = 950))
         val templateFar = screenEn.onGetTemplate() as NavigationTemplate
         assertNotNull("Template without lanes must serialize cleanly", Bundleable.create(templateFar))
         val farStep = (templateFar.navigationInfo as RoutingInfo).currentStep!!
-        assertTrue("Lanes must be omitted beyond 600m", farStep.lanes.isEmpty())
+        assertTrue("Lanes must be omitted beyond 850m", farStep.lanes.isEmpty())
         assertNull("lanesImage must be null when lanes are omitted", farStep.lanesImage)
 
         // Arabic locale end-to-end check

@@ -10,6 +10,7 @@
     </style>
 
     <style name="ThemeOverlay.SahlMaps.BottomSheetDialog" parent="ThemeOverlay.Material3.BottomSheetDialog">
+        <item name="enableEdgeToEdge">true</item>
         <item name="bottomSheetStyle">@style/Widget.SahlMaps.BottomSheet</item>
     </style>
 

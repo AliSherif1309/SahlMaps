@@ -100,6 +100,7 @@ class ChoreographerNavLoop(
 
     private var currentPuckPoint: GeoPoint? = null
     private var currentPuckBearing = 0f
+    private var lastMovingHeadingDeg = Float.NaN
     private var currentPuckAccuracy = 15f
 
     private var speedKmh = 0f
@@ -202,6 +203,9 @@ class ChoreographerNavLoop(
         val safeBearing = if (targetBearing.isFinite()) ((targetBearing % 360f) + 360f) % 360f else currentPuckBearing
         val safeAcc = if (targetAccuracy.isFinite()) targetAccuracy else currentPuckAccuracy
         val safeSpeedKmh = if (speedKmh.isFinite()) speedKmh.coerceAtLeast(0f) else 0f
+        if (safeSpeedKmh >= 3f && targetBearing.isFinite()) {
+            lastMovingHeadingDeg = safeBearing
+        }
         val incomingSpeedMps = if (speedMps.isFinite() && speedMps >= 0f) {
             speedMps
         } else {
@@ -395,23 +399,31 @@ class ChoreographerNavLoop(
 
         // Snap incoming GPS anchor onto the SAME smoothed polyline used for rendering.
         val geom = cachedGeom
-        val hasValidBrng = this.speedKmh >= 3f
         val inRoundaboutApproach = upcomingManeuver == ManeuverKind.ROUNDABOUT && distanceToNextStepMeters in 0..65
+        val inUTurnApproach = upcomingManeuver == ManeuverKind.UTURN && distanceToNextStepMeters in 0..70
+        val useHeldUTurnHeading = inUTurnApproach && wasSnappedOnRoute && this.speedKmh < 3f && lastMovingHeadingDeg.isFinite()
+        val snapBearingDeg = if (useHeldUTurnHeading) lastMovingHeadingDeg else safeBearing
+        val hasValidBrng = this.speedKmh >= 3f || useHeldUTurnHeading
+        val maxForwardWindow = when {
+            inUTurnApproach -> 55.0
+            inRoundaboutApproach -> 70.0
+            else -> 260.0
+        }
         if (isActiveNav && geom != null && cachedSmoothedPoints.size >= 2) {
             val mappedHint = mappedSmoothedHint(hintSegmentIndex)
             val targetSnap = GeoMath.snapToPolylineBearingAware(
                 point = target,
                 geom = geom,
                 hintSegmentIndex = mappedHint,
-                bearingDeg = safeBearing,
+                bearingDeg = snapBearingDeg,
                 hasValidBearing = hasValidBrng,
-                maxForwardWindowMeters = if (inRoundaboutApproach) 70.0 else 260.0
+                maxForwardWindowMeters = maxForwardWindow
             )
-            val targetAligned = inRoundaboutApproach && targetSnap.distanceOffRouteMeters <= 50.0 ||
+            val targetAligned = (inRoundaboutApproach && targetSnap.distanceOffRouteMeters <= 50.0) ||
                 GeoMath.isSnapAligned(
                     snap = targetSnap,
                     polyline = cachedSmoothedPoints,
-                    actualBearingDeg = safeBearing,
+                    actualBearingDeg = snapBearingDeg,
                     hasValidBearing = hasValidBrng,
                     wasSnapped = wasSnappedOnRoute
                 )
@@ -424,7 +436,7 @@ class ChoreographerNavLoop(
                         hintSegmentIndex = mappedHint,
                         bearingDeg = currentPuckBearing,
                         hasValidBearing = hasValidBrng,
-                        maxForwardWindowMeters = if (inRoundaboutApproach) 70.0 else 260.0
+                        maxForwardWindowMeters = maxForwardWindow
                     )
                     currentAlongM = prevSnap.distanceAlongRouteMeters
                 }
@@ -551,6 +563,7 @@ class ChoreographerNavLoop(
         }
         if (!bearing.isFinite()) return
         if (!hostActive) return
+        if (isActiveNav && wasSnappedOnRoute) return
         val pt = currentPuckPoint ?: return
         if (running) return
         val norm = ((bearing % 360f) + 360f) % 360f
@@ -558,12 +571,17 @@ class ChoreographerNavLoop(
         currentPuckBearing = norm
         targetBearing = norm
         lastDispatchedBearing = norm
+        val camTarget = if (isActiveNav && smoothedLookAheadM > 0.0) {
+            GeoMath.projectPoint(pt, cameraBearing.toDouble(), smoothedLookAheadM)
+        } else {
+            pt
+        }
         onFrame(
             FrameState(
                 puckPoint = pt,
                 puckBearing = norm,
                 puckAccuracy = currentPuckAccuracy,
-                cameraTarget = pt,
+                cameraTarget = camTarget,
                 cameraBearing = cameraBearing,
                 cameraZoom = cameraZoom,
                 cameraPitch = cameraPitch,
@@ -1120,9 +1138,11 @@ class ChoreographerNavLoop(
             distanceToNextStepMeters: Int
         ): Double {
             if (!isActiveNav) return Double.POSITIVE_INFINITY
-            if (upcomingManeuver == ManeuverKind.ROUNDABOUT && distanceToNextStepMeters in 0..65) {
-                // Tightly bound velocity extrapolation inside/entering roundabouts so the puck
-                // glides monotonically around the circular arc instead of projecting across it.
+            if ((upcomingManeuver == ManeuverKind.ROUNDABOUT && distanceToNextStepMeters in 0..65) ||
+                (upcomingManeuver == ManeuverKind.UTURN && distanceToNextStepMeters in 0..70)
+            ) {
+                // Tightly bound velocity extrapolation inside/entering roundabouts and U-turn pockets
+                // so the puck glides monotonically instead of projecting onto the opposite leg.
                 return minOf(4.0, (distanceToNextStepMeters.toDouble() - 6.0).coerceAtLeast(0.0))
             }
             val isTurn = upcomingManeuver != null &&
@@ -1179,7 +1199,21 @@ class ChoreographerNavLoop(
                     blendWeight = MapRouteRenderer.CAMERA_CHASE_CURVE_BLEND_WEIGHT
                 )
             } else {
-                predBearing
+                // Smoothstep-taper fallback predictive bearing blend weight to 0 over 140m -> 80m
+                // (capped at 0.30f) instead of a binary cliff at 80m.
+                val taperT = if (distanceToNextStepMeters in 80..140) {
+                    val u = ((distanceToNextStepMeters - 80) / 60.0).coerceIn(0.0, 1.0)
+                    (u * u * (3.0 - 2.0 * u)).toFloat()
+                } else {
+                    1f
+                }
+                val fallbackWeight = 0.30f * taperT
+                MapRouteRenderer.blendCurveCameraBearing(
+                    puckBearing = puckBearing,
+                    predictiveBearing = predBearing,
+                    distanceToNextStepMeters = distanceToNextStepMeters,
+                    blendWeight = fallbackWeight
+                )
             }
         }
 

@@ -3,6 +3,7 @@ package com.sahl.maps.car
 import android.text.SpannableString
 import android.text.SpannableStringBuilder
 import android.text.Spanned
+import androidx.activity.OnBackPressedCallback
 import androidx.car.app.CarContext
 import androidx.car.app.Screen
 import androidx.car.app.model.Action
@@ -39,20 +40,34 @@ class CarRoutePreviewScreen(
     private var currentState: NavState = app.navEngine.state.value
     private var lastPreviewSig: String = ""
     private var popped = false
+    private var startingNavigation = false
+
+    private val backCallback = object : OnBackPressedCallback(true) {
+        override fun handleOnBackPressed() {
+            if (!startingNavigation && currentState.mode == NavMode.PREVIEW) {
+                app.navEngine.stopNavigation()
+            }
+            if (!popped) {
+                popped = true
+                screenManager.pop()
+            }
+        }
+    }
 
     init {
+        carContext.onBackPressedDispatcher.addCallback(this, backCallback)
         lifecycle.addObserver(object : DefaultLifecycleObserver {
             override fun onCreate(owner: LifecycleOwner) {
                 scope.launch {
                     app.navEngine.state.collectLatest { st ->
                         currentState = st
-                        if (st.mode != NavMode.PREVIEW) {
+                        if (st.mode != NavMode.PREVIEW && !(st.mode == NavMode.EXPLORE && st.isCalculatingRoute)) {
                             if (!popped) {
                                 popped = true
                                 screenManager.pop()
                             }
                         } else {
-                            val sig = "${st.routeId}|${st.selectedRouteIndex}|${st.alternatives.size}"
+                            val sig = "${st.routeId}|${st.selectedRouteIndex}|${st.alternatives.size}|${st.isCalculatingRoute}"
                             if (sig != lastPreviewSig) {
                                 lastPreviewSig = sig
                                 invalidate()
@@ -63,6 +78,7 @@ class CarRoutePreviewScreen(
             }
 
             override fun onDestroy(owner: LifecycleOwner) {
+                backCallback.remove()
                 scope.cancel()
             }
         })
@@ -70,12 +86,18 @@ class CarRoutePreviewScreen(
 
     override fun onGetTemplate(): Template {
         val st = currentState
+        val visibleAlts = st.alternatives.take(MAX_ROUTES)
+        val firstFastestIdx = if (visibleAlts.isNotEmpty()) {
+            val minSec = visibleAlts.minOf { it.travelTimeSeconds }
+            visibleAlts.indexOfFirst { it.travelTimeSeconds == minSec }
+        } else 0
         return buildRoutePreviewTemplate(
             state = st,
             fallbackTitle = carContext.getString(R.string.car_navigate_title),
             navigateActionTitle = carContext.getString(R.string.start_navigation),
             onSelectRoute = { index -> app.navEngine.selectAlternativeRoute(index) },
             onStartNavigation = {
+                startingNavigation = true
                 app.navEngine.startNavigation()
                 if (!popped) {
                     popped = true
@@ -94,7 +116,8 @@ class CarRoutePreviewScreen(
                 val dist = CarNavModelMapper.toCarDistance(plan.lengthMeters)
                 val diffMin = ((plan.travelTimeSeconds - fastestSec) / 60).coerceAtLeast(0)
                 val badge = when {
-                    idx == 0 && diffMin == 0 -> carContext.getString(R.string.route_fastest)
+                    plan.travelTimeSeconds == fastestSec && idx == firstFastestIdx ->
+                        carContext.getString(R.string.route_fastest)
                     diffMin > 0 -> carContext.getString(R.string.route_slower_fmt, diffMin)
                     else -> carContext.getString(R.string.route_alternative_fmt, idx + 1)
                 }
@@ -127,14 +150,16 @@ class CarRoutePreviewScreen(
             onStartNavigation: () -> Unit,
             rowBuilderFactory: (idx: Int, plan: RoutePlan, fastestSec: Int) -> Row
         ): RoutePreviewNavigationTemplate {
-            val title = state.route?.destination?.name?.takeIf { it.isNotBlank() } ?: fallbackTitle
+            val title = state.route?.destination?.name?.takeIf { it.isNotBlank() }
+                ?: state.pendingDestination?.name?.takeIf { it.isNotBlank() }
+                ?: fallbackTitle
             val alts = state.alternatives.take(MAX_ROUTES)
 
             val builder = RoutePreviewNavigationTemplate.Builder()
                 .setTitle(title)
                 .setHeaderAction(Action.BACK)
 
-            if (alts.isEmpty()) {
+            if (state.isCalculatingRoute || alts.isEmpty()) {
                 // Selectable ItemList cannot be empty and setLoading(true) cannot be combined with setItemList.
                 return builder
                     .setLoading(true)

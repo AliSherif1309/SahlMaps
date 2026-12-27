@@ -617,4 +617,11 @@
     <string name="map_layers_subtitle">تبديل مظهر الخريطة والطبقات وقواعد المسار</string>
     <string name="map_layers_overlays_title">طبقات الخريطة المباشرة</string>
     <string name="map_layers_routing_title">تفضيلات المسار</string>
+    <string name="voice_mode_all">الصوت: الكل</string>
+    <string name="voice_mode_alerts_only">التنبيهات فقط</string>
+    <string name="voice_mode_muted">مكتوم</string>
+    <string name="calculating_route">جارٍ حساب المسار…</string>
+    <string name="parking_note_title">ملاحظة الموقف</string>
+    <string name="label_lang_bilingual">ثنائي اللغة (عربي + إنجليزي)</string>
+    <string name="jam_ahead_spoken">ازدحام شديد أمامك بعد %1$s، تأخير نحو %2$d دقائق</string>
 </resources>
