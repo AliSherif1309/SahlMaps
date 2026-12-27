@@ -1,10 +1,12 @@
 package com.sahl.maps.data
 
 import android.content.Context
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -94,10 +96,24 @@ class CameraStore(private val context: Context) {
     }
 
     @Volatile
-    private var cachedOsm: List<CameraPin> = loadList(osmFile, isCustomDefault = false)
+    private var cachedOsm: List<CameraPin>? = null
+
+    private fun getOsm(): List<CameraPin> {
+        cachedOsm?.let { return it }
+        return synchronized(fileLock) {
+            cachedOsm ?: loadList(osmFile, isCustomDefault = false).also { cachedOsm = it }
+        }
+    }
 
     @Volatile
-    private var cachedCustom: List<CameraPin> = loadList(customFile, isCustomDefault = true)
+    private var cachedCustom: List<CameraPin>? = null
+
+    private fun getCustom(): List<CameraPin> {
+        cachedCustom?.let { return it }
+        return synchronized(fileLock) {
+            cachedCustom ?: loadList(customFile, isCustomDefault = true).also { cachedCustom = it }
+        }
+    }
 
     @Volatile
     private var cachedBuiltInMerged: List<CameraPin>? = null
@@ -118,14 +134,31 @@ class CameraStore(private val context: Context) {
 
     fun getBundledCameras(): List<CameraPin> = getBundled()
 
-    fun getOsmCameras(): List<CameraPin> = cachedOsm
+    fun getOsmCameras(): List<CameraPin> = getOsm()
 
-    fun getCustomCameras(): List<CameraPin> = cachedCustom
+    fun getCustomCameras(): List<CameraPin> = getCustom()
+
+    fun getAllCamerasIfWarm(): List<CameraPin>? = cachedAllMerged
+
+    suspend fun getAllCamerasAsync(): List<CameraPin> = withContext(Dispatchers.IO) {
+        getAllCameras()
+    }
+
+    fun warmUpAsync(scope: CoroutineScope) {
+        if (cachedAllMerged != null) return
+        scope.launch(Dispatchers.IO) {
+            val wasCold = cachedAllMerged == null
+            getAllCameras()
+            if (wasCold) {
+                _camerasRevision.value = _camerasRevision.value + 1L
+            }
+        }
+    }
 
     fun getBuiltInCameras(): List<CameraPin> {
         cachedBuiltInMerged?.let { return it }
         val bundled = getBundled()
-        val osm = cachedOsm
+        val osm = getOsm()
         val merged = when {
             bundled.isEmpty() -> osm
             osm.isEmpty() -> bundled
@@ -137,7 +170,7 @@ class CameraStore(private val context: Context) {
 
     fun getAllCameras(): List<CameraPin> {
         cachedAllMerged?.let { return it }
-        val custom = cachedCustom
+        val custom = getCustom()
         val builtIn = getBuiltInCameras()
         val merged = when {
             custom.isEmpty() -> builtIn
@@ -149,7 +182,7 @@ class CameraStore(private val context: Context) {
     }
 
     fun getStats(): CameraStats {
-        val custom = cachedCustom
+        val custom = getCustom()
         val personal = custom.count { it.id.startsWith("cam_") }
         val imported = (custom.size - personal).coerceAtLeast(0)
         val builtIn = getBuiltInCameras().size
@@ -158,7 +191,7 @@ class CameraStore(private val context: Context) {
             totalActive = total,
             builtInCount = builtIn,
             bundledCount = getBundled().size,
-            osmLiveCount = cachedOsm.size,
+            osmLiveCount = getOsm().size,
             importedCount = imported,
             personalCount = personal
         )
@@ -215,7 +248,7 @@ class CameraStore(private val context: Context) {
             monitorsBeltPhone = monitorsBeltPhone || type == CameraType.SEATBELT_PHONE
         )
         synchronized(fileLock) {
-            val updated = listOf(pin) + cachedCustom
+            val updated = listOf(pin) + getCustom()
             cachedCustom = updated
             clearCameraTombstoneLocked(CloudSyncEngine.cameraDocId(pin))
             invalidateMergedCaches()
@@ -228,7 +261,7 @@ class CameraStore(private val context: Context) {
     fun deleteCustomCamera(id: String): Boolean {
         val removedPin: CameraPin?
         synchronized(fileLock) {
-            val before = cachedCustom
+            val before = getCustom()
             removedPin = before.firstOrNull { it.id == id }
             val after = before.filterNot { it.id == id }
             if (after.size == before.size) return false
@@ -309,7 +342,7 @@ class CameraStore(private val context: Context) {
         }
     }
 
-    fun exportCustomJson(): String = exportCustomCamerasJson(cachedCustom)
+    fun exportCustomJson(): String = exportCustomCamerasJson(getCustom())
 
     fun importCustomJson(json: String): Result<Int> = runCatching {
         val incoming = importCustomCamerasJson(json)
@@ -317,8 +350,9 @@ class CameraStore(private val context: Context) {
             throw IllegalArgumentException("No valid cameras found in JSON file.")
         }
         synchronized(fileLock) {
-            val beforeSize = cachedCustom.size
-            val merged = deduplicateCameras(cachedCustom + incoming, DEDUPE_DISTANCE_M)
+            val existing = getCustom()
+            val beforeSize = existing.size
+            val merged = deduplicateCameras(existing + incoming, DEDUPE_DISTANCE_M)
             cachedCustom = merged
             invalidateMergedCaches()
             persistListLocked(customFile, merged)
@@ -352,7 +386,7 @@ class CameraStore(private val context: Context) {
             )
         }
         synchronized(fileLock) {
-            val existing = cachedCustom
+            val existing = getCustom()
             val beforeSize = existing.size
             val merged = deduplicateCameras(existing + incoming, DEDUPE_DISTANCE_M)
             cachedCustom = merged
