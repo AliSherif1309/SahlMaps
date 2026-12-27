@@ -29,8 +29,8 @@ sealed class LinkResolution {
  */
 object SearchLinkResolver {
 
-    private const val TIMEOUT_MS = 5_000
-    private const val MAX_HOPS = 5
+    private const val TIMEOUT_MS = 7_000
+    private const val MAX_HOPS = 8
     internal const val MAX_HTML_SCAN_CHARS = 262_144
     const val AUTO_ROUTE_FALLBACK_MAX_DIST_M = 50_000.0
     private const val USER_AGENT = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
@@ -42,18 +42,24 @@ object SearchLinkResolver {
     private val BANG_3D4D_REGEX = Regex("""!3d([+-]?\d+(?:\.\d+)?)!4d([+-]?\d+(?:\.\d+)?)""")
     private val AT_COORDS_REGEX = Regex("""@([+-]?\d+(?:\.\d+)?),([+-]?\d+(?:\.\d+)?)""")
     private val QUERY_COORD_REGEX = Regex("""^([+-]?\d+(?:\.\d+)?)\s*,\s*([+-]?\d+(?:\.\d+)?)(?:\s*\((.+)\))?$""")
-    private val EMBEDDED_LAT_LON_REGEX = Regex("""(?<![\d.])([+-]?\d{1,2}\.\d{3,})\s*,\s*([+-]?\d{1,3}\.\d{3,})(?![\d.])""")
+    private val EMBEDDED_LAT_LON_REGEX = Regex("""(?<![\d.])([+-]?\d{1,2}\.\d{3,})\s*[,;]\s*([+-]?\d{1,3}\.\d{3,})(?![\d.])""")
     private val WAZE_TO_LL_REGEX = Regex("""(?:^|ll\.)([+-]?\d+(?:\.\d+)?)\s*,\s*([+-]?\d+(?:\.\d+)?)""", RegexOption.IGNORE_CASE)
     private val WAZE_JSON_LATLNG_REGEX = Regex(""""latLng"\s*:\s*\{\s*"lat"\s*:\s*([+-]?\d+(?:\.\d+)?)\s*,\s*"(?:lng|lon)"\s*:\s*([+-]?\d+(?:\.\d+)?)\s*\}""", RegexOption.IGNORE_CASE)
     private val WAZE_HTML_LL_PARAM_REGEX = Regex("""[?&](?:ll|latlng)=([+-]?\d+(?:\.\d+)?)(?:%2C|,)([+-]?\d+(?:\.\d+)?)""", RegexOption.IGNORE_CASE)
-    private val HTML_CENTER_PARAM_REGEX = Regex("""[?&]center=([+-]?\d+(?:\.\d+)?)(?:%2C|,)([+-]?\d+(?:\.\d+)?)""", RegexOption.IGNORE_CASE)
+    private val HTML_CENTER_PARAM_REGEX = Regex("""[?&](?:center|markers)=[^&"'<>\s]*?([+-]?\d{1,2}\.\d{3,})(?:%2C|,)([+-]?\d{1,3}\.\d{3,})""", RegexOption.IGNORE_CASE)
     private val OG_TITLE_REGEX = Regex("""<meta[^>]+(?:property=["']og:title["']|itemprop=["']name["'])[^>]+content=["']([^"']+)["']""", RegexOption.IGNORE_CASE)
+    private val OG_TITLE_CONTENT_FIRST_REGEX = Regex("""<meta[^>]+content=["']([^"']+)["'][^>]+(?:property=["']og:title["']|itemprop=["']name["'])""", RegexOption.IGNORE_CASE)
+    private val META_REFRESH_URL_REGEX = Regex("""<meta[^>]+http-equiv=["']refresh["'][^>]+content=["'][^"']*url=([^"'\s>]+)["']""", RegexOption.IGNORE_CASE)
+    private val LINK_CANONICAL_REGEX = Regex("""<link[^>]+rel=["']canonical["'][^>]+href=["']([^"']+)["']""", RegexOption.IGNORE_CASE)
     private val ALLOWED_GOOGLE_TLDS = """(?:com|com\.qa|com\.sa|com\.eg|com\.kw|com\.bh|com\.om|com\.jo|com\.lb|ae|qa|sa|eg|co\.uk|de|fr|it|es|nl|be|ch|at|ca|com\.au|co\.jp|co\.in|com\.br|com\.tr)"""
     private val CANONICAL_PLACE_REGEX = Regex("""https?://(?:www\.)?google\.$ALLOWED_GOOGLE_TLDS/maps/place/[^"'<>\s]+""", RegexOption.IGNORE_CASE)
+    private val CONSENT_HOST_REGEX = Regex("""^consent\.google\.$ALLOWED_GOOGLE_TLDS$""", RegexOption.IGNORE_CASE)
     private val PLACE_PATH_REGEX = Regex("""/maps/(?:place|search)/([^/?#]+)""", RegexOption.IGNORE_CASE)
 
     private val SUPPORTED_HOST_PATTERNS = listOf(
         Regex("""^(?:www\.)?maps\.app\.goo\.gl$""", RegexOption.IGNORE_CASE),
+        Regex("""^(?:www\.)?app\.goo\.gl$""", RegexOption.IGNORE_CASE),
+        Regex("""^(?:www\.)?share\.google$""", RegexOption.IGNORE_CASE),
         Regex("""^(?:www\.)?goo\.gl$""", RegexOption.IGNORE_CASE),
         Regex("""^(?:www\.)?maps\.google\.$ALLOWED_GOOGLE_TLDS$""", RegexOption.IGNORE_CASE),
         Regex("""^(?:www\.)?google\.$ALLOWED_GOOGLE_TLDS$""", RegexOption.IGNORE_CASE),
@@ -255,13 +261,18 @@ object SearchLinkResolver {
 
         // Parse structured map URLs BEFORE raw EMBEDDED_LAT_LON_REGEX so Google Maps URLs containing
         // both @viewportLat,viewportLon and !3dpinLat!4dpinLon ALWAYS return the exact pin!
+        val sharedTitleHint = cleanSharedTitle(trimmed).takeIf { it.length >= 2 }
         val mapUrl = extractMapUrl(trimmed)
         if (mapUrl != null) {
             val direct = extractFromUrl(mapUrl)
-            if (direct is LinkResolution.ExactCoordinate) return direct
+            if (direct is LinkResolution.ExactCoordinate) {
+                return if (direct.label.isNullOrBlank() && sharedTitleHint != null) {
+                    direct.copy(label = sharedTitleHint)
+                } else direct
+            }
             // waze:// cannot be HTTP-fetched
             if (mapUrl.startsWith("waze://", ignoreCase = true)) {
-                return direct ?: cleanSharedTitle(trimmed).takeIf { it.length >= 2 }?.let {
+                return direct ?: sharedTitleHint?.let {
                     LinkResolution.FallbackQuery(query = it, sourceUrl = mapUrl)
                 }
             }
@@ -275,26 +286,42 @@ object SearchLinkResolver {
 
             if (outcome != null) {
                 extractFromUrl(outcome.finalUrl)?.let { res ->
-                    if (res is LinkResolution.ExactCoordinate) return res
+                    if (res is LinkResolution.ExactCoordinate) {
+                        return if (res.label.isNullOrBlank() && sharedTitleHint != null) {
+                            res.copy(label = sharedTitleHint)
+                        } else res
+                    }
                     if (outcome.htmlSnippet != null) {
-                        extractFromHtmlSnippet(outcome.htmlSnippet, outcome.finalUrl)?.let { return it }
+                        extractFromHtmlSnippet(outcome.htmlSnippet, outcome.finalUrl)?.let { htmlRes ->
+                            return if (htmlRes is LinkResolution.ExactCoordinate && htmlRes.label.isNullOrBlank() && sharedTitleHint != null) {
+                                htmlRes.copy(label = sharedTitleHint)
+                            } else htmlRes
+                        }
                     }
                     return res
                 }
                 if (outcome.htmlSnippet != null) {
-                    extractFromHtmlSnippet(outcome.htmlSnippet, outcome.finalUrl)?.let { return it }
+                    extractFromHtmlSnippet(outcome.htmlSnippet, outcome.finalUrl)?.let { htmlRes ->
+                        return if (htmlRes is LinkResolution.ExactCoordinate && htmlRes.label.isNullOrBlank() && sharedTitleHint != null) {
+                            htmlRes.copy(label = sharedTitleHint)
+                        } else htmlRes
+                    }
                 }
             }
 
-            return direct ?: cleanSharedTitle(trimmed).takeIf { it.length >= 2 }?.let {
+            return direct ?: sharedTitleHint?.let {
                 LinkResolution.FallbackQuery(query = it, sourceUrl = mapUrl)
             }
         }
 
         // Check embedded raw lat,lon inside plain shared messages (e.g. WhatsApp text without a map URL)
-        EMBEDDED_LAT_LON_REGEX.find(trimmed)?.let { match ->
+        val normalizedForEmbed = SearchCoordinateHelper.normalizeDigitsAndSeparators(trimmed)
+        EMBEDDED_LAT_LON_REGEX.find(normalizedForEmbed)?.let { match ->
             validPoint(match.groupValues[1], match.groupValues[2])?.let { pt ->
-                return LinkResolution.ExactCoordinate(point = pt)
+                val cleanedLabel = cleanSharedTitle(
+                    normalizedForEmbed.replaceRange(match.range, " ")
+                ).takeIf { it.length >= 2 }
+                return LinkResolution.ExactCoordinate(point = pt, label = cleanedLabel)
             }
         }
         return null
@@ -326,8 +353,10 @@ object SearchLinkResolver {
                 if (code in 300..399) {
                     val location = conn.getHeaderField("Location")?.trim().orEmpty()
                     if (location.isEmpty()) return RedirectOutcome(currentUrl)
-                    val nextUrl = runCatching { URL(URL(currentUrl), location).toString() }
+                    val resolvedLocation = runCatching { URL(URL(currentUrl), location).toString() }
                         .getOrDefault(location)
+                    // Bypass Google consent wall (consent.google.*/m?continue=https://www.google.com/maps/...)
+                    val nextUrl = unwrapConsentRedirect(resolvedLocation) ?: resolvedLocation
                     if (!isSafeRedirectTarget(nextUrl)) return RedirectOutcome(currentUrl)
                     currentUrl = nextUrl
                     if (extractFromUrl(currentUrl) is LinkResolution.ExactCoordinate) {
@@ -362,6 +391,15 @@ object SearchLinkResolver {
         return RedirectOutcome(currentUrl)
     }
 
+    internal fun unwrapConsentRedirect(urlString: String): String? {
+        val parsed = runCatching { URL(urlString) }.getOrNull() ?: return null
+        val host = parsed.host?.lowercase(Locale.US).orEmpty()
+        if (!CONSENT_HOST_REGEX.matches(host)) return null
+        val params = parseQueryParams(parsed.query)
+        val target = params["continue"]?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        return target.takeIf { isSafeRedirectTarget(it) }
+    }
+
     internal fun isSafeRedirectTarget(url: String): Boolean {
         val parsed = runCatching { URL(url) }.getOrNull() ?: return false
         val scheme = parsed.protocol?.lowercase(java.util.Locale.US) ?: return false
@@ -372,9 +410,31 @@ object SearchLinkResolver {
     }
 
     internal fun extractFromHtmlSnippet(html: String, sourceUrl: String): LinkResolution? {
-        val unescaped = html.replace("\\u003d", "=").replace("\\u0026", "&").replace("\\/", "/")
-        val metaTitle = OG_TITLE_REGEX.find(unescaped)?.groupValues?.getOrNull(1)
-            ?.let { cleanSharedTitle(it) }?.takeIf { it.length >= 2 }
+        val unescaped = html
+            .replace("\\u003d", "=")
+            .replace("\\u0026", "&")
+            .replace("\\/", "/")
+            .replace("&amp;", "&")
+            .replace("&#39;", "'")
+            .replace("&quot;", "\"")
+            .replace("%252C", "%2C", ignoreCase = true)
+        val rawMetaTitle = OG_TITLE_REGEX.find(unescaped)?.groupValues?.getOrNull(1)
+            ?: OG_TITLE_CONTENT_FIRST_REGEX.find(unescaped)?.groupValues?.getOrNull(1)
+        val metaTitle = rawMetaTitle
+            ?.let { cleanSharedTitle(it) }
+            ?.takeIf { it.length >= 2 && !it.equals("Google Maps", ignoreCase = true) }
+        // 0. Meta refresh or canonical link pointing to a Google Maps URL with coords
+        val metaUrl = META_REFRESH_URL_REGEX.find(unescaped)?.groupValues?.getOrNull(1)
+            ?: LINK_CANONICAL_REGEX.find(unescaped)?.groupValues?.getOrNull(1)
+        if (!metaUrl.isNullOrBlank()) {
+            val unwrapped = unwrapConsentRedirect(metaUrl) ?: metaUrl
+            if (isSupportedMapUrl(unwrapped)) {
+                val res = extractFromUrl(unwrapped)
+                if (res is LinkResolution.ExactCoordinate) {
+                    return res.copy(label = res.label ?: metaTitle, sourceUrl = sourceUrl)
+                }
+            }
+        }
         // 1. Canonical /maps/place/ URL if it carries an exact !3d!4d pin
         CANONICAL_PLACE_REGEX.find(unescaped)?.value?.let { canonical ->
             val res = extractFromUrl(canonical)

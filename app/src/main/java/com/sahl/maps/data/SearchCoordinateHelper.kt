@@ -25,8 +25,19 @@ object SearchCoordinateHelper {
     private val COORD_PATTERN = Regex(
         """^([+-]?\d+(?:\.\d+)?)\s*([,;]\s*|\s+)([+-]?\d+(?:\.\d+)?)$"""
     )
+    private val LABELED_COORD_PREFIX = Regex(
+        """^(?:lat(?:itude)?|loc(?:ation)?|coords?|pin|gps|إحداثيات|الاحداثيات|الموقع|موقع)\s*[:=\-]\s*""",
+        RegexOption.IGNORE_CASE
+    )
+    private val LABELED_LON_TOKEN = Regex(
+        """[,;\s]+(?:lon(?:gitude)?|lng)\s*[:=\-]\s*""",
+        RegexOption.IGNORE_CASE
+    )
+    private val EMBEDDED_DECIMAL_PAIR = Regex(
+        """(?<![\d.])([+-]?\d{1,2}\.\d{3,})\s*[,;]\s*([+-]?\d{1,3}\.\d{3,})(?![\d.])"""
+    )
     private val DMS_COMPONENT_PATTERN = Regex(
-        """([NSEW])?\s*(\d{1,3}(?:\.\d+)?)\s*[°º]\s*(?:(\d{1,2}(?:\.\d+)?)\s*['′’]?\s*(?:(\d{1,2}(?:\.\d+)?)\s*(?:"|″|”|'')?)?)?\s*([NSEW])?""",
+        """([NSEW]|شمال|جنوب|شرق|غرب|[شجقغ])?\s*(\d{1,3}(?:\.\d+)?)\s*[°º]\s*(?:(\d{1,2}(?:\.\d+)?)\s*['′’]?\s*(?:(\d{1,2}(?:\.\d+)?)\s*(?:"|″|”|'')?)?)?\s*([NSEW]|شمال|جنوب|شرق|غرب|[شجقغ])?""",
         RegexOption.IGNORE_CASE
     )
     private val BIDI_CONTROLS = Regex("""[\u200E\u200F\u061C\u202A-\u202E\u2066-\u2069]""")
@@ -75,23 +86,39 @@ object SearchCoordinateHelper {
     private fun parseDecimalCoordinates(raw: String): GeoPoint? {
         var cleaned = normalizeDigitsAndSeparators(raw).trim()
         if (cleaned.isEmpty()) return null
+        // Never treat a URL or geo: URI as bare decimal coordinates
+        if (cleaned.contains("://") || cleaned.startsWith("geo:", ignoreCase = true)) return null
         if (cleaned.startsWith("(") && cleaned.endsWith(")") && cleaned.length >= 2) {
             cleaned = cleaned.substring(1, cleaned.length - 1).trim()
         }
-        val match = COORD_PATTERN.matchEntire(cleaned) ?: return null
-        val latStr = match.groupValues[1]
-        val sep = match.groupValues[2]
-        val lonStr = match.groupValues[3]
+        cleaned = cleaned
+            .replace(LABELED_COORD_PREFIX, "")
+            .replace(LABELED_LON_TOKEN, ", ")
+            .trim()
+        val match = COORD_PATTERN.matchEntire(cleaned)
+        if (match != null) {
+            val latStr = match.groupValues[1]
+            val sep = match.groupValues[2]
+            val lonStr = match.groupValues[3]
 
-        // Reject bare unsigned integer pairs separated only by spaces (e.g., "20 80").
-        val hasCommaOrSemicolon = sep.contains(',') || sep.contains(';')
-        val hasDecimal = latStr.contains('.') || lonStr.contains('.')
-        val hasSign = latStr.startsWith('+') || latStr.startsWith('-') ||
-            lonStr.startsWith('+') || lonStr.startsWith('-')
-        if (!hasCommaOrSemicolon && !hasDecimal && !hasSign) return null
+            // Reject bare unsigned integer pairs separated only by spaces (e.g., "20 80").
+            val hasCommaOrSemicolon = sep.contains(',') || sep.contains(';')
+            val hasDecimal = latStr.contains('.') || lonStr.contains('.')
+            val hasSign = latStr.startsWith('+') || latStr.startsWith('-') ||
+                lonStr.startsWith('+') || lonStr.startsWith('-')
+            if (!hasCommaOrSemicolon && !hasDecimal && !hasSign) return null
 
-        val lat = latStr.toDoubleOrNull() ?: return null
-        val lon = lonStr.toDoubleOrNull() ?: return null
+            val lat = latStr.toDoubleOrNull() ?: return null
+            val lon = lonStr.toDoubleOrNull() ?: return null
+            if (!lat.isFinite() || !lon.isFinite()) return null
+            if (lat !in -90.0..90.0 || lon !in -180.0..180.0) return null
+            return GeoPoint(lat, lon)
+        }
+        // Fallback: multi-line or labeled pasted text containing an explicit high-precision lat,lon pair
+        // (e.g. "Pinned Location\n25.285447, 51.531040" or "25.2854, 51.5310 Doha")
+        val embedded = EMBEDDED_DECIMAL_PAIR.find(cleaned) ?: return null
+        val lat = embedded.groupValues[1].toDoubleOrNull() ?: return null
+        val lon = embedded.groupValues[2].toDoubleOrNull() ?: return null
         if (!lat.isFinite() || !lon.isFinite()) return null
         if (lat !in -90.0..90.0 || lon !in -180.0..180.0) return null
         return GeoPoint(lat, lon)
@@ -161,12 +188,20 @@ object SearchCoordinateHelper {
 
     private data class DmsComponent(val value: Double, val isLat: Boolean)
 
+    private fun normalizeCompassDirection(raw: String): String = when (raw.trim().uppercase(Locale.ROOT)) {
+        "N", "ش", "شمال" -> "N"
+        "S", "ج", "جنوب" -> "S"
+        "E", "ق", "شرق" -> "E"
+        "W", "غ", "غرب" -> "W"
+        else -> ""
+    }
+
     private fun parseDmsMatch(match: MatchResult): DmsComponent? {
-        val prefixDir = match.groupValues[1].uppercase(Locale.ROOT)
+        val prefixDir = normalizeCompassDirection(match.groupValues[1])
         val degStr = match.groupValues[2]
         val minStr = match.groupValues[3]
         val secStr = match.groupValues[4]
-        val suffixDir = match.groupValues[5].uppercase(Locale.ROOT)
+        val suffixDir = normalizeCompassDirection(match.groupValues[5])
 
         val dir = when {
             prefixDir.isNotEmpty() && suffixDir.isNotEmpty() && prefixDir != suffixDir -> return null
@@ -190,11 +225,18 @@ object SearchCoordinateHelper {
     }
 
     fun parsePlusCode(raw: String, referencePoint: GeoPoint? = null): GeoPoint? {
-        val cleaned = raw.trim().uppercase(Locale.ROOT)
-        if (cleaned.isEmpty() || cleaned.contains(' ')) return null
+        val trimmed = normalizeDigitsAndSeparators(raw).trim()
+        if (trimmed.isEmpty()) return null
+        // Google Maps often copies Plus Codes with a trailing city/locality name (e.g. "7HQH7GPJ+5C Doha" or "7GPJ+5C الدوحة")
+        val firstToken = trimmed.split(Regex("""[\s,،]+"""), limit = 2).firstOrNull()?.trim().orEmpty()
+        val cleaned = firstToken.uppercase(Locale.ROOT)
+        if (cleaned.isEmpty()) return null
         val plusIdx = cleaned.indexOf(OLC_SEPARATOR)
         if (plusIdx < 0 || cleaned.indexOf(OLC_SEPARATOR, plusIdx + 1) >= 0) return null
         if (plusIdx > 8 || plusIdx % 2 != 0 || plusIdx < 2) return null
+        // Require at least 4 chars before '+' when trailing locality text is present so ordinary text like "2+2 rooms" never matches
+        val hasTrailingLocality = firstToken.length < trimmed.length
+        if (hasTrailingLocality && plusIdx < 4) return null
 
         val afterPlus = cleaned.substring(plusIdx + 1)
         if (afterPlus.length == 1 || afterPlus.length > 5) return null

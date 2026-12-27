@@ -2702,10 +2702,10 @@ object MapRouteRenderer {
     private fun buildRouteChevronsLayer(): SymbolLayer =
         SymbolLayer(LYR_ROUTE_CHEVRONS, SRC_ROUTE_BASE).withProperties(
             symbolPlacement(Property.SYMBOL_PLACEMENT_LINE),
-            symbolSpacing(80f),
+            symbolSpacing(72f),
             iconImage(IMG_ROUTE_CHEVRON),
-            iconSize(zoomWidthExpr(1.5f, 13 to 0.26f, 15 to 0.34f, 17 to 0.42f, 19 to 0.50f)),
-            iconOpacity(0.72f),
+            iconSize(zoomWidthExpr(1.5f, 13 to 0.28f, 15 to 0.36f, 17 to 0.44f, 19 to 0.52f)),
+            iconOpacity(0.84f),
             iconRotationAlignment(Property.ICON_ROTATION_ALIGNMENT_MAP),
             iconPitchAlignment(Property.ICON_PITCH_ALIGNMENT_MAP),
             iconAllowOverlap(false),
