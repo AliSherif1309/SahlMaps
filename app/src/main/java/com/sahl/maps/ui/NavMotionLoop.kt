@@ -727,8 +727,21 @@ class ChoreographerNavLoop(
             currentAlongM.isFinite() && anchorFixAlongM.isFinite()
         ) {
             val totalLen = geom.totalLengthMeters
-            val predictedTargetAlongM = (anchorFixAlongM + allowedLeadM).coerceIn(0.0, totalLen)
-            val maxCeilingAlongM = minOf(totalLen, anchorFixAlongM + minOf(MAX_PREDICTION_LEAD_M, maxLeadBeforeTurnM))
+            val splineAllowedLeadM = computeSplineAllowedLeadMeters(
+                isActiveNav = isActiveNav,
+                hasArcGlide = true,
+                upcomingManeuver = upcomingManeuver,
+                distanceToNextStepMeters = distanceToNextStepMeters,
+                effectiveVelMps = effectiveVelMps,
+                elapsedSinceFixSec = elapsedSinceFixSec
+            )
+            val splineCeilingM = if (splineAllowedLeadM > maxLeadBeforeTurnM) {
+                MAX_PREDICTION_LEAD_M
+            } else {
+                minOf(MAX_PREDICTION_LEAD_M, maxLeadBeforeTurnM)
+            }
+            val predictedTargetAlongM = (anchorFixAlongM + splineAllowedLeadM).coerceIn(0.0, totalLen)
+            val maxCeilingAlongM = minOf(totalLen, anchorFixAlongM + splineCeilingM)
             val posErrorM = predictedTargetAlongM - currentAlongM
 
             currentAlongM = when {
@@ -1150,7 +1163,7 @@ class ChoreographerNavLoop(
         internal const val HARD_TELEPORT_SNAP_M = 120.0
         internal const val BACKWARD_CRAWL_HOLD_M = 10.0
         internal const val MAX_FIX_AGE_COMP_NS = 600_000_000L
-        internal const val CAMERA_TARGET_SMOOTH_TAU_SEC = 0.14
+        internal const val CAMERA_TARGET_SMOOTH_TAU_SEC = 0.09
         internal const val CAMERA_TARGET_TELEPORT_M = 40.0
         internal const val LOW_SPEED_CRAWL_MPS = 0.4f
 
@@ -1182,6 +1195,41 @@ class ChoreographerNavLoop(
                 return Double.POSITIVE_INFINITY
             }
             return (distanceToNextStepMeters.toDouble() - TURN_OVERSHOOT_STOP_MARGIN_M).coerceAtLeast(0.0)
+        }
+
+        /**
+         * For on-route spline arc glide (`isActiveNav && hasArcGlide`), keeps tight roundabout
+         * and U-turn ceilings intact while preventing normal LEFT/RIGHT turns inside the 15m
+         * pre-turn zone from stalling at `0m` — the vehicle is already snapped onto the smoothed
+         * Chaikin corner polyline and glides smoothly around it.
+         */
+        internal fun computeSplineAllowedLeadMeters(
+            isActiveNav: Boolean,
+            hasArcGlide: Boolean,
+            upcomingManeuver: ManeuverKind?,
+            distanceToNextStepMeters: Int,
+            effectiveVelMps: Double,
+            elapsedSinceFixSec: Double
+        ): Double {
+            val baseLeadM = (effectiveVelMps * elapsedSinceFixSec).coerceIn(0.0, MAX_PREDICTION_LEAD_M)
+            val ceilingM = computeTurnOvershootCeilingMeters(
+                isActiveNav = isActiveNav,
+                upcomingManeuver = upcomingManeuver,
+                distanceToNextStepMeters = distanceToNextStepMeters
+            )
+            if (!isActiveNav || !hasArcGlide) return minOf(baseLeadM, ceilingM)
+            val inTightSpecialManeuver =
+                (upcomingManeuver == ManeuverKind.ROUNDABOUT && distanceToNextStepMeters in 0..65) ||
+                    (upcomingManeuver == ManeuverKind.UTURN && distanceToNextStepMeters in 0..70)
+            if (inTightSpecialManeuver) return minOf(baseLeadM, ceilingM)
+            val isNormalTurn = upcomingManeuver != null &&
+                upcomingManeuver != ManeuverKind.STRAIGHT &&
+                upcomingManeuver != ManeuverKind.DEPART
+            return if (isNormalTurn && distanceToNextStepMeters in 0..TURN_OVERSHOOT_STOP_MARGIN_M.toInt()) {
+                baseLeadM
+            } else {
+                minOf(baseLeadM, ceilingM)
+            }
         }
 
         internal fun routeGeometrySignature(points: List<GeoPoint>): String {

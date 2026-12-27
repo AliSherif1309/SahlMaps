@@ -484,16 +484,44 @@ class NavigationEngine(
 
         simulationJob = computeScope.launch {
             val pts = route.points
+            val cumDist = DoubleArray(pts.size)
+            for (i in 1 until pts.size) {
+                cumDist[i] = cumDist[i - 1] + GeoMath.distanceMeters(pts[i - 1], pts[i])
+            }
             var segIdx = _state.value.traversedPointIndex.coerceIn(0, pts.lastIndex - 1)
             var segOffsetM = 0.0
+            var currentSimSpeedKmh = -1f
             val tickMs = 400L
 
             while (isActive && _state.value.mode == NavMode.NAVIGATING && segIdx < pts.lastIndex) {
                 val limitKmh = route.speedLimitSections
                     .firstOrNull { segIdx in it.startPointIndex..it.endPointIndex }
                     ?.maxSpeedKmh ?: 70
-                val simSpeedKmh = limitKmh.coerceIn(45, 95)
-                val speedMps = simSpeedKmh / 3.6f
+                val cruiseSpeedKmh = limitKmh.coerceIn(45, 95)
+                val approxAlongM = cumDist[segIdx] + segOffsetM
+                val nextTurnStep = route.steps.firstOrNull {
+                    it.routeOffsetMeters > approxAlongM - 5.0 &&
+                        it.maneuver != ManeuverKind.STRAIGHT &&
+                        it.maneuver != ManeuverKind.DEPART &&
+                        it.maneuver != ManeuverKind.ARRIVE
+                }
+                val distToNextTurnM = if (nextTurnStep != null) {
+                    (nextTurnStep.routeOffsetMeters - approxAlongM).toInt().coerceAtLeast(0)
+                } else {
+                    Int.MAX_VALUE
+                }
+                val targetSpeedKmh = computeSimulatedSpeedKmh(
+                    baseCruiseKmh = cruiseSpeedKmh,
+                    distanceToNextTurnMeters = distToNextTurnM,
+                    upcomingManeuver = nextTurnStep?.maneuver
+                )
+                currentSimSpeedKmh = if (currentSimSpeedKmh < 0f) {
+                    targetSpeedKmh
+                } else {
+                    val delta = (targetSpeedKmh - currentSimSpeedKmh).coerceIn(-4.5f, 3.5f)
+                    (currentSimSpeedKmh + delta).coerceIn(SIM_TURN_CORNER_SPEED_KMH, cruiseSpeedKmh.toFloat())
+                }
+                val speedMps = currentSimSpeedKmh / 3.6f
                 val stepM = speedMps * (tickMs / 1000.0)
 
                 segOffsetM += stepM
@@ -3375,6 +3403,33 @@ class NavigationEngine(
             }
             if (distOffRouteMeters <= IMMEDIATE_OFF_ROUTE_DIST_M) return false
             return abs(GeoMath.shortestAngleDelta(bearingDeg, segBearingDeg)) > IMMEDIATE_OFF_ROUTE_HEADING_DEG
+        }
+
+        internal const val SIM_TURN_DECEL_START_M = 60
+        internal const val SIM_TURN_CORNER_HOLD_M = 15
+        internal const val SIM_TURN_CORNER_SPEED_KMH = 30f
+
+        /**
+         * Smoothly slows simulated driving speed when approaching a non-straight turn within
+         * [SIM_TURN_DECEL_START_M] so 90° residential corners glide realistically instead of
+         * hitting them at full cruise speed.
+         */
+        internal fun computeSimulatedSpeedKmh(
+            baseCruiseKmh: Int,
+            distanceToNextTurnMeters: Int,
+            upcomingManeuver: ManeuverKind?
+        ): Float {
+            val cruise = baseCruiseKmh.coerceAtLeast(SIM_TURN_CORNER_SPEED_KMH.toInt()).toFloat()
+            val isTurn = upcomingManeuver != null &&
+                upcomingManeuver != ManeuverKind.STRAIGHT &&
+                upcomingManeuver != ManeuverKind.DEPART &&
+                upcomingManeuver != ManeuverKind.ARRIVE
+            if (!isTurn || distanceToNextTurnMeters !in 0..SIM_TURN_DECEL_START_M) return cruise
+            if (distanceToNextTurnMeters <= SIM_TURN_CORNER_HOLD_M) return SIM_TURN_CORNER_SPEED_KMH
+            val frac = ((distanceToNextTurnMeters - SIM_TURN_CORNER_HOLD_M).toFloat() /
+                (SIM_TURN_DECEL_START_M - SIM_TURN_CORNER_HOLD_M).toFloat()).coerceIn(0f, 1f)
+            val smooth = frac * frac * (3f - 2f * frac)
+            return SIM_TURN_CORNER_SPEED_KMH + (cruise - SIM_TURN_CORNER_SPEED_KMH) * smooth
         }
 
         /**
