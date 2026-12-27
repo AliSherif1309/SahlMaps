@@ -123,6 +123,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
     private var searchSkeletonAnimator: ValueAnimator? = null
     private var searchRequestSeq = 0L
     private var currentExactCoordPlace: PlaceResult? = null
+    private val doubleBackGuard = DoubleBackGuard()
     private val federatedSearch by lazy {
         FederatedSearchEngine.create(this, TomTomClient(), app.savedPlaces)
     }
@@ -491,6 +492,9 @@ class MainActivity : AppCompatActivity(), LocationListener {
     private lateinit var btnSearchBluePlate: MaterialCardView
     private lateinit var ivSearchBluePlateIcon: ImageView
     private lateinit var tvSearchBluePlateLabel: TextView
+    private lateinit var btnSearchPasteLocation: MaterialCardView
+    private lateinit var ivSearchPasteLocationIcon: ImageView
+    private lateinit var tvSearchPasteLocationLabel: TextView
     private lateinit var tvSearchOverlayHint: TextView
     private lateinit var searchOverlayRecentsHeader: View
     private lateinit var searchOverlayQuickChipsRow: View
@@ -568,6 +572,15 @@ class MainActivity : AppCompatActivity(), LocationListener {
                     exploreSheetBehavior?.state == BottomSheetBehavior.STATE_EXPANDED ||
                         exploreSheetBehavior?.state == BottomSheetBehavior.STATE_HALF_EXPANDED -> {
                         exploreSheetBehavior?.state = BottomSheetBehavior.STATE_COLLAPSED
+                    }
+                    app.navEngine.state.value.mode == NavMode.NAVIGATING -> {
+                        if (doubleBackGuard.allowExit(System.currentTimeMillis())) {
+                            isEnabled = false
+                            onBackPressedDispatcher.onBackPressed()
+                            isEnabled = true
+                        } else {
+                            Toast.makeText(this@MainActivity, R.string.nav_back_again_to_exit, Toast.LENGTH_SHORT).show()
+                        }
                     }
                     else -> {
                         isEnabled = false
@@ -766,6 +779,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
             val dest = app.navEngine.state.value.route?.destination ?: return@setOnClickListener
             app.savedPlaces.saveOrUpdateFavorite(dest)
             btnArrivedSave.isEnabled = false
+            btnArrivedSave.setText(R.string.place_details_saved)
             Toast.makeText(this, R.string.arrived_saved_toast, Toast.LENGTH_SHORT).show()
         }
         btnArrivedWalk.setOnClickListener {
@@ -844,6 +858,9 @@ class MainActivity : AppCompatActivity(), LocationListener {
         btnSearchBluePlate = findViewById(R.id.btnSearchBluePlate)
         ivSearchBluePlateIcon = findViewById(R.id.ivSearchBluePlateIcon)
         tvSearchBluePlateLabel = findViewById(R.id.tvSearchBluePlateLabel)
+        btnSearchPasteLocation = findViewById(R.id.btnSearchPasteLocation)
+        ivSearchPasteLocationIcon = findViewById(R.id.ivSearchPasteLocationIcon)
+        tvSearchPasteLocationLabel = findViewById(R.id.tvSearchPasteLocationLabel)
         tvSearchOverlayHint = findViewById(R.id.tvSearchOverlayHint)
         searchOverlayRecentsHeader = findViewById(R.id.searchOverlayRecentsHeader)
         searchOverlayQuickChipsRow = findViewById(R.id.searchOverlayQuickChipsRow)
@@ -1168,6 +1185,10 @@ class MainActivity : AppCompatActivity(), LocationListener {
         btnSearchBluePlate.strokeColor = pal.hairline
         ivSearchBluePlateIcon.imageTintList = ColorStateList.valueOf(if (isDark) pal.gold else pal.emerald)
         tvSearchBluePlateLabel.setTextColor(pal.textPrimary)
+        btnSearchPasteLocation.setCardBackgroundColor(pal.chipBg)
+        btnSearchPasteLocation.strokeColor = if (isDark) pal.gold else pal.emerald
+        ivSearchPasteLocationIcon.imageTintList = ColorStateList.valueOf(if (isDark) pal.gold else pal.emerald)
+        tvSearchPasteLocationLabel.setTextColor(pal.textPrimary)
         tvSearchOverlayRecentsTitle.setTextColor(pal.textPrimary)
         btnClearAllRecents.setTextColor(pal.textSecondary)
 
@@ -1673,6 +1694,30 @@ class MainActivity : AppCompatActivity(), LocationListener {
                 showTurnListSheet()
             }
         }
+        maneuverBannerCard.setOnLongClickListener {
+            it.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+            ivManeuverIcon.animate().cancel()
+            ivManeuverIcon.animate()
+                .scaleX(1.12f)
+                .scaleY(1.12f)
+                .setDuration(120L)
+                .withEndAction {
+                    ivManeuverIcon.animate().scaleX(1f).scaleY(1f).setDuration(120L).start()
+                }
+                .start()
+            val repeated = app.navEngine.repeatCurrentInstruction()
+            val toastRes = if (repeated) {
+                R.string.nav_repeating_instruction
+            } else if (app.navEngine.state.value.voiceMode == MapsPrefs.VoiceMode.MUTED) {
+                R.string.voice_mode_muted
+            } else {
+                null
+            }
+            if (toastRes != null) {
+                Toast.makeText(this, toastRes, Toast.LENGTH_SHORT).show()
+            }
+            true
+        }
 
         // Tappable Prayer-Aware ETA pill immediately opens Mosques along the active route
         prayerEtaPillCard.setOnClickListener {
@@ -1742,14 +1787,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
 
         chipMyCar.setOnClickListener {
             val parked = app.savedPlaces.parkedCar ?: return@setOnClickListener
-            app.navEngine.previewRouteTo(
-                PlaceResult(
-                    id = "parked_car",
-                    name = getString(R.string.chip_my_car),
-                    address = parked.address,
-                    point = parked.point
-                )
-            )
+            showParkingSheet(parked)
         }
         chipMyCar.setOnLongClickListener {
             it.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
@@ -1813,36 +1851,32 @@ class MainActivity : AppCompatActivity(), LocationListener {
         chipPreviewAvoidFerries.isChecked = app.prefs.avoidFerries
         chipPreviewAvoidUnpaved.isChecked = app.prefs.avoidUnpaved
         chipPreviewAvoidTolls.setOnCheckedChangeListener { _, checked ->
-            val pal = palette()
-            chipPreviewAvoidTolls.chipStrokeColor = ColorStateList.valueOf(if (checked) pal.gold else pal.hairline)
             if (app.prefs.avoidTolls != checked) {
                 app.prefs.avoidTolls = checked
                 app.navEngine.recalculatePreviewIfActive()
             }
+            syncPreviewAvoidChips()
         }
         chipPreviewAvoidHighways.setOnCheckedChangeListener { _, checked ->
-            val pal = palette()
-            chipPreviewAvoidHighways.chipStrokeColor = ColorStateList.valueOf(if (checked) pal.gold else pal.hairline)
             if (app.prefs.avoidHighways != checked) {
                 app.prefs.avoidHighways = checked
                 app.navEngine.recalculatePreviewIfActive()
             }
+            syncPreviewAvoidChips()
         }
         chipPreviewAvoidFerries.setOnCheckedChangeListener { _, checked ->
-            val pal = palette()
-            chipPreviewAvoidFerries.chipStrokeColor = ColorStateList.valueOf(if (checked) pal.gold else pal.hairline)
             if (app.prefs.avoidFerries != checked) {
                 app.prefs.avoidFerries = checked
                 app.navEngine.recalculatePreviewIfActive()
             }
+            syncPreviewAvoidChips()
         }
         chipPreviewAvoidUnpaved.setOnCheckedChangeListener { _, checked ->
-            val pal = palette()
-            chipPreviewAvoidUnpaved.chipStrokeColor = ColorStateList.valueOf(if (checked) pal.gold else pal.hairline)
             if (app.prefs.avoidUnpaved != checked) {
                 app.prefs.avoidUnpaved = checked
                 app.navEngine.recalculatePreviewIfActive()
             }
+            syncPreviewAvoidChips()
         }
         chipPreviewStops.setOnClickListener {
             it.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
@@ -1885,6 +1919,23 @@ class MainActivity : AppCompatActivity(), LocationListener {
         btnMapLayers.setOnClickListener {
             it.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
             showMapLayersSheet()
+        }
+        btnMapLayers.setOnLongClickListener {
+            it.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+            val nextMode = nextMapThemeMode(app.prefs.mapThemeMode)
+            app.prefs.mapThemeMode = nextMode
+            applyMapStyle(force = true)
+            val labelRes = when (nextMode) {
+                MapsPrefs.MapThemeMode.AUTO -> R.string.theme_auto
+                MapsPrefs.MapThemeMode.DAY -> R.string.theme_day_short
+                MapsPrefs.MapThemeMode.NIGHT -> R.string.theme_night_short
+            }
+            Toast.makeText(
+                this,
+                getString(R.string.theme_changed_fmt, getString(labelRes)),
+                Toast.LENGTH_SHORT
+            ).show()
+            true
         }
 
         btnTraffic.setOnClickListener {
@@ -1948,6 +1999,22 @@ class MainActivity : AppCompatActivity(), LocationListener {
             recenterActiveCamera()
         }
         fabRecenter.setOnClickListener(recenterAction)
+        fabRecenter.setOnLongClickListener {
+            it.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+            val st = app.navEngine.state.value
+            if (!st.hasLocationFix) {
+                Toast.makeText(this, R.string.location_unavailable_toast, Toast.LENGTH_SHORT).show()
+                return@setOnLongClickListener true
+            }
+            val pt = st.displayLocation
+            val coordsUrl = "https://maps.google.com/?q=${String.format(Locale.US, "%.6f,%.6f", pt.lat, pt.lon)}"
+            val shareText = getString(R.string.share_my_location_fmt, coordsUrl)
+            startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_TEXT, shareText)
+            }, getString(R.string.share_my_location_title)))
+            true
+        }
         btnRecenterPill.setOnClickListener(recenterAction)
 
         btnReportHazard.setOnClickListener {
@@ -2034,19 +2101,6 @@ class MainActivity : AppCompatActivity(), LocationListener {
                 NavMode.EXPLORE -> Unit
             }
         }
-
-        listOf(
-            fabCompass,
-            btnMapLayers,
-            btnTraffic,
-            btnVoice,
-            btnAddStop,
-            btnOverview,
-            btnReportHazard,
-            btnMarkSpeedBump,
-            fabRecenter,
-            btnStartOrEnd
-        ).forEach { it.attachSahlPressSpring() }
     }
 
     private fun triggerNavCameraSwoop(
@@ -2228,6 +2282,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
         btnSearchOverlayVoice.setOnClickListener { launchVoiceSearch() }
         btnSearchBluePlate.attachSahlPressSpring()
         btnSearchBluePlate.setOnClickListener { showBluePlateDialog() }
+        btnSearchPasteLocation.attachSahlPressSpring()
         btnSearchOverlayClear.setOnClickListener {
             searchJob?.cancel()
             resolvePlaceJob?.cancel()
@@ -2241,10 +2296,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
         }
         btnClearAllRecents.setOnClickListener {
             it.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
-            app.savedPlaces.clearHistory()
-            Toast.makeText(this, R.string.history_cleared, Toast.LENGTH_SHORT).show()
-            refreshOverlayRecents()
-            refreshRecents()
+            confirmAndClearHistory()
         }
         searchOverlayInput.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
@@ -2252,6 +2304,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
             override fun afterTextChanged(s: Editable?) {
                 val q = s?.toString().orEmpty()
                 btnSearchOverlayClear.visibility = if (q.isNotEmpty()) View.VISIBLE else View.GONE
+                searchOverlayQuickChipsRow.visibility = if (q.isBlank()) View.VISIBLE else View.GONE
                 searchJob?.cancel()
                 val bias = currentSearchBiasPoint()
                 val exactPoint = SearchCoordinateHelper.parseCoordinates(q, bias)
@@ -2316,6 +2369,52 @@ class MainActivity : AppCompatActivity(), LocationListener {
         }
     }
 
+    private fun confirmAndClearHistory() {
+        ArabicDialogBuilder(this)
+            .setTitle(R.string.clear_history_confirm_title)
+            .setMessage(R.string.clear_history_confirm_msg)
+            .setPositiveButton(R.string.clear_history_short) { _, _ ->
+                app.savedPlaces.clearHistory()
+                Toast.makeText(this, R.string.history_cleared, Toast.LENGTH_SHORT).show()
+                refreshRecents()
+                if (searchOverlay.visibility == View.VISIBLE) refreshOverlayRecents()
+            }
+            .setNegativeButton(R.string.cancel, null)
+            .show()
+    }
+
+    private fun refreshClipboardPastePill() {
+        val clipText = runCatching {
+            val cm = getSystemService(ClipboardManager::class.java)
+            if (cm?.hasPrimaryClip() == true) {
+                cm.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString()
+            } else {
+                null
+            }
+        }.getOrNull()
+        val detected = ClipboardLocationDetector.detect(clipText, currentSearchBiasPoint())
+        if (detected == null) {
+            btnSearchPasteLocation.visibility = View.GONE
+            btnSearchPasteLocation.setOnClickListener(null)
+            return
+        }
+        val labelRes = when (detected.kind) {
+            ClipboardLocationDetector.Kind.MAP_LINK -> R.string.search_paste_link
+            ClipboardLocationDetector.Kind.COORDINATES -> R.string.search_paste_coords
+            ClipboardLocationDetector.Kind.BLUE_PLATE -> R.string.search_paste_blue_plate
+        }
+        tvSearchPasteLocationLabel.setText(labelRes)
+        ivSearchPasteLocationIcon.contentDescription = getString(labelRes)
+        btnSearchPasteLocation.visibility = View.VISIBLE
+        btnSearchPasteLocation.setOnClickListener {
+            it.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+            searchOverlayInput.setText(detected.text)
+            searchOverlayInput.setSelection(detected.text.length)
+            btnSearchPasteLocation.visibility = View.GONE
+            runOverlaySearch(detected.text, showErrorToast = true)
+        }
+    }
+
     private fun openSearchOverlay(mode: SearchOverlayMode) {
         searchJob?.cancel()
         resolvePlaceJob?.cancel()
@@ -2337,6 +2436,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
         searchOverlayInput.setText("")
         searchOverlayResultsList.removeAllViews()
         searchOverlayResultsList.visibility = View.GONE
+        refreshClipboardPastePill()
         refreshOverlayRecents()
 
         searchOverlay.alpha = 0f
@@ -2876,10 +2976,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
                             attachSahlPressSpring()
                             setOnClickListener {
                                 it.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
-                                app.savedPlaces.clearHistory()
-                                Toast.makeText(this@MainActivity, R.string.history_cleared, Toast.LENGTH_SHORT).show()
-                                refreshRecents()
-                                if (searchOverlay.visibility == View.VISIBLE) refreshOverlayRecents()
+                                confirmAndClearHistory()
                             }
                         })
                     }
@@ -2896,6 +2993,14 @@ class MainActivity : AppCompatActivity(), LocationListener {
                             app.savedPlaces.removeRecent(place)
                             refreshRecents()
                             if (searchOverlay.visibility == View.VISIBLE) refreshOverlayRecents()
+                            Snackbar.make(rootContainer, R.string.qol_recent_removed, Snackbar.LENGTH_LONG)
+                                .setAction(R.string.qol_undo) {
+                                    app.savedPlaces.addRecent(place)
+                                    refreshRecents()
+                                    if (searchOverlay.visibility == View.VISIBLE) refreshOverlayRecents()
+                                }
+                                .apply { if (!inOverlay) snackbarAnchor()?.let { anchor -> setAnchorView(anchor) } }
+                                .show()
                         },
                         timestampLabel = formatRelativeTimestamp(place.lastVisitedAt),
                         onSaveToggle = {
@@ -5086,7 +5191,10 @@ class MainActivity : AppCompatActivity(), LocationListener {
             }
             tvArrivedStats.text = statsParts.joinToString(" · ")
             tvArrivedStats.visibility = if (statsParts.isNotEmpty()) View.VISIBLE else View.GONE
-            btnArrivedSave.isEnabled = true
+            val destPlace = st.route?.destination
+            val alreadySaved = destPlace != null && app.savedPlaces.isFavorite(destPlace)
+            btnArrivedSave.isEnabled = !alreadySaved
+            btnArrivedSave.setText(if (alreadySaved) R.string.place_details_saved else R.string.arrived_save_favorite)
             val sideCue = st.arrivalSideCue
             if (!sideCue.isNullOrBlank()) {
                 tvArrivedSideCue.text = sideCue

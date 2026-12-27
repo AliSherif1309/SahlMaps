@@ -82,6 +82,36 @@ class NavigationEngine(
         speakSafely(text, VoiceGuidance.Priority.HIGH)
     }
 
+    /**
+     * Repeats the current turn instruction at high priority on user request
+     * (e.g., long-pressing the maneuver banner). Returns false if not actively
+     * navigating, there is no current step, or voice is muted.
+     */
+    fun repeatCurrentInstruction(): Boolean {
+        val st = _state.value
+        if (st.mode != NavMode.NAVIGATING) return false
+        if (st.voiceMode == MapsPrefs.VoiceMode.MUTED) return false
+        val step = st.currentStep ?: return false
+        val isArabic = isArabicLocale()
+        val distanceMeters = st.distanceToNextStepMeters
+        val rounded = roundVoiceDistance(distanceMeters)
+        val spokenStep = formatSpokenStep(step, isArabic).trim()
+        val tier = when {
+            distanceMeters < IMMEDIATE_VOICE_DISTANCE_M -> TIER_NOW_M
+            rounded >= 1000 -> TIER_FAR_M
+            else -> TIER_500_M
+        }
+        val prompt = formatTurnPrompt(
+            tier = tier,
+            distanceMeters = distanceMeters,
+            spokenStep = spokenStep,
+            isArabic = isArabic
+        ).ifBlank { com.sahl.maps.ui.Formatters.formatStepInstruction(appContext, step) }
+        if (prompt.isBlank()) return false
+        speakSafely(prompt, VoiceGuidance.Priority.HIGH)
+        return true
+    }
+
     private val _state = MutableStateFlow(
         NavState(
             voiceMuted = prefs.voiceMode == MapsPrefs.VoiceMode.MUTED,
