@@ -123,6 +123,8 @@ class MainActivity : AppCompatActivity(), LocationListener {
     private var searchSkeletonAnimator: ValueAnimator? = null
     private var searchRequestSeq = 0L
     private var currentExactCoordPlace: PlaceResult? = null
+    private var suppressNextSearchTextChange = false
+    private var lastHapticCameraId: String? = null
     private val doubleBackGuard = DoubleBackGuard()
     private val federatedSearch by lazy {
         FederatedSearchEngine.create(this, TomTomClient(), app.savedPlaces)
@@ -248,7 +250,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
     private var lastCameraRouteId: Long = -1L
 
     private val navFrameLoop = ChoreographerNavLoop(
-        minFrameIntervalMs = NavFrameThrottlePolicy.PHONE_CRUISE_FRAME_INTERVAL_MS,
+        minFrameIntervalMs = NavFrameThrottlePolicy.PHONE_MIN_FRAME_INTERVAL_MS,
         cameraTargetProvider = phoneCameraController
     ) { frame ->
         if (isFinishing || isDestroyed) return@ChoreographerNavLoop
@@ -469,6 +471,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
     private var hasAutoPannedToFirstFix = false
     private var lastRenderedLanes: List<LaneHint>? = null
     private lateinit var cameraAlertCard: MaterialCardView
+    private lateinit var ivCameraAlertIcon: ImageView
     private lateinit var tvCameraAlertTitle: TextView
     private lateinit var tvCameraAlertDist: TextView
     private lateinit var tvCameraAlertSpeedBadge: TextView
@@ -635,6 +638,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        setIntent(intent)
         handleIncomingIntent(intent)
         handleJumpIntent(intent)
     }
@@ -726,6 +730,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
         prayerEtaPillCard = findViewById(R.id.prayerEtaPillCard)
         mosqueOnRouteCard = findViewById(R.id.mosqueOnRouteCard)
         cameraAlertCard = findViewById(R.id.cameraAlertCard)
+        ivCameraAlertIcon = findViewById(R.id.ivCameraAlertIcon)
         tvCameraAlertTitle = findViewById(R.id.tvCameraAlertTitle)
         tvCameraAlertDist = findViewById(R.id.tvCameraAlertDist)
         tvCameraAlertSpeedBadge = findViewById(R.id.tvCameraAlertSpeedBadge)
@@ -2305,6 +2310,10 @@ class MainActivity : AppCompatActivity(), LocationListener {
                 val q = s?.toString().orEmpty()
                 btnSearchOverlayClear.visibility = if (q.isNotEmpty()) View.VISIBLE else View.GONE
                 searchOverlayQuickChipsRow.visibility = if (q.isBlank()) View.VISIBLE else View.GONE
+                if (suppressNextSearchTextChange) {
+                    suppressNextSearchTextChange = false
+                    return
+                }
                 searchJob?.cancel()
                 val bias = currentSearchBiasPoint()
                 val exactPoint = SearchCoordinateHelper.parseCoordinates(q, bias)
@@ -2334,7 +2343,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
                     return
                 }
                 searchJob = lifecycleScope.launch {
-                    delay(280L)
+                    delay(if (isLink) 120L else 280L)
                     runOverlaySearch(q, showErrorToast = false)
                 }
             }
@@ -2362,6 +2371,11 @@ class MainActivity : AppCompatActivity(), LocationListener {
                 }
                 closeSearchOverlay()
                 handleOverlayPlaceSelected(chosen)
+                return@setOnEditorActionListener true
+            }
+            if (SearchLinkResolver.looksLikeMapLink(query)) {
+                closeSearchOverlay()
+                resolveAndOpenSharedLocation(query)
                 return@setOnEditorActionListener true
             }
             runOverlaySearch(query, showErrorToast = true)
@@ -2408,9 +2422,16 @@ class MainActivity : AppCompatActivity(), LocationListener {
         btnSearchPasteLocation.visibility = View.VISIBLE
         btnSearchPasteLocation.setOnClickListener {
             it.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+            btnSearchPasteLocation.visibility = View.GONE
+            if (detected.kind == ClipboardLocationDetector.Kind.MAP_LINK && searchOverlayMode == SearchOverlayMode.NAVIGATE) {
+                closeSearchOverlay()
+                resolveAndOpenSharedLocation(detected.text)
+                return@setOnClickListener
+            }
+            searchJob?.cancel()
+            suppressNextSearchTextChange = true
             searchOverlayInput.setText(detected.text)
             searchOverlayInput.setSelection(detected.text.length)
-            btnSearchPasteLocation.visibility = View.GONE
             runOverlaySearch(detected.text, showErrorToast = true)
         }
     }
@@ -2541,7 +2562,12 @@ class MainActivity : AppCompatActivity(), LocationListener {
         }
 
         searchOverlayProgress.visibility = if (ctx.isOnline) View.VISIBLE else View.GONE
-        if (ctx.isOnline) showOverlayLoadingSkeleton()
+        // Keep an already-rendered exact coordinate card visible while area reverse-geocoding runs
+        // instead of wiping it with a loading skeleton.
+        if (ctx.isOnline && exactPoint == null) showOverlayLoadingSkeleton()
+        if (exactPoint != null && currentExactCoordPlace != null) {
+            showOverlayResults(listOf(currentExactCoordPlace!!), showEmptyToast = false)
+        }
         lifecycleScope.launch {
             val finalUpdate = federatedSearch.search(query, ctx) { partial ->
                 if (reqSeq != searchRequestSeq) return@search
@@ -5099,7 +5125,14 @@ class MainActivity : AppCompatActivity(), LocationListener {
         // Update phone Upcoming Camera alert banner (visible during both active nav & free-drive)
         if (showCameraAlert && !inPip) {
             val steppedCamDist = com.sahl.maps.nav.CameraAlertEngine.stepDistanceMeters(camDist!!)
-            tvCameraAlertTitle.text = app.navEngine.cameraTypeLabel(cam!!.type)
+            ivCameraAlertIcon.setImageResource(
+                when (cam!!.type) {
+                    com.sahl.maps.data.CameraType.RED_LIGHT -> R.drawable.ic_camera_red_light
+                    com.sahl.maps.data.CameraType.SEATBELT_PHONE -> R.drawable.ic_camera_seatbelt
+                    else -> R.drawable.ic_speed_camera
+                }
+            )
+            tvCameraAlertTitle.text = app.navEngine.cameraTypeLabel(cam.type)
             tvCameraAlertDist.text = Formatters.formatDistance(this, steppedCamDist)
             val verifiedLimit = com.sahl.maps.data.CameraStore.verifiedSpeedLimitKmh(cam)
             if (verifiedLimit != null) {
@@ -5108,17 +5141,27 @@ class MainActivity : AppCompatActivity(), LocationListener {
             } else {
                 tvCameraAlertSpeedBadge.visibility = View.GONE
             }
-            val approachProgress = (600 - camDist.coerceIn(0, 600))
-            cameraApproachProgress.progress = approachProgress
+            val leadRangeM = com.sahl.maps.nav.CameraAlertEngine
+                .leadDistanceMetersForSpeed(st.speedKmh.toFloat())
+                .toInt()
+                .coerceAtLeast(300)
+            cameraApproachProgress.max = leadRangeM
+            cameraApproachProgress.progress = (leadRangeM - camDist.coerceIn(0, leadRangeM))
             val overCamLimit = verifiedLimit != null && st.speedKmh > verifiedLimit
             cameraApproachProgress.progressTintList = ColorStateList.valueOf(
                 if (overCamLimit) 0xFFEF4444.toInt() else pal.gold
             )
+            if (cam.id != lastHapticCameraId) {
+                lastHapticCameraId = cam.id
+                cameraAlertCard.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+            }
             HudCraftAnimator.setAlertBannerVisible(cameraAlertCard, visible = true, slideOffsetPx = alertSlidePx)
             cameraAlertPulseController?.setPulsing(
-                HudCraftAnimator.shouldPulseCameraAlert(camDist, speedAlert)
+                HudCraftAnimator.shouldPulseCameraAlert(camDist, speedAlert) ||
+                    (overCamLimit && camDist < HudCraftAnimator.CAMERA_PULSE_DISTANCE_METERS)
             )
         } else {
+            lastHapticCameraId = null
             tvCameraAlertSpeedBadge.visibility = View.GONE
             cameraApproachProgress.progress = 0
             cameraAlertPulseController?.setPulsing(false)
@@ -5413,6 +5456,19 @@ class MainActivity : AppCompatActivity(), LocationListener {
             val exitBadgeText = roundaboutBadgeText ?: if (!st.isRerouting && st.mode != NavMode.ARRIVED) {
                 com.sahl.maps.nav.HighwayExitHelper.formatPhoneBadge(displayStep, isAr)
             } else null
+            val roadShieldText = if (exitBadgeText.isNullOrBlank() && !st.isRerouting && st.mode != NavMode.ARRIVED) {
+                com.sahl.maps.nav.HighwayExitHelper.formatRoadShield(displayStep)
+            } else null
+            val signpostTextForRow = if (roundaboutBadgeText != null || st.isRerouting || st.mode == NavMode.ARRIVED) {
+                ""
+            } else {
+                com.sahl.maps.nav.HighwayExitHelper.resolveStepExitSignpost(displayStep)
+            }
+            val showSignpostWithoutExit = exitBadgeText.isNullOrBlank() &&
+                !roadShieldText.isNullOrBlank() &&
+                signpostTextForRow.isNotBlank() &&
+                !signpostTextForRow.equals(roadShieldText, ignoreCase = true)
+            val hasExitOrRoadShield = !exitBadgeText.isNullOrBlank() || !roadShieldText.isNullOrBlank()
             tvTurnInstruction.text = when {
                 st.isRerouting -> getString(R.string.rerouting)
                 st.mode == NavMode.ARRIVED -> st.route?.destination?.name.orEmpty()
@@ -5429,7 +5485,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
                 }
                 else -> Formatters.formatStepInstruction(this, displayStep)
             }
-            val nextExitRowVis = if (!exitBadgeText.isNullOrBlank()) View.VISIBLE else View.GONE
+            val nextExitRowVis = if (hasExitOrRoadShield) View.VISIBLE else View.GONE
             val curStepForAnim = st.currentStep
             val nextForAnim = st.nextStep
             val nextThenVis = if (
@@ -5466,11 +5522,30 @@ class MainActivity : AppCompatActivity(), LocationListener {
                 }
             }
             if (!exitBadgeText.isNullOrBlank()) {
+                tvHighwayExitBadge.setBackgroundResource(R.drawable.bg_highway_exit_badge)
+                tvHighwayExitBadge.setTextColor(0xFF091E18.toInt())
                 tvHighwayExitBadge.text = exitBadgeText
                 tvHighwayExitBadge.visibility = View.VISIBLE
-                val signpostText = if (roundaboutBadgeText != null) "" else com.sahl.maps.nav.HighwayExitHelper.resolveStepExitSignpost(displayStep)
-                if (signpostText.isNotBlank()) {
-                    tvHighwayExitSignpost.text = signpostText
+                if (signpostTextForRow.isNotBlank()) {
+                    tvHighwayExitSignpost.text = signpostTextForRow
+                    tvHighwayExitSignpost.visibility = View.VISIBLE
+                } else {
+                    tvHighwayExitSignpost.visibility = View.GONE
+                }
+                highwayExitRow.visibility = View.VISIBLE
+            } else if (!roadShieldText.isNullOrBlank()) {
+                tvHighwayExitBadge.background = roundedDrawable(
+                    fillColor = 0x331E8A70,
+                    radiusDp = 8f,
+                    context = this,
+                    strokeColor = 0x99E2C25B.toInt(),
+                    strokeDp = 1f
+                )
+                tvHighwayExitBadge.setTextColor(0xFFFFFFFF.toInt())
+                tvHighwayExitBadge.text = roadShieldText
+                tvHighwayExitBadge.visibility = View.VISIBLE
+                if (showSignpostWithoutExit) {
+                    tvHighwayExitSignpost.text = signpostTextForRow
                     tvHighwayExitSignpost.visibility = View.VISIBLE
                 } else {
                     tvHighwayExitSignpost.visibility = View.GONE
@@ -6276,16 +6351,23 @@ class MainActivity : AppCompatActivity(), LocationListener {
             }
         }
         if (action == Intent.ACTION_SEND && intent.type?.startsWith("text/") == true) {
-            val sharedText = intent.getStringExtra(Intent.EXTRA_TEXT)
-                ?: intent.getStringExtra(Intent.EXTRA_SUBJECT)
-                ?: return
+            val extraText = intent.getStringExtra(Intent.EXTRA_TEXT)?.trim().orEmpty()
+            val extraSubject = intent.getStringExtra(Intent.EXTRA_SUBJECT)?.trim().orEmpty()
+            val sharedText = when {
+                extraText.isNotEmpty() && extraSubject.isNotEmpty() && !extraText.contains(extraSubject, ignoreCase = true) ->
+                    "$extraSubject\n$extraText"
+                extraText.isNotEmpty() -> extraText
+                extraSubject.isNotEmpty() -> extraSubject
+                else -> return
+            }
             intent.removeExtra(Intent.EXTRA_TEXT)
+            intent.removeExtra(Intent.EXTRA_SUBJECT)
             resolveAndOpenSharedLocation(sharedText)
         }
     }
 
     private fun openOrRouteSharedPlace(place: PlaceResult) {
-        if (app.prefs.tomtomApiKey.isNotBlank()) {
+        if (isNetworkOnline) {
             followUser = false
             updateRecenterPillVisibility()
             map?.getStyle { style -> MapRouteRenderer.animateDroppedPin(style, place.point) }

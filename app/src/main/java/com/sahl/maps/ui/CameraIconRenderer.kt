@@ -147,15 +147,15 @@ object CameraIconRenderer {
             color = Color.WHITE
             style = Paint.Style.FILL
         }
-        canvas.drawCircle(cx, cy, radius + 5.5f, outerWhite)
+        canvas.drawCircle(cx, cy, radius + 6.5f, outerWhite)
 
         // Subtle dark outer hairline so white ring pops even on light/daylight roads
         val outerHairline = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = 0x440F172A
+            color = 0x550F172A
             style = Paint.Style.STROKE
-            strokeWidth = 2.0f
+            strokeWidth = 2.2f
         }
-        canvas.drawCircle(cx, cy, radius + 5.5f, outerHairline)
+        canvas.drawCircle(cx, cy, radius + 6.5f, outerHairline)
 
         // Rich gradient disc fill
         val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -170,9 +170,9 @@ object CameraIconRenderer {
     }
 
     private fun drawSpeedLimitMiniBadge(canvas: Canvas, speedKmh: Int, size: Float) {
-        val r = size * 0.215f
-        val bx = size - r - 4f
-        val by = size - r - 4f
+        val r = size * 0.24f
+        val bx = size - r - 3f
+        val by = size - r - 3f
 
         // Shadow behind pill
         canvas.drawCircle(bx, by + 2f, r + 2f, Paint(Paint.ANTI_ALIAS_FLAG).apply {

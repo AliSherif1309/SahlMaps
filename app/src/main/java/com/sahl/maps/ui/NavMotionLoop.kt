@@ -729,9 +729,11 @@ class ChoreographerNavLoop(
                 }
                 kotlin.math.abs(posErrorM) > HARD_TELEPORT_SNAP_M -> predictedTargetAlongM
                 posErrorM < 0.0 && posErrorM > -BACKWARD_CRAWL_HOLD_M -> {
-                    // Slightly ahead of the arriving 1 Hz fix: never reverse visually; ease forward
-                    // at reduced pace until GPS naturally catches up.
-                    (currentAlongM + effectiveVelMps * dtSec * 0.45).coerceAtMost(maxCeilingAlongM)
+                    // Slightly ahead of the arriving 1 Hz fix: ease forward proportionally
+                    // (0.55..0.95) so GPS catch-up feels silky with zero abrupt brake-pulse.
+                    val overshootFrac = (-posErrorM / BACKWARD_CRAWL_HOLD_M).coerceIn(0.0, 1.0)
+                    val easeFactor = (0.95 - overshootFrac * 0.40).coerceIn(0.55, 0.95)
+                    (currentAlongM + effectiveVelMps * dtSec * easeFactor).coerceAtMost(maxCeilingAlongM)
                 }
                 else -> {
                     val velStep = if (currentAlongM < maxCeilingAlongM) effectiveVelMps * dtSec else 0.0
@@ -924,12 +926,27 @@ class ChoreographerNavLoop(
                 MapRouteRenderer.smoothScalar(smoothedLookAheadM, targetLookAheadM, dtSec, tauSec = 0.45f)
             } else targetLookAheadM
 
-            // Anchor directly to projected look-ahead of the continuously smoothed puck & camera
-            // bearing (no 8..120m threshold toggle -> zero camera velocity kicks).
+            // Smooth camera target with fast exponential damping (tau = 0.14s) so on/off-route
+            // snap transitions never produce a sudden lateral camera pop.
             val projectedTarget = GeoMath.projectPoint(puckPt, cameraBearing.toDouble(), smoothedLookAheadM)
-            cameraTargetLat = projectedTarget.lat
-            cameraTargetLon = projectedTarget.lon
-            projectedTarget
+            val dampedTarget = if (cameraTargetLat.isFinite() && cameraTargetLon.isFinite()) {
+                val prevCamPt = GeoPoint(cameraTargetLat, cameraTargetLon)
+                val jumpM = GeoMath.distanceMeters(prevCamPt, projectedTarget)
+                if (jumpM > CAMERA_TARGET_TELEPORT_M) {
+                    projectedTarget
+                } else {
+                    val camPosAlpha = 1.0 - kotlin.math.exp(-dtSec.toDouble() / CAMERA_TARGET_SMOOTH_TAU_SEC)
+                    GeoPoint(
+                        lat = cameraTargetLat + (projectedTarget.lat - cameraTargetLat) * camPosAlpha,
+                        lon = cameraTargetLon + (projectedTarget.lon - cameraTargetLon) * camPosAlpha
+                    )
+                }
+            } else {
+                projectedTarget
+            }
+            cameraTargetLat = dampedTarget.lat
+            cameraTargetLon = dampedTarget.lon
+            dampedTarget
         } else if (isFreeDriveFollow) {
             // Unified smooth Android Auto free-drive camera following inside ChoreographerNavLoop
             // (eliminates competing animateCamera(450) calls on every 1 Hz fix).
@@ -1123,6 +1140,9 @@ class ChoreographerNavLoop(
         internal const val HARD_TELEPORT_SNAP_M = 120.0
         internal const val BACKWARD_CRAWL_HOLD_M = 10.0
         internal const val MAX_FIX_AGE_COMP_NS = 600_000_000L
+        internal const val CAMERA_TARGET_SMOOTH_TAU_SEC = 0.14
+        internal const val CAMERA_TARGET_TELEPORT_M = 40.0
+        internal const val LOW_SPEED_CRAWL_MPS = 0.4f
 
         internal fun computeBrakingFactor(currentSpeedMps: Float, prevSpeedMps: Float?): Double {
             if (prevSpeedMps == null || !prevSpeedMps.isFinite() || !currentSpeedMps.isFinite()) return 1.0

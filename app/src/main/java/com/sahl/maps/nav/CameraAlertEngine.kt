@@ -33,6 +33,7 @@ object CameraAlertEngine {
     const val FREE_DRIVE_MAX_LATERAL_M = 35.0
     const val FREE_DRIVE_MAX_DIR_DELTA_DEG = 50f
     const val NAV_CORRIDOR_CONE_DEG = 45f
+    const val NAV_CORRIDOR_CURVED_CONE_DEG = 85f
     const val MAX_OPPOSITE_DIR_ANGLE_DEG = 70f
     const val DEFAULT_COOLDOWN_MS = 90_000L
 
@@ -202,25 +203,9 @@ object CameraAlertEngine {
                 continue
             }
 
-            if (hasReliableBearing && currentBearingDeg.isFinite()) {
-                val bearingToCam = GeoMath.bearingDegrees(currentPos, cam.point)
-                val maxCone = if (upcomingSlice != null) NAV_CORRIDOR_CONE_DEG else FREE_DRIVE_CONE_DEG
-                if (!isAheadDotProduct(currentBearingDeg, bearingToCam, maxCone)) continue
-
-                // In free-drive, enforce tight lateral corridor (<= 35m) to suppress parallel/service-road cameras
-                if (upcomingSlice == null) {
-                    val lateral = lateralOffsetMeters(dist, currentBearingDeg, bearingToCam)
-                    if (lateral > FREE_DRIVE_MAX_LATERAL_M) continue
-                }
-
-                val camHeading = cam.bearingDeg
-                if (camHeading != null && camHeading.isFinite()) {
-                    val maxDirDelta = if (upcomingSlice != null) MAX_OPPOSITE_DIR_ANGLE_DEG else FREE_DRIVE_MAX_DIR_DELTA_DEG
-                    val dirDelta = abs(GeoMath.shortestAngleDelta(currentBearingDeg, camHeading))
-                    if (dirDelta > maxDirDelta) continue
-                }
-            }
-
+            // In active navigation, snap against the upcoming route slice FIRST so cameras around
+            // sweeping highway bends/interchanges (> 45° from current heading) are still detected!
+            var localRouteBearing: Float? = null
             if (upcomingSlice != null) {
                 val camSnap = GeoMath.snapToPolyline(cam.point, upcomingSlice)
                 val maxCorridor = if (isRedLight) RED_LIGHT_MAX_CORRIDOR_M else 35.0
@@ -233,6 +218,32 @@ object CameraAlertEngine {
                     upcomingTurnPoints.none { GeoMath.distanceMeters(it, cam.point) <= RED_LIGHT_TURN_NEAR_CAMERA_M }
                 ) {
                     continue
+                }
+                val segIdx = camSnap.segmentIndex.coerceIn(0, (upcomingSlice.size - 2).coerceAtLeast(0))
+                if (upcomingSlice.size >= 2) {
+                    localRouteBearing = GeoMath.bearingDegrees(upcomingSlice[segIdx], upcomingSlice[segIdx + 1])
+                }
+            }
+
+            if (hasReliableBearing && currentBearingDeg.isFinite()) {
+                val bearingToCam = GeoMath.bearingDegrees(currentPos, cam.point)
+                // On a snapped active-nav route corridor, allow up to 85° so curved highway ramps
+                // & sweeping bends detect cameras ahead while still rejecting anything behind.
+                val maxCone = if (upcomingSlice != null) NAV_CORRIDOR_CURVED_CONE_DEG else FREE_DRIVE_CONE_DEG
+                if (!isAheadDotProduct(currentBearingDeg, bearingToCam, maxCone)) continue
+
+                // In free-drive, enforce tight lateral corridor (<= 35m) to suppress parallel/service-road cameras
+                if (upcomingSlice == null) {
+                    val lateral = lateralOffsetMeters(dist, currentBearingDeg, bearingToCam)
+                    if (lateral > FREE_DRIVE_MAX_LATERAL_M) continue
+                }
+
+                val camHeading = cam.bearingDeg
+                if (camHeading != null && camHeading.isFinite()) {
+                    val refHeading = localRouteBearing ?: currentBearingDeg
+                    val maxDirDelta = if (upcomingSlice != null) MAX_OPPOSITE_DIR_ANGLE_DEG else FREE_DRIVE_MAX_DIR_DELTA_DEG
+                    val dirDelta = abs(GeoMath.shortestAngleDelta(refHeading, camHeading))
+                    if (dirDelta > maxDirDelta) continue
                 }
             }
 

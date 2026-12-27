@@ -17,7 +17,7 @@ object HighwayExitHelper {
     )
 
     private val AR_EXIT_CLAUSE_REGEX = Regex(
-        """(?:اسلك\s+|خذ\s+|اتجه\s+(?:إلى|الى|نحو)\s+|الزم\s+(?:اليمين|اليسار)\s+(?:عند|باتجاه|نحو|إلى|الى)\s+)?(?:ال)?مخرج\s*(?::\s*)?(?:رقم\s*(?::\s*)?)?(\d{1,4}(?:\s*-\s*[A-Za-z]{1,2}|[A-Za-z]{1,2})?)"""
+        """(?:اسلك\s+|خذ\s+|اتجه\s+(?:إلى|الى|نحو)\s+|الزم\s+(?:اليمين|اليسار)\s+(?:عند|باتجاه|نحو|إلى|الى)\s+)?(?:ال)?مخرج\s*(?::\s*)?(?:رقم\s*(?::\s*)?)?(\d{1,4}(?:(?:\s*-\s*[A-Za-z]{1,2}|[A-Za-z]{1,2})|(?:\s*-?\s*[أبجد](?=\s|$|[,،·\-])))?)"""
     )
 
     private val CLEAN_EXIT_TOKEN_REGEX = Regex(
@@ -60,7 +60,12 @@ object HighwayExitHelper {
             SearchCoordinateHelper.normalizeDigitsAndSeparators(raw.trim())
         )
         val stripped = digitsNormalized.replace(LEADING_EXIT_PREFIX_REGEX, "").trim()
-        val compact = stripped.replace(Regex("""\s+"""), "")
+        val compact = stripped
+            .replace(Regex("""\s+"""), "")
+            .replace('أ', 'A')
+            .replace('ب', 'B')
+            .replace('ج', 'C')
+            .replace('د', 'D')
         val match = CLEAN_EXIT_TOKEN_REGEX.matchEntire(compact) ?: return ""
         return match.groupValues[1].uppercase(Locale.ROOT)
     }
@@ -245,6 +250,19 @@ object HighwayExitHelper {
     fun formatPhoneBadge(step: NavStep?, isArabic: Boolean): String? {
         val token = resolveStepExitNumber(step)
         return formatPhoneBadge(token, isArabic)
+    }
+
+    /**
+     * Compact highway road shield token (e.g. `E11`, `M25`, `Route 55`) for steps without an
+     * explicit numbered exit so highway ramps, merges, and forks still display a crisp road shield.
+     */
+    fun formatRoadShield(step: NavStep?): String? {
+        if (step == null || step.maneuver == ManeuverKind.ROUNDABOUT) return null
+        val candidate = step.roadNumbers
+            .asSequence()
+            .map { cleanSignpostText(it) }
+            .firstOrNull { it.isNotEmpty() && it.length <= 12 }
+        return candidate?.uppercase(Locale.ROOT)
     }
 
     /**
