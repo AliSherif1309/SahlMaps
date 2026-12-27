@@ -3718,6 +3718,59 @@ object MapRouteRenderer {
         return kept
     }
 
+    data class PreparedCameras(
+        val signature: Long,
+        val features: FeatureCollection,
+        val iconSpecs: List<Triple<String, CameraType, Int?>>
+    )
+
+    fun prepareCamerasForDisplay(cameras: List<CameraPin>): PreparedCameras {
+        var rolling = cameras.size.toLong() * 0x9E3779B97F4A7C15UL.toLong()
+        for (c in cameras) {
+            rolling = rolling * 31L + c.id.hashCode() * 17L + c.type.ordinal * 7L + c.label.hashCode()
+        }
+        val displayCameras = declutterCamerasForDisplay(cameras)
+        val features = ArrayList<Feature>(displayCameras.size)
+        val distinctIcons = LinkedHashMap<String, Triple<String, CameraType, Int?>>()
+        for (cam in displayCameras) {
+            if (!cam.lat.isFinite() || !cam.lon.isFinite()) continue
+            val speedKmh = if (cam.type == CameraType.SPEED || cam.type == CameraType.AVERAGE_SPEED) {
+                CameraIconRenderer.extractSpeedLimitKmh(cam.label, cam.lat, cam.lon)
+                    ?: com.sahl.maps.nav.SpeedHudPolicy.sanitizeSpeedLimitForLocation(cam.speedLimitKmh, cam.lat, cam.lon)
+            } else {
+                null
+            }
+            val icon = CameraIconRenderer.iconIdFor(cam.type, speedKmh)
+            distinctIcons.putIfAbsent(icon, Triple(icon, cam.type, speedKmh))
+            features.add(
+                Feature.fromGeometry(Point.fromLngLat(cam.lon, cam.lat)).apply {
+                    addStringProperty("icon", icon)
+                    addStringProperty("id", cam.id)
+                }
+            )
+        }
+        return PreparedCameras(
+            signature = rolling,
+            features = FeatureCollection.fromFeatures(features),
+            iconSpecs = distinctIcons.values.toList()
+        )
+    }
+
+    fun updateCamerasPrepared(style: Style, prepared: PreparedCameras) {
+        runOnMainIfLoaded(style) {
+            val st = stateFor(style)
+            if (prepared.signature == st.lastCamerasSig) return@runOnMainIfLoaded
+            ensureLayers(style)
+            ensureCameraLayerOnTop(style)
+            st.lastCamerasSig = prepared.signature
+            val src = style.getSourceAs<GeoJsonSource>(SRC_CAMERAS) ?: return@runOnMainIfLoaded
+            for ((iconId, type, speedKmh) in prepared.iconSpecs) {
+                ensureCameraIconRegistered(style, st, iconId, type, speedKmh)
+            }
+            src.setGeoJson(prepared.features)
+        }
+    }
+
     fun updateCameras(style: Style, cameras: List<CameraPin>) {
         runOnMainIfLoaded(style) {
             val st = stateFor(style)

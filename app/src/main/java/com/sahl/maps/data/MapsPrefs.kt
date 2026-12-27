@@ -6,6 +6,9 @@ import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
 import com.sahl.maps.BuildConfig
 import com.sahl.maps.ui.NavFrameThrottlePolicy
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 
 class MapsPrefs(context: Context) {
 
@@ -50,6 +53,12 @@ class MapsPrefs(context: Context) {
      */
     private val securePrefs: SharedPreferences by lazy {
         createSecurePrefs(appContext, prefs)
+    }
+
+    fun warmUpSecurePrefsAsync(scope: CoroutineScope) {
+        scope.launch(Dispatchers.IO) {
+            runCatching { securePrefs.contains(KEY_TOMTOM_API) }
+        }
     }
 
     @Volatile var onSyncablePrefChanged: (() -> Unit)? = null

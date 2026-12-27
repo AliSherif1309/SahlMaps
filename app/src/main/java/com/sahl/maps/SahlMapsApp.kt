@@ -15,9 +15,14 @@ import com.sahl.maps.data.SavedPlacesStore
 import com.sahl.maps.nav.GentleRemembrancePolicy
 import com.sahl.maps.nav.NavigationEngine
 import com.sahl.maps.ui.NavAvatarRenderer
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import org.maplibre.android.MapLibre
 
 class SahlMapsApp : Application() {
+
+    private val appIoScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     lateinit var prefs: MapsPrefs
         private set
@@ -70,6 +75,8 @@ class SahlMapsApp : Application() {
         savedPlaces = SavedPlacesStore(this)
         roadReports = RoadReportsStore(this)
         cameraStore = CameraStore(this)
+        prefs.warmUpSecurePrefsAsync(appIoScope)
+        cameraStore.warmUpAsync(appIoScope)
         savedBumps = SavedBumpsStore(this)
         val certSha1 = com.sahl.maps.data.FederatedSearchEngine.readSigningCertSha1(this, packageName)
         com.sahl.maps.data.GoogleRoutesClient.configureAndroidIdentity(packageName, certSha1)

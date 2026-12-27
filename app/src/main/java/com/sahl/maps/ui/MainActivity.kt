@@ -77,11 +77,13 @@ import com.sahl.maps.nav.NavigationService
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.maplibre.android.camera.CameraPosition
 import org.maplibre.android.camera.CameraUpdateFactory
 import org.maplibre.android.geometry.LatLng
@@ -142,6 +144,13 @@ class MainActivity : AppCompatActivity(), LocationListener {
     private var lastAppliedMapBaseEngine: MapsPrefs.MapBaseEngine? = null
     private var lastAppliedAvatarStyle: NavAvatarStyle? = null
     private var lastAppliedAvatarColor: NavAvatarColor? = null
+    private var lastResumedPuckKey: String = ""
+    private var lastResumedCamScale: Float = -1f
+    private var lastResumedOverlayVisKey: String = ""
+    private var lastResumedCamerasRev: Long = -1L
+    private var lastResumedSavedPinsKey: String = ""
+    private var lastStyleCamerasRefreshed: Style? = null
+    private var cameraRefreshJob: Job? = null
     private var currentPalette: SahlUiPalette? = null
 
     private var isGpsOffBannerActive = false
@@ -5029,14 +5038,21 @@ class MainActivity : AppCompatActivity(), LocationListener {
                 if (rev <= 0L || isFinishing || isDestroyed || !isUiVisible) return@collectLatest
                 map?.getStyle { style ->
                     if (isFinishing || isDestroyed) return@getStyle
-                    MapRouteRenderer.updateCameras(style, app.cameraStore.getAllCameras())
-                    MapRouteRenderer.updateCameraIconScale(style, app.prefs.cameraIconScale)
-                    MapRouteRenderer.setOverlayVisibility(
-                        style = style,
-                        showIncidents = app.prefs.showTrafficIncidents,
-                        showCameras = app.prefs.showSpeedCameras
-                    )
-                    MapRouteRenderer.ensureCameraLayerOnTop(style)
+                    refreshMapCamerasAsync(style, force = true)
+                    val camScale = app.prefs.cameraIconScale
+                    if (camScale != lastResumedCamScale) {
+                        lastResumedCamScale = camScale
+                        MapRouteRenderer.updateCameraIconScale(style, camScale)
+                    }
+                    val overlayKey = "${app.prefs.showTrafficIncidents}|${app.prefs.showSpeedCameras}"
+                    if (overlayKey != lastResumedOverlayVisKey) {
+                        lastResumedOverlayVisKey = overlayKey
+                        MapRouteRenderer.setOverlayVisibility(
+                            style = style,
+                            showIncidents = app.prefs.showTrafficIncidents,
+                            showCameras = app.prefs.showSpeedCameras
+                        )
+                    }
                 }
             }
         }
@@ -6228,23 +6244,31 @@ class MainActivity : AppCompatActivity(), LocationListener {
                     val avColor = puckStyle.toNavAvatarColor()
                     lastAppliedAvatarStyle = avStyle
                     lastAppliedAvatarColor = avColor
+                    val isNavMode = st.mode == NavMode.NAVIGATING
+                    val puckScale = app.prefs.puckSizeScale
+                    lastResumedPuckKey = "${puckStyle.name}|$isNavMode|$puckScale"
                     MapRouteRenderer.updateVehiclePuck(
                         style = style,
                         puckStyle = puckStyle,
                         isCarSurface = false,
-                        isNavigating = st.mode == NavMode.NAVIGATING,
-                        sizeScale = app.prefs.puckSizeScale
+                        isNavigating = isNavMode,
+                        sizeScale = puckScale
                     )
                     MapRouteRenderer.updateIncidents(style, st.incidents)
                     MapRouteRenderer.updateRoadReports(style, st.roadReports)
-                    MapRouteRenderer.updateCameras(style, app.cameraStore.getAllCameras())
-                    MapRouteRenderer.updateCameraIconScale(style, app.prefs.cameraIconScale)
+                    refreshMapCamerasAsync(style, force = true)
+                    val camScale = app.prefs.cameraIconScale
+                    lastResumedCamScale = camScale
+                    MapRouteRenderer.updateCameraIconScale(style, camScale)
+                    val overlayKey = "${app.prefs.showTrafficIncidents}|${app.prefs.showSpeedCameras}"
+                    lastResumedOverlayVisKey = overlayKey
                     MapRouteRenderer.setOverlayVisibility(
                         style = style,
                         showIncidents = app.prefs.showTrafficIncidents,
                         showCameras = app.prefs.showSpeedCameras
                     )
                     maybeRefreshCommuteBadges(st)
+                    lastResumedSavedPinsKey = currentSavedPinsKey()
                     MapRouteRenderer.updateSavedPins(
                         style = style,
                         home = app.savedPlaces.home,
@@ -6846,6 +6870,28 @@ class MainActivity : AppCompatActivity(), LocationListener {
         }
     }
 
+    private fun currentSavedPinsKey(): String {
+        val parked = app.savedPlaces.parkedCar
+        return "${app.savedPlaces.placesRevision.value}|${app.prefs.showFavoritePins}|${parked?.point?.lat}:${parked?.point?.lon}"
+    }
+
+    private fun refreshMapCamerasAsync(style: Style, force: Boolean = false) {
+        val rev = app.cameraStore.camerasRevision.value
+        if (!force && style === lastStyleCamerasRefreshed && rev == lastResumedCamerasRev) return
+        cameraRefreshJob?.cancel()
+        cameraRefreshJob = lifecycleScope.launch {
+            val prepared = withContext(Dispatchers.Default) {
+                val cams = app.cameraStore.getAllCamerasAsync()
+                MapRouteRenderer.prepareCamerasForDisplay(cams)
+            }
+            if (isFinishing || isDestroyed || !style.isFullyLoaded) return@launch
+            lastResumedCamerasRev = rev
+            lastStyleCamerasRefreshed = style
+            MapRouteRenderer.updateCamerasPrepared(style, prepared)
+            MapRouteRenderer.ensureCameraLayerOnTop(style)
+        }
+    }
+
     override fun onResume() {
         super.onResume()
         activityResumed = true
@@ -6863,40 +6909,53 @@ class MainActivity : AppCompatActivity(), LocationListener {
         val avColor = puckStyle.toNavAvatarColor()
         lastAppliedAvatarStyle = avStyle
         lastAppliedAvatarColor = avColor
+        val isNavMode = app.navEngine.state.value.mode == NavMode.NAVIGATING
+        val puckScale = app.prefs.puckSizeScale
+        val puckKey = "${puckStyle.name}|$isNavMode|$puckScale"
+        val camScale = app.prefs.cameraIconScale
+        val overlayKey = "${app.prefs.showTrafficIncidents}|${app.prefs.showSpeedCameras}"
+        val savedPinsKey = currentSavedPinsKey()
         map?.getStyle { style ->
-            MapRouteRenderer.updateVehiclePuck(
-                style = style,
-                puckStyle = puckStyle,
-                isCarSurface = false,
-                isNavigating = app.navEngine.state.value.mode == NavMode.NAVIGATING,
-                sizeScale = app.prefs.puckSizeScale
-            )
-            MapRouteRenderer.updateCameras(style, app.cameraStore.getAllCameras())
-            MapRouteRenderer.updateCameraIconScale(style, app.prefs.cameraIconScale)
-            MapRouteRenderer.setOverlayVisibility(
-                style = style,
-                showIncidents = app.prefs.showTrafficIncidents,
-                showCameras = app.prefs.showSpeedCameras
-            )
-            MapRouteRenderer.ensureCameraLayerOnTop(style)
-            MapRouteRenderer.updateSavedPins(
-                style = style,
-                home = app.savedPlaces.home,
-                work = app.savedPlaces.work,
-                parkedCar = app.savedPlaces.parkedCar,
-                favorites = if (app.prefs.showFavoritePins) app.savedPlaces.getFavorites() else emptyList()
-            )
+            if (puckKey != lastResumedPuckKey) {
+                lastResumedPuckKey = puckKey
+                MapRouteRenderer.updateVehiclePuck(
+                    style = style,
+                    puckStyle = puckStyle,
+                    isCarSurface = false,
+                    isNavigating = isNavMode,
+                    sizeScale = puckScale
+                )
+            }
+            refreshMapCamerasAsync(style)
+            if (camScale != lastResumedCamScale) {
+                lastResumedCamScale = camScale
+                MapRouteRenderer.updateCameraIconScale(style, camScale)
+            }
+            if (overlayKey != lastResumedOverlayVisKey) {
+                lastResumedOverlayVisKey = overlayKey
+                MapRouteRenderer.setOverlayVisibility(
+                    style = style,
+                    showIncidents = app.prefs.showTrafficIncidents,
+                    showCameras = app.prefs.showSpeedCameras
+                )
+            }
+            if (savedPinsKey != lastResumedSavedPinsKey) {
+                lastResumedSavedPinsKey = savedPinsKey
+                MapRouteRenderer.updateSavedPins(
+                    style = style,
+                    home = app.savedPlaces.home,
+                    work = app.savedPlaces.work,
+                    parkedCar = app.savedPlaces.parkedCar,
+                    favorites = if (app.prefs.showFavoritePins) app.savedPlaces.getFavorites() else emptyList()
+                )
+            }
         }
-        recentsDirty = true
-        if (app.navEngine.state.value.mode == NavMode.EXPLORE) {
+        if (recentsDirty && app.navEngine.state.value.mode == NavMode.EXPLORE) {
             refreshRecents()
             recentsDirty = false
         }
         if (app.navEngine.state.value.mode != NavMode.NAVIGATING) {
             startPassiveLocation()
-        }
-        if (isUiVisible) {
-            renderState(app.navEngine.state.value)
         }
         refreshGpsOffBannerState()
         NavigationService.clearBackgroundLocationBlockedIfGranted(this)
@@ -6912,8 +6971,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
                 val res = app.cameraStore.autoSyncIfNeeded(camCenter)
                 if (res?.isSuccess == true) {
                     map?.getStyle { style ->
-                        MapRouteRenderer.updateCameras(style, app.cameraStore.getAllCameras())
-                        MapRouteRenderer.ensureCameraLayerOnTop(style)
+                        refreshMapCamerasAsync(style, force = true)
                     }
                 }
             }
