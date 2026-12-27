@@ -840,29 +840,17 @@ class ChoreographerNavLoop(
         lastDispatchedBearing = puckB
 
         val desiredCamTarget = if (isActiveNav) {
-            val predLookAhead = (14.0 + speedKmh * 0.12).coerceIn(14.0, 26.0)
-            val predBearing = if (distanceToNextStepMeters in 1..80) {
-                puckB
-            } else {
-                MapRouteRenderer.computePredictiveBearing(
-                    currentPos = puckPt,
-                    fallbackBearing = puckB,
-                    routePoints = if (cachedSmoothedPoints.size >= 2) cachedSmoothedPoints else routePoints,
-                    hintSegmentIndex = mappedSmoothedHint(hintSegmentIndex),
-                    lookAheadMeters = predLookAhead,
-                    distanceToNextStepMeters = distanceToNextStepMeters
-                )
-            }
-            val targetCamBearing = if (splineTangentBearing != null) {
-                MapRouteRenderer.blendCurveCameraBearing(
-                    puckBearing = puckB,
-                    predictiveBearing = predBearing,
-                    distanceToNextStepMeters = distanceToNextStepMeters,
-                    blendWeight = MapRouteRenderer.CAMERA_CHASE_CURVE_BLEND_WEIGHT
-                )
-            } else {
-                predBearing
-            }
+            val useRoutePredictiveBearing = wasSnappedOnRoute && hasArcGlide
+            val targetCamBearing = resolveTargetCameraBearing(
+                useRoutePredictiveBearing = useRoutePredictiveBearing,
+                puckBearing = puckB,
+                puckPoint = puckPt,
+                routePoints = if (cachedSmoothedPoints.size >= 2) cachedSmoothedPoints else routePoints,
+                hintSegmentIndex = mappedSmoothedHint(hintSegmentIndex),
+                speedKmh = speedKmh,
+                distanceToNextStepMeters = distanceToNextStepMeters,
+                hasSplineTangent = splineTangentBearing != null
+            )
             val prevCamBearing = cameraBearing
             cameraBearing = MapRouteRenderer.smoothBearingCircular(
                 currentDeg = cameraBearing,
@@ -1159,6 +1147,40 @@ class ChoreographerNavLoop(
                     .append((p.lon * 1e6).toLong())
             }
             return sb.toString()
+        }
+
+        internal fun resolveTargetCameraBearing(
+            useRoutePredictiveBearing: Boolean,
+            puckBearing: Float,
+            puckPoint: GeoPoint,
+            routePoints: List<GeoPoint>?,
+            hintSegmentIndex: Int,
+            speedKmh: Float,
+            distanceToNextStepMeters: Int,
+            hasSplineTangent: Boolean
+        ): Float {
+            if (!useRoutePredictiveBearing || distanceToNextStepMeters in 1..80 || routePoints == null || routePoints.size < 2) {
+                return puckBearing
+            }
+            val predLookAhead = (14.0 + speedKmh * 0.12).coerceIn(14.0, 26.0)
+            val predBearing = MapRouteRenderer.computePredictiveBearing(
+                currentPos = puckPoint,
+                fallbackBearing = puckBearing,
+                routePoints = routePoints,
+                hintSegmentIndex = hintSegmentIndex,
+                lookAheadMeters = predLookAhead,
+                distanceToNextStepMeters = distanceToNextStepMeters
+            )
+            return if (hasSplineTangent) {
+                MapRouteRenderer.blendCurveCameraBearing(
+                    puckBearing = puckBearing,
+                    predictiveBearing = predBearing,
+                    distanceToNextStepMeters = distanceToNextStepMeters,
+                    blendWeight = MapRouteRenderer.CAMERA_CHASE_CURVE_BLEND_WEIGHT
+                )
+            } else {
+                predBearing
+            }
         }
 
         internal fun isDuplicateFixTarget(

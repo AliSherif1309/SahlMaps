@@ -105,10 +105,25 @@ object Formatters {
         }
     }
 
+    private val MULTI_CLAUSE_NEWLINE_REGEX = Regex("\\s*\\r?\\n+\\s*")
+    private val SECONDARY_CLAUSE_REGEX = Regex(
+        "(?<=[^·.,;:!\\s])\\s+(?=(?:Go through|Pass by|Destination will be)\\b)",
+        RegexOption.IGNORE_CASE
+    )
+    private val REPEATED_SEPARATOR_REGEX = Regex("(?:\\s*·\\s*){2,}")
+
+    internal fun normalizeInstructionText(raw: String): String {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return ""
+        val singleLine = trimmed.replace(MULTI_CLAUSE_NEWLINE_REGEX, " · ")
+        val separated = singleLine.replace(SECONDARY_CLAUSE_REGEX, " · ")
+        return separated.replace(REPEATED_SEPARATOR_REGEX, " · ").trim()
+    }
+
     fun formatStepInstruction(context: Context, step: NavStep?): String {
         if (step == null) return ""
         val exitNum = step.roundaboutExitNumber
-        val raw = step.instruction.trim()
+        val raw = normalizeInstructionText(step.instruction)
         val isArabic = context.resources.configuration.locales.get(0)?.language?.equals("ar", ignoreCase = true) == true
         return if (step.maneuver == ManeuverKind.ROUNDABOUT && exitNum != null && exitNum > 0) {
             val badge = com.sahl.maps.nav.RoundaboutExitHelper.formatExitBadge(exitNum, isArabic)
