@@ -322,8 +322,8 @@ fun buildPlaceRow(
                     imageTintList = ColorStateList.valueOf(if (palette.isDark) palette.gold else palette.emerald)
                 }
                 scaleType = ImageView.ScaleType.CENTER_INSIDE
-                background = roundedDrawable(badgeBgColor, 19f, context, badgeStrokeColor, 1f)
-                val pad = dp(context, 9f)
+                background = roundedDrawable(badgeBgColor, 12f, context, badgeStrokeColor, 1f)
+                val pad = dp(context, 8.5f)
                 setPadding(pad, pad, pad, pad)
             }
             addView(iconBadge, LinearLayout.LayoutParams(dp(context, 38f), dp(context, 38f)).apply {
@@ -425,7 +425,7 @@ fun buildPlaceRow(
 
         if (onEdit != null) {
             val editBtn = ImageView(context).apply {
-                setImageResource(R.drawable.ic_settings)
+                setImageResource(R.drawable.ic_sahl_edit)
                 imageTintList = ColorStateList.valueOf(palette.textSecondary)
                 scaleType = ImageView.ScaleType.CENTER_INSIDE
                 contentDescription = context.getString(R.string.action_edit)

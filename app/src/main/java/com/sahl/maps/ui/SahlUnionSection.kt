@@ -67,19 +67,19 @@ object SahlUnionSection {
             .sortedWith(compareBy<UnionApp> { it.order }.thenBy { it.label })
     }
 
-    fun buildCard(context: Context): View? {
+    fun buildCard(context: Context, palette: SahlUiPalette? = null): View? {
         val apps = discover(context)
         if (apps.isEmpty()) return null
 
         val dp = { v: Float -> (v * context.resources.displayMetrics.density).toInt() }
-        val isDark = (context.resources.configuration.uiMode and
+        val isDark = palette?.isDark ?: ((context.resources.configuration.uiMode and
             android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
-            android.content.res.Configuration.UI_MODE_NIGHT_YES
+            android.content.res.Configuration.UI_MODE_NIGHT_YES)
         val emerald = ContextCompat.getColor(context, R.color.sahl_deep_emerald)
-        val gold = if (isDark) ContextCompat.getColor(context, R.color.sahl_warm_gold) else Color.parseColor("#0E4D3B")
-        val surface = if (isDark) ContextCompat.getColor(context, R.color.sahl_surface_dark) else Color.parseColor("#FAF7F0")
-        val textCol = if (isDark) ContextCompat.getColor(context, R.color.sahl_text_dark) else Color.parseColor("#182622")
-        val strokeCol = if (isDark) 0x40D4A359 else 0x330E4D3B
+        val gold = if (isDark) ContextCompat.getColor(context, R.color.sahl_warm_gold) else Color.parseColor("#0B5D4B")
+        val surface = palette?.cardSurface ?: if (isDark) ContextCompat.getColor(context, R.color.sahl_surface_dark) else Color.parseColor("#FFFFFF")
+        val textCol = palette?.textPrimary ?: if (isDark) ContextCompat.getColor(context, R.color.sahl_text_dark) else Color.parseColor("#182622")
+        val strokeCol = if (isDark) 0x48E2C25B else (palette?.hairline ?: 0x330B5D4B)
 
         fun rounded(color: Int, radiusDp: Float, strokeColor: Int? = null) = GradientDrawable().apply {
             setColor(color)

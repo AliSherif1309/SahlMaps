@@ -597,4 +597,24 @@
     <string name="offline_region_qatar">Qatar (Full)</string>
     <string name="offline_download_corridor_btn">Download active route corridor</string>
     <string name="offline_region_corridor">Route Corridor</string>
+
+    <string name="settings_search_hint">Search settings, cameras, themes…</string>
+    <string name="settings_search_empty">No matching settings found.</string>
+    <string name="settings_hero_tagline">Privacy-first navigation for Qatar &amp; beyond</string>
+    <string name="settings_jump_setup">Setup</string>
+    <string name="settings_jump_appearance">Theme</string>
+    <string name="settings_jump_navigation">Drive</string>
+    <string name="settings_jump_offline">Cameras</string>
+    <string name="settings_jump_maps">Engines</string>
+    <string name="settings_jump_advanced">Auto &amp; Keys</string>
+    <string name="settings_jump_about">About</string>
+    <string name="settings_spiritual_section">Prayer &amp; Remembrance</string>
+    <string name="settings_pointer_pill_fmt">%1$s · %2$d%%</string>
+    <string name="settings_camera_preview_label">Live map badge size</string>
+    <string name="settings_offline_summary_fmt">%1$s cameras</string>
+    <string name="settings_auto_summary_keys">API keys configured</string>
+    <string name="settings_auto_summary_default">Sideload guide &amp; API keys</string>
+    <string name="map_layers_subtitle">Switch map style, live overlays &amp; route rules</string>
+    <string name="map_layers_overlays_title">Live Map Overlays</string>
+    <string name="map_layers_routing_title">Route Preferences</string>
 </resources>

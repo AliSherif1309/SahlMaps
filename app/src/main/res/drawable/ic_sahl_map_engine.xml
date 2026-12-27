@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Sahl Folded Map Engine -->
+    <path
+        android:fillAlpha="0.18"
+        android:fillColor="#FFFFFF"
+        android:pathData="M9.5,4.5L14.5,6.8V19.5L9.5,17.2Z" />
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M3.8,6.6L9.5,4.5L14.5,6.8L20.2,4.8V17.4L14.5,19.5L9.5,17.2L3.8,19.2Z"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="1.85" />
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M9.5,4.5V17.2M14.5,6.8V19.5"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineCap="round"
+        android:strokeWidth="1.75" />
+</vector>

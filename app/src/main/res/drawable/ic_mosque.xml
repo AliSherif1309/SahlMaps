@@ -4,7 +4,46 @@
     android:height="24dp"
     android:viewportWidth="24"
     android:viewportHeight="24">
+    <!-- Sahl Architectural Ogee Mosque -->
     <path
+        android:fillAlpha="0.20"
         android:fillColor="#FFFFFF"
-        android:pathData="M12,3c-1.8,2.2 -5,4.2 -5,7.2V11h10v-0.8C17,7.2 13.8,5.2 12,3zM4,12v9h5v-4c0,-1.66 1.34,-3 3,-3s3,1.34 3,3v4h5v-9H4zM2,11v10h1V11H2zM21,11v10h1V11H21z" />
+        android:pathData="M12,4.2C9.4,6.4 7.4,8.6 7.4,11.2H16.6C16.6,8.6 14.6,6.4 12,4.2ZM6,11.5H18V20H6Z" />
+    <!-- Pointed Ogee Dome -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M12,4.2C9.5,6.4 7.4,8.5 7.4,11.2H16.6C16.6,8.5 14.5,6.4 12,4.2Z"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="1.75" />
+    <!-- Finial Spire -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M12,2.2V4.2"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineCap="round"
+        android:strokeWidth="1.75" />
+    <!-- Sanctuary Base & Arched Mihrab -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M6,11.2V20H18V11.2"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="1.75" />
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M10,20V16.4C10,15.1 10.9,14.2 12,14.2C13.1,14.2 14,15.1 14,16.4V20"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="1.65" />
+    <!-- Twin Minarets -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M3.2,20V10.5M20.8,20V10.5M2.2,20H21.8"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineCap="round"
+        android:strokeWidth="1.7" />
 </vector>

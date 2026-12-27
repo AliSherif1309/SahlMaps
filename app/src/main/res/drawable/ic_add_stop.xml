@@ -4,7 +4,25 @@
     android:height="24dp"
     android:viewportWidth="24"
     android:viewportHeight="24">
+    <!-- Sahl Add Waypoint Stop -->
+    <path
+        android:fillAlpha="0.20"
+        android:fillColor="#FFFFFF"
+        android:pathData="M11,3.5C7.4,3.5 4.5,6.4 4.5,10C4.5,14.4 11,20.5 11,20.5C11,20.5 17.5,14.4 17.5,10C17.5,6.4 14.6,3.5 11,3.5Z" />
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M15.8,14.3C14,17.1 11,20.5 11,20.5C11,20.5 4.5,14.4 4.5,10C4.5,6.4 7.4,3.5 11,3.5C14.6,3.5 17.5,6.4 17.5,10"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="1.85" />
     <path
         android:fillColor="#FFFFFF"
-        android:pathData="M19,13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z" />
+        android:pathData="M11,8.2A1.8,1.8 0,1 1,9.2 10A1.8,1.8 0,0 1,11 8.2Z" />
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M18,13.5V19.5M15,16.5H21"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineCap="round"
+        android:strokeWidth="2.0" />
 </vector>

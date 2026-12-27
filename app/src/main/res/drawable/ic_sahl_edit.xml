@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Sahl Precision Edit Pencil -->
+    <path
+        android:fillAlpha="0.20"
+        android:fillColor="#FFFFFF"
+        android:pathData="M14.8,5.2L18.8,9.2L9.2,18.8L4.5,19.5L5.2,14.8Z" />
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M14.8,5.2L18.8,9.2L9.2,18.8L4.5,19.5L5.2,14.8Z"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="1.85" />
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M13,7L17,11"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineCap="round"
+        android:strokeWidth="1.75" />
+</vector>

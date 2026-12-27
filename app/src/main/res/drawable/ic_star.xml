@@ -4,7 +4,16 @@
     android:height="24dp"
     android:viewportWidth="24"
     android:viewportHeight="24">
+    <!-- Sahl Faceted Gold Star -->
     <path
-        android:fillColor="#D4A359"
-        android:pathData="M12,17.27L18.18,21l-1.64,-7.03L22,9.24l-7.19,-0.61L12,2 9.19,8.63 2,9.24l5.46,4.73L5.82,21z" />
+        android:fillAlpha="0.26"
+        android:fillColor="#E2C25B"
+        android:pathData="M12,3.4L14.6,8.7L20.5,9.5L16.2,13.7L17.2,19.6L12,16.8L6.8,19.6L7.8,13.7L3.5,9.5L9.4,8.7Z" />
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M12,3.4L14.6,8.7L20.5,9.5L16.2,13.7L17.2,19.6L12,16.8L6.8,19.6L7.8,13.7L3.5,9.5L9.4,8.7Z"
+        android:strokeColor="#E2C25B"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="1.85" />
 </vector>

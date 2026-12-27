@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Sahl Front-Profile Vehicle / Android Auto -->
+    <path
+        android:fillAlpha="0.20"
+        android:fillColor="#FFFFFF"
+        android:pathData="M5.5,11.2L7.4,6.4A1.8,1.8 0,0 1,9.1 5.2H14.9A1.8,1.8 0,0 1,16.6 6.4L18.5,11.2H20A1.5,1.5 0,0 1,21.5 12.7V16.5A1.5,1.5 0,0 1,20 18H4A1.5,1.5 0,0 1,2.5 16.5V12.7A1.5,1.5 0,0 1,4 11.2Z" />
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M4.8,11.2L6.8,6.4A2,2 0,0 1,8.7 5.2H15.3A2,2 0,0 1,17.2 6.4L19.2,11.2M4,11.2H20A1.5,1.5 0,0 1,21.5 12.7V16.2A1.5,1.5 0,0 1,20 17.7H4A1.5,1.5 0,0 1,2.5 16.2V12.7A1.5,1.5 0,0 1,4 11.2ZM5.5,17.7V19.6M18.5,17.7V19.6"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="1.8" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M6.8,13.4A1.1,1.1 0,1 1,5.7 14.5A1.1,1.1 0,0 1,6.8 13.4ZM17.2,13.4A1.1,1.1 0,1 1,16.1 14.5A1.1,1.1 0,0 1,17.2 13.4Z" />
+</vector>

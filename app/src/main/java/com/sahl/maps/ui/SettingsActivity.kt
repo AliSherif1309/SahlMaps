@@ -17,15 +17,20 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
 import android.speech.tts.TextToSpeech
+import android.text.Editable
 import android.text.InputType
 import android.text.TextUtils
+import android.text.TextWatcher
 import android.text.format.DateFormat
 import android.text.method.PasswordTransformationMethod
+import android.transition.TransitionManager
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.HapticFeedbackConstants
 import android.view.View
 import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
 import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -33,6 +38,7 @@ import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import androidx.annotation.DrawableRes
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
@@ -76,6 +82,16 @@ class SettingsActivity : AppCompatActivity() {
         val statusPill: TextView
     )
 
+    private data class SettingsSectionEntry(
+        val key: SettingsAccordionPolicy.Section,
+        val container: LinearLayout,
+        val body: LinearLayout,
+        val chevron: ImageView,
+        val summaryView: TextView,
+        var defaultExpanded: Boolean,
+        val searchTokens: MutableList<String> = mutableListOf()
+    )
+
     private lateinit var offlineListContainer: LinearLayout
     private lateinit var tvOfflineStatus: TextView
     private lateinit var offlineProgressBar: ProgressBar
@@ -84,6 +100,11 @@ class SettingsActivity : AppCompatActivity() {
     private lateinit var tvCameraTotal: TextView
     private lateinit var tvCameraStatus: TextView
     private var tvSetupSummary: TextView? = null
+    private var tvHeroSetupPill: TextView? = null
+    private var tvHeroThemePill: TextView? = null
+    private var tvHeroCloudPill: TextView? = null
+    private var tvTopBarReadyBadge: TextView? = null
+    private val sectionEntries = linkedMapOf<SettingsAccordionPolicy.Section, SettingsSectionEntry>()
     private var setupGpsRow: SetupRowViews? = null
     private var setupLocPermRow: SetupRowViews? = null
     private var setupNotifRow: SetupRowViews? = null
@@ -199,10 +220,11 @@ class SettingsActivity : AppCompatActivity() {
         val isDark = SahlMapStyles.resolveIsDark(prefs.mapThemeMode, systemDark)
         val pal = SahlUiPalette.of(this, isDark)
         uiPalette = pal
-        val accentTitle = pal.emerald
+        val accentTitle = SahlDesignComponents.accentOf(pal)
         val textDark = ContextCompat.getColor(this, R.color.sahl_text_dark)
+        sectionEntries.clear()
 
-        // Sticky top app bar (back arrow pill + "Settings") – insets applied below.
+        // Sticky top app bar (sculpted back squircle + "Settings" + live readiness badge)
         val topBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -212,11 +234,15 @@ class SettingsActivity : AppCompatActivity() {
         val backBtn = ImageButton(this).apply {
             setImageResource(R.drawable.ic_back)
             imageTintList = ColorStateList.valueOf(accentTitle)
-            background = roundedDrawable(pal.innerBg, 12f, this@SettingsActivity, pal.hairline, 1f)
+            scaleType = ImageView.ScaleType.CENTER_INSIDE
+            val p = dp(this@SettingsActivity, 8f)
+            setPadding(p, p, p, p)
+            background = roundedDrawable(pal.innerBg, 13f, this@SettingsActivity, pal.hairline, 1f)
             contentDescription = getString(R.string.settings_back)
+            attachSahlPressSpring()
             setOnClickListener { finish() }
         }
-        topBar.addView(backBtn, LinearLayout.LayoutParams(dp(this, 38f), dp(this, 38f)).apply {
+        topBar.addView(backBtn, LinearLayout.LayoutParams(dp(this, 40f), dp(this, 40f)).apply {
             marginStart = dp(this@SettingsActivity, 14f)
             marginEnd = dp(this@SettingsActivity, 12f)
             topMargin = dp(this@SettingsActivity, 9f)
@@ -230,6 +256,22 @@ class SettingsActivity : AppCompatActivity() {
             textAlignment = View.TEXT_ALIGNMENT_VIEW_START
         }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
 
+        val topReadyBadge = SahlDesignComponents.createStatusPill(
+            context = this,
+            label = "",
+            fgColor = accentTitle,
+            bgColor = SahlDesignComponents.badgeFillOf(pal),
+            strokeColor = SahlDesignComponents.badgeStrokeOf(pal)
+        ).apply {
+            visibility = View.GONE
+            attachSahlPressSpring()
+        }
+        tvTopBarReadyBadge = topReadyBadge
+        topBar.addView(topReadyBadge, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { marginEnd = dp(this@SettingsActivity, 14f) })
+
         val scroll = ScrollView(this).apply {
             setBackgroundColor(pal.innerBg)
             isFillViewport = true
@@ -237,7 +279,7 @@ class SettingsActivity : AppCompatActivity() {
         }
         val col = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(this@SettingsActivity, 16f), dp(this@SettingsActivity, 16f), dp(this@SettingsActivity, 16f), dp(this@SettingsActivity, 24f))
+            setPadding(dp(this@SettingsActivity, 16f), dp(this@SettingsActivity, 14f), dp(this@SettingsActivity, 16f), dp(this@SettingsActivity, 28f))
         }
         scroll.addView(col)
         val root = LinearLayout(this).apply {
@@ -263,23 +305,51 @@ class SettingsActivity : AppCompatActivity() {
             insets
         }
 
-        fun card(title: String?, strokeColor: Int = pal.hairline, build: LinearLayout.() -> Unit): MaterialCardView {
+        fun card(
+            title: String?,
+            strokeColor: Int = pal.hairline,
+            @DrawableRes titleIconRes: Int? = null,
+            build: LinearLayout.() -> Unit
+        ): MaterialCardView {
             val inner = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 setPadding(dp(this@SettingsActivity, 16f), dp(this@SettingsActivity, 14f), dp(this@SettingsActivity, 16f), dp(this@SettingsActivity, 14f))
-                if (title != null) addView(TextView(this@SettingsActivity).apply {
-                    text = title
-                    setTextColor(accentTitle)
-                    textSize = 15f
-                    setTypeface(typeface, Typeface.BOLD)
-                    textAlignment = View.TEXT_ALIGNMENT_VIEW_START
-                    setPadding(0, 0, 0, dp(this@SettingsActivity, 10f))
-                })
+                if (title != null) {
+                    if (titleIconRes != null) {
+                        addView(LinearLayout(this@SettingsActivity).apply {
+                            orientation = LinearLayout.HORIZONTAL
+                            gravity = Gravity.CENTER_VERTICAL
+                            setPadding(0, 0, 0, dp(this@SettingsActivity, 10f))
+                            addView(
+                                SahlDesignComponents.createIconBadge(this@SettingsActivity, pal, titleIconRes, sizeDp = 28f, iconPadDp = 6f),
+                                LinearLayout.LayoutParams(dp(this@SettingsActivity, 28f), dp(this@SettingsActivity, 28f)).apply {
+                                    marginEnd = dp(this@SettingsActivity, 9f)
+                                }
+                            )
+                            addView(TextView(this@SettingsActivity).apply {
+                                text = title
+                                setTextColor(accentTitle)
+                                textSize = 15f
+                                setTypeface(typeface, Typeface.BOLD)
+                                textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+                            }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+                        })
+                    } else {
+                        addView(TextView(this@SettingsActivity).apply {
+                            text = title
+                            setTextColor(accentTitle)
+                            textSize = 15f
+                            setTypeface(typeface, Typeface.BOLD)
+                            textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+                            setPadding(0, 0, 0, dp(this@SettingsActivity, 10f))
+                        })
+                    }
+                }
                 build()
             }
             return MaterialCardView(this).apply {
                 setCardBackgroundColor(pal.cardSurface)
-                radius = dp(this@SettingsActivity, 16f).toFloat()
+                radius = dp(this@SettingsActivity, 18f).toFloat()
                 this.strokeColor = strokeColor
                 strokeWidth = dp(this@SettingsActivity, 1f)
                 cardElevation = dp(this@SettingsActivity, 2f).toFloat()
@@ -287,13 +357,44 @@ class SettingsActivity : AppCompatActivity() {
             }
         }
         var activeSectionBody: LinearLayout? = null
+        var activeSectionEntry: SettingsSectionEntry? = null
+        fun collectSearchTokens(v: View, out: MutableList<String>) {
+            when (v) {
+                is TextView -> {
+                    val t = v.text?.toString()?.trim().orEmpty()
+                    if (t.isNotEmpty()) out.add(t.lowercase(Locale.getDefault()))
+                }
+                is android.view.ViewGroup -> {
+                    for (i in 0 until v.childCount) collectSearchTokens(v.getChildAt(i), out)
+                }
+            }
+        }
         fun addCard(c: View) {
             val target = activeSectionBody ?: col
+            activeSectionEntry?.let { entry -> collectSearchTokens(c, entry.searchTokens) }
             target.addView(c, LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = dp(this@SettingsActivity, if (target === col) 12f else 8f) })
+            ).apply { bottomMargin = dp(this@SettingsActivity, if (target === col) 12f else 9f) })
         }
-        fun beginSection(title: String, expanded: Boolean): LinearLayout {
+        fun setSectionExpanded(entry: SettingsSectionEntry, open: Boolean, animate: Boolean = true) {
+            if (animate) runCatching { TransitionManager.beginDelayedTransition(col) }
+            entry.body.visibility = if (open) View.VISIBLE else View.GONE
+            entry.chevron.animate().rotation(if (open) 180f else 0f).setDuration(180L).start()
+        }
+        fun jumpToSection(sectionKey: SettingsAccordionPolicy.Section) {
+            val entry = sectionEntries[sectionKey] ?: return
+            setSectionExpanded(entry, open = true, animate = true)
+            scroll.post {
+                scroll.smoothScrollTo(0, (entry.container.top - dp(this@SettingsActivity, 8f)).coerceAtLeast(0))
+            }
+        }
+        fun beginSection(
+            key: SettingsAccordionPolicy.Section,
+            title: String,
+            @DrawableRes iconRes: Int,
+            initialSummary: String,
+            expanded: Boolean
+        ): LinearLayout {
             val body = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 visibility = if (expanded) View.VISIBLE else View.GONE
@@ -303,46 +404,80 @@ class SettingsActivity : AppCompatActivity() {
                 imageTintList = ColorStateList.valueOf(pal.textSecondary)
                 rotation = if (expanded) 180f else 0f
             }
+            val summaryTv = TextView(this).apply {
+                text = initialSummary
+                setTextColor(pal.textSecondary)
+                textSize = 11.5f
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+                textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+                visibility = if (initialSummary.isNotBlank()) View.VISIBLE else View.GONE
+                setPadding(0, dp(this@SettingsActivity, 2f), 0, 0)
+            }
             val header = MaterialCardView(this).apply {
                 setCardBackgroundColor(pal.cardSurface)
-                radius = dp(this@SettingsActivity, 15f).toFloat()
-                strokeColor = pal.hairline
+                radius = dp(this@SettingsActivity, 17f).toFloat()
+                strokeColor = if (expanded && pal.isDark) 0x48E2C25B else pal.hairline
                 strokeWidth = dp(this@SettingsActivity, 1f)
-                cardElevation = dp(this@SettingsActivity, 1f).toFloat()
+                cardElevation = dp(this@SettingsActivity, 1.5f).toFloat()
                 isClickable = true
                 isFocusable = true
                 contentDescription = title
+                attachSahlPressSpring()
                 addView(LinearLayout(this@SettingsActivity).apply {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER_VERTICAL
-                    minimumHeight = dp(this@SettingsActivity, 52f)
-                    setPadding(dp(this@SettingsActivity, 16f), dp(this@SettingsActivity, 8f), dp(this@SettingsActivity, 14f), dp(this@SettingsActivity, 8f))
-                    addView(TextView(this@SettingsActivity).apply {
-                        text = title
-                        setTextColor(pal.textPrimary)
-                        textSize = 15f
-                        setTypeface(typeface, Typeface.BOLD)
-                        textAlignment = View.TEXT_ALIGNMENT_VIEW_START
-                    }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+                    minimumHeight = dp(this@SettingsActivity, 60f)
+                    setPadding(dp(this@SettingsActivity, 14f), dp(this@SettingsActivity, 10f), dp(this@SettingsActivity, 14f), dp(this@SettingsActivity, 10f))
+                    addView(
+                        SahlDesignComponents.createIconBadge(this@SettingsActivity, pal, iconRes, sizeDp = 36f, iconPadDp = 8f),
+                        LinearLayout.LayoutParams(dp(this@SettingsActivity, 36f), dp(this@SettingsActivity, 36f)).apply {
+                            marginEnd = dp(this@SettingsActivity, 12f)
+                        }
+                    )
+                    addView(LinearLayout(this@SettingsActivity).apply {
+                        orientation = LinearLayout.VERTICAL
+                        addView(TextView(this@SettingsActivity).apply {
+                            text = title
+                            setTextColor(pal.textPrimary)
+                            textSize = 15.5f
+                            setTypeface(typeface, Typeface.BOLD)
+                            textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+                        })
+                        addView(summaryTv)
+                    }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                        marginEnd = dp(this@SettingsActivity, 8f)
+                    })
                     addView(chevron, LinearLayout.LayoutParams(dp(this@SettingsActivity, 20f), dp(this@SettingsActivity, 20f)))
                 })
-                setOnClickListener {
-                    val opening = body.visibility != View.VISIBLE
-                    body.visibility = if (opening) View.VISIBLE else View.GONE
-                    chevron.animate().rotation(if (opening) 180f else 0f).setDuration(180L).start()
-                }
             }
             val section = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 addView(header, LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
-                ).apply { bottomMargin = dp(this@SettingsActivity, 8f) })
+                ).apply { bottomMargin = dp(this@SettingsActivity, 9f) })
                 addView(body)
             }
+            val entry = SettingsSectionEntry(
+                key = key,
+                container = section,
+                body = body,
+                chevron = chevron,
+                summaryView = summaryTv,
+                defaultExpanded = expanded,
+                searchTokens = mutableListOf(title.lowercase(Locale.getDefault()), initialSummary.lowercase(Locale.getDefault()))
+            )
+            header.setOnClickListener {
+                val opening = body.visibility != View.VISIBLE
+                header.strokeColor = if (opening && pal.isDark) 0x48E2C25B else pal.hairline
+                setSectionExpanded(entry, opening, animate = true)
+            }
+            sectionEntries[key] = entry
             col.addView(section, LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply { bottomMargin = dp(this@SettingsActivity, 12f) })
             activeSectionBody = body
+            activeSectionEntry = entry
             return body
         }
         fun navToggleRow(
@@ -351,111 +486,309 @@ class SettingsActivity : AppCompatActivity() {
             subtitle: String?,
             checked: Boolean,
             onChange: (Boolean) -> Unit
-        ): View {
-            val row = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                minimumHeight = dp(this@SettingsActivity, 52f)
-                setPadding(0, dp(this@SettingsActivity, 6f), 0, dp(this@SettingsActivity, 6f))
-            }
-            val badge = ImageView(this).apply {
-                setImageResource(iconRes)
-                imageTintList = ColorStateList.valueOf(if (pal.isDark) pal.gold else pal.emerald)
-                scaleType = ImageView.ScaleType.CENTER_INSIDE
-                background = roundedDrawable(
-                    fillColor = if (pal.isDark) 0x22D8B46A else 0x140E4D3B,
-                    radiusDp = 16f,
-                    context = this@SettingsActivity,
-                    strokeColor = pal.hairline,
-                    strokeDp = 0.8f
-                )
-                val p = dp(this@SettingsActivity, 7f)
-                setPadding(p, p, p, p)
-            }
-            row.addView(badge, LinearLayout.LayoutParams(dp(this, 32f), dp(this, 32f)).apply {
-                marginEnd = dp(this@SettingsActivity, 12f)
-            })
+        ): View = SahlDesignComponents.createToggleRow(
+            context = this@SettingsActivity,
+            pal = pal,
+            iconRes = iconRes,
+            label = label,
+            subtitle = subtitle,
+            checked = checked,
+            onChange = onChange
+        )
 
-            val textCol = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                addView(TextView(this@SettingsActivity).apply {
-                    text = label
-                    setTextColor(pal.textPrimary)
-                    textSize = 14f
-                    textAlignment = View.TEXT_ALIGNMENT_VIEW_START
-                })
-                if (!subtitle.isNullOrBlank()) {
-                    addView(TextView(this@SettingsActivity).apply {
-                        text = subtitle
-                        setTextColor(pal.textSecondary)
-                        textSize = 11.5f
-                        textAlignment = View.TEXT_ALIGNMENT_VIEW_START
-                    })
-                }
+        fun themeModeLabel(mode: MapsPrefs.MapThemeMode): String = when (mode) {
+            MapsPrefs.MapThemeMode.AUTO -> getString(R.string.theme_auto)
+            MapsPrefs.MapThemeMode.DAY -> getString(R.string.theme_daylight_cream)
+            MapsPrefs.MapThemeMode.NIGHT -> getString(R.string.theme_doha_dusk)
+        }
+        fun contrastLabel(c: MapsPrefs.DarkMapContrast): String = when (c) {
+            MapsPrefs.DarkMapContrast.DEEP_NIGHT -> getString(R.string.dark_contrast_deep_night)
+            MapsPrefs.DarkMapContrast.BALANCED -> getString(R.string.dark_contrast_balanced)
+            MapsPrefs.DarkMapContrast.HIGH_CONTRAST -> getString(R.string.dark_contrast_high_contrast)
+        }
+        fun appearanceSummaryText(): String =
+            "${themeModeLabel(prefs.mapThemeMode)} · ${getString(prefs.vehiclePuckStyle.labelRes)}"
+        fun navigationSummaryText(): String {
+            val parts = buildList {
+                if (prefs.voiceEnabled) add(getString(R.string.settings_voice_label).substringBefore(" ("))
+                if (prefs.showTraffic) add(getString(R.string.car_traffic_action))
+                if (prefs.prayerEtaEnabled) add(getString(R.string.settings_prayer_section))
             }
-            row.addView(textCol, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                marginEnd = dp(this@SettingsActivity, 8f)
-            })
-
-            val toggle = SahlPillToggle(
-                context = this@SettingsActivity,
-                isDark = pal.isDark,
-                initialChecked = checked,
-                onToggle = onChange
-            ).apply {
-                contentDescription = label
-            }
-            row.addView(toggle, LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ))
-            row.setOnClickListener { toggle.performClick() }
-            return row
+            return if (parts.isEmpty()) getString(R.string.settings_toggle_off) else parts.joinToString(" · ")
+        }
+        fun mapsEngineSummaryText(): String {
+            val mapName = if (prefs.mapBaseEngine == MapsPrefs.MapBaseEngine.OPEN_FREE_MAP) "OpenFreeMap" else "TomTom"
+            val routeName = if (prefs.routingEngine == MapsPrefs.RoutingEngine.TOMTOM_ROUTING) "TomTom" else "Google"
+            return "$mapName · $routeName"
         }
 
-        // Sleek Brand Header Card
-        addCard(card(null) {
+        // Flagship Sahl Maps Brand Hero Card (Gradient Emerald-Obsidian / Warm Alabaster + Live Status Pills)
+        val heroCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = SahlDesignComponents.heroCardBackground(this@SettingsActivity, pal)
+            elevation = dp(this@SettingsActivity, 3f).toFloat()
+            setPadding(dp(this@SettingsActivity, 16f), dp(this@SettingsActivity, 16f), dp(this@SettingsActivity, 16f), dp(this@SettingsActivity, 14f))
+
             val headerRow = LinearLayout(this@SettingsActivity).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
             }
             val iconFrame = ImageView(this@SettingsActivity).apply {
                 setImageResource(R.drawable.ic_launcher_foreground)
-                background = emeraldGradientDrawable(16f, this@SettingsActivity, pal.gold, 1.2f)
-                val p = dp(this@SettingsActivity, 4f)
+                background = emeraldGradientDrawable(16f, this@SettingsActivity, pal.gold, 1.3f)
+                val p = dp(this@SettingsActivity, 3f)
                 setPadding(p, p, p, p)
             }
-            headerRow.addView(iconFrame, LinearLayout.LayoutParams(dp(this@SettingsActivity, 50f), dp(this@SettingsActivity, 50f)).apply {
+            headerRow.addView(iconFrame, LinearLayout.LayoutParams(dp(this@SettingsActivity, 54f), dp(this@SettingsActivity, 54f)).apply {
                 marginEnd = dp(this@SettingsActivity, 14f)
             })
             val titleCol = LinearLayout(this@SettingsActivity).apply {
                 orientation = LinearLayout.VERTICAL
-                addView(TextView(this@SettingsActivity).apply {
+                val nameRow = LinearLayout(this@SettingsActivity).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                }
+                nameRow.addView(TextView(this@SettingsActivity).apply {
                     text = getString(R.string.app_name)
                     setTextColor(pal.textPrimary)
-                    textSize = 18f
+                    textSize = 19f
                     setTypeface(typeface, Typeface.BOLD)
                     textAlignment = View.TEXT_ALIGNMENT_VIEW_START
                 })
-                addView(TextView(this@SettingsActivity).apply {
-                    text = getString(R.string.settings_version_fmt, BuildConfig.VERSION_NAME)
+                nameRow.addView(TextView(this@SettingsActivity).apply {
+                    text = "v${BuildConfig.VERSION_NAME}"
                     setTextColor(accentTitle)
-                    textSize = 11.5f
+                    textSize = 11f
                     setTypeface(typeface, Typeface.BOLD)
-                    background = roundedDrawable(if (pal.isDark) 0x24D8B46A else 0x160E4D3B, 10f, this@SettingsActivity)
-                    setPadding(dp(this@SettingsActivity, 8f), dp(this@SettingsActivity, 2f), dp(this@SettingsActivity, 8f), dp(this@SettingsActivity, 2f))
-                }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                    topMargin = dp(this@SettingsActivity, 4f)
+                    fontFeatureSettings = "tnum"
+                    background = roundedDrawable(
+                        SahlDesignComponents.badgeFillOf(pal),
+                        999f,
+                        this@SettingsActivity,
+                        SahlDesignComponents.badgeStrokeOf(pal),
+                        0.9f
+                    )
+                    setPadding(dp(this@SettingsActivity, 8f), dp(this@SettingsActivity, 2.5f), dp(this@SettingsActivity, 8f), dp(this@SettingsActivity, 2.5f))
+                }, LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { marginStart = dp(this@SettingsActivity, 8f) })
+                addView(nameRow)
+                addView(TextView(this@SettingsActivity).apply {
+                    text = getString(R.string.settings_hero_tagline)
+                    setTextColor(pal.textSecondary)
+                    textSize = 12f
+                    textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+                    setPadding(0, dp(this@SettingsActivity, 3f), 0, 0)
                 })
             }
             headerRow.addView(titleCol, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
             addView(headerRow)
+
+            // Live Hero Status Pills Row (Setup / Active Theme / Cloud Sync)
+            val heroPillsRow = LinearLayout(this@SettingsActivity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            val setupHeroPill = SahlDesignComponents.createStatusPill(
+                context = this@SettingsActivity,
+                label = getString(R.string.settings_setup_status_ready),
+                fgColor = accentTitle,
+                bgColor = SahlDesignComponents.badgeFillOf(pal),
+                strokeColor = SahlDesignComponents.badgeStrokeOf(pal)
+            ).apply {
+                attachSahlPressSpring()
+                setOnClickListener { jumpToSection(SettingsAccordionPolicy.Section.SETUP) }
+            }
+            tvHeroSetupPill = setupHeroPill
+
+            val themeHeroPill = SahlDesignComponents.createStatusPill(
+                context = this@SettingsActivity,
+                label = themeModeLabel(prefs.mapThemeMode),
+                fgColor = pal.textPrimary,
+                bgColor = if (pal.isDark) 0x22FFFFFF else 0x120B5D4B,
+                strokeColor = pal.hairline
+            ).apply {
+                attachSahlPressSpring()
+                setOnClickListener { jumpToSection(SettingsAccordionPolicy.Section.APPEARANCE) }
+            }
+            tvHeroThemePill = themeHeroPill
+
+            val cloudHeroPill = SahlDesignComponents.createStatusPill(
+                context = this@SettingsActivity,
+                label = getString(
+                    if (cloudSync.isSignedIn) R.string.cloud_sync_status_synced else R.string.cloud_sync_status_offline
+                ),
+                fgColor = pal.textSecondary,
+                bgColor = if (pal.isDark) 0x1EFFFFFF else 0x100B5D4B,
+                strokeColor = pal.hairline
+            ).apply {
+                attachSahlPressSpring()
+                setOnClickListener { jumpToSection(SettingsAccordionPolicy.Section.SETUP) }
+            }
+            tvHeroCloudPill = cloudHeroPill
+
+            heroPillsRow.addView(setupHeroPill, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { marginEnd = dp(this@SettingsActivity, 7f) })
+            heroPillsRow.addView(themeHeroPill, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { marginEnd = dp(this@SettingsActivity, 7f) })
+            heroPillsRow.addView(cloudHeroPill)
+
+            addView(HorizontalScrollView(this@SettingsActivity).apply {
+                isHorizontalScrollBarEnabled = false
+                setPadding(0, dp(this@SettingsActivity, 12f), 0, 0)
+                addView(heroPillsRow)
+            })
+        }
+        col.addView(heroCard, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { bottomMargin = dp(this@SettingsActivity, 12f) })
+
+        // Instant Settings Search Bar Pill
+        val searchClearBtn = ImageButton(this).apply {
+            setImageResource(R.drawable.ic_close)
+            imageTintList = ColorStateList.valueOf(pal.textSecondary)
+            background = null
+            visibility = View.GONE
+            contentDescription = getString(R.string.clear_search)
+        }
+        val searchEmptyView = TextView(this).apply {
+            text = getString(R.string.settings_search_empty)
+            setTextColor(pal.textSecondary)
+            textSize = 13.5f
+            gravity = Gravity.CENTER
+            visibility = View.GONE
+            setPadding(dp(this@SettingsActivity, 16f), dp(this@SettingsActivity, 28f), dp(this@SettingsActivity, 16f), dp(this@SettingsActivity, 24f))
+        }
+        val settingsSearchInput = EditText(this).apply {
+            hint = getString(R.string.settings_search_hint)
+            setTextColor(pal.textPrimary)
+            setHintTextColor(pal.textSecondary)
+            textSize = 14f
+            background = null
+            setSingleLine()
+            textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+            textDirection = View.TEXT_DIRECTION_FIRST_STRONG
+        }
+        val searchCard = MaterialCardView(this).apply {
+            setCardBackgroundColor(pal.cardSurface)
+            radius = dp(this@SettingsActivity, 24f).toFloat()
+            strokeColor = pal.hairline
+            strokeWidth = dp(this@SettingsActivity, 1f)
+            cardElevation = dp(this@SettingsActivity, 1f).toFloat()
+            addView(LinearLayout(this@SettingsActivity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(this@SettingsActivity, 14f), dp(this@SettingsActivity, 3f), dp(this@SettingsActivity, 8f), dp(this@SettingsActivity, 3f))
+                addView(ImageView(this@SettingsActivity).apply {
+                    setImageResource(R.drawable.ic_search)
+                    imageTintList = ColorStateList.valueOf(accentTitle)
+                }, LinearLayout.LayoutParams(dp(this@SettingsActivity, 19f), dp(this@SettingsActivity, 19f)).apply {
+                    marginEnd = dp(this@SettingsActivity, 10f)
+                })
+                addView(settingsSearchInput, LinearLayout.LayoutParams(0, dp(this@SettingsActivity, 40f), 1f))
+                addView(searchClearBtn, LinearLayout.LayoutParams(dp(this@SettingsActivity, 34f), dp(this@SettingsActivity, 34f)))
+            })
+        }
+        searchClearBtn.setOnClickListener { settingsSearchInput.setText("") }
+        settingsSearchInput.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+            override fun afterTextChanged(s: Editable?) {
+                val query = s?.toString()?.trim()?.lowercase(Locale.getDefault()).orEmpty()
+                searchClearBtn.visibility = if (query.isEmpty()) View.GONE else View.VISIBLE
+                var anyMatch = false
+                sectionEntries.values.forEach { entry ->
+                    if (query.isEmpty()) {
+                        entry.container.visibility = View.VISIBLE
+                        setSectionExpanded(entry, entry.defaultExpanded, animate = false)
+                        anyMatch = true
+                    } else {
+                        val matched = entry.searchTokens.any { it.contains(query) }
+                        entry.container.visibility = if (matched) View.VISIBLE else View.GONE
+                        if (matched) {
+                            setSectionExpanded(entry, true, animate = false)
+                            anyMatch = true
+                        }
+                    }
+                }
+                searchEmptyView.visibility = if (!anyMatch && query.isNotEmpty()) View.VISIBLE else View.GONE
+            }
         })
+        col.addView(searchCard, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { bottomMargin = dp(this@SettingsActivity, 10f) })
+
+        // Horizontal Quick-Jump Category Pills Strip
+        val quickJumpRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val jumpItems = listOf(
+            Triple(SettingsAccordionPolicy.Section.SETUP, R.drawable.ic_gps_signal, R.string.settings_jump_setup),
+            Triple(SettingsAccordionPolicy.Section.APPEARANCE, R.drawable.ic_sahl_appearance, R.string.settings_jump_appearance),
+            Triple(SettingsAccordionPolicy.Section.NAVIGATION, R.drawable.ic_nav_arrow, R.string.settings_jump_navigation),
+            Triple(SettingsAccordionPolicy.Section.OFFLINE_AND_CAMERAS, R.drawable.ic_speed_camera, R.string.settings_jump_offline),
+            Triple(SettingsAccordionPolicy.Section.MAPS_AND_SERVICES, R.drawable.ic_sahl_map_engine, R.string.settings_jump_maps),
+            Triple(SettingsAccordionPolicy.Section.ANDROID_AUTO_AND_ADVANCED, R.drawable.ic_sahl_car, R.string.settings_jump_advanced),
+            Triple(SettingsAccordionPolicy.Section.ABOUT_AND_UPDATES, R.drawable.ic_sahl_info, R.string.settings_jump_about)
+        )
+        jumpItems.forEachIndexed { idx, (secKey, iconRes, labelRes) ->
+            val pill = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                background = roundedDrawable(pal.cardSurface, 999f, this@SettingsActivity, pal.hairline, 1f)
+                setPadding(dp(this@SettingsActivity, 11f), dp(this@SettingsActivity, 7f), dp(this@SettingsActivity, 13f), dp(this@SettingsActivity, 7f))
+                isClickable = true
+                isFocusable = true
+                attachSahlPressSpring()
+                setOnClickListener {
+                    it.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                    jumpToSection(secKey)
+                }
+                addView(ImageView(this@SettingsActivity).apply {
+                    setImageResource(iconRes)
+                    imageTintList = ColorStateList.valueOf(accentTitle)
+                }, LinearLayout.LayoutParams(dp(this@SettingsActivity, 15f), dp(this@SettingsActivity, 15f)).apply {
+                    marginEnd = dp(this@SettingsActivity, 6f)
+                })
+                addView(TextView(this@SettingsActivity).apply {
+                    text = getString(labelRes)
+                    setTextColor(pal.textPrimary)
+                    textSize = 12f
+                    setTypeface(typeface, Typeface.BOLD)
+                    maxLines = 1
+                })
+            }
+            quickJumpRow.addView(pill, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                if (idx < jumpItems.lastIndex) marginEnd = dp(this@SettingsActivity, 7f)
+            })
+        }
+        col.addView(HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            clipToPadding = false
+            addView(quickJumpRow)
+        }, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { bottomMargin = dp(this@SettingsActivity, 14f) })
+
+        col.addView(searchEmptyView)
+        topReadyBadge.setOnClickListener { jumpToSection(SettingsAccordionPolicy.Section.SETUP) }
 
         val setupReadyAtOpen = runCatching {
             DeviceSetupEvaluator.inspectSystem(this, app.navEngine.isVoiceGuidanceReady()).allReady
         }.getOrDefault(false)
-        beginSection(getString(R.string.settings_group_setup), SettingsAccordionPolicy.isExpandedOnOpen(SettingsAccordionPolicy.Section.SETUP, setupReadyAtOpen))
+        beginSection(
+            key = SettingsAccordionPolicy.Section.SETUP,
+            title = getString(R.string.settings_group_setup),
+            iconRes = R.drawable.ic_gps_signal,
+            initialSummary = getString(if (setupReadyAtOpen) R.string.settings_setup_status_ready else R.string.settings_setup_status_enable),
+            expanded = SettingsAccordionPolicy.isExpandedOnOpen(SettingsAccordionPolicy.Section.SETUP, setupReadyAtOpen)
+        )
 
         // Sahl-Styled Account & Cloud Sync Card (optional, offline-first)
         accountSyncCardContainer = LinearLayout(this).apply {
@@ -623,10 +956,16 @@ class SettingsActivity : AppCompatActivity() {
             refreshDeviceSetupCard()
         })
 
-        beginSection(getString(R.string.settings_group_appearance), SettingsAccordionPolicy.isExpandedOnOpen(SettingsAccordionPolicy.Section.APPEARANCE, false))
+        beginSection(
+            key = SettingsAccordionPolicy.Section.APPEARANCE,
+            title = getString(R.string.settings_group_appearance),
+            iconRes = R.drawable.ic_sahl_appearance,
+            initialSummary = appearanceSummaryText(),
+            expanded = SettingsAccordionPolicy.isExpandedOnOpen(SettingsAccordionPolicy.Section.APPEARANCE, false)
+        )
 
-        // Visual Map Theme Swatch Cards with Stylized Mini-Map Previews
-        addCard(card(getString(R.string.settings_theme_label)) {
+        // Visual Map Theme Swatch Cards with Live Stylized Mini-Map Previews + Instant Theme Switch
+        addCard(card(getString(R.string.settings_theme_label), titleIconRes = R.drawable.ic_layers) {
             val themes = listOf(
                 Triple(MapsPrefs.MapThemeMode.AUTO, SahlMapStyles.MapTheme.AUTO, getString(R.string.theme_auto)),
                 Triple(MapsPrefs.MapThemeMode.DAY, SahlMapStyles.MapTheme.DAYLIGHT_CREAM, getString(R.string.theme_daylight_cream)),
@@ -661,8 +1000,15 @@ class SettingsActivity : AppCompatActivity() {
                     attachSahlPressSpring()
                     setOnClickListener {
                         it.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+                        val wasDark = SahlMapStyles.resolveIsDark(prefs.mapThemeMode, systemDark)
                         prefs.mapThemeMode = mode
                         refreshSwatches(mode)
+                        tvHeroThemePill?.text = themeModeLabel(mode)
+                        sectionEntries[SettingsAccordionPolicy.Section.APPEARANCE]?.summaryView?.text = appearanceSummaryText()
+                        val nowDark = SahlMapStyles.resolveIsDark(mode, systemDark)
+                        if (nowDark != wasDark) {
+                            recreate()
+                        }
                     }
                 }
                 swatchCard.addView(LinearLayout(this@SettingsActivity).apply {
@@ -670,8 +1016,8 @@ class SettingsActivity : AppCompatActivity() {
                     gravity = Gravity.CENTER_HORIZONTAL
                     setPadding(dp(this@SettingsActivity, 8f), dp(this@SettingsActivity, 8f), dp(this@SettingsActivity, 8f), dp(this@SettingsActivity, 10f))
                     addView(
-                        MiniMapPreviewView(this@SettingsActivity, previewTheme, pal.hairline),
-                        LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(this@SettingsActivity, 38f))
+                        SahlMiniMapPreviewView(this@SettingsActivity, previewTheme, pal.hairline),
+                        LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(this@SettingsActivity, 44f))
                     )
                     addView(labelView)
                 })
@@ -746,12 +1092,12 @@ class SettingsActivity : AppCompatActivity() {
                         dp(this@SettingsActivity, 10f)
                     )
                     addView(
-                        DarkContrastPreviewView(
+                        SahlDarkContrastPreviewView(
                             context = this@SettingsActivity,
                             palette = SahlMapStyles.darkPaletteFor(preset),
                             strokeCol = pal.hairline
                         ),
-                        LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(this@SettingsActivity, 34f))
+                        LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(this@SettingsActivity, 38f))
                     )
                     addView(labelView)
                 })
@@ -764,42 +1110,68 @@ class SettingsActivity : AppCompatActivity() {
             addView(contrastRow)
         })
 
-        // Compact navigation-pointer summary; expand only when the user wants to customize it.
+        // Navigation Pointer card with live 3D vehicle / arrow thumbnail & scale pill in header
         addCard(card(null) {
             val pointerBody = LinearLayout(this@SettingsActivity).apply {
                 orientation = LinearLayout.VERTICAL
                 visibility = View.GONE
+                setPadding(0, dp(this@SettingsActivity, 10f), 0, 0)
             }
             val pointerChevron = ImageView(this@SettingsActivity).apply {
                 setImageResource(R.drawable.ic_chevron_down)
                 imageTintList = ColorStateList.valueOf(pal.textSecondary)
             }
+            val pointerThumb = ImageView(this@SettingsActivity).apply {
+                scaleType = ImageView.ScaleType.FIT_CENTER
+                setImageBitmap(NavAvatarRenderer.renderVehiclePuck(prefs.vehiclePuckStyle))
+                background = roundedDrawable(
+                    fillColor = if (pal.isDark) 0xFF0A1B16.toInt() else 0xFFE6E1D5.toInt(),
+                    radiusDp = 12f,
+                    context = this@SettingsActivity,
+                    strokeColor = SahlDesignComponents.badgeStrokeOf(pal),
+                    strokeDp = 1f
+                )
+                val p = dp(this@SettingsActivity, 5f)
+                setPadding(p, p, p, p)
+            }
+            val pointerSubtitle = TextView(this@SettingsActivity).apply {
+                text = getString(
+                    R.string.settings_pointer_pill_fmt,
+                    getString(prefs.vehiclePuckStyle.labelRes),
+                    round(prefs.puckSizeScale * 100f).toInt()
+                )
+                setTextColor(accentTitle)
+                textSize = 12f
+                setTypeface(typeface, Typeface.BOLD)
+                textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+            }
             val pointerHeader = LinearLayout(this@SettingsActivity).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
-                minimumHeight = dp(this@SettingsActivity, 48f)
+                minimumHeight = dp(this@SettingsActivity, 52f)
                 isClickable = true
                 isFocusable = true
                 contentDescription = getString(R.string.settings_nav_avatar_title)
+                addView(pointerThumb, LinearLayout.LayoutParams(dp(this@SettingsActivity, 44f), dp(this@SettingsActivity, 44f)).apply {
+                    marginEnd = dp(this@SettingsActivity, 12f)
+                })
                 addView(LinearLayout(this@SettingsActivity).apply {
                     orientation = LinearLayout.VERTICAL
                     addView(TextView(this@SettingsActivity).apply {
                         text = getString(R.string.settings_nav_avatar_title)
                         setTextColor(pal.textPrimary)
-                        textSize = 14f
+                        textSize = 14.5f
                         setTypeface(typeface, Typeface.BOLD)
                         textAlignment = View.TEXT_ALIGNMENT_VIEW_START
                     })
-                    addView(TextView(this@SettingsActivity).apply {
-                        text = getString(R.string.settings_nav_avatar_summary)
-                        setTextColor(pal.textSecondary)
-                        textSize = 11.5f
-                        textAlignment = View.TEXT_ALIGNMENT_VIEW_START
-                    })
-                }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+                    addView(pointerSubtitle)
+                }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    marginEnd = dp(this@SettingsActivity, 8f)
+                })
                 addView(pointerChevron, LinearLayout.LayoutParams(dp(this@SettingsActivity, 20f), dp(this@SettingsActivity, 20f)))
                 setOnClickListener {
                     val opening = pointerBody.visibility != View.VISIBLE
+                    runCatching { TransitionManager.beginDelayedTransition(col) }
                     pointerBody.visibility = if (opening) View.VISIBLE else View.GONE
                     pointerChevron.animate().rotation(if (opening) 180f else 0f).setDuration(180L).start()
                 }
@@ -812,17 +1184,31 @@ class SettingsActivity : AppCompatActivity() {
                     pal = pal,
                     initialPuckStyle = prefs.vehiclePuckStyle,
                     initialSizeScale = prefs.puckSizeScale,
-                    onSizeScaleChanged = { scale -> prefs.puckSizeScale = scale }
+                    onSizeScaleChanged = { scale ->
+                        prefs.puckSizeScale = scale
+                        pointerSubtitle.text = getString(
+                            R.string.settings_pointer_pill_fmt,
+                            getString(prefs.vehiclePuckStyle.labelRes),
+                            round(scale * 100f).toInt()
+                        )
+                    }
                 ) { puckStyle ->
                     prefs.vehiclePuckStyle = puckStyle
                     prefs.navAvatarStyle = puckStyle.toNavAvatarStyle()
                     prefs.navAvatarColor = puckStyle.toNavAvatarColor()
+                    pointerThumb.setImageBitmap(NavAvatarRenderer.renderVehiclePuck(puckStyle))
+                    pointerSubtitle.text = getString(
+                        R.string.settings_pointer_pill_fmt,
+                        getString(puckStyle.labelRes),
+                        round(prefs.puckSizeScale * 100f).toInt()
+                    )
+                    sectionEntries[SettingsAccordionPolicy.Section.APPEARANCE]?.summaryView?.text = appearanceSummaryText()
                 }
             )
         })
 
         // Unified Segmented Pill Selector for Map Road Labels Language
-        addCard(card(getString(R.string.settings_label_lang)) {
+        addCard(card(getString(R.string.settings_label_lang), titleIconRes = R.drawable.ic_globe) {
             val langs = listOf(
                 MapsPrefs.LabelLanguage.AUTO to getString(R.string.label_lang_auto),
                 MapsPrefs.LabelLanguage.ARABIC to getString(R.string.label_lang_ar),
@@ -865,33 +1251,42 @@ class SettingsActivity : AppCompatActivity() {
             addView(segTrack)
         })
 
-        beginSection(getString(R.string.settings_group_navigation), SettingsAccordionPolicy.isExpandedOnOpen(SettingsAccordionPolicy.Section.NAVIGATION, false))
+        beginSection(
+            key = SettingsAccordionPolicy.Section.NAVIGATION,
+            title = getString(R.string.settings_group_navigation),
+            iconRes = R.drawable.ic_nav_arrow,
+            initialSummary = navigationSummaryText(),
+            expanded = SettingsAccordionPolicy.isExpandedOnOpen(SettingsAccordionPolicy.Section.NAVIGATION, false)
+        )
 
-        // Navigation toggles with leading icon badges, subtitle, and hairline dividers
+        // Navigation toggles with bespoke dedicated Sahl icons, subtitles, and hairline dividers
         val navEngine = (application as com.sahl.maps.SahlMapsApp).navEngine
-        addCard(card(getString(R.string.settings_section_navigation)) {
+        fun refreshNavSummary() {
+            sectionEntries[SettingsAccordionPolicy.Section.NAVIGATION]?.summaryView?.text = navigationSummaryText()
+        }
+        addCard(card(getString(R.string.settings_section_navigation), titleIconRes = R.drawable.ic_nav_arrow) {
             val navToggles = listOf(
-                navToggleRow(R.drawable.ic_traffic, getString(R.string.settings_traffic_label), null, prefs.showTraffic) { navEngine.setTrafficVisible(it) },
-                navToggleRow(R.drawable.ic_voice, getString(R.string.settings_voice_label), null, prefs.voiceEnabled) { navEngine.setVoiceMuted(!it) },
+                navToggleRow(R.drawable.ic_traffic, getString(R.string.settings_traffic_label), null, prefs.showTraffic) { navEngine.setTrafficVisible(it); refreshNavSummary() },
+                navToggleRow(R.drawable.ic_voice, getString(R.string.settings_voice_label), null, prefs.voiceEnabled) { navEngine.setVoiceMuted(!it); refreshNavSummary() },
                 navToggleRow(R.drawable.ic_speed_camera, getString(R.string.settings_speed_alerts), null, prefs.speedAlertsEnabled) { prefs.speedAlertsEnabled = it },
-                navToggleRow(R.drawable.ic_overview, getString(R.string.settings_aa_always_dark), getString(R.string.settings_aa_always_dark_sub), prefs.alwaysDarkOnCar) { prefs.alwaysDarkOnCar = it },
+                navToggleRow(R.drawable.ic_sahl_car, getString(R.string.settings_aa_always_dark), getString(R.string.settings_aa_always_dark_sub), prefs.alwaysDarkOnCar) { prefs.alwaysDarkOnCar = it },
                 navToggleRow(R.drawable.ic_parking, getString(R.string.settings_auto_save_parking), getString(R.string.settings_auto_save_parking_sub), prefs.autoSaveParkingOnCarDisconnect) { prefs.autoSaveParkingOnCarDisconnect = it },
-                navToggleRow(R.drawable.ic_roadwork, getString(R.string.settings_avoid_tolls), null, prefs.avoidTolls) {
+                navToggleRow(R.drawable.ic_sahl_toll, getString(R.string.settings_avoid_tolls), null, prefs.avoidTolls) {
                     prefs.avoidTolls = it
                     navEngine.recalculatePreviewIfActive()
                 },
-                navToggleRow(R.drawable.ic_overview, getString(R.string.settings_avoid_highways), null, prefs.avoidHighways) {
+                navToggleRow(R.drawable.ic_sahl_highway, getString(R.string.settings_avoid_highways), null, prefs.avoidHighways) {
                     prefs.avoidHighways = it
                     navEngine.recalculatePreviewIfActive()
                 },
-                navToggleRow(R.drawable.ic_warning, getString(R.string.settings_avoid_ferries), null, prefs.avoidFerries) {
+                navToggleRow(R.drawable.ic_sahl_ferry, getString(R.string.settings_avoid_ferries), null, prefs.avoidFerries) {
                     prefs.avoidFerries = it
                     navEngine.recalculatePreviewIfActive()
                 }
             )
             navToggles.forEachIndexed { idx, row ->
                 addView(row)
-                if (idx < navToggles.lastIndex) addView(buildHairlineDivider(this@SettingsActivity, pal, startMarginDp = 44f))
+                if (idx < navToggles.lastIndex) addView(buildHairlineDivider(this@SettingsActivity, pal, startMarginDp = 46f))
             }
             addView(buildHairlineDivider(this@SettingsActivity, pal, startMarginDp = 12f))
             addView(MaterialButton(this@SettingsActivity, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply {
@@ -908,24 +1303,28 @@ class SettingsActivity : AppCompatActivity() {
             })
         })
 
-        addCard(card(getString(R.string.settings_prayer_section)) {
+        // Sahl Signature Consolidated Card: Prayer-Aware Guidance + Gentle Remembrance
+        addCard(card(
+            title = getString(R.string.settings_spiritual_section),
+            strokeColor = if (pal.isDark) 0x55E2C25B else 0x380B5D4B,
+            titleIconRes = R.drawable.ic_mosque
+        ) {
             addView(navToggleRow(
                 R.drawable.ic_mosque,
                 getString(R.string.settings_prayer_eta_label),
                 getString(R.string.settings_prayer_eta_sub),
                 prefs.prayerEtaEnabled
-            ) { prefs.prayerEtaEnabled = it })
-        })
-        addCard(card(getString(R.string.settings_remembrance_section)) {
+            ) { prefs.prayerEtaEnabled = it; refreshNavSummary() })
+            addView(buildHairlineDivider(this@SettingsActivity, pal, startMarginDp = 46f))
             addView(navToggleRow(
-                R.drawable.ic_mosque,
+                R.drawable.ic_sahl_crescent,
                 getString(R.string.settings_remembrance_label),
                 getString(R.string.settings_remembrance_sub),
                 prefs.gentleRemembranceEnabled
             ) { prefs.gentleRemembranceEnabled = it })
         })
 
-        addCard(card(getString(R.string.settings_speed_bumps_section)) {
+        addCard(card(getString(R.string.settings_speed_bumps_section), titleIconRes = R.drawable.ic_speed_bump) {
             addView(navToggleRow(
                 R.drawable.ic_speed_bump,
                 getString(R.string.settings_speed_bumps_label),
@@ -954,10 +1353,19 @@ class SettingsActivity : AppCompatActivity() {
             }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
         })
 
-        beginSection(getString(R.string.settings_group_offline), SettingsAccordionPolicy.isExpandedOnOpen(SettingsAccordionPolicy.Section.OFFLINE_AND_CAMERAS, false))
+        beginSection(
+            key = SettingsAccordionPolicy.Section.OFFLINE_AND_CAMERAS,
+            title = getString(R.string.settings_group_offline),
+            iconRes = R.drawable.ic_speed_camera,
+            initialSummary = getString(
+                R.string.settings_offline_summary_fmt,
+                java.text.NumberFormat.getIntegerInstance(Locale.getDefault()).format(app.cameraStore.getStats().totalActive)
+            ),
+            expanded = SettingsAccordionPolicy.isExpandedOnOpen(SettingsAccordionPolicy.Section.OFFLINE_AND_CAMERAS, false)
+        )
 
         // Offline Maps Card
-        val offlineCard = card(getString(R.string.offline_title)) {
+        val offlineCard = card(getString(R.string.offline_title), titleIconRes = R.drawable.ic_download) {
             tvOfflineStatus = TextView(this@SettingsActivity).apply {
                 text = ""
                 setTextColor(pal.textSecondary)
@@ -1070,7 +1478,7 @@ class SettingsActivity : AppCompatActivity() {
         addCard(offlineCard)
 
         // Speed & Enforcement Cameras Card (Bundled Regional DB + Live OSM + Multi-Format Import + Diagnostics)
-        val camerasCard = card(getString(R.string.settings_cameras_section)) {
+        val camerasCard = card(getString(R.string.settings_cameras_section), titleIconRes = R.drawable.ic_speed_camera) {
             val statusBox = LinearLayout(this@SettingsActivity).apply {
                 orientation = LinearLayout.VERTICAL
                 background = roundedDrawable(pal.innerBg, 12f, this@SettingsActivity, pal.hairline, 1f)
@@ -1173,6 +1581,42 @@ class SettingsActivity : AppCompatActivity() {
                 setPadding(0, dp(this@SettingsActivity, 3f), 0, dp(this@SettingsActivity, 4f))
             })
 
+            val camPreviewIcon = ImageView(this@SettingsActivity).apply {
+                setImageResource(R.drawable.ic_speed_camera)
+                scaleType = ImageView.ScaleType.FIT_CENTER
+                background = roundedDrawable(
+                    fillColor = if (pal.isDark) 0x26F43F5E else 0x18F43F5E,
+                    radiusDp = 12f,
+                    context = this@SettingsActivity,
+                    strokeColor = 0x66F43F5E,
+                    strokeDp = 1f
+                )
+                val p = dp(this@SettingsActivity, 6f)
+                setPadding(p, p, p, p)
+                scaleX = activeCamScale
+                scaleY = activeCamScale
+            }
+            val camPreviewRow = LinearLayout(this@SettingsActivity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(0, dp(this@SettingsActivity, 6f), 0, dp(this@SettingsActivity, 2f))
+                addView(TextView(this@SettingsActivity).apply {
+                    text = getString(R.string.settings_camera_preview_label)
+                    setTextColor(pal.textSecondary)
+                    textSize = 11.5f
+                    textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+                }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+                val previewStage = FrameLayout(this@SettingsActivity).apply {
+                    addView(camPreviewIcon, FrameLayout.LayoutParams(
+                        dp(this@SettingsActivity, 34f),
+                        dp(this@SettingsActivity, 34f),
+                        Gravity.CENTER
+                    ))
+                }
+                addView(previewStage, LinearLayout.LayoutParams(dp(this@SettingsActivity, 52f), dp(this@SettingsActivity, 46f)))
+            }
+            camScaleBox.addView(camPreviewRow)
+
             val maxSteps = round((MapsPrefs.MAX_CAMERA_ICON_SCALE - MapsPrefs.MIN_CAMERA_ICON_SCALE) / MapsPrefs.STEP_CAMERA_ICON_SCALE).toInt()
             val defaultStep = round((MapsPrefs.DEFAULT_CAMERA_ICON_SCALE - MapsPrefs.MIN_CAMERA_ICON_SCALE) / MapsPrefs.STEP_CAMERA_ICON_SCALE).toInt()
             var sliderStep = round((activeCamScale - MapsPrefs.MIN_CAMERA_ICON_SCALE) / MapsPrefs.STEP_CAMERA_ICON_SCALE)
@@ -1198,6 +1642,8 @@ class SettingsActivity : AppCompatActivity() {
                     )
                     activeCamScale = nextScale
                     tvCamScalePct.text = "${MapsPrefs.cameraIconScaleToPercent(nextScale)}%"
+                    camPreviewIcon.scaleX = nextScale
+                    camPreviewIcon.scaleY = nextScale
                     syncResetBtnState(nextScale)
                     if (persist) prefs.cameraIconScale = nextScale
                     invalidate()
@@ -1423,7 +1869,13 @@ class SettingsActivity : AppCompatActivity() {
         addCard(camerasCard)
         refreshCameraStatus(app)
 
-        beginSection(getString(R.string.settings_group_maps), SettingsAccordionPolicy.isExpandedOnOpen(SettingsAccordionPolicy.Section.MAPS_AND_SERVICES, false))
+        beginSection(
+            key = SettingsAccordionPolicy.Section.MAPS_AND_SERVICES,
+            title = getString(R.string.settings_group_maps),
+            iconRes = R.drawable.ic_sahl_map_engine,
+            initialSummary = mapsEngineSummaryText(),
+            expanded = SettingsAccordionPolicy.isExpandedOnOpen(SettingsAccordionPolicy.Section.MAPS_AND_SERVICES, false)
+        )
 
         // In-App Auto-Updater Card
         val updateStatus = TextView(this).apply {
@@ -1472,12 +1924,12 @@ class SettingsActivity : AppCompatActivity() {
         }
 
         // Sahl Union Family Card
-        SahlUnionSection.buildCard(this)?.let { unionView ->
+        SahlUnionSection.buildCard(this, pal)?.let { unionView ->
             addCard(unionView)
         }
 
         // Navigation & Map Engines Card
-        addCard(card(getString(R.string.settings_engines_title)) {
+        addCard(card(getString(R.string.settings_engines_title), titleIconRes = R.drawable.ic_sahl_map_engine) {
             val darkSurface = if (pal.isDark) Color.parseColor("#091E18") else pal.innerBg
             val selectedSurface = if (pal.isDark) Color.parseColor("#0E2A22") else 0x140B5D4B
             val goldAccent = if (pal.isDark) Color.parseColor("#E5BC54") else Color.parseColor("#0B5D4B")
@@ -1801,10 +2253,17 @@ class SettingsActivity : AppCompatActivity() {
             }
         })
 
-        beginSection(getString(R.string.settings_group_auto_advanced), SettingsAccordionPolicy.isExpandedOnOpen(SettingsAccordionPolicy.Section.ANDROID_AUTO_AND_ADVANCED, false))
+        val hasCustomApiKey = prefs.customTomtomApiKey.isNotBlank() || prefs.googlePlacesApiKey.isNotBlank()
+        beginSection(
+            key = SettingsAccordionPolicy.Section.ANDROID_AUTO_AND_ADVANCED,
+            title = getString(R.string.settings_group_auto_advanced),
+            iconRes = R.drawable.ic_sahl_car,
+            initialSummary = getString(if (hasCustomApiKey) R.string.settings_auto_summary_keys else R.string.settings_auto_summary_default),
+            expanded = SettingsAccordionPolicy.isExpandedOnOpen(SettingsAccordionPolicy.Section.ANDROID_AUTO_AND_ADVANCED, false)
+        )
 
         // Android Auto Sideloading Guide Card
-        addCard(card(getString(R.string.settings_auto_title)) {
+        addCard(card(getString(R.string.settings_auto_title), titleIconRes = R.drawable.ic_sahl_car) {
             addView(TextView(this@SettingsActivity).apply {
                 text = getString(R.string.settings_auto_help)
                 setTextColor(pal.textSecondary)
@@ -1814,7 +2273,7 @@ class SettingsActivity : AppCompatActivity() {
         })
 
         // Data licenses are displayed in the final About & Updates accordion.
-        val licensesCard = card(getString(R.string.settings_licenses_title)) {
+        val licensesCard = card(getString(R.string.settings_licenses_title), titleIconRes = R.drawable.ic_sahl_info) {
             addView(TextView(this@SettingsActivity).apply {
                 text = getString(R.string.settings_licenses_body)
                 setTextColor(pal.textSecondary)
@@ -1980,7 +2439,13 @@ class SettingsActivity : AppCompatActivity() {
             val headerRow = LinearLayout(this@SettingsActivity).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
-                minimumHeight = dp(this@SettingsActivity, 40f)
+                minimumHeight = dp(this@SettingsActivity, 44f)
+                addView(
+                    SahlDesignComponents.createIconBadge(this@SettingsActivity, pal, R.drawable.ic_sahl_key, sizeDp = 28f, iconPadDp = 6f),
+                    LinearLayout.LayoutParams(dp(this@SettingsActivity, 28f), dp(this@SettingsActivity, 28f)).apply {
+                        marginEnd = dp(this@SettingsActivity, 9f)
+                    }
+                )
                 addView(TextView(this@SettingsActivity).apply {
                     text = getString(R.string.settings_advanced_title)
                     setTextColor(accentTitle)
@@ -1991,6 +2456,7 @@ class SettingsActivity : AppCompatActivity() {
                 addView(advChevron, LinearLayout.LayoutParams(dp(this@SettingsActivity, 20f), dp(this@SettingsActivity, 20f)))
                 setOnClickListener {
                     val expanding = advBody.visibility == View.GONE
+                    runCatching { TransitionManager.beginDelayedTransition(col) }
                     advBody.visibility = if (expanding) View.VISIBLE else View.GONE
                     advChevron.animate().rotation(if (expanding) 180f else 0f).setDuration(180L).start()
                 }
@@ -1999,7 +2465,13 @@ class SettingsActivity : AppCompatActivity() {
             addView(advBody)
         })
 
-        beginSection(getString(R.string.settings_group_about), SettingsAccordionPolicy.isExpandedOnOpen(SettingsAccordionPolicy.Section.ABOUT_AND_UPDATES, false))
+        beginSection(
+            key = SettingsAccordionPolicy.Section.ABOUT_AND_UPDATES,
+            title = getString(R.string.settings_group_about),
+            iconRes = R.drawable.ic_sahl_info,
+            initialSummary = getString(R.string.settings_version_fmt, BuildConfig.VERSION_NAME),
+            expanded = SettingsAccordionPolicy.isExpandedOnOpen(SettingsAccordionPolicy.Section.ABOUT_AND_UPDATES, false)
+        )
         addCard(licensesCard)
         addCard(updateCard)
 
@@ -2011,6 +2483,8 @@ class SettingsActivity : AppCompatActivity() {
         if (!::tvCameraStatus.isInitialized || !::tvCameraTotal.isInitialized) return
         val stats = app.cameraStore.getStats()
         val nf = java.text.NumberFormat.getIntegerInstance(Locale.getDefault())
+        sectionEntries[SettingsAccordionPolicy.Section.OFFLINE_AND_CAMERAS]?.summaryView?.text =
+            getString(R.string.settings_offline_summary_fmt, nf.format(stats.totalActive))
         val importedTotal = stats.importedCount + stats.personalCount
         val lastMs = app.cameraStore.lastOsmRefreshMs()
         val updatedLabel = if (lastMs > 0L) {
@@ -2257,7 +2731,8 @@ class SettingsActivity : AppCompatActivity() {
         lastSetupSnapshot = snap
 
         tvSetupSummary?.let { summary ->
-            summary.text = getString(R.string.settings_setup_summary_ready_fmt, snap.readyCount, snap.totalCount)
+            val summaryText = getString(R.string.settings_setup_summary_ready_fmt, snap.readyCount, snap.totalCount)
+            summary.text = summaryText
             val readyColor = if (uiPalette.isDark) 0xFF1FD199.toInt() else 0xFF05664D.toInt()
             val warnColor = if (uiPalette.isDark) 0xFFE5BC54.toInt() else 0xFFB45309.toInt()
             val color = if (snap.allReady) readyColor else warnColor
@@ -2268,6 +2743,19 @@ class SettingsActivity : AppCompatActivity() {
             }
             summary.setTextColor(color)
             summary.background = roundedDrawable(bg, 999f, this, color, 0.8f)
+
+            tvHeroSetupPill?.let { pill ->
+                pill.text = summaryText
+                pill.setTextColor(color)
+                pill.background = roundedDrawable(bg, 999f, this, color, 0.9f)
+            }
+            tvTopBarReadyBadge?.let { badge ->
+                badge.text = summaryText
+                badge.setTextColor(color)
+                badge.background = roundedDrawable(bg, 999f, this, color, 0.9f)
+                badge.visibility = View.VISIBLE
+            }
+            sectionEntries[SettingsAccordionPolicy.Section.SETUP]?.summaryView?.text = summaryText
         }
 
         setupGpsRow?.let { row ->
@@ -2472,6 +2960,34 @@ class SettingsActivity : AppCompatActivity() {
         inner.addView(headerRow)
 
         val account = cloudSync.currentAccount
+        tvHeroCloudPill?.let { pill ->
+            if (account == null) {
+                pill.text = getString(R.string.cloud_sync_card_title)
+                pill.setTextColor(pal.textSecondary)
+                pill.background = roundedDrawable(
+                    if (pal.isDark) 0x1EFFFFFF else 0x100B5D4B,
+                    999f,
+                    this,
+                    pal.hairline,
+                    0.9f
+                )
+            } else {
+                val synced = cloudSync.isOnline() && cloudSync.syncState != CloudSyncManager.SyncState.ERROR
+                val fg = if (synced) {
+                    if (pal.isDark) 0xFF1FD199.toInt() else 0xFF05664D.toInt()
+                } else pal.textSecondary
+                val bg = if (synced) {
+                    if (pal.isDark) 0x241FD199 else 0x1F05664D
+                } else {
+                    if (pal.isDark) 0x1EFFFFFF else 0x100B5D4B
+                }
+                pill.text = getString(
+                    if (synced) R.string.cloud_sync_status_synced else R.string.cloud_sync_status_offline
+                )
+                pill.setTextColor(fg)
+                pill.background = roundedDrawable(bg, 999f, this, fg, 0.85f)
+            }
+        }
         if (account == null) {
             inner.addView(TextView(this).apply {
                 text = getString(R.string.cloud_sync_desc)
@@ -3024,145 +3540,6 @@ class SettingsActivity : AppCompatActivity() {
         activeDownloadHandle?.cancel()
         activeDownloadHandle = null
         super.onDestroy()
-    }
-
-    private class MiniMapPreviewView(
-        context: Context,
-        private val theme: SahlMapStyles.MapTheme,
-        private val strokeCol: Int
-    ) : View(context) {
-        private val clipPath = Path()
-        private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-        private val roadPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE
-            strokeCap = Paint.Cap.ROUND
-        }
-        private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE
-            color = strokeCol
-            strokeWidth = dp(context, 1f).toFloat()
-        }
-
-        private fun drawMapHalf(canvas: Canvas, w: Float, h: Float, isDark: Boolean) {
-            val dayPal = SahlMapStyles.dayDesertPalette()
-            val darkPal = SahlMapStyles.darkPaletteFor(MapsPrefs.DarkMapContrast.BALANCED)
-            fillPaint.color = Color.parseColor(if (isDark) darkPal.land else dayPal.land)
-            canvas.drawRect(0f, 0f, w, h, fillPaint)
-
-            // Park & Gulf water accent corners
-            fillPaint.color = Color.parseColor(if (isDark) darkPal.park else dayPal.park)
-            canvas.drawRect(0f, 0f, w * 0.36f, h * 0.42f, fillPaint)
-            fillPaint.color = Color.parseColor(if (isDark) darkPal.water else dayPal.water)
-            canvas.drawRect(w * 0.68f, h * 0.54f, w, h, fillPaint)
-
-            roadPaint.color = Color.parseColor(if (isDark) darkPal.roadMotorway else dayPal.roadCasing)
-            roadPaint.strokeWidth = dp(context, 3.2f).toFloat()
-            canvas.drawLine(-w * 0.05f, h * 0.78f, w * 1.05f, h * 0.22f, roadPaint)
-
-            if (!isDark) {
-                roadPaint.color = Color.parseColor(dayPal.roadPrimary)
-                roadPaint.strokeWidth = dp(context, 1.8f).toFloat()
-                canvas.drawLine(-w * 0.05f, h * 0.78f, w * 1.05f, h * 0.22f, roadPaint)
-            }
-
-            roadPaint.color = Color.parseColor(if (isDark) darkPal.roadSecondary else dayPal.roadCasingMinor)
-            roadPaint.strokeWidth = dp(context, 1.8f).toFloat()
-            canvas.drawLine(w * 0.15f, -h * 0.05f, w * 0.85f, h * 1.05f, roadPaint)
-
-            roadPaint.color = if (isDark) 0xFF1FD199.toInt() else 0xFF007A5E.toInt()
-            roadPaint.strokeWidth = dp(context, 2.5f).toFloat()
-            canvas.drawLine(w * 0.22f, h * 0.05f, w * 0.56f, h * 0.95f, roadPaint)
-        }
-
-        override fun onDraw(canvas: Canvas) {
-            super.onDraw(canvas)
-            val w = width.toFloat()
-            val h = height.toFloat()
-            if (w <= 0f || h <= 0f) return
-
-            val r = dp(context, 8f).toFloat()
-            clipPath.reset()
-            clipPath.addRoundRect(RectF(0f, 0f, w, h), r, r, Path.Direction.CW)
-            canvas.save()
-            canvas.clipPath(clipPath)
-
-            when (theme) {
-                SahlMapStyles.MapTheme.DOHA_DUSK -> drawMapHalf(canvas, w, h, true)
-                SahlMapStyles.MapTheme.DAYLIGHT_CREAM -> drawMapHalf(canvas, w, h, false)
-                SahlMapStyles.MapTheme.AUTO -> {
-                    canvas.save()
-                    canvas.clipRect(0f, 0f, w * 0.5f, h)
-                    drawMapHalf(canvas, w, h, true)
-                    canvas.restore()
-
-                    canvas.save()
-                    canvas.clipRect(w * 0.5f, 0f, w, h)
-                    drawMapHalf(canvas, w, h, false)
-                    canvas.restore()
-                }
-            }
-
-            canvas.restore()
-            canvas.drawRoundRect(RectF(0.5f, 0.5f, w - 0.5f, h - 0.5f), r, r, borderPaint)
-        }
-    }
-
-    private class DarkContrastPreviewView(
-        context: Context,
-        private val palette: SahlMapStyles.MapPalette,
-        private val strokeCol: Int
-    ) : View(context) {
-        private val clipPath = Path()
-        private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-        private val roadPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE
-            strokeCap = Paint.Cap.ROUND
-        }
-        private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE
-            color = strokeCol
-            strokeWidth = dp(context, 1f).toFloat()
-        }
-
-        override fun onDraw(canvas: Canvas) {
-            super.onDraw(canvas)
-            val w = width.toFloat()
-            val h = height.toFloat()
-            if (w <= 0f || h <= 0f) return
-
-            val r = dp(context, 8f).toFloat()
-            clipPath.reset()
-            clipPath.addRoundRect(RectF(0f, 0f, w, h), r, r, Path.Direction.CW)
-            canvas.save()
-            canvas.clipPath(clipPath)
-
-            // Land background
-            fillPaint.color = Color.parseColor(palette.land)
-            canvas.drawRect(0f, 0f, w, h, fillPaint)
-
-            // Park block (top-left) and coastal water block (bottom-right)
-            fillPaint.color = Color.parseColor(palette.park)
-            canvas.drawRect(0f, 0f, w * 0.34f, h * 0.46f, fillPaint)
-            fillPaint.color = Color.parseColor(palette.water)
-            canvas.drawRect(w * 0.66f, h * 0.50f, w, h, fillPaint)
-
-            // Secondary + motorway roads
-            roadPaint.color = Color.parseColor(palette.roadSecondary)
-            roadPaint.strokeWidth = dp(context, 2.0f).toFloat()
-            canvas.drawLine(w * 0.14f, -h * 0.05f, w * 0.82f, h * 1.05f, roadPaint)
-
-            roadPaint.color = Color.parseColor(palette.roadMotorway)
-            roadPaint.strokeWidth = dp(context, 3.2f).toFloat()
-            canvas.drawLine(-w * 0.05f, h * 0.78f, w * 1.05f, h * 0.20f, roadPaint)
-
-            // Crisp active route sliver
-            roadPaint.color = 0xFF1FD199.toInt()
-            roadPaint.strokeWidth = dp(context, 2.2f).toFloat()
-            canvas.drawLine(w * 0.24f, h * 0.06f, w * 0.56f, h * 0.94f, roadPaint)
-
-            canvas.restore()
-            canvas.drawRoundRect(RectF(0.5f, 0.5f, w - 0.5f, h - 0.5f), r, r, borderPaint)
-        }
     }
 }
 
