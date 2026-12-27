@@ -394,6 +394,8 @@ object SearchCoordinateHelper {
             if (normName.isNotEmpty()) {
                 for (i in kept.indices) {
                     if (!isPinnedPlace(kept[i]) &&
+                        !kept[i].needsCoordinatesLookup &&
+                        !candidate.needsCoordinatesLookup &&
                         keptNormalizedNames[i] == normName &&
                         GeoMath.distanceMeters(kept[i].point, candidate.point) <= radiusMeters
                     ) {

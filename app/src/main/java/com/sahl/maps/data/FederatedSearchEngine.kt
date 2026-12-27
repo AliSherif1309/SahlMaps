@@ -13,6 +13,31 @@ import org.json.JSONObject
 import java.net.URLEncoder
 import java.security.MessageDigest
 import java.util.Locale
+import java.util.UUID
+import java.util.concurrent.atomic.AtomicLong
+
+enum class GooglePlacesDiagnosticStatus {
+    OK,
+    INVALID_KEY,
+    FORBIDDEN_OR_DISABLED,
+    QUOTA_EXCEEDED,
+    NETWORK_ERROR,
+    UNKNOWN_ERROR
+}
+
+data class GooglePlacesError(
+    val status: GooglePlacesDiagnosticStatus,
+    val httpCode: Int?,
+    val apiStatus: String?,
+    val message: String
+)
+
+data class GooglePlacesKeyTestResult(
+    val isOk: Boolean,
+    val status: GooglePlacesDiagnosticStatus,
+    val httpCode: Int?,
+    val detail: String
+)
 
 class GooglePlacesApiException(
     val httpCode: Int,
@@ -47,7 +72,8 @@ data class SearchContext(
 data class FederatedSearchUpdate(
     val results: List<PlaceResult>,
     val isLoading: Boolean,
-    val exactPlace: PlaceResult? = null
+    val exactPlace: PlaceResult? = null,
+    val googleError: GooglePlacesError? = null
 )
 
 /**
@@ -78,8 +104,114 @@ class FederatedSearchEngine(
     private val tomTomLocalProvider: (suspend (query: String, near: GeoPoint?, language: String, apiKey: String, countrySet: String?) -> List<PlaceResult>)? = null,
     private val nominatimLocalProvider: (suspend (query: String, near: GeoPoint?, countryCode: String?) -> List<PlaceResult>)? = null,
     private val defaultSearchProvider: () -> MapsPrefs.SearchProvider = { MapsPrefs.SearchProvider.GOOGLE_AUTO_FALLBACK },
-    private val localSearchProvider: ((query: String) -> List<PlaceResult>)? = null
+    private val localSearchProvider: ((query: String) -> List<PlaceResult>)? = null,
+    private val googleAutocompleteProvider: (suspend (query: String, near: GeoPoint?, origin: GeoPoint?, language: String, apiKey: String, sessionToken: String, countryCode: String?) -> List<PlaceResult>)? = null,
+    private val googlePlaceDetailsProvider: (suspend (placeId: String, language: String, apiKey: String, sessionToken: String) -> PlaceResult?)? = null,
+    private val sessionTokenGenerator: () -> String = { UUID.randomUUID().toString() }
 ) {
+
+    @Volatile private var currentSessionToken: String? = null
+    @Volatile private var googlePlacesCooldownUntilMs: Long = 0L
+    @Volatile private var lastCooldownApiKey: String = ""
+    @Volatile private var observedGlobalCooldownGeneration: Long = globalCooldownGeneration.get()
+    @Volatile var lastGooglePlacesError: GooglePlacesError? = null
+        private set
+
+    @Synchronized
+    fun getOrCreateSessionToken(): String {
+        val existing = currentSessionToken
+        if (!existing.isNullOrBlank()) return existing
+        val created = sessionTokenGenerator()
+        currentSessionToken = created
+        return created
+    }
+
+    @Synchronized
+    fun rotateSessionToken(): String {
+        val created = sessionTokenGenerator()
+        currentSessionToken = created
+        return created
+    }
+
+    @Synchronized
+    fun clearSessionToken() {
+        currentSessionToken = null
+    }
+
+    internal fun peekSessionToken(): String? = currentSessionToken
+
+    fun resetGooglePlacesCooldown() {
+        googlePlacesCooldownUntilMs = 0L
+        lastCooldownApiKey = ""
+        lastGooglePlacesError = null
+        observedGlobalCooldownGeneration = globalCooldownGeneration.get()
+    }
+
+    suspend fun resolvePlaceDetails(
+        place: PlaceResult,
+        context: SearchContext
+    ): PlaceResult? = withContext(Dispatchers.IO) {
+        if (!place.needsCoordinatesLookup) return@withContext place
+        val placeId = place.googlePlaceId?.trim()?.takeIf { it.isNotEmpty() } ?: return@withContext null
+        val detailsProvider = googlePlaceDetailsProvider ?: return@withContext null
+        val apiKey = context.googlePlacesApiKey.trim()
+        if (apiKey.isBlank()) return@withContext null
+
+        val lang = if (SearchCoordinateHelper.containsArabic(place.name) || context.isArabicUi) "ar" else "en"
+        val token = getOrCreateSessionToken()
+        return@withContext try {
+            val resolved = detailsProvider(placeId, lang, apiKey, token)
+            if (resolved != null) {
+                val computedDist = resolved.distanceMeters
+                    ?: place.distanceMeters
+                    ?: context.userLocation?.let { GeoMath.distanceMeters(it, resolved.point) }
+                resolved.copy(
+                    distanceMeters = computedDist,
+                    category = resolved.category ?: place.category,
+                    googlePlaceId = resolved.googlePlaceId ?: placeId,
+                    needsCoordinatesLookup = false
+                )
+            } else {
+                null
+            }
+        } catch (e: GooglePlacesApiException) {
+            recordGoogleError(e, apiKey)
+            null
+        } finally {
+            // Complete the Places API (New) billing session after Place Details resolves.
+            clearSessionToken()
+        }
+    }
+
+    private fun recordGoogleError(e: GooglePlacesApiException, apiKey: String): GooglePlacesError {
+        val status = classifyGooglePlacesError(e.httpCode, e.apiStatus, e.message)
+        val err = GooglePlacesError(
+            status = status,
+            httpCode = e.httpCode,
+            apiStatus = e.apiStatus,
+            message = e.message ?: "Google Places HTTP ${e.httpCode}"
+        )
+        lastGooglePlacesError = err
+        if (status == GooglePlacesDiagnosticStatus.INVALID_KEY ||
+            status == GooglePlacesDiagnosticStatus.FORBIDDEN_OR_DISABLED ||
+            status == GooglePlacesDiagnosticStatus.QUOTA_EXCEEDED
+        ) {
+            googlePlacesCooldownUntilMs = System.currentTimeMillis() + GOOGLE_ERROR_COOLDOWN_MS
+            lastCooldownApiKey = apiKey
+        }
+        return err
+    }
+
+    private fun syncCooldownState(apiKey: String) {
+        val globalGen = globalCooldownGeneration.get()
+        if (globalGen != observedGlobalCooldownGeneration) {
+            resetGooglePlacesCooldown()
+            return
+        }
+        if (lastCooldownApiKey.isNotEmpty() && lastCooldownApiKey != apiKey) {
+            resetGooglePlacesCooldown()
+        }
+    }
 
     suspend fun search(
         rawQuery: String,
@@ -226,8 +358,10 @@ class FederatedSearchEngine(
 
         when (provider) {
             MapsPrefs.SearchProvider.GOOGLE_AUTO_FALLBACK -> {
+                var googleError: GooglePlacesError? = null
                 if (context.googlePlacesApiKey.isNotBlank()) {
-                    val googleHits = queryGooglePlaces(query, biasPoint, lang, context)
+                    val (googleHits, err) = queryGooglePlacesWithStatus(query, biasPoint, lang, context)
+                    googleError = err
                     if (googleHits.isNotEmpty()) {
                         val finalList = buildFinalList(
                             exactPlace = null,
@@ -240,7 +374,8 @@ class FederatedSearchEngine(
                         return@coroutineScope FederatedSearchUpdate(
                             results = finalList,
                             isLoading = false,
-                            exactPlace = null
+                            exactPlace = null,
+                            googleError = null
                         )
                     }
                 }
@@ -257,7 +392,8 @@ class FederatedSearchEngine(
                     return@coroutineScope FederatedSearchUpdate(
                         results = finalList,
                         isLoading = false,
-                        exactPlace = null
+                        exactPlace = null,
+                        googleError = googleError
                     )
                 }
                 val freeHits = queryFreeOsm(query, biasPoint, context)
@@ -268,7 +404,7 @@ class FederatedSearchEngine(
                     query = query,
                     biasPoint = biasPoint
                 )
-                FederatedSearchUpdate(results = finalList, isLoading = false, exactPlace = null)
+                FederatedSearchUpdate(results = finalList, isLoading = false, exactPlace = null, googleError = googleError)
             }
 
             MapsPrefs.SearchProvider.TOMTOM_SEARCH -> {
@@ -317,29 +453,50 @@ class FederatedSearchEngine(
         }
     }
 
-    @Volatile private var googlePlacesCooldownUntilMs: Long = 0L
-
-    private suspend fun queryGooglePlaces(
+    private suspend fun queryGooglePlacesWithStatus(
         query: String,
         biasPoint: GeoPoint?,
         lang: String,
         context: SearchContext
-    ): List<PlaceResult> = withContext(Dispatchers.IO) {
-        if (context.googlePlacesApiKey.isBlank()) return@withContext emptyList()
-        if (context.isTypeahead) return@withContext emptyList()
+    ): Pair<List<PlaceResult>, GooglePlacesError?> = withContext(Dispatchers.IO) {
+        val apiKey = context.googlePlacesApiKey.trim()
+        if (apiKey.isBlank()) return@withContext emptyList<PlaceResult>() to null
+        syncCooldownState(apiKey)
         val now = System.currentTimeMillis()
-        if (now < googlePlacesCooldownUntilMs) return@withContext emptyList()
+        if (now < googlePlacesCooldownUntilMs) {
+            return@withContext emptyList<PlaceResult>() to lastGooglePlacesError
+        }
         try {
-            val res = googlePlacesProvider(query, biasPoint, lang, context.googlePlacesApiKey)
-            googlePlacesCooldownUntilMs = 0L
-            res
-        } catch (e: GooglePlacesApiException) {
-            if (e.httpCode == 401 || e.httpCode == 403 || e.httpCode == 429) {
-                googlePlacesCooldownUntilMs = now + 15 * 60 * 1_000L
+            val autocomplete = googleAutocompleteProvider
+            val res = if (context.isTypeahead && autocomplete != null) {
+                val token = getOrCreateSessionToken()
+                autocomplete(
+                    query,
+                    biasPoint,
+                    context.userLocation,
+                    lang,
+                    apiKey,
+                    token,
+                    context.countryCode
+                )
+            } else {
+                googlePlacesProvider(query, biasPoint, lang, apiKey).map { p ->
+                    if (p.distanceMeters == null && context.userLocation != null && !p.needsCoordinatesLookup) {
+                        p.copy(distanceMeters = GeoMath.distanceMeters(context.userLocation, p.point))
+                    } else {
+                        p
+                    }
+                }
             }
-            emptyList()
+            googlePlacesCooldownUntilMs = 0L
+            lastCooldownApiKey = ""
+            lastGooglePlacesError = null
+            res to null
+        } catch (e: GooglePlacesApiException) {
+            val err = recordGoogleError(e, apiKey)
+            emptyList<PlaceResult>() to err
         } catch (_: Exception) {
-            emptyList()
+            emptyList<PlaceResult>() to null
         }
     }
 
@@ -437,8 +594,8 @@ class FederatedSearchEngine(
             runCatching { photonProvider(query, biasPoint) }.getOrDefault(emptyList())
         }
         val googleDeferred = async(Dispatchers.IO) {
-            if (context.googlePlacesApiKey.isBlank()) emptyList()
-            else runCatching { googlePlacesProvider(query, biasPoint, lang, context.googlePlacesApiKey) }.getOrDefault(emptyList())
+            if (context.googlePlacesApiKey.isBlank()) emptyList<PlaceResult>() to null
+            else queryGooglePlacesWithStatus(query, biasPoint, lang, context)
         }
 
         val nominatimDeferred = async(Dispatchers.IO) {
@@ -463,7 +620,7 @@ class FederatedSearchEngine(
         val photonHits = photonDeferred.await()
         val nominatimHits = nominatimDeferred.await()
 
-        val googleHits = googleDeferred.await()
+        val (googleHits, googleError) = googleDeferred.await()
         val combinedPrimary = ArrayList<PlaceResult>(
             tomTomHits.size + photonHits.size + nominatimHits.size + googleHits.size
         ).apply {
@@ -503,7 +660,7 @@ class FederatedSearchEngine(
             query = query,
             biasPoint = biasPoint
         )
-        FederatedSearchUpdate(results = finalList, isLoading = false, exactPlace = null)
+        FederatedSearchUpdate(results = finalList, isLoading = false, exactPlace = null, googleError = googleError)
     }
 
     private fun buildFinalList(
@@ -540,8 +697,9 @@ class FederatedSearchEngine(
         for (remote in rankedRemote) {
             if (remote.id.isNotBlank() && !seenIds.add(remote.id)) continue
             val normRemote = SearchCoordinateHelper.normalizePlaceName(remote.name)
-            val dupWithLocal = localMatches.any { local ->
-                SearchCoordinateHelper.normalizePlaceName(local.name) == normRemote &&
+            val dupWithLocal = !remote.needsCoordinatesLookup && localMatches.any { local ->
+                !local.needsCoordinatesLookup &&
+                    SearchCoordinateHelper.normalizePlaceName(local.name) == normRemote &&
                     GeoMath.distanceMeters(local.point, remote.point) <= SearchCoordinateHelper.DEFAULT_DEDUP_RADIUS_METERS
             }
             if (!dupWithLocal) {
@@ -553,7 +711,52 @@ class FederatedSearchEngine(
 
     companion object {
         private const val NETWORK_TIMEOUT_MS = 4_000
+        private const val GOOGLE_ERROR_COOLDOWN_MS = 60_000L
         private const val USER_AGENT = "SahlMaps/1.86 (Android)"
+        private val globalCooldownGeneration = AtomicLong(0L)
+
+        const val GOOGLE_AUTOCOMPLETE_FIELD_MASK =
+            "suggestions.placePrediction.placeId,suggestions.placePrediction.text,suggestions.placePrediction.structuredFormat,suggestions.placePrediction.distanceMeters,suggestions.placePrediction.types"
+        const val GOOGLE_PLACE_DETAILS_FIELD_MASK =
+            "id,displayName,shortFormattedAddress,formattedAddress,location,primaryTypeDisplayName"
+        const val GOOGLE_TEXT_SEARCH_FIELD_MASK =
+            "places.id,places.displayName,places.shortFormattedAddress,places.formattedAddress,places.location,places.primaryTypeDisplayName"
+
+        private val GENERIC_PLACE_TYPES = setOf(
+            "point_of_interest",
+            "establishment",
+            "geocode",
+            "premise",
+            "street_address",
+            "route",
+            "political",
+            "locality",
+            "sublocality",
+            "sublocality_level_1",
+            "administrative_area_level_1",
+            "administrative_area_level_2",
+            "country"
+        )
+
+        fun resetGlobalGooglePlacesCooldown() {
+            globalCooldownGeneration.incrementAndGet()
+        }
+
+        fun classifyGooglePlacesError(
+            httpCode: Int?,
+            apiStatus: String?,
+            message: String? = null
+        ): GooglePlacesDiagnosticStatus {
+            val statusUpper = apiStatus?.uppercase(Locale.ROOT).orEmpty()
+            val msgLower = message?.lowercase(Locale.ROOT).orEmpty()
+            return when {
+                httpCode == 401 || statusUpper == "UNAUTHENTICATED" -> GooglePlacesDiagnosticStatus.INVALID_KEY
+                httpCode == 429 || statusUpper == "RESOURCE_EXHAUSTED" || statusUpper == "OVER_QUERY_LIMIT" -> GooglePlacesDiagnosticStatus.QUOTA_EXCEEDED
+                httpCode == 403 || statusUpper == "PERMISSION_DENIED" || statusUpper == "REQUEST_DENIED" -> GooglePlacesDiagnosticStatus.FORBIDDEN_OR_DISABLED
+                msgLower.contains("api key not valid") -> GooglePlacesDiagnosticStatus.INVALID_KEY
+                else -> GooglePlacesDiagnosticStatus.UNKNOWN_ERROR
+            }
+        }
 
         fun scriptLanguage(query: String): String =
             if (SearchCoordinateHelper.containsArabic(query)) "ar" else "en-US"
@@ -705,6 +908,12 @@ class FederatedSearchEngine(
                     savedPlaces.searchPlaces(query, limit = 8)
                         .map { SearchCoordinateHelper.sanitizeSubtitle(it) }
                         .take(4)
+                },
+                googleAutocompleteProvider = { query, near, origin, lang, apiKey, sessionToken, countryCode ->
+                    fetchGoogleAutocompleteNew(query, near, origin, lang, apiKey, sessionToken, countryCode, packageName, certSha1)
+                },
+                googlePlaceDetailsProvider = { placeId, lang, apiKey, sessionToken ->
+                    fetchGooglePlaceDetailsNew(placeId, lang, apiKey, sessionToken, packageName, certSha1)
                 }
             )
         }
@@ -862,12 +1071,16 @@ class FederatedSearchEngine(
                         .ifBlank { "${"%.4f".format(Locale.US, lat)}, ${"%.4f".format(Locale.US, lon)}" }
                     val address = item.optString("formattedAddress").trim()
                         .ifBlank { item.optString("shortFormattedAddress").trim() }
-                    val googlePlaceId = item.optString("id").trim()
-                    val resultId = if (googlePlaceId.isNotBlank()) {
+                    val googlePlaceId = item.optString("id").trim().takeIf { it.isNotBlank() }
+                    val resultId = if (googlePlaceId != null) {
                         "gplaces:$googlePlaceId"
                     } else {
                         "gplaces:${"%.5f".format(Locale.US, lat)},${"%.5f".format(Locale.US, lon)}:$i"
                     }
+                    val category = item.optJSONObject("primaryTypeDisplayName")
+                        ?.optString("text")
+                        ?.trim()
+                        ?.takeIf { it.isNotBlank() }
 
                     add(
                         SearchCoordinateHelper.sanitizeSubtitle(
@@ -875,7 +1088,10 @@ class FederatedSearchEngine(
                                 id = resultId,
                                 name = name,
                                 address = address,
-                                point = GeoPoint(lat, lon)
+                                point = GeoPoint(lat, lon),
+                                category = category,
+                                googlePlaceId = googlePlaceId,
+                                needsCoordinatesLookup = false
                             )
                         )
                     )
@@ -949,7 +1165,7 @@ class FederatedSearchEngine(
                 put("Content-Type", "application/json; charset=UTF-8")
                 put("Accept", "application/json")
                 put("X-Goog-Api-Key", apiKey)
-                put("X-Goog-FieldMask", "places.id,places.displayName,places.shortFormattedAddress,places.formattedAddress,places.location")
+                put("X-Goog-FieldMask", GOOGLE_TEXT_SEARCH_FIELD_MASK)
                 put("X-Android-Package", packageName)
                 if (!certSha1.isNullOrBlank()) {
                     put("X-Android-Cert", certSha1)
@@ -965,6 +1181,348 @@ class FederatedSearchEngine(
                 maxRetries = 1
             )
             parseGooglePlacesHttpResponse(res.code, res.body)
+        }
+
+        internal fun buildGoogleAutocompleteRequestBody(
+            query: String,
+            biasPoint: GeoPoint?,
+            origin: GeoPoint?,
+            language: String,
+            sessionToken: String,
+            countryCode: String? = null
+        ): JSONObject = JSONObject().apply {
+            put("input", query.trim())
+            put("sessionToken", sessionToken)
+            put("languageCode", if (language.startsWith("ar")) "ar" else "en")
+            val iso = countryCode?.trim()?.lowercase(Locale.ROOT)?.takeIf { it.length == 2 }
+            if (iso != null) {
+                // regionCode biases formatting/results without restricting global searches.
+                put("regionCode", iso)
+            }
+            if (biasPoint != null) {
+                put("locationBias", JSONObject().apply {
+                    put("circle", JSONObject().apply {
+                        put("center", JSONObject().apply {
+                            put("latitude", biasPoint.lat)
+                            put("longitude", biasPoint.lon)
+                        })
+                        put("radius", 50_000.0)
+                    })
+                })
+            }
+            if (origin != null) {
+                put("origin", JSONObject().apply {
+                    put("latitude", origin.lat)
+                    put("longitude", origin.lon)
+                })
+            }
+        }
+
+        internal fun buildGoogleAutocompleteHeaders(
+            apiKey: String,
+            packageName: String,
+            certSha1: String?,
+            fieldMask: String = GOOGLE_AUTOCOMPLETE_FIELD_MASK
+        ): Map<String, String> = buildMap {
+            put("Content-Type", "application/json; charset=UTF-8")
+            put("Accept", "application/json")
+            put("X-Goog-Api-Key", apiKey)
+            put("X-Goog-FieldMask", fieldMask)
+            put("X-Android-Package", packageName)
+            if (!certSha1.isNullOrBlank()) {
+                put("X-Android-Cert", certSha1)
+            }
+        }
+
+        internal fun parseGoogleAutocompleteHttpResponse(httpCode: Int, body: String): List<PlaceResult> {
+            val parsedRoot = runCatching { JSONObject(body) }.getOrNull()
+            val errorObj = parsedRoot?.optJSONObject("error")
+            val errorStatus = errorObj?.optString("status")?.takeIf { it.isNotBlank() }
+                ?: parsedRoot?.optString("status")?.takeIf { it.isNotBlank() }
+            val errorMsg = errorObj?.optString("message")?.takeIf { it.isNotBlank() }
+                ?: parsedRoot?.optString("error_message")?.takeIf { it.isNotBlank() }
+
+            if (httpCode !in 200..299) {
+                throw GooglePlacesApiException(
+                    httpCode = httpCode,
+                    apiStatus = errorStatus,
+                    message = errorMsg ?: "Google Places HTTP $httpCode"
+                )
+            }
+            if (errorObj != null) {
+                val errCode = errorObj.optInt("code", httpCode)
+                throw GooglePlacesApiException(
+                    httpCode = errCode,
+                    apiStatus = errorStatus,
+                    message = errorMsg ?: "Google Places error: ${errorStatus ?: errCode}"
+                )
+            }
+            return parseGoogleAutocompleteResponse(body)
+        }
+
+        internal fun parseGoogleAutocompleteResponse(json: String): List<PlaceResult> {
+            val root = JSONObject(json)
+            val suggestions = root.optJSONArray("suggestions") ?: return emptyList()
+            return buildList {
+                for (i in 0 until suggestions.length()) {
+                    val suggestion = suggestions.optJSONObject(i) ?: continue
+                    val pred = suggestion.optJSONObject("placePrediction") ?: continue
+                    val placeId = pred.optString("placeId").trim()
+                    if (placeId.isEmpty()) continue
+
+                    val structured = pred.optJSONObject("structuredFormat")
+                    val mainText = structured?.optJSONObject("mainText")?.optString("text")?.trim().orEmpty()
+                    val secondaryText = structured?.optJSONObject("secondaryText")?.optString("text")?.trim().orEmpty()
+                    val fullText = pred.optJSONObject("text")?.optString("text")?.trim().orEmpty()
+
+                    val name = mainText.ifBlank {
+                        fullText.substringBefore(',').trim().ifBlank { fullText }
+                    }
+                    if (name.isBlank()) continue
+
+                    val address = secondaryText.ifBlank {
+                        if (fullText.isNotBlank() && !fullText.equals(name, ignoreCase = true)) {
+                            fullText.removePrefix(name).trimStart(',', ' ', '-', '،').trim()
+                        } else {
+                            ""
+                        }
+                    }
+
+                    val distanceMeters = if (pred.has("distanceMeters") && !pred.isNull("distanceMeters")) {
+                        pred.optDouble("distanceMeters", Double.NaN).takeIf { it.isFinite() && it >= 0.0 }
+                    } else {
+                        null
+                    }
+
+                    val typesArr = pred.optJSONArray("types")
+                    val category = extractReadablePlaceType(typesArr)
+
+                    add(
+                        SearchCoordinateHelper.sanitizeSubtitle(
+                            PlaceResult(
+                                id = "gplaces:$placeId",
+                                name = name,
+                                address = address,
+                                point = GeoPoint(0.0, 0.0),
+                                distanceMeters = distanceMeters,
+                                category = category,
+                                googlePlaceId = placeId,
+                                needsCoordinatesLookup = true
+                            )
+                        )
+                    )
+                }
+            }
+        }
+
+        private fun extractReadablePlaceType(types: JSONArray?): String? {
+            if (types == null) return null
+            for (i in 0 until types.length()) {
+                val raw = types.optString(i).trim().lowercase(Locale.ROOT)
+                if (raw.isEmpty() || raw in GENERIC_PLACE_TYPES) continue
+                return raw.replace('_', ' ')
+                    .split(' ')
+                    .filter { it.isNotEmpty() }
+                    .joinToString(" ") { word ->
+                        word.replaceFirstChar { ch -> if (ch.isLowerCase()) ch.titlecase(Locale.ROOT) else ch.toString() }
+                    }
+            }
+            return null
+        }
+
+        internal fun buildGooglePlaceDetailsUrl(
+            placeId: String,
+            language: String,
+            sessionToken: String
+        ): String {
+            val encodedId = URLEncoder.encode(placeId.trim(), "UTF-8")
+            val encodedToken = URLEncoder.encode(sessionToken, "UTF-8")
+            val lang = if (language.startsWith("ar")) "ar" else "en"
+            return "https://places.googleapis.com/v1/places/$encodedId?languageCode=$lang&sessionToken=$encodedToken"
+        }
+
+        internal fun buildGooglePlaceDetailsHeaders(
+            apiKey: String,
+            packageName: String,
+            certSha1: String?
+        ): Map<String, String> = buildMap {
+            put("Accept", "application/json")
+            put("X-Goog-Api-Key", apiKey)
+            put("X-Goog-FieldMask", GOOGLE_PLACE_DETAILS_FIELD_MASK)
+            put("X-Android-Package", packageName)
+            if (!certSha1.isNullOrBlank()) {
+                put("X-Android-Cert", certSha1)
+            }
+        }
+
+        internal fun parseGooglePlaceDetailsHttpResponse(httpCode: Int, body: String): PlaceResult? {
+            val parsedRoot = runCatching { JSONObject(body) }.getOrNull()
+            val errorObj = parsedRoot?.optJSONObject("error")
+            val errorStatus = errorObj?.optString("status")?.takeIf { it.isNotBlank() }
+                ?: parsedRoot?.optString("status")?.takeIf { it.isNotBlank() }
+            val errorMsg = errorObj?.optString("message")?.takeIf { it.isNotBlank() }
+                ?: parsedRoot?.optString("error_message")?.takeIf { it.isNotBlank() }
+
+            if (httpCode !in 200..299) {
+                throw GooglePlacesApiException(
+                    httpCode = httpCode,
+                    apiStatus = errorStatus,
+                    message = errorMsg ?: "Google Places HTTP $httpCode"
+                )
+            }
+            if (errorObj != null) {
+                val errCode = errorObj.optInt("code", httpCode)
+                throw GooglePlacesApiException(
+                    httpCode = errCode,
+                    apiStatus = errorStatus,
+                    message = errorMsg ?: "Google Places error: ${errorStatus ?: errCode}"
+                )
+            }
+            return parseGooglePlaceDetailsResponse(body)
+        }
+
+        internal fun parseGooglePlaceDetailsResponse(json: String): PlaceResult? {
+            val item = JSONObject(json)
+            val loc = item.optJSONObject("location") ?: return null
+            val lat = loc.optDouble("latitude", Double.NaN)
+            val lon = loc.optDouble("longitude", Double.NaN)
+            if (!lat.isFinite() || !lon.isFinite()) return null
+
+            val googlePlaceId = item.optString("id").trim().takeIf { it.isNotBlank() }
+            val name = item.optJSONObject("displayName")?.optString("text")?.trim().orEmpty()
+                .ifBlank { "${"%.4f".format(Locale.US, lat)}, ${"%.4f".format(Locale.US, lon)}" }
+            val address = item.optString("formattedAddress").trim()
+                .ifBlank { item.optString("shortFormattedAddress").trim() }
+            val category = item.optJSONObject("primaryTypeDisplayName")
+                ?.optString("text")
+                ?.trim()
+                ?.takeIf { it.isNotBlank() }
+            val resultId = if (googlePlaceId != null) {
+                "gplaces:$googlePlaceId"
+            } else {
+                "gplaces:${"%.5f".format(Locale.US, lat)},${"%.5f".format(Locale.US, lon)}"
+            }
+            return SearchCoordinateHelper.sanitizeSubtitle(
+                PlaceResult(
+                    id = resultId,
+                    name = name,
+                    address = address,
+                    point = GeoPoint(lat, lon),
+                    category = category,
+                    googlePlaceId = googlePlaceId,
+                    needsCoordinatesLookup = false
+                )
+            )
+        }
+
+        private suspend fun fetchGoogleAutocompleteNew(
+            query: String,
+            near: GeoPoint?,
+            origin: GeoPoint?,
+            language: String,
+            apiKey: String,
+            sessionToken: String,
+            countryCode: String?,
+            packageName: String,
+            certSha1: String?
+        ): List<PlaceResult> = withContext(Dispatchers.IO) {
+            if (apiKey.isBlank()) return@withContext emptyList()
+            val body = buildGoogleAutocompleteRequestBody(query, near, origin, language, sessionToken, countryCode).toString()
+            val headers = buildGoogleAutocompleteHeaders(apiKey, packageName, certSha1)
+            val res = SahlHttpClient.request(
+                url = "https://places.googleapis.com/v1/places:autocomplete",
+                method = "POST",
+                headers = headers,
+                body = body,
+                connectTimeoutMs = NETWORK_TIMEOUT_MS,
+                readTimeoutMs = NETWORK_TIMEOUT_MS,
+                maxRetries = 1
+            )
+            parseGoogleAutocompleteHttpResponse(res.code, res.body)
+        }
+
+        private suspend fun fetchGooglePlaceDetailsNew(
+            placeId: String,
+            language: String,
+            apiKey: String,
+            sessionToken: String,
+            packageName: String,
+            certSha1: String?
+        ): PlaceResult? = withContext(Dispatchers.IO) {
+            if (apiKey.isBlank() || placeId.isBlank()) return@withContext null
+            val url = buildGooglePlaceDetailsUrl(placeId, language, sessionToken)
+            val headers = buildGooglePlaceDetailsHeaders(apiKey, packageName, certSha1)
+            val res = SahlHttpClient.request(
+                url = url,
+                method = "GET",
+                headers = headers,
+                connectTimeoutMs = NETWORK_TIMEOUT_MS,
+                readTimeoutMs = NETWORK_TIMEOUT_MS,
+                maxRetries = 1
+            )
+            parseGooglePlaceDetailsHttpResponse(res.code, res.body)
+        }
+
+        suspend fun testGooglePlacesKey(
+            context: Context,
+            apiKey: String
+        ): GooglePlacesKeyTestResult = withContext(Dispatchers.IO) {
+            val trimmed = apiKey.trim()
+            if (trimmed.isEmpty()) {
+                return@withContext GooglePlacesKeyTestResult(
+                    isOk = false,
+                    status = GooglePlacesDiagnosticStatus.INVALID_KEY,
+                    httpCode = null,
+                    detail = "Key is empty"
+                )
+            }
+            resetGlobalGooglePlacesCooldown()
+            val appContext = context.applicationContext
+            val packageName = appContext.packageName
+            val certSha1 = readSigningCertSha1(appContext, packageName)
+            val body = JSONObject().apply {
+                put("input", "Doha")
+                put("languageCode", "en")
+            }.toString()
+            val headers = buildGoogleAutocompleteHeaders(
+                apiKey = trimmed,
+                packageName = packageName,
+                certSha1 = certSha1,
+                fieldMask = "suggestions.placePrediction.placeId"
+            )
+            return@withContext try {
+                val res = SahlHttpClient.request(
+                    url = "https://places.googleapis.com/v1/places:autocomplete",
+                    method = "POST",
+                    headers = headers,
+                    body = body,
+                    connectTimeoutMs = NETWORK_TIMEOUT_MS,
+                    readTimeoutMs = NETWORK_TIMEOUT_MS,
+                    maxRetries = 0
+                )
+                parseGoogleAutocompleteHttpResponse(res.code, res.body)
+                GooglePlacesKeyTestResult(
+                    isOk = true,
+                    status = GooglePlacesDiagnosticStatus.OK,
+                    httpCode = res.code,
+                    detail = "Connected"
+                )
+            } catch (e: GooglePlacesApiException) {
+                val classified = classifyGooglePlacesError(e.httpCode, e.apiStatus, e.message)
+                GooglePlacesKeyTestResult(
+                    isOk = false,
+                    status = classified,
+                    httpCode = e.httpCode,
+                    detail = e.message ?: "HTTP ${e.httpCode}"
+                )
+            } catch (e: Exception) {
+                GooglePlacesKeyTestResult(
+                    isOk = false,
+                    status = GooglePlacesDiagnosticStatus.NETWORK_ERROR,
+                    httpCode = null,
+                    detail = e.message ?: "Network error"
+                )
+            }
         }
 
         private suspend fun httpGetJson(urlString: String): String {

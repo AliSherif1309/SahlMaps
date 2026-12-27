@@ -36,7 +36,9 @@ data class PlaceResult(
     val note: String? = null,
     val visitCount: Int = 0,
     val lastVisitedAt: Long = 0L,
-    val updatedAt: Long = 0L
+    val updatedAt: Long = 0L,
+    val googlePlaceId: String? = null,
+    val needsCoordinatesLookup: Boolean = false
 ) {
     val displayTitle: String
         get() = customName?.takeIf { it.isNotBlank() } ?: name
