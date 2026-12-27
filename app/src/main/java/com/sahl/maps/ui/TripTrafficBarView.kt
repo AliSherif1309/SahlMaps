@@ -36,6 +36,11 @@ class TripTrafficBarView @JvmOverloads constructor(
         style = Paint.Style.STROKE
         strokeWidth = 1.4f * resources.displayMetrics.density
     }
+    private val innerRimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#24FFFFFF")
+        style = Paint.Style.STROKE
+        strokeWidth = 0.8f * resources.displayMetrics.density
+    }
     private val trackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.parseColor("#559AB0A8")
         style = Paint.Style.FILL
@@ -85,8 +90,9 @@ class TripTrafficBarView @JvmOverloads constructor(
     fun setDarkTheme(isDark: Boolean) {
         if (this.isDarkTheme == isDark) return
         this.isDarkTheme = isDark
-        pillBgPaint.color = Color.parseColor(if (isDark) "#D90A1B16" else "#E6FAF7F0")
+        pillBgPaint.color = Color.parseColor(if (isDark) "#D90A1B16" else "#F0FAF7F0")
         pillStrokePaint.color = Color.parseColor(if (isDark) "#254A3E" else "#330E4D3B")
+        innerRimPaint.color = Color.parseColor(if (isDark) "#24FFFFFF" else "#B8FFFFFF")
         trackPaint.color = Color.parseColor(if (isDark) "#559AB0A8" else "#441E3A32")
         invalidate()
     }
@@ -138,6 +144,9 @@ class TripTrafficBarView @JvmOverloads constructor(
         val pillRadius = (width - 2f * pillInset) / 2f
         canvas.drawRoundRect(rect, pillRadius, pillRadius, pillBgPaint)
         canvas.drawRoundRect(rect, pillRadius, pillRadius, pillStrokePaint)
+        val rimInset = pillInset + 1.2f * dp
+        rect.set(rimInset, rimInset, width - rimInset, height - rimInset)
+        canvas.drawRoundRect(rect, (pillRadius - 1.2f * dp).coerceAtLeast(0f), (pillRadius - 1.2f * dp).coerceAtLeast(0f), innerRimPaint)
 
         val barWidth = 6f * dp
         val cx = width / 2f
@@ -183,8 +192,9 @@ class TripTrafficBarView @JvmOverloads constructor(
             }
         }
 
-        // Destination target dot at top
-        canvas.drawCircle(cx, topPad, 3.2f * dp, goldFillPaint)
+        // Destination target halo + dot at top
+        canvas.drawCircle(cx, topPad, 5.4f * dp, goldHaloPaint)
+        canvas.drawCircle(cx, topPad, 3.3f * dp, goldFillPaint)
 
         // Soft glowing gold halo + current-position marker dot
         val dotRadius = 5.5f * dp
@@ -199,6 +209,9 @@ class TripTrafficBarView @JvmOverloads constructor(
         val pillRadius = (height - 2f * pillInset) / 2f
         canvas.drawRoundRect(rect, pillRadius, pillRadius, pillBgPaint)
         canvas.drawRoundRect(rect, pillRadius, pillRadius, pillStrokePaint)
+        val rimInset = pillInset + 1.2f * dp
+        rect.set(rimInset, rimInset, width - rimInset, height - rimInset)
+        canvas.drawRoundRect(rect, (pillRadius - 1.2f * dp).coerceAtLeast(0f), (pillRadius - 1.2f * dp).coerceAtLeast(0f), innerRimPaint)
 
         val barHeight = 5.5f * dp
         val cy = height / 2f

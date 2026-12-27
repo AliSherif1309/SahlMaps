@@ -138,6 +138,31 @@ fun emeraldGradientDrawable(
     }
 }
 
+fun glassSurfaceDrawable(
+    fillColor: Int,
+    strokeColor: Int,
+    radiusDp: Float,
+    context: Context,
+    strokeDp: Float = 1f
+): Drawable {
+    val r = dp(context, radiusDp).toFloat()
+    val isDarkFill = Color.red(fillColor) < 70 && Color.green(fillColor) < 70 && Color.blue(fillColor) < 70
+    val topHighlight = if (isDarkFill) 0x24FFFFFF else 0xD9FFFFFF.toInt()
+    val baseLayer = GradientDrawable().apply {
+        setColor(fillColor)
+        cornerRadius = r
+        setStroke(dp(context, strokeDp).coerceAtLeast(1), strokeColor)
+    }
+    val rimLayer = GradientDrawable().apply {
+        setColor(Color.TRANSPARENT)
+        cornerRadius = (r - dp(context, 0.75f)).coerceAtLeast(0f)
+        setStroke(dp(context, 1f).coerceAtLeast(1), topHighlight)
+    }
+    return LayerDrawable(arrayOf(baseLayer, rimLayer)).apply {
+        setLayerInset(1, dp(context, 0.75f), dp(context, 0.75f), dp(context, 0.75f), dp(context, 2f))
+    }
+}
+
 fun topRoundedSheetDrawable(
     fillColor: Int,
     strokeColor: Int,
@@ -202,7 +227,7 @@ fun createSheetRoot(
             override fun onViewDetachedFromWindow(v: View) = Unit
         })
         val handle = View(context).apply {
-            background = ContextCompat.getDrawable(context, R.drawable.bg_drag_handle)
+            background = roundedDrawable(palette.handleColor, 99f, context)
         }
         addView(handle, LinearLayout.LayoutParams(dp(context, 38f), dp(context, 4f)).apply {
             gravity = Gravity.CENTER_HORIZONTAL
@@ -251,12 +276,15 @@ fun buildPlaceRow(
     val rippleBg = TypedValue().also {
         context.theme.resolveAttribute(android.R.attr.selectableItemBackground, it, true)
     }.resourceId
+    val borderlessRippleBg = TypedValue().also {
+        context.theme.resolveAttribute(android.R.attr.selectableItemBackgroundBorderless, it, true)
+    }.resourceId
 
     return LinearLayout(context).apply {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
         if (rippleBg != 0) setBackgroundResource(rippleBg)
-        setPadding(dp(context, 10f), dp(context, 10f), dp(context, 10f), dp(context, 10f))
+        setPadding(dp(context, 10f), dp(context, 12f), dp(context, 10f), dp(context, 12f))
         attachSahlPressSpring()
 
         val isExactCoord = !isFav && com.sahl.maps.data.SearchCoordinateHelper.isExactCoordPlace(place)
@@ -366,23 +394,23 @@ fun buildPlaceRow(
             addView(TextView(context).apply {
                 text = titleText
                 setTextColor(palette.textPrimary)
-                textSize = 14.5f
+                textSize = 15f
                 setTypeface(typeface, Typeface.BOLD)
                 isSingleLine = false
                 maxLines = 2
                 ellipsize = TextUtils.TruncateAt.END
-                setLineSpacing(0f, 1.08f)
+                setLineSpacing(0f, 1.12f)
                 textAlignment = View.TEXT_ALIGNMENT_VIEW_START
             })
             if (subtitleText.isNotBlank()) {
                 addView(TextView(context).apply {
                     text = subtitleText
                     setTextColor(palette.textSecondary)
-                    textSize = 12f
+                    textSize = 12.5f
                     isSingleLine = false
                     maxLines = 2
                     ellipsize = TextUtils.TruncateAt.END
-                    setLineSpacing(0f, 1.06f)
+                    setLineSpacing(0f, 1.08f)
                     setPadding(0, dp(context, 2f), 0, 0)
                     textAlignment = View.TEXT_ALIGNMENT_VIEW_START
                 })
@@ -395,6 +423,7 @@ fun buildPlaceRow(
                 text = Formatters.formatDistance(context, distanceMeters)
                 setTextColor(if (palette.isDark) palette.gold else palette.emerald)
                 textSize = 11.5f
+                fontFeatureSettings = "tnum"
                 setTypeface(typeface, Typeface.BOLD)
                 background = roundedDrawable(
                     fillColor = if (palette.isDark) 0x22D4A359 else 0x140E4D3B,
@@ -426,9 +455,10 @@ fun buildPlaceRow(
                 alpha = if (isFav) 1.0f else 0.72f
                 scaleType = ImageView.ScaleType.CENTER_INSIDE
                 contentDescription = context.getString(R.string.action_save_favorite)
-                if (rippleBg != 0) setBackgroundResource(rippleBg)
+                if (borderlessRippleBg != 0) setBackgroundResource(borderlessRippleBg)
                 val p = dp(context, 6f)
                 setPadding(p, p, p, p)
+                attachSahlPressSpring()
                 setOnClickListener { onSaveToggle() }
             }
             addView(starBtn, LinearLayout.LayoutParams(dp(context, 32f), dp(context, 32f)).apply {
@@ -442,9 +472,10 @@ fun buildPlaceRow(
                 imageTintList = ColorStateList.valueOf(palette.textSecondary)
                 scaleType = ImageView.ScaleType.CENTER_INSIDE
                 contentDescription = context.getString(R.string.action_edit)
-                if (rippleBg != 0) setBackgroundResource(rippleBg)
+                if (borderlessRippleBg != 0) setBackgroundResource(borderlessRippleBg)
                 val p = dp(context, 7f)
                 setPadding(p, p, p, p)
+                attachSahlPressSpring()
                 setOnClickListener { onEdit() }
             }
             addView(editBtn, LinearLayout.LayoutParams(dp(context, 32f), dp(context, 32f)).apply {
@@ -458,9 +489,10 @@ fun buildPlaceRow(
                 imageTintList = ColorStateList.valueOf(palette.textSecondary)
                 scaleType = ImageView.ScaleType.CENTER_INSIDE
                 contentDescription = context.getString(R.string.clear_search)
-                if (rippleBg != 0) setBackgroundResource(rippleBg)
+                if (borderlessRippleBg != 0) setBackgroundResource(borderlessRippleBg)
                 val p = dp(context, 6f)
                 setPadding(p, p, p, p)
+                attachSahlPressSpring()
                 setOnClickListener { onRemove() }
             }
             addView(removeBtn, LinearLayout.LayoutParams(dp(context, 32f), dp(context, 32f)).apply {
@@ -508,15 +540,18 @@ fun buildSearchSkeletonView(
         orientation = LinearLayout.VERTICAL
         alpha = 0.65f
     }
+    val titleWidths = floatArrayOf(185f, 140f, 160f, 125f)
+    val subWidths = floatArrayOf(128f, 96f, 114f, 88f)
     repeat(rows) { idx ->
         val row = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            val pad = dp(context, 10f)
-            setPadding(pad, pad, pad, pad)
+            val padH = dp(context, 10f)
+            val padV = dp(context, 12f)
+            setPadding(padH, padV, padH, padV)
 
             val avatar = View(context).apply {
-                background = roundedDrawable(pal.hairline, 19f, context)
+                background = roundedDrawable(pal.hairline, 12f, context)
             }
             addView(avatar, LinearLayout.LayoutParams(dp(context, 38f), dp(context, 38f)).apply {
                 marginEnd = dp(context, 12f)
@@ -526,14 +561,20 @@ fun buildSearchSkeletonView(
                 orientation = LinearLayout.VERTICAL
                 addView(View(context).apply {
                     background = roundedDrawable(pal.hairline, 7f, context)
-                }, LinearLayout.LayoutParams(dp(context, 170f), dp(context, 14f)))
+                }, LinearLayout.LayoutParams(dp(context, titleWidths[idx % titleWidths.size]), dp(context, 14f)))
                 addView(View(context).apply {
                     background = roundedDrawable(pal.divider, 5f, context)
-                }, LinearLayout.LayoutParams(dp(context, 110f), dp(context, 10f)).apply {
+                }, LinearLayout.LayoutParams(dp(context, subWidths[idx % subWidths.size]), dp(context, 10f)).apply {
                     topMargin = dp(context, 8f)
                 })
             }
             addView(col, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+
+            addView(View(context).apply {
+                background = roundedDrawable(pal.divider, 12f, context)
+            }, LinearLayout.LayoutParams(dp(context, 48f), dp(context, 22f)).apply {
+                marginStart = dp(context, 8f)
+            })
         }
         container.addView(row)
         if (idx < rows - 1) {

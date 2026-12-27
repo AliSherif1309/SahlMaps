@@ -81,7 +81,7 @@ internal fun MainActivity.showMapLayersSheet() {
             setCardBackgroundColor(if (selected) pal.emerald else pal.innerBg)
             strokeColor = if (selected) pal.gold else pal.hairline
             strokeWidth = dp(this@showMapLayersSheet, if (selected) 2f else 1f)
-            cardElevation = 0f
+            cardElevation = if (selected) dp(this@showMapLayersSheet, 4f).toFloat() else 0f
             attachSahlPressSpring()
             setOnClickListener {
                 it.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)

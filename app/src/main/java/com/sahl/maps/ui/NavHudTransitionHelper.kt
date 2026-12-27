@@ -173,7 +173,10 @@ object NavHudTransitionHelper {
                 runCatching {
                     TransitionManager.beginDelayedTransition(
                         container,
-                        AutoTransition().apply { duration = 180L }
+                        AutoTransition().apply {
+                            duration = 220L
+                            interpolator = android.view.animation.DecelerateInterpolator(1.6f)
+                        }
                     )
                 }
             }

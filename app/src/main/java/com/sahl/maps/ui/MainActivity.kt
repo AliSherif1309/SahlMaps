@@ -1056,20 +1056,38 @@ class MainActivity : AppCompatActivity(), LocationListener {
         btnVoiceSearch.imageTintList = ColorStateList.valueOf(pal.textSecondary)
         btnClearSearch.imageTintList = ColorStateList.valueOf(pal.textSecondary)
         btnSettings.imageTintList = ColorStateList.valueOf(accentColor)
+        btnSettings.background = SahlDesignComponents.tonalCircleDrawable(this, pal)
+        btnSimulateRoute.background = SahlDesignComponents.tonalCircleDrawable(this, pal)
+        btnSimulateRoute.imageTintList = ColorStateList.valueOf(accentColor)
+        btnShareEta.background = SahlDesignComponents.tonalCircleDrawable(this, pal)
+        btnShareEta.imageTintList = ColorStateList.valueOf(accentColor)
+        findViewById<ImageView?>(R.id.ivArrivedBadge)?.apply {
+            background = SahlDesignComponents.tonalCircleDrawable(this@MainActivity, pal, accentColor)
+            imageTintList = ColorStateList.valueOf(accentColor)
+        }
+        findViewById<View?>(R.id.exploreDragHandle)?.background =
+            roundedDrawable(pal.handleColor, 99f, this)
 
-        val quickChips = listOf(chipHome, chipWork, chipMyCar, chipMosque, chipFuel, chipCoffee, chipPharmacy, chipParking)
+        val quickChips = listOf(chipHome, chipWork, chipMyCar, chipMosque, chipFuel, chipCoffee, chipPharmacy, chipParking, chipSearchHome, chipSearchWork)
         quickChips.forEach { chip -> styleQuickChip(chip, pal) }
+        val activeChipFill = if (pal.isDark) 0xFF14523E.toInt() else pal.emerald
+        val activeChipStroke = if (pal.isDark) pal.gold else pal.emerald
+        val activeChipFg = 0xFFFFFFFF.toInt()
         listOf(
             chipModeCar, chipModeWalk, chipModeBike,
             chipPreviewAvoidTolls, chipPreviewAvoidHighways,
-            chipPreviewAvoidFerries, chipPreviewAvoidUnpaved,
-            chipPreviewStops, chipPreviewTurns, chipPreviewShare
+            chipPreviewAvoidFerries, chipPreviewAvoidUnpaved
         ).forEach { chip ->
+            val checked = chip.isChecked
+            chip.chipBackgroundColor = ColorStateList.valueOf(if (checked) activeChipFill else pal.innerBg)
+            chip.chipStrokeColor = ColorStateList.valueOf(if (checked) activeChipStroke else pal.hairline)
+            chip.setTextColor(if (checked) activeChipFg else pal.textPrimary)
+        }
+        listOf(chipPreviewStops, chipPreviewTurns, chipPreviewShare).forEach { chip ->
             chip.chipBackgroundColor = ColorStateList.valueOf(pal.innerBg)
-            chip.chipStrokeColor = ColorStateList.valueOf(
-                if (chip.isChecked) pal.gold else pal.hairline
-            )
-            chip.setTextColor(pal.textPrimary)
+            chip.chipStrokeColor = ColorStateList.valueOf(pal.hairline)
+            chip.setTextColor(if (chip === chipPreviewStops) accentColor else pal.textPrimary)
+            chip.chipIconTint = ColorStateList.valueOf(accentColor)
         }
 
         searchResultsCard.setCardBackgroundColor(pal.glassSurface)
@@ -1099,21 +1117,50 @@ class MainActivity : AppCompatActivity(), LocationListener {
         arrivedTimeCard.strokeColor = pal.hairline
         tvArrivedDistance.setTextColor(pal.textPrimary)
         tvArrivedDuration.setTextColor(pal.textPrimary)
+        tvArrivedTitle.setTextColor(accentColor)
+        findViewById<TextView?>(R.id.tvArrivedDistLabel)?.setTextColor(pal.textSecondary)
+        findViewById<TextView?>(R.id.tvArrivedDurLabel)?.setTextColor(pal.textSecondary)
+        tvArrivedStats.setTextColor(pal.textSecondary)
+        tvArrivedSideCue.setTextColor(accentColor)
+        tvArrivedParked.setTextColor(if (isDark) 0xFF1FD199.toInt() else pal.emerald)
+        listOf(btnArrivedParkingNote, btnArrivedSave).forEach { btn ->
+            btn.setTextColor(accentColor)
+            btn.strokeColor = ColorStateList.valueOf(pal.hairline)
+            btn.setBackgroundColor(pal.innerBg)
+        }
+        btnArrivedSave.iconTint = ColorStateList.valueOf(accentColor)
+        listOf(btnArrivedFindParking, btnArrivedWalk).forEach { btn ->
+            btn.setTextColor(pal.textPrimary)
+            btn.strokeColor = ColorStateList.valueOf(pal.hairline)
+            btn.setBackgroundColor(pal.innerBg)
+        }
+        btnArrivedDone.setBackgroundTintList(ColorStateList.valueOf(if (isDark) 0xFF14523E.toInt() else pal.emerald))
+        btnArrivedDone.setTextColor(0xFFFFFFFF.toInt())
+        btnArrivedDone.strokeColor = ColorStateList.valueOf(if (isDark) pal.gold else pal.emerald)
 
         prayerEtaPillCard.setCardBackgroundColor(pal.glassSurface)
-        prayerEtaPillCard.strokeColor = pal.stroke
+        prayerEtaPillCard.strokeColor = if (isDark) 0x4CE2C25B else pal.hairline
+        mosqueOnRouteCard.setCardBackgroundColor(if (isDark) 0xFF0E2A22.toInt() else pal.glassSurface)
+        mosqueOnRouteCard.strokeColor = accentColor
         incidentBannerCard.setCardBackgroundColor(pal.glassSurface)
+        incidentBannerCard.strokeColor = if (isDark) 0x80F59E0B.toInt() else 0x80B45309.toInt()
         gpsOffBannerCard.setCardBackgroundColor(if (isDark) 0xF20E2A22.toInt() else pal.cardSurface)
         gpsOffBannerCard.strokeColor = if (isDark) 0x99E5BC54.toInt() else pal.gold
         ivGpsOffIcon.imageTintList = ColorStateList.valueOf(if (isDark) pal.gold else pal.emerald)
         tvGpsOffBanner.setTextColor(pal.textPrimary)
         offlineBannerCard.setCardBackgroundColor(pal.glassSurface)
+        offlineBannerCard.strokeColor = if (isDark) 0x80F59E0B.toInt() else 0x80B45309.toInt()
         reportAlertCard.setCardBackgroundColor(pal.glassSurface)
+        reportAlertCard.strokeColor = accentColor
         tvReportAlertTitle.setTextColor(pal.textPrimary)
         btnReportNotThere.setTextColor(pal.textSecondary)
 
         searchOverlay.setBackgroundColor(pal.innerBg)
         searchOverlayBarCard.setCardBackgroundColor(pal.cardSurface)
+        searchOverlayBarCard.strokeColor = if (isDark) pal.gold else pal.emerald
+        findViewById<ImageButton?>(R.id.btnSearchOverlayBack)?.imageTintList = ColorStateList.valueOf(accentColor)
+        findViewById<ImageButton?>(R.id.btnSearchOverlayVoice)?.imageTintList = ColorStateList.valueOf(accentColor)
+        tvSearchOverlayHint.setTextColor(accentColor)
         searchOverlayInput.setTextColor(pal.textPrimary)
         searchOverlayInput.setHintTextColor(pal.textSecondary)
         btnSearchOverlayClear.imageTintList = ColorStateList.valueOf(pal.textSecondary)
@@ -1129,6 +1176,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
         tvRecentTitle.isAllCaps = !isArUi
         tvRecentTitle.letterSpacing = if (isArUi) 0f else 0.08f
         tvRecentTitle.textSize = 12f
+        tvSpeedUnit.letterSpacing = if (isArUi) 0f else 0.06f
         ivExploreChevron.imageTintList = ColorStateList.valueOf(pal.textSecondary)
         tvDestinationTitle.setTextColor(pal.textPrimary)
         tvEtaSub.setTextColor(pal.textSecondary)
@@ -1155,12 +1203,19 @@ class MainActivity : AppCompatActivity(), LocationListener {
             Formatters.TrafficEtaSeverity.MODERATE -> if (pal.isDark) 0x22F59E0B else 0x22B45309
             Formatters.TrafficEtaSeverity.CLEAR -> if (pal.isDark) 0x221FD199 else 0x1F05664D
         }
+        val badgeStroke = when (severity) {
+            Formatters.TrafficEtaSeverity.HEAVY -> if (pal.isDark) 0x55FF3B30 else 0x44DC2626
+            Formatters.TrafficEtaSeverity.MODERATE -> if (pal.isDark) 0x55F59E0B else 0x44B45309
+            Formatters.TrafficEtaSeverity.CLEAR -> if (pal.isDark) 0x551FD199 else 0x3305664D
+        }
         tvEtaMain.setTextColor(etaColor)
         tvTrafficBadge.setTextColor(etaColor)
         tvTrafficBadge.background = roundedDrawable(
             fillColor = badgeFill,
             radiusDp = 10f,
-            context = this
+            context = this,
+            strokeColor = badgeStroke,
+            strokeDp = 0.9f
         )
     }
 
@@ -1530,8 +1585,12 @@ class MainActivity : AppCompatActivity(), LocationListener {
         // Tactile press-spring on chips, dock buttons, FABs, and primary action button
         listOf(
             chipHome, chipWork, chipMyCar, chipMosque, chipFuel, chipCoffee, chipPharmacy, chipParking,
-            btnMapLayers, btnTraffic, btnVoice, btnAddStop, btnOverview, btnReportHazard,
-            fabCompass, fabRecenter, btnRecenterPill, btnStartOrEnd, btnArrivedDone
+            btnVoiceSearch, btnClearSearch, btnSettings,
+            btnMapLayers, btnTraffic, btnVoice, btnAddStop, btnOverview, btnReportHazard, btnMarkSpeedBump,
+            fabCompass, fabRecenter, btnSimPill, btnRecenterPill,
+            btnSimulateRoute, btnShareEta, btnStartOrEnd,
+            btnArrivedParkingNote, btnArrivedFindParking, btnArrivedSave, btnArrivedWalk, btnArrivedDone,
+            btnSearchOverlayBack, btnSearchOverlayVoice
         ).forEach { it.attachSahlPressSpring() }
 
         // Tapping the Explore search pill opens the fluid full-screen Search Overlay
@@ -2286,7 +2345,8 @@ class MainActivity : AppCompatActivity(), LocationListener {
         searchOverlay.animate()
             .alpha(1f)
             .translationY(0f)
-            .setDuration(190L)
+            .setDuration(210L)
+            .setInterpolator(android.view.animation.DecelerateInterpolator(1.8f))
             .start()
 
         searchOverlayInput.requestFocus()
@@ -2309,6 +2369,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
             .alpha(0f)
             .translationY(dp(this, 16f).toFloat())
             .setDuration(150L)
+            .setInterpolator(android.view.animation.DecelerateInterpolator(1.4f))
             .withEndAction {
                 searchOverlay.visibility = View.GONE
                 searchOverlay.translationY = 0f
@@ -3025,8 +3086,16 @@ class MainActivity : AppCompatActivity(), LocationListener {
                     if (activePlacesTab != tab) {
                         it.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                         activePlacesTab = tab
+                        TransitionManager.beginDelayedTransition(
+                            recentsContainer,
+                            AutoTransition().apply { duration = 180L }
+                        )
                         refreshRecents()
                         if (inOverlay || searchOverlay.visibility == View.VISIBLE) {
+                            TransitionManager.beginDelayedTransition(
+                                searchOverlayRecentsList,
+                                AutoTransition().apply { duration = 180L }
+                            )
                             refreshOverlayRecents()
                         }
                     }
@@ -3070,28 +3139,35 @@ class MainActivity : AppCompatActivity(), LocationListener {
                 )
                 setPadding(dp(this@MainActivity, 10f), dp(this@MainActivity, 10f), dp(this@MainActivity, 10f), dp(this@MainActivity, 10f))
                 attachSahlPressSpring()
-                addView(ImageView(this@MainActivity).apply {
-                    setImageResource(iconRes)
-                    imageTintList = ColorStateList.valueOf(if (pal.isDark) 0xFFE5BC54.toInt() else 0xFF0B5D4B.toInt())
-                    scaleType = ImageView.ScaleType.CENTER_INSIDE
-                }, LinearLayout.LayoutParams(dp(this@MainActivity, 20f), dp(this@MainActivity, 20f)).apply {
-                    marginEnd = dp(this@MainActivity, 8f)
-                })
+                addView(
+                    SahlDesignComponents.createIconBadge(
+                        context = this@MainActivity,
+                        pal = pal,
+                        iconRes = iconRes,
+                        sizeDp = 34f,
+                        iconPadDp = 7.5f
+                    ),
+                    LinearLayout.LayoutParams(dp(this@MainActivity, 34f), dp(this@MainActivity, 34f)).apply {
+                        marginEnd = dp(this@MainActivity, 10f)
+                    }
+                )
                 addView(LinearLayout(this@MainActivity).apply {
                     orientation = LinearLayout.VERTICAL
                     addView(TextView(this@MainActivity).apply {
                         text = label
                         setTextColor(pal.textPrimary)
-                        textSize = 12.5f
+                        textSize = 13f
                         setTypeface(typeface, Typeface.BOLD)
                         maxLines = 1
+                        ellipsize = android.text.TextUtils.TruncateAt.END
                         textAlignment = View.TEXT_ALIGNMENT_VIEW_START
                     })
                     addView(TextView(this@MainActivity).apply {
                         text = subtitle
                         setTextColor(pal.textSecondary)
-                        textSize = 11f
+                        textSize = 11.5f
                         maxLines = 1
+                        ellipsize = android.text.TextUtils.TruncateAt.END
                         textAlignment = View.TEXT_ALIGNMENT_VIEW_START
                     })
                 }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
@@ -3888,27 +3964,24 @@ class MainActivity : AppCompatActivity(), LocationListener {
         var bluePlateBadgeText: TextView? = null
 
         val root = createSheetRoot(this, pal).apply {
-            addView(TextView(this@MainActivity).apply {
-                text = place.displayTitle
-                setTextColor(if (pal.isDark) pal.gold else pal.emerald)
-                textSize = 18f
-                setTypeface(typeface, Typeface.BOLD)
-                textAlignment = View.TEXT_ALIGNMENT_VIEW_START
-            })
-            addView(TextView(this@MainActivity).apply {
-                val distStr = distMeters?.let { Formatters.formatDistance(this@MainActivity, it) }.orEmpty()
-                val showAddr = place.address.isNotBlank() &&
-                    !place.address.trim().equals(place.name.trim(), ignoreCase = true)
-                text = when {
-                    distStr.isNotEmpty() && showAddr -> "$distStr · ${place.address}"
-                    showAddr -> place.address
-                    else -> distStr
-                }
-                setTextColor(pal.textSecondary)
-                textSize = 13f
-                textAlignment = View.TEXT_ALIGNMENT_VIEW_START
-                setPadding(0, dp(this@MainActivity, 4f), 0, dp(this@MainActivity, 6f))
-            })
+            addView(
+                SahlDesignComponents.createSheetHeader(
+                    context = this@MainActivity,
+                    pal = pal,
+                    iconRes = R.drawable.ic_pin,
+                    title = place.displayTitle,
+                    subtitle = run {
+                        val distStr = distMeters?.let { Formatters.formatDistance(this@MainActivity, it) }.orEmpty()
+                        val showAddr = place.address.isNotBlank() &&
+                            !place.address.trim().equals(place.name.trim(), ignoreCase = true)
+                        when {
+                            distStr.isNotEmpty() && showAddr -> "$distStr · ${place.address}"
+                            showAddr -> place.address
+                            else -> distStr
+                        }
+                    }.ifBlank { null }
+                )
+            )
 
             val openStatus = OpeningHoursFormatter.status(place.openingHours, System.currentTimeMillis())
             if (openStatus != OpenStatus.Unknown) {
@@ -4096,6 +4169,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
             reverseBluePlateJob?.cancel()
             map?.getStyle { MapRouteRenderer.updateDroppedPin(it, null) }
         }
+        com.aly.typography.ArabicFonts.watchRoot(root)
         sheet.setContentView(root)
         sheet.show()
     }
@@ -4258,14 +4332,14 @@ class MainActivity : AppCompatActivity(), LocationListener {
             v.setPadding(basePadLeft + bars.left, basePadTop, basePadRight + bars.right, basePadBottom + bars.bottom)
             insets
         }
-        root.addView(TextView(this).apply {
-            text = getString(R.string.turn_list_title)
-            setTextColor(if (pal.isDark) pal.gold else pal.emerald)
-            textSize = 18f
-            setTypeface(typeface, Typeface.BOLD)
-            textAlignment = View.TEXT_ALIGNMENT_VIEW_START
-            setPadding(0, 0, 0, dp(this@MainActivity, 12f))
-        })
+        root.addView(
+            SahlDesignComponents.createSheetHeader(
+                context = this,
+                pal = pal,
+                iconRes = R.drawable.ic_lists,
+                title = getString(R.string.turn_list_title)
+            )
+        )
 
         val listCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         upcoming.forEachIndexed { idx, step ->
@@ -4283,6 +4357,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
                 gravity = Gravity.CENTER_VERTICAL
                 isClickable = true
                 isFocusable = true
+                attachSahlPressSpring()
                 setPadding(dp(this@MainActivity, 8f), dp(this@MainActivity, 10f), dp(this@MainActivity, 8f), dp(this@MainActivity, 10f))
                 if (isNext) {
                     background = roundedDrawable(
@@ -4334,6 +4409,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
                             text = subParts.joinToString(" · ")
                             setTextColor(pal.textSecondary)
                             textSize = 12f
+                            fontFeatureSettings = "tnum"
                             textAlignment = View.TEXT_ALIGNMENT_VIEW_START
                         })
                     }
@@ -4349,6 +4425,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
             clipToPadding = false
             addView(listCol)
         }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, maxTurnListH))
+        com.aly.typography.ArabicFonts.watchRoot(root)
         sheet.setContentView(root)
         sheet.show()
     }
@@ -4452,14 +4529,14 @@ class MainActivity : AppCompatActivity(), LocationListener {
         }
 
         root.apply {
-            addView(TextView(this@MainActivity).apply {
-                text = if (directDestination) getString(R.string.find_parking) else getString(R.string.add_stop_title)
-                setTextColor(if (pal.isDark) pal.gold else pal.emerald)
-                textSize = 18f
-                setTypeface(typeface, Typeface.BOLD)
-                textAlignment = View.TEXT_ALIGNMENT_VIEW_START
-                setPadding(0, 0, 0, dp(this@MainActivity, 10f))
-            })
+            addView(
+                SahlDesignComponents.createSheetHeader(
+                    context = this@MainActivity,
+                    pal = pal,
+                    iconRes = if (directDestination) R.drawable.ic_parking else R.drawable.ic_add_stop,
+                    title = if (directDestination) getString(R.string.find_parking) else getString(R.string.add_stop_title)
+                )
+            )
 
             val searchBox = EditText(this@MainActivity).apply {
                 hint = getString(R.string.stop_search_custom_hint)
@@ -4501,22 +4578,39 @@ class MainActivity : AppCompatActivity(), LocationListener {
                 getString(R.string.stop_restaurant) to "restaurant"
             )
             val chipRow = LinearLayout(this@MainActivity).apply { orientation = LinearLayout.HORIZONTAL }
+            val chipViews = mutableListOf<Pair<String, Chip>>()
+            var activeQuery = initialCategory ?: "mosque"
+            fun syncStopChips(selectedQuery: String) {
+                activeQuery = selectedQuery
+                chipViews.forEach { (q, c) ->
+                    val isSelected = q.equals(selectedQuery, ignoreCase = true)
+                    c.chipBackgroundColor = ColorStateList.valueOf(
+                        if (isSelected) (if (pal.isDark) 0xFF14523E.toInt() else pal.emerald) else pal.innerBg
+                    )
+                    c.chipStrokeColor = ColorStateList.valueOf(
+                        if (isSelected) (if (pal.isDark) pal.gold else pal.emerald) else pal.hairline
+                    )
+                    c.setTextColor(if (isSelected) textDark else pal.textPrimary)
+                }
+            }
             categories.forEach { (label, query) ->
-                chipRow.addView(Chip(this@MainActivity).apply {
+                val chip = Chip(this@MainActivity).apply {
                     text = label
-                    setTextColor(textDark)
-                    chipBackgroundColor = ColorStateList.valueOf(pal.emerald)
-                    chipStrokeColor = ColorStateList.valueOf(pal.gold)
                     chipStrokeWidth = dp(this@MainActivity, 1f).toFloat()
+                    attachSahlPressSpring()
                     setOnClickListener {
                         searchBox.setText("")
+                        syncStopChips(query)
                         loadCategory(query)
                     }
-                }, LinearLayout.LayoutParams(
+                }
+                chipViews.add(query to chip)
+                chipRow.addView(chip, LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.WRAP_CONTENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT
                 ).apply { marginEnd = dp(this@MainActivity, 8f) })
             }
+            syncStopChips(activeQuery)
             addView(android.widget.HorizontalScrollView(this@MainActivity).apply {
                 isHorizontalScrollBarEnabled = false
                 addView(chipRow)
@@ -4525,6 +4619,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
             addView(ScrollView(this@MainActivity).apply { addView(resultsBox) })
         }
 
+        com.aly.typography.ArabicFonts.watchRoot(root)
         sheet.setContentView(root)
         sheet.show()
         loadCategory(initialCategory ?: "mosque")
@@ -4540,6 +4635,8 @@ class MainActivity : AppCompatActivity(), LocationListener {
         chip.chipStrokeColor = ColorStateList.valueOf(if (pal.isDark) 0x4CE2C25B else pal.hairline)
         chip.chipStrokeWidth = dp(this, 1f).toFloat()
         chip.chipIconSize = dp(this, 17f).toFloat()
+        chip.elevation = dp(this, 3f).toFloat()
+        chip.fontFeatureSettings = "tnum"
         chip.setTextColor(pal.textPrimary)
         chip.chipIconTint = ColorStateList.valueOf(SahlDesignComponents.accentOf(pal))
     }
@@ -4764,8 +4861,17 @@ class MainActivity : AppCompatActivity(), LocationListener {
         }
 
         val pal = palette()
-        val trafficTint = if (st.showTraffic) pal.gold else pal.textSecondary
+        val activeTrafficTint = SahlDesignComponents.accentOf(pal)
+        val trafficTint = if (st.showTraffic) activeTrafficTint else pal.textSecondary
         btnTraffic.imageTintList = ColorStateList.valueOf(trafficTint)
+        btnTraffic.background = if (st.showTraffic) {
+            SahlDesignComponents.tonalCircleDrawable(this, pal, activeTrafficTint)
+        } else {
+            android.util.TypedValue().let { tv ->
+                theme.resolveAttribute(android.R.attr.selectableItemBackgroundBorderless, tv, true)
+                if (tv.resourceId != 0) ContextCompat.getDrawable(this, tv.resourceId) else null
+            }
+        }
 
         val voiceMode = st.voiceMode
         btnVoice.setImageResource(
@@ -4790,6 +4896,14 @@ class MainActivity : AppCompatActivity(), LocationListener {
             MapsPrefs.VoiceMode.ALL -> if (pal.isDark) pal.gold else pal.emerald
         }
         btnVoice.imageTintList = ColorStateList.valueOf(voiceTint)
+        btnVoice.background = if (voiceMode != MapsPrefs.VoiceMode.MUTED) {
+            SahlDesignComponents.tonalCircleDrawable(this, pal, voiceTint)
+        } else {
+            android.util.TypedValue().let { tv ->
+                theme.resolveAttribute(android.R.attr.selectableItemBackgroundBorderless, tv, true)
+                if (tv.resourceId != 0) ContextCompat.getDrawable(this, tv.resourceId) else null
+            }
+        }
 
         val inPip = android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.N && isInPictureInPictureMode
         val isActivelyNavigating = st.mode == NavMode.NAVIGATING
@@ -5051,27 +5165,38 @@ class MainActivity : AppCompatActivity(), LocationListener {
                     val isFastest = idx == fastestIdx
                     val deltaMin = ((alt.travelTimeSeconds - fastestSec) / 60).coerceAtLeast(0)
                     val card = MaterialCardView(this).apply {
-                        radius = dp(this@MainActivity, 14f).toFloat()
-                        setCardBackgroundColor(if (selected) pal.emerald else pal.innerBg)
+                        radius = dp(this@MainActivity, 16f).toFloat()
+                        setCardBackgroundColor(if (selected) (if (pal.isDark) 0xFF14523E.toInt() else pal.emerald) else pal.innerBg)
                         strokeColor = if (selected) pal.gold else pal.hairline
-                        strokeWidth = dp(this@MainActivity, if (selected) 1.5f else 1f)
-                        cardElevation = if (selected) dp(this@MainActivity, 4f).toFloat() else 0f
+                        strokeWidth = dp(this@MainActivity, if (selected) 1.6f else 1f)
+                        cardElevation = if (selected) dp(this@MainActivity, 5f).toFloat() else 0f
                         attachSahlPressSpring()
                         setOnClickListener {
                             it.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
                             app.navEngine.selectAlternativeRoute(idx)
                         }
                     }
+                    val severityDotColor = when {
+                        alt.trafficDelaySeconds >= 300 -> 0xFFEF4444.toInt()
+                        alt.trafficDelaySeconds >= 120 -> 0xFFF59E0B.toInt()
+                        else -> 0xFF10B981.toInt()
+                    }
                     val inner = LinearLayout(this).apply {
                         orientation = LinearLayout.VERTICAL
-                        setPadding(dp(this@MainActivity, 12f), dp(this@MainActivity, 8f), dp(this@MainActivity, 12f), dp(this@MainActivity, 8f))
+                        setPadding(dp(this@MainActivity, 13f), dp(this@MainActivity, 9f), dp(this@MainActivity, 13f), dp(this@MainActivity, 9f))
                         val topRow = LinearLayout(this@MainActivity).apply {
                             orientation = LinearLayout.HORIZONTAL
                             gravity = Gravity.CENTER_VERTICAL
+                            addView(View(this@MainActivity).apply {
+                                background = roundedDrawable(severityDotColor, 99f, this@MainActivity)
+                            }, LinearLayout.LayoutParams(dp(this@MainActivity, 7f), dp(this@MainActivity, 7f)).apply {
+                                marginEnd = dp(this@MainActivity, 6f)
+                            })
                             addView(TextView(this@MainActivity).apply {
                                 text = Formatters.formatDuration(this@MainActivity, alt.travelTimeSeconds)
-                                setTextColor(if (selected) ContextCompat.getColor(this@MainActivity, R.color.sahl_text_dark) else pal.textPrimary)
-                                textSize = 14.5f
+                                setTextColor(if (selected) 0xFFFFFFFF.toInt() else pal.textPrimary)
+                                textSize = 15f
+                                fontFeatureSettings = "tnum"
                                 setTypeface(typeface, Typeface.BOLD)
                             })
                             val badgeText = if (isFastest) getString(R.string.route_fastest)
@@ -5080,11 +5205,30 @@ class MainActivity : AppCompatActivity(), LocationListener {
                             if (badgeText.isNotEmpty()) {
                                 addView(TextView(this@MainActivity).apply {
                                     text = badgeText
-                                    setTextColor(if (isFastest) pal.gold else pal.textSecondary)
-                                    textSize = 11f
+                                    fontFeatureSettings = "tnum"
+                                    val fastestUnselectedFg = SahlDesignComponents.accentOf(pal)
+                                    setTextColor(
+                                        if (isFastest) (if (selected) 0xFFFCE28B.toInt() else fastestUnselectedFg)
+                                        else if (selected) 0xFFE2EDE8.toInt() else pal.textSecondary
+                                    )
+                                    textSize = 10.5f
                                     setTypeface(typeface, Typeface.BOLD)
-                                    setPadding(dp(this@MainActivity, 6f), 0, 0, 0)
-                                })
+                                    background = roundedDrawable(
+                                        fillColor = when {
+                                            isFastest && (selected || pal.isDark) -> 0x26E2C25B
+                                            isFastest -> 0x1A0B5D4B
+                                            selected -> 0x1EFFFFFF
+                                            pal.isDark -> 0x18FFFFFF
+                                            else -> 0x141B2A26
+                                        },
+                                        radiusDp = 99f,
+                                        context = this@MainActivity
+                                    )
+                                    setPadding(dp(this@MainActivity, 6f), dp(this@MainActivity, 2f), dp(this@MainActivity, 6f), dp(this@MainActivity, 2f))
+                                }, LinearLayout.LayoutParams(
+                                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                                    LinearLayout.LayoutParams.WRAP_CONTENT
+                                ).apply { marginStart = dp(this@MainActivity, 6f) })
                             }
                         }
                         addView(topRow)
@@ -5092,9 +5236,10 @@ class MainActivity : AppCompatActivity(), LocationListener {
                             val distStr = Formatters.formatDistance(this@MainActivity, alt.lengthMeters)
                             val delayStr = Formatters.formatShortTrafficDelay(this@MainActivity, alt.trafficDelaySeconds)
                             text = if (delayStr != null) "$distStr · $delayStr" else distStr
+                            fontFeatureSettings = "tnum"
                             setTextColor(if (selected) 0xFFD6EAE2.toInt() else pal.textSecondary)
                             textSize = 12f
-                            setPadding(0, dp(this@MainActivity, 2f), 0, 0)
+                            setPadding(0, dp(this@MainActivity, 3f), 0, 0)
                         })
                     }
                     card.addView(inner)
@@ -5294,6 +5439,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
                 }
                 val showGap = gapMeters in 1..600
                 thenRow.visibility = View.VISIBLE
+                findViewById<View?>(R.id.divThenRow)?.visibility = View.VISIBLE
                 ivThenManeuverIcon.setImageResource(Formatters.maneuverIconRes(next.maneuver))
                 val nextText = Formatters.formatStepInstruction(this, next)
                 tvThenInstruction.text = if (showGap) {
@@ -5303,6 +5449,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
                 }
             } else {
                 thenRow.visibility = View.GONE
+                findViewById<View?>(R.id.divThenRow)?.visibility = View.GONE
             }
 
             val activeLanes = if (
@@ -5604,15 +5751,17 @@ class MainActivity : AppCompatActivity(), LocationListener {
         val valid = lanes.filter { it.directions.isNotEmpty() }.take(8)
         if (valid.isEmpty()) {
             laneGuidanceRow.visibility = View.GONE
+            findViewById<View?>(R.id.divLaneGuidance)?.visibility = View.GONE
             return
         }
         laneGuidanceRow.visibility = View.VISIBLE
+        findViewById<View?>(R.id.divLaneGuidance)?.visibility = View.VISIBLE
         val goldCol = 0xFFE5BC54.toInt()
         val whiteCol = 0xFFFFFFFF.toInt()
         val dimCol = 0x66FFFFFF
-        val iconPx = dp(this, 22f)
-        val padH = dp(this, 5f)
-        val padV = dp(this, 4f)
+        val iconPx = dp(this, 25f)
+        val padH = dp(this, 6f)
+        val padV = dp(this, 6f)
         val marginPx = dp(this, 3f)
         valid.forEachIndexed { idx, hint ->
             val dirs = hint.directions.distinct()
@@ -5623,9 +5772,11 @@ class MainActivity : AppCompatActivity(), LocationListener {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER
                 background = roundedDrawable(
-                    fillColor = if (hint.recommended) 0x33E5BC54 else 0x14FFFFFF,
-                    radiusDp = 8f,
-                    context = this@MainActivity
+                    fillColor = if (hint.recommended) 0x381E8A70 else 0x16FFFFFF,
+                    radiusDp = 10f,
+                    context = this@MainActivity,
+                    strokeColor = if (hint.recommended) 0x80E5BC54.toInt() else 0x22FFFFFF,
+                    strokeDp = 1f
                 )
                 setPadding(padH, padV, padH, padV)
             }
@@ -6296,6 +6447,8 @@ class MainActivity : AppCompatActivity(), LocationListener {
 
     internal fun syncPreviewAvoidChips() {
         val pal = palette()
+        val activeFill = if (pal.isDark) 0xFF14523E.toInt() else pal.emerald
+        val activeStroke = if (pal.isDark) pal.gold else pal.emerald
         val pairs = listOf(
             chipPreviewAvoidTolls to app.prefs.avoidTolls,
             chipPreviewAvoidHighways to app.prefs.avoidHighways,
@@ -6304,12 +6457,16 @@ class MainActivity : AppCompatActivity(), LocationListener {
         )
         pairs.forEach { (chip, checked) ->
             if (chip.isChecked != checked) chip.isChecked = checked
-            chip.chipStrokeColor = ColorStateList.valueOf(if (checked) pal.gold else pal.hairline)
+            chip.chipBackgroundColor = ColorStateList.valueOf(if (checked) activeFill else pal.innerBg)
+            chip.chipStrokeColor = ColorStateList.valueOf(if (checked) activeStroke else pal.hairline)
+            chip.setTextColor(if (checked) 0xFFFFFFFF.toInt() else pal.textPrimary)
         }
     }
 
     private fun syncTravelModeChips(mode: TravelMode) {
         val pal = palette()
+        val activeFill = if (pal.isDark) 0xFF14523E.toInt() else pal.emerald
+        val activeStroke = if (pal.isDark) pal.gold else pal.emerald
         if (previewOptionsScroll.visibility == View.VISIBLE) {
             (previewOptionsScroll as? ViewGroup)?.let { group ->
                 TransitionManager.beginDelayedTransition(group, AutoTransition().setDuration(150))
@@ -6322,7 +6479,9 @@ class MainActivity : AppCompatActivity(), LocationListener {
         )
         pairs.forEach { (chip, selected) ->
             chip.isChecked = selected
-            chip.chipStrokeColor = ColorStateList.valueOf(if (selected) pal.gold else pal.hairline)
+            chip.chipBackgroundColor = ColorStateList.valueOf(if (selected) activeFill else pal.innerBg)
+            chip.chipStrokeColor = ColorStateList.valueOf(if (selected) activeStroke else pal.hairline)
+            chip.setTextColor(if (selected) 0xFFFFFFFF.toInt() else pal.textPrimary)
         }
         val avoidVis = if (mode == TravelMode.CAR) View.VISIBLE else View.GONE
         chipPreviewAvoidTolls.visibility = avoidVis

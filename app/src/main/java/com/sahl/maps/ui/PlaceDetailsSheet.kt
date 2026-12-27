@@ -180,6 +180,7 @@ class PlaceDetailsSheet(
             text = Formatters.formatDistance(context, initialDistanceMeters)
             setTextColor(textMuted)
             textSize = 12.5f
+            fontFeatureSettings = "tnum"
             typeface = ArabicFonts.mediumTypeface() ?: Typeface.DEFAULT
         }
         metaRow.addView(distanceView)
@@ -203,10 +204,11 @@ class PlaceDetailsSheet(
         })
 
         val closeBtn = FrameLayout(context).apply {
-            background = roundedDrawable(surfaceDark, 20f, context, 0x26FFFFFF, 1f)
+            background = roundedDrawable(surfaceDark, 20f, context, hairline, 1f)
             contentDescription = context.getString(R.string.place_details_close)
             isClickable = true
             isFocusable = true
+            attachSahlPressSpring()
             setOnClickListener { dismiss() }
             addView(ImageView(context).apply {
                 setImageResource(R.drawable.ic_close)
@@ -327,6 +329,7 @@ class PlaceDetailsSheet(
             visibility = View.GONE
             isClickable = true
             isFocusable = true
+            attachSahlPressSpring()
             setOnClickListener { toggleWeeklyHours() }
         }
         val hoursTopRow = LinearLayout(context).apply {
@@ -403,6 +406,7 @@ class PlaceDetailsSheet(
         ratingNumberView = TextView(context).apply {
             setTextColor(textPrimary)
             textSize = 18f
+            fontFeatureSettings = "tnum"
             typeface = ArabicFonts.boldTypeface() ?: Typeface.DEFAULT_BOLD
         }
         ratingSummaryCard.addView(ratingNumberView, LinearLayout.LayoutParams(
@@ -412,6 +416,7 @@ class PlaceDetailsSheet(
         ratingCountView = TextView(context).apply {
             setTextColor(textMuted)
             textSize = 12.5f
+            fontFeatureSettings = "tnum"
             typeface = ArabicFonts.mediumTypeface() ?: Typeface.DEFAULT
         }
         ratingSummaryCard.addView(ratingCountView)
@@ -437,6 +442,7 @@ class PlaceDetailsSheet(
             visibility = View.GONE
             isClickable = true
             isFocusable = true
+            attachSahlPressSpring()
             setOnClickListener {
                 val addr = currentDetails.formattedAddress?.takeIf { it.isNotBlank() } ?: return@setOnClickListener
                 val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
@@ -608,6 +614,10 @@ class PlaceDetailsSheet(
     private fun toggleWeeklyHours() {
         if (weeklyHoursContainer.childCount == 0) return
         hoursExpanded = !hoursExpanded
+        android.transition.TransitionManager.beginDelayedTransition(
+            hoursCard,
+            android.transition.AutoTransition().apply { duration = 180L }
+        )
         weeklyHoursContainer.visibility = if (hoursExpanded) View.VISIBLE else View.GONE
         toggleHoursBtn.text = context.getString(
             if (hoursExpanded) R.string.place_details_hide_hours else R.string.place_details_show_hours
@@ -690,7 +700,7 @@ class PlaceDetailsSheet(
         var expanded = false
         val card = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
-            background = roundedDrawable(cardInner, 14f, context, 0x1EFFFFFF, 1f)
+            background = roundedDrawable(cardInner, 14f, context, cardStroke, 1f)
             setPadding(dp(context, 12f), dp(context, 10f), dp(context, 12f), dp(context, 10f))
         }
         val top = LinearLayout(context).apply {
@@ -756,6 +766,10 @@ class PlaceDetailsSheet(
             card.isClickable = true
             card.setOnClickListener {
                 expanded = !expanded
+                android.transition.TransitionManager.beginDelayedTransition(
+                    card,
+                    android.transition.AutoTransition().apply { duration = 160L }
+                )
                 bodyView.maxLines = if (expanded) Int.MAX_VALUE else 3
                 bodyView.ellipsize = if (expanded) null else TextUtils.TruncateAt.END
                 toggleView.text = context.getString(

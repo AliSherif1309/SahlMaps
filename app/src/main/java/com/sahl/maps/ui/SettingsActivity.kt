@@ -289,6 +289,12 @@ class SettingsActivity : AppCompatActivity() {
             setBackgroundColor(pal.innerBg)
             addView(topBar, LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+            addView(View(this@SettingsActivity).apply {
+                setBackgroundColor(pal.hairline)
+            }, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                dp(this@SettingsActivity, 1f).coerceAtLeast(1)
+            ))
             addView(scroll, LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
         }
@@ -419,7 +425,9 @@ class SettingsActivity : AppCompatActivity() {
             val header = MaterialCardView(this).apply {
                 setCardBackgroundColor(pal.cardSurface)
                 radius = dp(this@SettingsActivity, 17f).toFloat()
-                strokeColor = if (expanded && pal.isDark) 0x48E2C25B else pal.hairline
+                strokeColor = if (expanded) {
+                    if (pal.isDark) 0x55E2C25B else 0x440B5D4B
+                } else pal.hairline
                 strokeWidth = dp(this@SettingsActivity, 1f)
                 cardElevation = dp(this@SettingsActivity, 1.5f).toFloat()
                 isClickable = true
@@ -471,7 +479,9 @@ class SettingsActivity : AppCompatActivity() {
             )
             header.setOnClickListener {
                 val opening = body.visibility != View.VISIBLE
-                header.strokeColor = if (opening && pal.isDark) 0x48E2C25B else pal.hairline
+                header.strokeColor = if (opening) {
+                    if (pal.isDark) 0x55E2C25B else 0x440B5D4B
+                } else pal.hairline
                 setSectionExpanded(entry, opening, animate = true)
             }
             sectionEntries[key] = entry
