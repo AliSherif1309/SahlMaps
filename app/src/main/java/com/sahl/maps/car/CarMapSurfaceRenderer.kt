@@ -787,7 +787,7 @@ class CarMapSurfaceRenderer(
                 val turnPt = if (st.mode == NavMode.NAVIGATING) {
                     st.currentStep?.takeIf { it.maneuver != ManeuverKind.ARRIVE && it.maneuver != ManeuverKind.DEPART }?.point
                 } else null
-                MapRouteRenderer.updateTurnArrow(style, turnPt, st.distanceToNextStepMeters, st.traversedPointIndex)
+                MapRouteRenderer.updateTurnArrow(style, turnPt, st.distanceToNextStepMeters, st.traversedPointIndex, st.currentStep?.maneuver)
                 MapRouteRenderer.ensureAltRouteLayersOrdered(style)
                 MapRouteRenderer.ensureRouteTrafficLayersOrdered(style)
                 MapRouteRenderer.ensureCameraLayerOnTop(style)
@@ -948,7 +948,8 @@ class CarMapSurfaceRenderer(
                 style = style,
                 maneuverPoint = upcomingManeuverPoint,
                 distanceToStepMeters = st.distanceToNextStepMeters,
-                hintSegmentIndex = st.traversedPointIndex
+                hintSegmentIndex = st.traversedPointIndex,
+                maneuver = st.currentStep?.maneuver
             )
         }
         if (isPreview && st.route != null && st.routeId != lastFramedPreviewRouteId) {

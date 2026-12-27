@@ -21,6 +21,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import java.net.URLDecoder
 import java.util.Locale
 import java.util.UUID
@@ -603,6 +604,7 @@ class NavigationEngine(
         isReroute: Boolean = false
     ) {
         if (isReroute && !shouldAllowNetworkCallDuringNav(_state.value.isSimulating, fromSimulation = false)) {
+            _state.update { it.copy(isRerouting = false) }
             return
         }
         val tomtomKey = prefs.tomtomApiKey
@@ -626,23 +628,51 @@ class NavigationEngine(
         val reqGen = routingGeneration.incrementAndGet()
         val prevRouteId = _state.value.routeId
         routingJob = scope.launch {
-            val outcome = RoutingCoordinator.calculateRoutes(
-                requestedEngine = requestedEngine,
-                origin = _state.value.currentLocation,
-                destination = destination,
-                language = apiLanguageTag(),
-                tomtomApiKey = tomtomKey,
-                googleApiKey = googleKey,
-                avoidTolls = prefs.avoidTolls,
-                avoidHighways = prefs.avoidHighways,
-                avoidFerries = prefs.avoidFerries,
-                travelMode = mode,
-                maxAlternatives = if (waypoints.isNotEmpty()) 0 else 2,
-                waypoints = waypoints.map { it.point },
-                vehicleHeadingDeg = effectiveHeadingDeg,
-                tomtomClient = client,
-                googleClient = googleClient
-            )
+            val outcome = if (isReroute) {
+                withTimeoutOrNull(REROUTE_REQUEST_TIMEOUT_MS) {
+                    RoutingCoordinator.calculateRoutes(
+                        requestedEngine = requestedEngine,
+                        origin = _state.value.currentLocation,
+                        destination = destination,
+                        language = apiLanguageTag(),
+                        tomtomApiKey = tomtomKey,
+                        googleApiKey = googleKey,
+                        avoidTolls = prefs.avoidTolls,
+                        avoidHighways = prefs.avoidHighways,
+                        avoidFerries = prefs.avoidFerries,
+                        travelMode = mode,
+                        maxAlternatives = if (waypoints.isNotEmpty()) 0 else 2,
+                        waypoints = waypoints.map { it.point },
+                        vehicleHeadingDeg = effectiveHeadingDeg,
+                        tomtomClient = client,
+                        googleClient = googleClient
+                    )
+                } ?: run {
+                    if (reqGen == routingGeneration.get()) {
+                        rerouteFailureCount = (rerouteFailureCount + 1).coerceAtMost(4)
+                        _state.update { it.copy(isRerouting = false) }
+                    }
+                    return@launch
+                }
+            } else {
+                RoutingCoordinator.calculateRoutes(
+                    requestedEngine = requestedEngine,
+                    origin = _state.value.currentLocation,
+                    destination = destination,
+                    language = apiLanguageTag(),
+                    tomtomApiKey = tomtomKey,
+                    googleApiKey = googleKey,
+                    avoidTolls = prefs.avoidTolls,
+                    avoidHighways = prefs.avoidHighways,
+                    avoidFerries = prefs.avoidFerries,
+                    travelMode = mode,
+                    maxAlternatives = if (waypoints.isNotEmpty()) 0 else 2,
+                    waypoints = waypoints.map { it.point },
+                    vehicleHeadingDeg = effectiveHeadingDeg,
+                    tomtomClient = client,
+                    googleClient = googleClient
+                )
+            }
             // Drop stale response if a newer route request or stopNavigation() occurred
             if (reqGen != routingGeneration.get()) return@launch
             if (isReroute && (_state.value.mode != NavMode.NAVIGATING || _state.value.routeId != prevRouteId)) {
@@ -709,6 +739,7 @@ class NavigationEngine(
         val cur = _state.value
         if (index !in cur.alternatives.indices) return
         val keepNavigating = cur.mode == NavMode.NAVIGATING
+        val wasSimulating = cur.isSimulating
         altRouteTracker.reset()
         applySelectedRoute(
             cur.alternatives,
@@ -717,8 +748,11 @@ class NavigationEngine(
             waypoints = cur.waypoints,
             travelMode = cur.travelMode,
             preserveTripStart = keepNavigating,
-            snapImmediatelyPoint = if (silentAutoAdopt) cur.currentLocation else null
+            snapImmediatelyPoint = if (silentAutoAdopt || wasSimulating) cur.displayLocation else null
         )
+        if (wasSimulating && keepNavigating) {
+            startSimulatedDrive()
+        }
         if (silentAutoAdopt && !cur.voiceMuted) {
             speakSafely(appContext.getString(R.string.route_switched_spoken), VoiceGuidance.Priority.NORMAL)
         }
@@ -2924,6 +2958,7 @@ class NavigationEngine(
         const val WRONG_WAY_ANGLE_DEG = 110f
         const val STOP_REACHED_M = 80.0
         const val REROUTE_COOLDOWN_MS = 15_000L
+        const val REROUTE_REQUEST_TIMEOUT_MS = 12_000L
         const val REROUTE_MIN_SUSTAINED_OFF_ROUTE_MS = 3_000L
         const val TUNNEL_DR_MIN_SPEED_KMH = 20f
         const val TUNNEL_DR_ACTIVATION_GAP_MS = 2_500L

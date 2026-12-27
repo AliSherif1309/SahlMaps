@@ -39,6 +39,7 @@ import com.sahl.maps.data.VehicleTurntableCatalog
 import com.sahl.maps.nav.AlternativeRoutePolicy
 import com.sahl.maps.nav.FreeDriveCameraPolicy
 import com.sahl.maps.nav.GeoMath
+import com.sahl.maps.nav.ManeuverZoomPolicy
 import org.maplibre.android.maps.Style
 import org.maplibre.android.style.expressions.Expression
 import org.maplibre.android.style.layers.BackgroundLayer
@@ -1464,6 +1465,34 @@ object MapRouteRenderer {
     internal const val TURN_ARROW_POST_METERS = 32.0
     internal const val TURN_ARROW_EXIT_TANGENT_M = 9.0
 
+    internal fun computeEffectiveTurnArrowPreMeters(
+        distanceToStepMeters: Int,
+        maxPreMeters: Double = 16.0
+    ): Double {
+        if (distanceToStepMeters <= 6) return 0.0
+        return (distanceToStepMeters - 6).toDouble().coerceIn(3.0, maxPreMeters)
+    }
+
+    internal fun computeEffectiveTurnArrowPostMeters(maxPostMeters: Double = 22.0): Double =
+        maxPostMeters.coerceAtLeast(1.0)
+
+    internal fun shouldDisplayTurnArrowForGeometry(
+        maneuver: ManeuverKind?,
+        stemPoints: List<GeoPoint>
+    ): Boolean {
+        if (!ManeuverZoomPolicy.isJunctionManeuver(maneuver)) return false
+        if (maneuver == ManeuverKind.SLIGHT_LEFT || maneuver == ManeuverKind.SLIGHT_RIGHT) {
+            if (stemPoints.size < 3) return false
+            val mid = stemPoints.size / 2
+            val inBearing = GeoMath.bearingDegrees(stemPoints.first(), stemPoints[mid])
+            val outBearing = GeoMath.bearingDegrees(stemPoints[mid], stemPoints.last())
+            if (kotlin.math.abs(GeoMath.shortestAngleDelta(inBearing, outBearing)) < 18f) {
+                return false
+            }
+        }
+        return true
+    }
+
     /**
      * Computes the exit tangent bearing over the final [tangentMeters] (default 9m, inside the
      * 8–10m sweet spot) of a turn-arrow stem so the arrowhead matches the exact exit trajectory
@@ -2653,8 +2682,8 @@ object MapRouteRenderer {
     private fun buildRouteSheenLayer(isDark: Boolean): LineLayer =
         LineLayer(LYR_ROUTE_SHEEN, SRC_ROUTE_BASE).withProperties(
             lineColor("#FFFFFF"),
-            lineOpacity(if (isDark) 0.28f else 0.42f),
-            lineWidth(zoomWidthExpr(1.5f, 8 to 1.6f, 13 to 3.2f, 17 to 5.2f)),
+            lineOpacity(if (isDark) 0.10f else 0.14f),
+            lineWidth(zoomWidthExpr(1.5f, 8 to 1.2f, 13 to 2.2f, 17 to 3.4f)),
             lineBlur(1.2f),
             lineCap(Property.LINE_CAP_ROUND),
             lineJoin(Property.LINE_JOIN_ROUND)
@@ -2677,7 +2706,7 @@ object MapRouteRenderer {
         LineLayer(LYR_TURN_ARROW_SHADOW, SRC_TURN_ARROW_LINE).withProperties(
             lineColor("#05241C"),
             lineOpacity(0f),
-            lineWidth(zoomWidthExpr(1.5f, 13 to 12.0f, 16 to 17.5f, 18 to 23.0f)),
+            lineWidth(zoomWidthExpr(1.5f, 13 to 9.8f, 16 to 14.0f, 18 to 18.2f)),
             lineBlur(0.6f),
             lineCap(Property.LINE_CAP_ROUND),
             lineJoin(Property.LINE_JOIN_ROUND)
@@ -2689,7 +2718,7 @@ object MapRouteRenderer {
         LineLayer(LYR_TURN_ARROW_LINE, SRC_TURN_ARROW_LINE).withProperties(
             lineColor("#FFFFFF"),
             lineOpacity(0f),
-            lineWidth(zoomWidthExpr(1.5f, 13 to 6.8f, 16 to 10.2f, 18 to 14.2f)),
+            lineWidth(zoomWidthExpr(1.5f, 13 to 5.6f, 16 to 8.4f, 18 to 11.2f)),
             lineCap(Property.LINE_CAP_ROUND),
             lineJoin(Property.LINE_JOIN_ROUND)
         ).apply {
@@ -2731,7 +2760,7 @@ object MapRouteRenderer {
      */
     fun ensureRouteTrafficLayersOrdered(style: Style) {
         runOnMainIfLoaded(style) {
-            addSourceIfMissing(style, GeoJsonSource(SRC_ROUTE_BASE))
+            addSourceIfMissing(style, GeoJsonSource(SRC_ROUTE_BASE, GeoJsonOptions().withLineMetrics(true)))
             addSourceIfMissing(style, GeoJsonSource(SRC_ROUTE_TRAFFIC_MOD))
             addSourceIfMissing(style, GeoJsonSource(SRC_ROUTE_TRAFFIC_SLOW))
             addSourceIfMissing(style, GeoJsonSource(SRC_ROUTE_TRAFFIC_HEAVY))
@@ -3524,6 +3553,41 @@ object MapRouteRenderer {
         }
     }
 
+    internal const val CAMERA_DECLUTTER_SPACING_METERS = 45.0
+
+    internal fun cameraDisplayPriority(cam: CameraPin): Int = when {
+        cam.type == CameraType.SPEED && cam.speedLimitKmh != null && cam.speedLimitKmh > 0 -> 0
+        cam.type == CameraType.SPEED -> 1
+        cam.type == CameraType.AVERAGE_SPEED -> 2
+        cam.type == CameraType.RED_LIGHT -> 3
+        cam.type == CameraType.SEATBELT_PHONE -> 4
+        else -> 5
+    }
+
+    /**
+     * Pure spatial de-cluttering for map display ONLY (never modifies CameraStore or alerts).
+     * Collapses dense intersection clusters within [minSpacingMeters] down to a single
+     * highest-priority camera with deterministic tie-breaking by id.
+     */
+    internal fun declutterCamerasForDisplay(
+        cameras: List<CameraPin>,
+        minSpacingMeters: Double = CAMERA_DECLUTTER_SPACING_METERS
+    ): List<CameraPin> {
+        if (cameras.size <= 1 || !minSpacingMeters.isFinite() || minSpacingMeters <= 0.0) {
+            return cameras.filter { it.lat.isFinite() && it.lon.isFinite() }
+        }
+        val sorted = cameras
+            .filter { it.lat.isFinite() && it.lon.isFinite() }
+            .sortedWith(compareBy<CameraPin>({ cameraDisplayPriority(it) }, { it.id }))
+        val kept = ArrayList<CameraPin>(sorted.size)
+        for (cam in sorted) {
+            val pt = cam.point
+            val tooClose = kept.any { GeoMath.distanceMeters(pt, it.point) <= minSpacingMeters }
+            if (!tooClose) kept.add(cam)
+        }
+        return kept
+    }
+
     fun updateCameras(style: Style, cameras: List<CameraPin>) {
         runOnMainIfLoaded(style) {
             val st = stateFor(style)
@@ -3536,8 +3600,9 @@ object MapRouteRenderer {
             ensureCameraLayerOnTop(style)
             st.lastCamerasSig = rolling
             val src = style.getSourceAs<GeoJsonSource>(SRC_CAMERAS) ?: return@runOnMainIfLoaded
-            val features = ArrayList<Feature>(cameras.size)
-            for (cam in cameras) {
+            val displayCameras = declutterCamerasForDisplay(cameras)
+            val features = ArrayList<Feature>(displayCameras.size)
+            for (cam in displayCameras) {
                 if (!cam.lat.isFinite() || !cam.lon.isFinite()) continue
                 val speedKmh = if (cam.type == CameraType.SPEED || cam.type == CameraType.AVERAGE_SPEED) {
                     CameraIconRenderer.extractSpeedLimitKmh(cam.label, cam.lat, cam.lon)
@@ -4397,7 +4462,7 @@ object MapRouteRenderer {
                 style.getLayerAs<LineLayer>(LYR_ROUTE_MOD)?.setProperties(lineColor(modColor))
                 style.getLayerAs<LineLayer>(LYR_ROUTE_SLOW)?.setProperties(lineColor(slowColor))
                 style.getLayerAs<LineLayer>(LYR_ROUTE_HEAVY)?.setProperties(lineColor(heavyColor))
-                style.getLayerAs<LineLayer>(LYR_ROUTE_SHEEN)?.setProperties(lineColor("#FFFFFF"), lineOpacity(0.28f))
+                style.getLayerAs<LineLayer>(LYR_ROUTE_SHEEN)?.setProperties(lineColor("#FFFFFF"), lineOpacity(0.10f))
             } else {
                 // High-Contrast Daylight: vivid emerald core + same dark #071A15 casing so traffic bands pop unmistakably
                 style.getLayerAs<LineLayer>(LYR_ROUTE_TRAVERSED)?.setProperties(lineColor("#8A9E98"), lineOpacity(0.35f))
@@ -4408,7 +4473,7 @@ object MapRouteRenderer {
                 style.getLayerAs<LineLayer>(LYR_ROUTE_MOD)?.setProperties(lineColor(modColor))
                 style.getLayerAs<LineLayer>(LYR_ROUTE_SLOW)?.setProperties(lineColor(slowColor))
                 style.getLayerAs<LineLayer>(LYR_ROUTE_HEAVY)?.setProperties(lineColor(heavyColor))
-                style.getLayerAs<LineLayer>(LYR_ROUTE_SHEEN)?.setProperties(lineColor("#FFFFFF"), lineOpacity(0.42f))
+                style.getLayerAs<LineLayer>(LYR_ROUTE_SHEEN)?.setProperties(lineColor("#FFFFFF"), lineOpacity(0.14f))
             }
             if (st.routeCache != null) {
                 applyRouteTrimGradients(
@@ -4416,7 +4481,7 @@ object MapRouteRenderer {
                     progressFrac = st.lastGradientProgressFrac,
                     trafficSpans = st.activeTrafficSpans,
                     isDark = isDark,
-                    includeTrafficInCore = st.lastRouteIsNav,
+                    includeTrafficInCore = false,
                     routeLengthMeters = st.baseRouteLengthM
                 )
             }
@@ -4555,6 +4620,26 @@ object MapRouteRenderer {
                     trafficSections = updatedCache.trafficSections,
                     baseStartAlongM = st.baseRouteStartAlongM
                 )
+                val updatedBands = buildTrimmedTrafficBands(
+                    smoothedPoints = updatedCache.smoothedPoints,
+                    trafficSections = updatedCache.trafficSections,
+                    splitSegmentIndex = splitSeg,
+                    splitPoint = splitGeo
+                )
+                val updatedBandSig = if (splitGeo != null && updatedCache.trafficSections.any { splitSeg in it.startIdx..it.endIdx }) {
+                    "${updatedBands.signature}@$splitSeg:${kotlin.math.round(splitGeo.lat * 100_000.0).toLong()}:${kotlin.math.round(splitGeo.lon * 100_000.0).toLong()}"
+                } else {
+                    updatedBands.signature
+                }
+                val modCollection = FeatureCollection.fromFeatures(
+                    updatedBands.moderate.map { pts -> Feature.fromGeometry(LineString.fromLngLats(pts.map { Point.fromLngLat(it.lon, it.lat) })) }
+                )
+                val slowCollection = FeatureCollection.fromFeatures(
+                    updatedBands.slow.map { pts -> Feature.fromGeometry(LineString.fromLngLats(pts.map { Point.fromLngLat(it.lon, it.lat) })) }
+                )
+                val heavyCollection = FeatureCollection.fromFeatures(
+                    updatedBands.heavy.map { pts -> Feature.fromGeometry(LineString.fromLngLats(pts.map { Point.fromLngLat(it.lon, it.lat) })) }
+                )
                 val altPair = if (shouldRefreshAlts) {
                     buildAltRouteFeatureCollection(
                         alternatives = alternatives,
@@ -4568,25 +4653,28 @@ object MapRouteRenderer {
                     if (st.lastRouteKey != routeKey) return@runOnMainIfLoaded
                     ensureLayers(style)
                     applyRouteTheme(style, isDark)
+                    ensureRouteTrafficLayersOrdered(style)
                     if (altPair != null) {
                         st.lastAltClippedSig = altPair.second
                         style.getSourceAs<GeoJsonSource>(SRC_ALT_ROUTES)?.setGeoJson(altPair.first)
                     }
                     st.activeTrafficSpans = updatedSpans
-                    st.lastTrafficSig = trafficKey
-                    // Merge fresh traffic colors directly into the GPU line-gradient on LYR_ROUTE_CLEAR
-                    // while preserving the current passed-route progress prefix.
+                    // Keep LYR_ROUTE_CLEAR solid emerald and paint sharp vector traffic bands above it
+                    // so MapLibre's 256-texel line-gradient never blurs emerald and red into muddy olive.
                     applyRouteTrimGradients(
                         style = style,
                         progressFrac = st.lastGradientProgressFrac,
                         trafficSpans = updatedSpans,
                         isDark = isDark,
-                        includeTrafficInCore = true,
+                        includeTrafficInCore = false,
                         routeLengthMeters = st.baseRouteLengthM
                     )
-                    style.getSourceAs<GeoJsonSource>(SRC_ROUTE_TRAFFIC_MOD)?.setGeoJson(emptyFeatureCollection)
-                    style.getSourceAs<GeoJsonSource>(SRC_ROUTE_TRAFFIC_SLOW)?.setGeoJson(emptyFeatureCollection)
-                    style.getSourceAs<GeoJsonSource>(SRC_ROUTE_TRAFFIC_HEAVY)?.setGeoJson(emptyFeatureCollection)
+                    if (updatedBandSig != st.lastTrafficSig) {
+                        st.lastTrafficSig = updatedBandSig
+                        style.getSourceAs<GeoJsonSource>(SRC_ROUTE_TRAFFIC_MOD)?.setGeoJson(modCollection)
+                        style.getSourceAs<GeoJsonSource>(SRC_ROUTE_TRAFFIC_SLOW)?.setGeoJson(slowCollection)
+                        style.getSourceAs<GeoJsonSource>(SRC_ROUTE_TRAFFIC_HEAVY)?.setGeoJson(heavyCollection)
+                    }
                 }
             }
             return
@@ -4742,20 +4830,15 @@ object MapRouteRenderer {
                     progressFrac = 0.0,
                     trafficSpans = initialTrafficSpans,
                     isDark = isDark,
-                    includeTrafficInCore = isNav,
+                    includeTrafficInCore = false,
                     routeLengthMeters = st.baseRouteLengthM
                 )
-                if (isNav) {
-                    // Active nav renders clear + moderate/slow/heavy traffic bands via GPU line-gradient
-                    // on LYR_ROUTE_CLEAR so passed traffic never leaves an untrimmed tail behind the car.
-                    style.getSourceAs<GeoJsonSource>(SRC_ROUTE_TRAFFIC_MOD)?.setGeoJson(emptyFeatureCollection)
-                    style.getSourceAs<GeoJsonSource>(SRC_ROUTE_TRAFFIC_SLOW)?.setGeoJson(emptyFeatureCollection)
-                    style.getSourceAs<GeoJsonSource>(SRC_ROUTE_TRAFFIC_HEAVY)?.setGeoJson(emptyFeatureCollection)
-                } else {
-                    style.getSourceAs<GeoJsonSource>(SRC_ROUTE_TRAFFIC_MOD)?.setGeoJson(modCollection)
-                    style.getSourceAs<GeoJsonSource>(SRC_ROUTE_TRAFFIC_SLOW)?.setGeoJson(slowCollection)
-                    style.getSourceAs<GeoJsonSource>(SRC_ROUTE_TRAFFIC_HEAVY)?.setGeoJson(heavyCollection)
-                }
+                ensureRouteTrafficLayersOrdered(style)
+                // Always render sharp trimmed vector traffic overlays above solid emerald LYR_ROUTE_CLEAR
+                // in both preview and active navigation (zero 256-texel gradient bleed or passed tail).
+                style.getSourceAs<GeoJsonSource>(SRC_ROUTE_TRAFFIC_MOD)?.setGeoJson(modCollection)
+                style.getSourceAs<GeoJsonSource>(SRC_ROUTE_TRAFFIC_SLOW)?.setGeoJson(slowCollection)
+                style.getSourceAs<GeoJsonSource>(SRC_ROUTE_TRAFFIC_HEAVY)?.setGeoJson(heavyCollection)
                 val connSrc = style.getSourceAs<GeoJsonSource>(SRC_DEST_CONNECTOR)
                 if (destConnectorFeature != null) {
                     connSrc?.setGeoJson(destConnectorFeature)
@@ -4864,6 +4947,33 @@ object MapRouteRenderer {
                 trafficSections = cache.trafficSections,
                 baseStartAlongM = clampedAnchor
             )
+            val bands = buildTrimmedTrafficBands(
+                smoothedPoints = cache.smoothedPoints,
+                trafficSections = cache.trafficSections,
+                splitSegmentIndex = segIdx,
+                splitPoint = splitGeo
+            )
+            val nextBandSig = if (cache.trafficSections.any { segIdx in it.startIdx..it.endIdx }) {
+                "${bands.signature}@$segIdx:${kotlin.math.round(splitGeo.lat * 100_000.0).toLong()}:${kotlin.math.round(splitGeo.lon * 100_000.0).toLong()}"
+            } else {
+                bands.signature
+            }
+            val shouldUpdateTrafficSources = nextBandSig != st.lastTrafficSig
+            val modCollection = if (shouldUpdateTrafficSources) {
+                FeatureCollection.fromFeatures(
+                    bands.moderate.map { pts -> Feature.fromGeometry(LineString.fromLngLats(pts.map { Point.fromLngLat(it.lon, it.lat) })) }
+                )
+            } else null
+            val slowCollection = if (shouldUpdateTrafficSources) {
+                FeatureCollection.fromFeatures(
+                    bands.slow.map { pts -> Feature.fromGeometry(LineString.fromLngLats(pts.map { Point.fromLngLat(it.lon, it.lat) })) }
+                )
+            } else null
+            val heavyCollection = if (shouldUpdateTrafficSources) {
+                FeatureCollection.fromFeatures(
+                    bands.heavy.map { pts -> Feature.fromGeometry(LineString.fromLngLats(pts.map { Point.fromLngLat(it.lon, it.lat) })) }
+                )
+            } else null
 
             runOnMainIfLoaded(style) {
                 if (st.lastRouteKey != jobRouteKey) return@runOnMainIfLoaded
@@ -4889,9 +4999,16 @@ object MapRouteRenderer {
                     progressFrac = 0.0,
                     trafficSpans = nextSpans,
                     isDark = isDark,
-                    includeTrafficInCore = st.lastRouteIsNav,
+                    includeTrafficInCore = false,
                     routeLengthMeters = newBaseLen
                 )
+                if (shouldUpdateTrafficSources && nextBandSig != st.lastTrafficSig) {
+                    st.lastTrafficSig = nextBandSig
+                    ensureRouteTrafficLayersOrdered(style)
+                    style.getSourceAs<GeoJsonSource>(SRC_ROUTE_TRAFFIC_MOD)?.setGeoJson(modCollection ?: emptyFeatureCollection)
+                    style.getSourceAs<GeoJsonSource>(SRC_ROUTE_TRAFFIC_SLOW)?.setGeoJson(slowCollection ?: emptyFeatureCollection)
+                    style.getSourceAs<GeoJsonSource>(SRC_ROUTE_TRAFFIC_HEAVY)?.setGeoJson(heavyCollection ?: emptyFeatureCollection)
+                }
             }
         }
     }
@@ -4900,7 +5017,8 @@ object MapRouteRenderer {
         style: Style,
         maneuverPoint: GeoPoint?,
         distanceToStepMeters: Int,
-        hintSegmentIndex: Int = 0
+        hintSegmentIndex: Int = 0,
+        maneuver: ManeuverKind? = null
     ) {
         runOnMainIfLoaded(style) {
             val st = stateFor(style)
@@ -4908,7 +5026,15 @@ object MapRouteRenderer {
             ensureLayers(style)
             val cache = st.routeCache
             val smoothedPoints = cache?.smoothedPoints.orEmpty()
-            val visuals = if (maneuverPoint == null || smoothedPoints.size < 2) {
+            val rawPreMeters = computeEffectiveTurnArrowPreMeters(distanceToStepMeters)
+            val quantizedPreMeters = if (rawPreMeters <= 0.0) {
+                0.0
+            } else {
+                (kotlin.math.round(rawPreMeters / 2.0) * 2.0).coerceIn(3.0, 16.0)
+            }
+            val effectivePostMeters = computeEffectiveTurnArrowPostMeters()
+            val maneuverAllowed = maneuver == null || ManeuverZoomPolicy.isJunctionManeuver(maneuver)
+            val visuals = if (maneuverPoint == null || smoothedPoints.size < 2 || !maneuverAllowed || quantizedPreMeters <= 0.0) {
                 TurnArrowVisuals(visible = false, opacity = 0f, headScale = TURN_ARROW_SCALE_MIN)
             } else {
                 computeTurnArrowVisuals(
@@ -4943,9 +5069,8 @@ object MapRouteRenderer {
             val quantizedOpacity = opacityBucket / 50f
             val quantizedScale = scaleBucket / 100.0
 
-            // Exclude hintSegmentIndex from geometry signature: the turn arrow is anchored at
-            // maneuverPoint, so stem geometry only rebuilds once per maneuver.
-            val geomSig = "${cache?.key}:${maneuverPoint.lat}:${maneuverPoint.lon}"
+            // Include quantized approach tail length so the tail shrinks cleanly ahead of the car.
+            val geomSig = "${cache?.key}:${maneuver?.name}:${maneuverPoint.lat}:${maneuverPoint.lon}:${quantizedPreMeters.toInt()}"
             val fullSig = "$geomSig:$opacityBucket:$scaleBucket"
             if (fullSig == st.lastTurnArrowSig) return@runOnMainIfLoaded
             st.lastTurnArrowSig = fullSig
@@ -4963,14 +5088,15 @@ object MapRouteRenderer {
                     routePoints = smoothedPoints,
                     maneuverPoint = maneuverPoint,
                     hintSegmentIndex = clampedHint,
-                    preMeters = TURN_ARROW_PRE_METERS,
-                    postMeters = TURN_ARROW_POST_METERS
+                    preMeters = quantizedPreMeters,
+                    postMeters = effectivePostMeters
                 )
             } else {
                 st.lastTurnArrowGeom
             }
 
-            if (geom == null) {
+            if (geom == null || (maneuver != null && !shouldDisplayTurnArrowForGeometry(maneuver, geom.stemPoints))) {
+                st.lastTurnArrowSig = "empty"
                 st.lastTurnArrowGeomSig = ""
                 st.lastTurnArrowGeom = null
                 st.lastTurnArrowOpacityBucket = 0

@@ -213,8 +213,12 @@ class MainActivity : AppCompatActivity(), LocationListener {
     private var lastMergedBumpsKey: Long = Long.MIN_VALUE
     private var lastMergedBumpsCache: List<GeoPoint> = emptyList()
 
+    private val phoneCameraController = com.sahl.maps.nav.ManeuverZoomPolicy.Controller()
+    private var lastCameraRouteId: Long = -1L
+
     private val navFrameLoop = ChoreographerNavLoop(
-        minFrameIntervalMs = NavFrameThrottlePolicy.PHONE_CRUISE_FRAME_INTERVAL_MS
+        minFrameIntervalMs = NavFrameThrottlePolicy.PHONE_CRUISE_FRAME_INTERVAL_MS,
+        cameraTargetProvider = phoneCameraController
     ) { frame ->
         if (isFinishing || isDestroyed) return@ChoreographerNavLoop
         val mlMap = map ?: return@ChoreographerNavLoop
@@ -1153,63 +1157,35 @@ class MainActivity : AppCompatActivity(), LocationListener {
             refreshIncidentsForVisibleBounds(force = false)
         }
 
-        // Tap the location puck, an incident marker, OR an inactive alternative route directly on the map
+        // Tap an alternative route FIRST during preview/nav, and never open accidental detail
+        // sheets while actively driving (NavMode.NAVIGATING).
         mlMap.addOnMapClickListener { latLng ->
             hideKeyboard()
             val tapPt = GeoPoint(latLng.latitude, latLng.longitude)
             val st = app.navEngine.state.value
-
-            // Check if user tapped the location puck -> open Navigation Avatar Picker
-            val puckTapped = runCatching {
-                val tapScreen: PointF = mlMap.projection.toScreenLocation(latLng)
-                val puckScreen: PointF = mlMap.projection.toScreenLocation(
-                    LatLng(st.displayLocation.lat, st.displayLocation.lon)
-                )
-                hypot((tapScreen.x - puckScreen.x).toDouble(), (tapScreen.y - puckScreen.y).toDouble()) <= dp(this, 42f)
-            }.getOrDefault(false)
-            if (puckTapped) {
-                rootContainer.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
-                showNavAvatarPickerSheet()
-                return@addOnMapClickListener true
-            }
-
-            // Check camera markers first when visible
-            if (app.prefs.showSpeedCameras) {
-                val camHit = runCatching {
-                    val tapScreen = mlMap.projection.toScreenLocation(latLng)
-                    mlMap.queryRenderedFeatures(tapScreen, MapRouteRenderer.LYR_CAMERAS).firstOrNull()
-                }.getOrNull()
-                val camId = camHit?.getStringProperty("id")
-                val tappedCam = if (camId != null) {
-                    app.cameraStore.getAllCameras().firstOrNull { it.id == camId }
-                } else {
-                    app.cameraStore.getAllCameras()
-                        .minByOrNull { GeoMath.distanceMeters(tapPt, it.point) }
-                        ?.takeIf { GeoMath.distanceMeters(tapPt, it.point) <= 90.0 }
-                }
-                if (tappedCam != null) {
-                    rootContainer.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
-                    showCameraDetailSheet(tappedCam)
-                    return@addOnMapClickListener true
-                }
-            }
-
-            // Check incident markers next when visible
-            if (app.prefs.showTrafficIncidents) {
-                val tappedIncident = st.incidents
-                    .minByOrNull { GeoMath.distanceMeters(tapPt, it.point) }
-                    ?.takeIf { GeoMath.distanceMeters(tapPt, it.point) <= 120.0 }
-                if (tappedIncident != null) {
-                    showIncidentSheet(tappedIncident)
-                    return@addOnMapClickListener true
-                }
-            }
 
             if ((st.mode == NavMode.PREVIEW || st.mode == NavMode.NAVIGATING) && st.alternatives.size > 1) {
                 val tapScreen = runCatching { mlMap.projection.toScreenLocation(latLng) }.getOrNull()
                 val tolPx = dp(this, com.sahl.maps.nav.AlternativeRoutePolicy.TAP_TOLERANCE_DP).toFloat()
                 val tapBox = tapScreen?.let {
                     android.graphics.RectF(it.x - tolPx, it.y - tolPx, it.x + tolPx, it.y + tolPx)
+                }
+
+                val onAltRouteTapped: (Int) -> Unit = { idx ->
+                    rootContainer.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+                    if (st.mode == NavMode.NAVIGATING) {
+                        val needsRecenter = !followUser || isOverviewMode
+                        autoRecenterJob?.cancel()
+                        followUser = true
+                        isOverviewMode = false
+                        updateRecenterPillVisibility()
+                        app.navEngine.selectAlternativeRoute(idx)
+                        if (needsRecenter) {
+                            recenterActiveCamera()
+                        }
+                    } else {
+                        app.navEngine.selectAlternativeRoute(idx)
+                    }
                 }
 
                 val pillHit = if (tapBox != null) {
@@ -1223,8 +1199,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
                 } else null
                 val pillIdx = pillHit?.getNumberProperty("routeIndex")?.toInt()
                 if (pillIdx != null && pillIdx in st.alternatives.indices && pillIdx != st.selectedRouteIndex) {
-                    rootContainer.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
-                    app.navEngine.selectAlternativeRoute(pillIdx)
+                    onAltRouteTapped(pillIdx)
                     return@addOnMapClickListener true
                 }
 
@@ -1239,8 +1214,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
                 } else null
                 val lineIdx = lineHit?.getNumberProperty("routeIndex")?.toInt()
                 if (lineIdx != null && lineIdx in st.alternatives.indices && lineIdx != st.selectedRouteIndex) {
-                    rootContainer.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
-                    app.navEngine.selectAlternativeRoute(lineIdx)
+                    onAltRouteTapped(lineIdx)
                     return@addOnMapClickListener true
                 }
 
@@ -1259,9 +1233,61 @@ class MainActivity : AppCompatActivity(), LocationListener {
                     maxDistanceMeters = maxDistMeters
                 )
                 if (bestIdx >= 0) {
-                    rootContainer.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
-                    app.navEngine.selectAlternativeRoute(bestIdx)
+                    onAltRouteTapped(bestIdx)
                     return@addOnMapClickListener true
+                }
+            }
+
+            // Check if user tapped the location puck -> open Navigation Avatar Picker (never during active nav)
+            if (shouldAllowPuckAvatarSheet(st.mode)) {
+                val puckTapped = runCatching {
+                    val tapScreen: PointF = mlMap.projection.toScreenLocation(latLng)
+                    val puckScreen: PointF = mlMap.projection.toScreenLocation(
+                        LatLng(st.displayLocation.lat, st.displayLocation.lon)
+                    )
+                    hypot((tapScreen.x - puckScreen.x).toDouble(), (tapScreen.y - puckScreen.y).toDouble()) <= dp(this, 42f)
+                }.getOrDefault(false)
+                if (puckTapped) {
+                    rootContainer.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+                    showNavAvatarPickerSheet()
+                    return@addOnMapClickListener true
+                }
+            }
+
+            // Camera and incident detail sheets are strictly Explore-mode only so drivers never
+            // get a modal popup covering ETA / End while actively navigating.
+            if (shouldAllowMapOverlayDetailSheet(st.mode)) {
+                if (app.prefs.showSpeedCameras) {
+                    val camHit = runCatching {
+                        val tapScreen = mlMap.projection.toScreenLocation(latLng)
+                        val camTolPx = dp(this, CAMERA_TAP_TOLERANCE_DP).toFloat()
+                        val camBox = android.graphics.RectF(
+                            tapScreen.x - camTolPx,
+                            tapScreen.y - camTolPx,
+                            tapScreen.x + camTolPx,
+                            tapScreen.y + camTolPx
+                        )
+                        mlMap.queryRenderedFeatures(camBox, MapRouteRenderer.LYR_CAMERAS).firstOrNull()
+                    }.getOrNull()
+                    val camId = camHit?.getStringProperty("id")
+                    val tappedCam = camId?.let { id ->
+                        app.cameraStore.getAllCameras().firstOrNull { it.id == id }
+                    }
+                    if (tappedCam != null) {
+                        rootContainer.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+                        showCameraDetailSheet(tappedCam)
+                        return@addOnMapClickListener true
+                    }
+                }
+
+                if (app.prefs.showTrafficIncidents) {
+                    val tappedIncident = st.incidents
+                        .minByOrNull { GeoMath.distanceMeters(tapPt, it.point) }
+                        ?.takeIf { GeoMath.distanceMeters(tapPt, it.point) <= 120.0 }
+                    if (tappedIncident != null) {
+                        showIncidentSheet(tappedIncident)
+                        return@addOnMapClickListener true
+                    }
                 }
             }
 
@@ -4236,11 +4262,16 @@ class MainActivity : AppCompatActivity(), LocationListener {
         lastRenderedMode = st.mode
 
         if (modeChanged) {
+            phoneCameraController.reset()
             if (isActivelyNavigating) {
                 isOverviewMode = false
                 followUser = true
             }
             NavHudTransitionHelper.beginSafeModeTransition(topOverlayContainer, bottomOverlayContainer)
+        }
+        if (st.routeId != lastCameraRouteId) {
+            lastCameraRouteId = st.routeId
+            phoneCameraController.reset()
         }
 
         // Auto-pan Explore map ONCE to the user's real GPS location (never leave users outside Doha stuck on Doha)
@@ -4485,10 +4516,11 @@ class MainActivity : AppCompatActivity(), LocationListener {
                     steps.size
                 )
                 st.mode == NavMode.ARRIVED -> getString(R.string.arrived)
+                st.isRerouting -> "..."
                 else -> Formatters.formatDistance(this, st.distanceToNextStepMeters)
             }
             tvTurnInstruction.text = when {
-                st.isRerouting || st.isOffRoute -> getString(R.string.rerouting)
+                st.isRerouting -> getString(R.string.rerouting)
                 st.mode == NavMode.ARRIVED -> st.route?.destination?.name.orEmpty()
                 else -> Formatters.formatStepInstruction(this, displayStep)
             }
@@ -4745,7 +4777,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
         }
         val upcomingManeuverPoint = if (isNav) {
             st.currentStep?.takeIf {
-                it.maneuver != ManeuverKind.ARRIVE && it.maneuver != ManeuverKind.DEPART
+                com.sahl.maps.nav.ManeuverZoomPolicy.isJunctionManeuver(it.maneuver)
             }?.point
         } else null
         HorizonHazePolicy.applyTilt(horizonHazeView, map?.cameraPosition?.tilt ?: 0.0)
@@ -4767,6 +4799,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
             isOverviewMode = false
             followUser = true
             updateRecenterPillVisibility()
+            updateMapPadding(isNav)
             triggerNavCameraSwoop(
                 durationMs = MapRouteRenderer.DEFAULT_SWOOP_DURATION_MS,
                 resetLiveCameraTarget = true
@@ -4812,7 +4845,8 @@ class MainActivity : AppCompatActivity(), LocationListener {
                     style = style,
                     maneuverPoint = upcomingManeuverPoint,
                     distanceToStepMeters = st.distanceToNextStepMeters,
-                    hintSegmentIndex = st.traversedPointIndex
+                    hintSegmentIndex = st.traversedPointIndex,
+                    maneuver = st.currentStep?.maneuver
                 )
             }
         }
@@ -4912,9 +4946,18 @@ class MainActivity : AppCompatActivity(), LocationListener {
             navBarBottomInset = navBarBottomInset,
             dp96 = dp(this, 96f)
         )
+        val safeViewportH = (mapView.height - pad[1] - pad[3]).coerceAtLeast(0)
+        if (safeViewportH > 0) {
+            val maxPuckOffsetPx = safeViewportH * (0.5 - com.sahl.maps.nav.ManeuverZoomPolicy.MIN_PUCK_BOTTOM_FRACTION)
+            phoneCameraController.updateViewport(
+                maxPuckOffsetPx = maxPuckOffsetPx.coerceAtLeast(0.0),
+                density = resources.displayMetrics.density,
+                latitudeDeg = st.displayLocation.lat
+            )
+        }
         val sheetState = exploreSheetBehavior?.state ?: -1
         val key = "$isNav:$sheetState:${pad[1]}:${pad[3]}"
-        if (key == lastPaddingKey) return
+        if (key == lastPaddingKey || navFrameLoop.isSwoopActive) return
         lastPaddingKey = key
         runCatching { mlMap.moveCamera(CameraUpdateFactory.paddingTo(pad[0].toDouble(), pad[1].toDouble(), pad[2].toDouble(), pad[3].toDouble())) }
     }
@@ -5718,6 +5761,13 @@ class MainActivity : AppCompatActivity(), LocationListener {
     companion object {
         private const val EXPLORE_TILT_DEG = 40.0
         private const val AUTO_RECENTER_DELAY_MS = 8_000L
+        private const val CAMERA_TAP_TOLERANCE_DP = 28f
+
+        internal fun shouldAllowMapOverlayDetailSheet(mode: NavMode): Boolean =
+            mode == NavMode.EXPLORE
+
+        internal fun shouldAllowPuckAvatarSheet(mode: NavMode): Boolean =
+            mode != NavMode.NAVIGATING
 
         internal fun shouldShowRecenterPill(
             mode: NavMode,
