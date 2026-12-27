@@ -290,6 +290,7 @@ internal object CarNavModelMapper {
         ManeuverKind.ROUNDABOUT -> Maneuver.TYPE_ROUNDABOUT_ENTER_AND_EXIT_CCW
         ManeuverKind.EXIT_RIGHT -> Maneuver.TYPE_OFF_RAMP_SLIGHT_RIGHT
         ManeuverKind.EXIT_LEFT -> Maneuver.TYPE_OFF_RAMP_SLIGHT_LEFT
+        ManeuverKind.WAYPOINT -> Maneuver.TYPE_DESTINATION
         ManeuverKind.ARRIVE -> Maneuver.TYPE_DESTINATION
         ManeuverKind.DEPART -> Maneuver.TYPE_DEPART
         else -> Maneuver.TYPE_STRAIGHT

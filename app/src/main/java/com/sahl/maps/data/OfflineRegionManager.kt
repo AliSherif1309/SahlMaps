@@ -1,6 +1,9 @@
 package com.sahl.maps.data
 
 import android.content.Context
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONObject
 import org.maplibre.android.geometry.LatLng
 import org.maplibre.android.geometry.LatLngBounds
@@ -31,7 +34,43 @@ object OfflineRegionManager {
     // OpenFreeMap OpenMapTiles vector tiles max out at native z14 (GPU overzooms cleanly beyond z14)
     const val DEFAULT_MAX_ZOOM = 14.0
     const val MAX_TILES_PER_REGION = 2_500L
+    const val OFFLINE_TILE_COUNT_LIMIT = 50_000L
     private const val DEFAULT_FALLBACK_DELTA = 0.12
+
+    data class OfflineDownloadProgress(
+        val regionName: String,
+        val completedTiles: Long,
+        val requiredTiles: Long,
+        val isComplete: Boolean = false,
+        val errorMessage: String? = null
+    )
+
+    private val _activeDownload = MutableStateFlow<OfflineDownloadProgress?>(null)
+    val activeDownload: StateFlow<OfflineDownloadProgress?> = _activeDownload.asStateFlow()
+
+    @Volatile
+    private var activeHandle: DownloadHandle? = null
+
+    /**
+     * Resolves the offline-compatible vector style URL used for caching and offline map display.
+     * Defaults safely to OpenFreeMap Liberty regardless of the active online base engine.
+     */
+    @Suppress("UNUSED_PARAMETER")
+    fun resolveOfflineStyleUrl(prefs: MapsPrefs, isDark: Boolean): String = DEFAULT_STYLE_URL
+
+    /**
+     * Cancels any currently running offline region download and clears [activeDownload].
+     */
+    fun cancelActiveDownload(onDone: (() -> Unit)? = null) {
+        val handle = activeHandle
+        activeHandle = null
+        _activeDownload.value = null
+        if (handle != null) {
+            handle.cancel(onDone)
+        } else {
+            onDone?.invoke()
+        }
+    }
 
     data class RegionInfo(
         val id: Long,
@@ -255,6 +294,15 @@ object OfflineRegionManager {
         onComplete: (Boolean, String) -> Unit
     ): DownloadHandle {
         val handle = DownloadHandle()
+        activeHandle = handle
+        _activeDownload.value = OfflineDownloadProgress(
+            regionName = name,
+            completedTiles = 0L,
+            requiredTiles = 0L
+        )
+        runCatching {
+            OfflineManager.getInstance(context).setOfflineMapboxTileCountLimit(OFFLINE_TILE_COUNT_LIMIT)
+        }
         val density = context.resources.displayMetrics.density
         val definition = OfflineTilePyramidRegionDefinition(
             styleUrlOrJson,
@@ -278,6 +326,10 @@ object OfflineRegionManager {
             object : OfflineManager.CreateOfflineRegionCallback {
                 override fun onCreate(offlineRegion: OfflineRegion) {
                     if (!handle.attach(offlineRegion)) {
+                        if (activeHandle === handle) {
+                            activeHandle = null
+                            _activeDownload.value = null
+                        }
                         onComplete(false, "")
                         return
                     }
@@ -286,6 +338,14 @@ object OfflineRegionManager {
 
                 override fun onError(error: String) {
                     if (!handle.isCancelled()) {
+                        if (activeHandle === handle) activeHandle = null
+                        _activeDownload.value = OfflineDownloadProgress(
+                            regionName = name,
+                            completedTiles = 0L,
+                            requiredTiles = 0L,
+                            isComplete = false,
+                            errorMessage = error
+                        )
                         onComplete(false, error)
                     }
                 }
@@ -328,7 +388,17 @@ object OfflineRegionManager {
         onComplete: (Boolean, String) -> Unit
     ): DownloadHandle {
         val handle = DownloadHandle(deleteOnCancel = false)
+        activeHandle = handle
+        _activeDownload.value = OfflineDownloadProgress(
+            regionName = name,
+            completedTiles = 0L,
+            requiredTiles = 0L
+        )
         if (!handle.attach(region)) {
+            if (activeHandle === handle) {
+                activeHandle = null
+                _activeDownload.value = null
+            }
             onComplete(false, "")
             return handle
         }
@@ -340,6 +410,14 @@ object OfflineRegionManager {
 
             override fun onError(error: String) {
                 if (!handle.isCancelled()) {
+                    if (activeHandle === handle) activeHandle = null
+                    _activeDownload.value = OfflineDownloadProgress(
+                        regionName = name,
+                        completedTiles = 0L,
+                        requiredTiles = 0L,
+                        isComplete = false,
+                        errorMessage = error
+                    )
                     onComplete(false, error)
                 }
             }
@@ -358,12 +436,23 @@ object OfflineRegionManager {
         offlineRegion.setObserver(object : OfflineRegion.OfflineRegionObserver {
             override fun onStatusChanged(status: OfflineRegionStatus) {
                 if (handle.isCancelled()) return
-                val pct = if (status.requiredResourceCount > 0) {
-                    ((100.0 * status.completedResourceCount) / status.requiredResourceCount)
+                val completed = status.completedResourceCount
+                val required = status.requiredResourceCount
+                val pct = if (required > 0) {
+                    ((100.0 * completed) / required)
                         .toInt().coerceIn(0, 100)
                 } else 0
+                if (activeHandle === handle) {
+                    _activeDownload.value = OfflineDownloadProgress(
+                        regionName = name,
+                        completedTiles = completed,
+                        requiredTiles = required,
+                        isComplete = status.isComplete
+                    )
+                }
                 onProgress(pct, status.completedResourceSize)
                 if (status.isComplete) {
+                    if (activeHandle === handle) activeHandle = null
                     offlineRegion.setObserver(null)
                     offlineRegion.setDownloadState(OfflineRegion.STATE_INACTIVE)
                     onComplete(true, name)
@@ -372,6 +461,14 @@ object OfflineRegionManager {
 
             override fun onError(error: OfflineRegionError) {
                 if (handle.isCancelled()) return
+                if (activeHandle === handle) activeHandle = null
+                _activeDownload.value = OfflineDownloadProgress(
+                    regionName = name,
+                    completedTiles = _activeDownload.value?.completedTiles ?: 0L,
+                    requiredTiles = _activeDownload.value?.requiredTiles ?: 0L,
+                    isComplete = false,
+                    errorMessage = error.message
+                )
                 offlineRegion.setObserver(null)
                 offlineRegion.setDownloadState(OfflineRegion.STATE_INACTIVE)
                 onComplete(false, error.message)
@@ -379,9 +476,18 @@ object OfflineRegionManager {
 
             override fun mapboxTileCountLimitExceeded(limit: Long) {
                 if (handle.isCancelled()) return
+                val msg = "Tile limit exceeded ($limit)"
+                if (activeHandle === handle) activeHandle = null
+                _activeDownload.value = OfflineDownloadProgress(
+                    regionName = name,
+                    completedTiles = _activeDownload.value?.completedTiles ?: 0L,
+                    requiredTiles = _activeDownload.value?.requiredTiles ?: 0L,
+                    isComplete = false,
+                    errorMessage = msg
+                )
                 offlineRegion.setObserver(null)
                 offlineRegion.setDownloadState(OfflineRegion.STATE_INACTIVE)
-                onComplete(false, "Tile limit exceeded ($limit)")
+                onComplete(false, msg)
             }
         })
     }

@@ -456,4 +456,197 @@ object SearchCoordinateHelper {
             }
         }
     }
+
+    private val COMMON_AR_LATIN_ALIASES: Map<String, List<String>> = mapOf(
+        "مشيرب" to listOf("msheireb", "mshereb", "musheireb", "mushaireb"),
+        "سوق" to listOf("souq", "suq", "souk"),
+        "كورنيش" to listOf("corniche", "kornish", "cornish"),
+        "لوسيل" to listOf("lusail", "losail"),
+        "الدوحة" to listOf("doha", "addoha"),
+        "دوحة" to listOf("doha"),
+        "الوكرة" to listOf("wakrah", "wakram", "alwakrah", "wakra"),
+        "وكرة" to listOf("wakrah", "wakra"),
+        "اللؤلؤة" to listOf("pearl", "alluluah", "lulu"),
+        "كتارا" to listOf("katara"),
+        "الريان" to listOf("rayyan", "alrayyan"),
+        "الخور" to listOf("khor", "alkhor"),
+        "مطار" to listOf("airport", "hamad"),
+        "مستشفى" to listOf("hospital"),
+        "مسجد" to listOf("mosque", "masjid"),
+        "جامع" to listOf("mosque", "jami"),
+        "مول" to listOf("mall"),
+        "فندق" to listOf("hotel"),
+        "جامعة" to listOf("university"),
+        "مدرسة" to listOf("school"),
+        "محطة" to listOf("station", "petrol", "fuel"),
+        "وقود" to listOf("fuel", "petrol", "woqod"),
+        "صيدلية" to listOf("pharmacy"),
+        "مقهى" to listOf("cafe", "coffee"),
+        "مطعم" to listOf("restaurant")
+    )
+
+    /**
+     * Transliterates Arabic text into a normalized lowercase Latin representation
+     * so cross-script queries like "mshereb" <-> "مشيرب" or "souq" <-> "سوق" match reliably.
+     */
+    fun transliterateArabicToLatin(input: String): String {
+        val norm = normalizeArabic(normalizeDigitsAndSeparators(input)).trim()
+        if (norm.isEmpty()) return ""
+        val sb = StringBuilder(norm.length * 2)
+        for (ch in norm) {
+            when (ch) {
+                'ا' -> sb.append('a')
+                'ب' -> sb.append('b')
+                'ت' -> sb.append('t')
+                'ث' -> sb.append("th")
+                'ج' -> sb.append('j')
+                'ح' -> sb.append('h')
+                'خ' -> sb.append("kh")
+                'د' -> sb.append('d')
+                'ذ' -> sb.append("dh")
+                'ر' -> sb.append('r')
+                'ز' -> sb.append('z')
+                'س' -> sb.append('s')
+                'ش' -> sb.append("sh")
+                'ص' -> sb.append('s')
+                'ض' -> sb.append('d')
+                'ط' -> sb.append('t')
+                'ظ' -> sb.append('z')
+                'ع' -> sb.append('a')
+                'غ' -> sb.append("gh")
+                'ف' -> sb.append('f')
+                'ق' -> sb.append('q')
+                'ك' -> sb.append('k')
+                'ل' -> sb.append('l')
+                'م' -> sb.append('m')
+                'ن' -> sb.append('n')
+                'ه' -> sb.append('h')
+                'و' -> sb.append('w')
+                'ي' -> sb.append('y')
+                'ؤ' -> sb.append('w')
+                'ئ' -> sb.append('y')
+                'ء' -> Unit
+                else -> sb.append(ch.lowercaseChar())
+            }
+        }
+        return MULTI_SPACE.replace(sb.toString().trim(), " ")
+    }
+
+    private fun consonantSkeleton(latin: String): String {
+        val sb = StringBuilder(latin.length)
+        var prev = '\u0000'
+        for (ch in latin.lowercase(Locale.ROOT)) {
+            if (ch == 'a' || ch == 'e' || ch == 'i' || ch == 'o' || ch == 'u' || ch == 'y' || ch == 'w' || ch == 'h' || ch == ' ' || ch == '-' || ch == '_') {
+                if (sb.isEmpty() && (ch == 'y' || ch == 'w' || ch == 'h')) {
+                    sb.append(ch)
+                    prev = ch
+                }
+                continue
+            }
+            val folded = when (ch) {
+                'k', 'c' -> 'q'
+                'p' -> 'b'
+                else -> ch
+            }
+            if (folded != prev) {
+                sb.append(folded)
+                prev = folded
+            }
+        }
+        return sb.toString()
+    }
+
+    private fun stripArabicArticle(token: String): String =
+        if (token.startsWith("ال") && token.length > 3) token.substring(2) else token
+
+    private fun boundedLevenshtein(a: String, b: String, maxDistance: Int): Int {
+        if (a == b) return 0
+        if (kotlin.math.abs(a.length - b.length) > maxDistance) return maxDistance + 1
+        val prev = IntArray(b.length + 1) { it }
+        val cur = IntArray(b.length + 1)
+        for (i in 1..a.length) {
+            cur[0] = i
+            var rowMin = cur[0]
+            val ca = a[i - 1]
+            for (j in 1..b.length) {
+                val cost = if (ca == b[j - 1]) 0 else 1
+                val v = minOf(
+                    cur[j - 1] + 1,
+                    prev[j] + 1,
+                    prev[j - 1] + cost
+                )
+                cur[j] = v
+                if (v < rowMin) rowMin = v
+            }
+            if (rowMin > maxDistance) return maxDistance + 1
+            System.arraycopy(cur, 0, prev, 0, prev.size)
+        }
+        return prev[b.length]
+    }
+
+    /**
+     * Computes a fuzzy relevance score (0 = no match, higher = better match, up to 100)
+     * supporting exact/prefix matches, Arabic<->English transliteration aliases, consonant
+     * skeleton matching, and bounded Levenshtein typo tolerance (1-2 chars).
+     */
+    fun fuzzyScore(query: String, target: String): Int {
+        val normQ = normalizePlaceName(query)
+        val normT = normalizePlaceName(target)
+        if (normQ.isEmpty() || normT.isEmpty()) return 0
+        if (normT == normQ) return 100
+        if (normT.startsWith(normQ)) return 92
+        if (normT.contains(normQ)) return 82
+
+        val qTokens = normQ.split(' ').filter { it.length >= 2 }
+        val tTokens = normT.split(' ').filter { it.isNotEmpty() }
+        if (qTokens.isEmpty() || tTokens.isEmpty()) return 0
+
+        var matchedScore = 0
+        for (qt in qTokens) {
+            val bestToken = tTokens.maxOfOrNull { tt -> scoreTokenPair(qt, tt) } ?: 0
+            if (bestToken == 0) return 0
+            matchedScore += bestToken
+        }
+        return (matchedScore / qTokens.size).coerceIn(0, 99)
+    }
+
+    private fun scoreTokenPair(qt: String, tt: String): Int {
+        if (tt == qt) return 96
+        if (tt.startsWith(qt)) return 88
+        if (tt.contains(qt) && qt.length >= 3) return 76
+
+        // Known Arabic <-> English alias matching in both directions
+        val qtNoAl = stripArabicArticle(qt)
+        val ttNoAl = stripArabicArticle(tt)
+        val qtAliases = COMMON_AR_LATIN_ALIASES[qt] ?: COMMON_AR_LATIN_ALIASES[qtNoAl]
+        if (qtAliases != null && qtAliases.any { tt == it || tt.startsWith(it) || it.startsWith(tt) }) {
+            return 84
+        }
+        val ttAliases = COMMON_AR_LATIN_ALIASES[tt] ?: COMMON_AR_LATIN_ALIASES[ttNoAl]
+        if (ttAliases != null && ttAliases.any { qt == it || qt.startsWith(it) || it.startsWith(qt) || boundedLevenshtein(qt, it, 1) <= 1 }) {
+            return 84
+        }
+
+        // Cross-script transliteration comparison
+        val qLatin = if (containsArabic(qt)) transliterateArabicToLatin(qtNoAl) else qt.lowercase(Locale.ROOT)
+        val tLatin = if (containsArabic(tt)) transliterateArabicToLatin(ttNoAl) else tt.lowercase(Locale.ROOT)
+        if (qLatin.isNotEmpty() && tLatin.isNotEmpty()) {
+            if (tLatin == qLatin) return 82
+            if (tLatin.startsWith(qLatin) && qLatin.length >= 3) return 75
+            val qSkel = consonantSkeleton(qLatin)
+            val tSkel = consonantSkeleton(tLatin)
+            if (qSkel.length >= 3 && tSkel.length >= 3) {
+                if (qSkel == tSkel) return 74
+                if (tSkel.startsWith(qSkel)) return 66
+                if (boundedLevenshtein(qSkel, tSkel, 1) <= 1) return 58
+            }
+            val maxEdits = if (minOf(qLatin.length, tLatin.length) >= 5) 2 else 1
+            if (minOf(qLatin.length, tLatin.length) >= 3) {
+                val dist = boundedLevenshtein(qLatin, tLatin, maxEdits)
+                if (dist == 1) return 68
+                if (dist == 2) return 56
+            }
+        }
+        return 0
+    }
 }

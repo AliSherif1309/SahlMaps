@@ -5,8 +5,10 @@ import android.text.SpannableStringBuilder
 import android.text.Spanned
 import androidx.activity.OnBackPressedCallback
 import androidx.car.app.CarContext
+import androidx.car.app.CarToast
 import androidx.car.app.Screen
 import androidx.car.app.model.Action
+import androidx.car.app.model.ActionStrip
 import androidx.car.app.model.DistanceSpan
 import androidx.car.app.model.DurationSpan
 import androidx.car.app.model.ItemList
@@ -91,6 +93,26 @@ class CarRoutePreviewScreen(
             val minSec = visibleAlts.minOf { it.travelTimeSeconds }
             visibleAlts.indexOfFirst { it.travelTimeSeconds == minSec }
         } else 0
+        val previewActionStrip = ActionStrip.Builder()
+            .addAction(
+                Action.Builder()
+                    .setTitle(carContext.getString(R.string.car_route_options_action))
+                    .setIcon(CarIconCache.get(carContext, R.drawable.ic_settings))
+                    .setOnClickListener {
+                        screenManager.push(CarRouteOptionsScreen(carContext, app))
+                    }
+                    .build()
+            )
+            .addAction(
+                Action.Builder()
+                    .setTitle(carContext.getString(R.string.car_stops_action))
+                    .setIcon(CarIconCache.get(carContext, R.drawable.ic_add_stop))
+                    .setOnClickListener {
+                        screenManager.push(CarStopsScreen(carContext, app))
+                    }
+                    .build()
+            )
+            .build()
         return buildRoutePreviewTemplate(
             state = st,
             fallbackTitle = carContext.getString(R.string.car_navigate_title),
@@ -98,12 +120,20 @@ class CarRoutePreviewScreen(
             onSelectRoute = { index -> app.navEngine.selectAlternativeRoute(index) },
             onStartNavigation = {
                 startingNavigation = true
+                if (app.prefs.gentleRemembranceEnabled) {
+                    CarToast.makeText(
+                        carContext,
+                        carContext.getString(R.string.remembrance_travel_dua),
+                        CarToast.LENGTH_LONG
+                    ).show()
+                }
                 app.navEngine.startNavigation()
                 if (!popped) {
                     popped = true
                     screenManager.pop()
                 }
             },
+            actionStrip = previewActionStrip,
             rowBuilderFactory = { idx, plan, fastestSec ->
                 val durationText = SpannableString(" ").apply {
                     setSpan(
@@ -148,6 +178,7 @@ class CarRoutePreviewScreen(
             navigateActionTitle: String,
             onSelectRoute: (Int) -> Unit,
             onStartNavigation: () -> Unit,
+            actionStrip: ActionStrip? = null,
             rowBuilderFactory: (idx: Int, plan: RoutePlan, fastestSec: Int) -> Row
         ): RoutePreviewNavigationTemplate {
             val title = state.route?.destination?.name?.takeIf { it.isNotBlank() }
@@ -158,6 +189,9 @@ class CarRoutePreviewScreen(
             val builder = RoutePreviewNavigationTemplate.Builder()
                 .setTitle(title)
                 .setHeaderAction(Action.BACK)
+            if (actionStrip != null) {
+                builder.setActionStrip(actionStrip)
+            }
 
             if (state.isCalculatingRoute || alts.isEmpty()) {
                 // Selectable ItemList cannot be empty and setLoading(true) cannot be combined with setItemList.

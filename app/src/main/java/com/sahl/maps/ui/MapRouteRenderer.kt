@@ -98,6 +98,8 @@ object MapRouteRenderer {
     private const val IMG_PIN_HOME = "sahl-pin-home"
     private const val IMG_PIN_WORK = "sahl-pin-work"
     private const val IMG_PIN_CAR = "sahl-pin-car"
+    private const val IMG_PIN_FAVORITE = "sahl-pin-favorite"
+    private const val IMG_WAYPOINT_PREFIX = "sahl-waypoint-"
     private const val IMG_ROUTE_CHEVRON = "sahl-route-chevron-img"
     private const val IMG_TURN_ARROW_HEAD = "sahl-turn-arrow-head-img"
     private const val IMG_FORK_DOT_GOLD_DARK = "sahl-fork-dot-gold-dark"
@@ -126,6 +128,7 @@ object MapRouteRenderer {
     private const val SRC_TRAFFIC_SIGNALS = "sahl-traffic-signals-src"
     private const val SRC_SPEED_BUMPS = "sahl-speed-bumps-src"
     private const val SRC_SAVED_PINS = "sahl-saved-pins-src"
+    private const val SRC_WAYPOINTS = "sahl-waypoints-src"
     private const val SRC_USER = "sahl-user-src"
     private const val SRC_DEST = "sahl-dest-src"
     private const val SRC_DEST_CONNECTOR = "sahl-dest-connector-src"
@@ -156,6 +159,7 @@ object MapRouteRenderer {
     const val LYR_SPEED_BUMPS = "sahl-speed-bumps"
     internal const val SPEED_BUMP_MIN_ZOOM = 15.0f
     private const val LYR_SAVED_PINS = "sahl-saved-pins"
+    internal const val LYR_WAYPOINT_PIN = "sahl-waypoint-pin"
     internal const val LYR_DEST_CONNECTOR = "sahl-dest-connector"
     internal const val LYR_DEST_GLOW = "sahl-dest-glow"
     internal const val LYR_DEST_RING = "sahl-dest-ring"
@@ -420,15 +424,10 @@ object MapRouteRenderer {
         14 to 0.70f,
         17 to 0.86f
     )
-    private var currentVehiclePuckStyle: com.sahl.maps.data.VehiclePuckStyle = com.sahl.maps.data.VehiclePuckStyle.PEARL_WHITE
-    private var currentPuckIsCarSurface: Boolean = false
-    private var currentPuckIsNavigating: Boolean = false
-    private var currentPuckSizeScale: Float = 1.0f
     private var currentCameraIconScale: Float = com.sahl.maps.data.MapsPrefs.DEFAULT_CAMERA_ICON_SCALE
     private var useStudioVehiclePuck: Boolean = true
     private var currentAvatarStyle: NavAvatarStyle = NavAvatarStyle.FLOATING_ARROW_3D
     private var currentAvatarColor: NavAvatarColor = NavAvatarColor.PEARL_WHITE
-    private var droppedPinAnimator: ValueAnimator? = null
 
     internal fun cameraIconZoomStops(scale: Float): List<Pair<Int, Float>> {
         val clamped = com.sahl.maps.data.MapsPrefs.clampCameraIconScale(scale)
@@ -563,7 +562,13 @@ object MapRouteRenderer {
         var lastGradientProgressFrac: Double = 0.0
         var lastStructuralTrimTimeMs: Long = 0L
         var lastTrafficSig: String = ""
+        var lastTrafficBandStructSig: String = ""
         var lastPuckConfigSig: String = ""
+        var vehiclePuckStyle: com.sahl.maps.data.VehiclePuckStyle = com.sahl.maps.data.VehiclePuckStyle.PEARL_WHITE
+        var puckIsCarSurface: Boolean = false
+        var puckIsNavigating: Boolean = false
+        var puckSizeScale: Float = 1.0f
+        var droppedPinAnimator: ValueAnimator? = null
         val vehicleAtlasTracker: VehicleAtlasTracker = VehicleAtlasTracker()
         var activeTurntableStyle: com.sahl.maps.data.VehiclePuckStyle? = null
         var lastVehicle3DMode: Boolean? = null
@@ -585,9 +590,14 @@ object MapRouteRenderer {
         var camerasVisible: Boolean = true
         var cameraIconScale: Float = currentCameraIconScale
         val registeredCameraIcons: MutableSet<String> = HashSet()
+        val registeredWaypointIcons: MutableSet<String> = HashSet()
         var lastSavedPinsSig: Int = 0
+        var lastWaypointsSig: Int = 0
+        var lastDestPulseActive: Boolean = false
+        var lastDestPulseBucket: Int = -1
         var lastRouteThemeIsDark: Boolean? = null
         var lastAltPillsSig: String = ""
+        var lastAltPillsCheapSig: String = ""
         var lastTurnArrowSig: String = ""
         var lastTurnArrowGeomSig: String = ""
         var lastTurnArrowGeom: TurnArrowGeometry? = null
@@ -2431,18 +2441,19 @@ object MapRouteRenderer {
         isNavigating: Boolean = false,
         sizeScale: Float = 1.0f
     ) {
-        currentVehiclePuckStyle = puckStyle
-        currentPuckIsCarSurface = isCarSurface
-        currentPuckIsNavigating = isNavigating
-        currentPuckSizeScale = com.sahl.maps.data.MapsPrefs.clampPuckSizeScale(sizeScale)
+        val clampedScale = com.sahl.maps.data.MapsPrefs.clampPuckSizeScale(sizeScale)
         useStudioVehiclePuck = true
         currentAvatarStyle = puckStyle.toNavAvatarStyle()
         currentAvatarColor = puckStyle.toNavAvatarColor()
-        val resolvedSize = studioPuckIconSize(isCarSurface, isNavigating, currentPuckSizeScale)
-        val configSig = "${puckStyle.name}:$isCarSurface:$isNavigating:$currentPuckSizeScale"
+        val resolvedSize = studioPuckIconSize(isCarSurface, isNavigating, clampedScale)
+        val configSig = "${puckStyle.name}:$isCarSurface:$isNavigating:$clampedScale"
         runOnMainIfLoaded(style) {
-            ensureLayers(style)
             val st = stateFor(style)
+            st.vehiclePuckStyle = puckStyle
+            st.puckIsCarSurface = isCarSurface
+            st.puckIsNavigating = isNavigating
+            st.puckSizeScale = clampedScale
+            ensureLayers(style)
             if (st.lastPuckConfigSig == configSig) return@runOnMainIfLoaded
             st.lastPuckConfigSig = configSig
             val hasTurntable = syncVehicleTurntableAtlas(style, st, puckStyle)
@@ -2461,7 +2472,7 @@ object MapRouteRenderer {
                     iconSize(
                         vehicleTurntableZoomScaleExpr(
                             isCarSurface = isCarSurface,
-                            userScale = currentPuckSizeScale,
+                            userScale = clampedScale,
                             extraMultiplier = VEHICLE_SHADOW_SIZE_MULTIPLIER
                         )
                     ),
@@ -2476,7 +2487,7 @@ object MapRouteRenderer {
                 )
                 style.getLayerAs<SymbolLayer>(LYR_USER_CHEVRON)?.setProperties(
                     iconImage(Expression.coalesce(Expression.get("icon"), Expression.literal(defaultChaseId))),
-                    iconSize(vehicleTurntableZoomScaleExpr(isCarSurface, currentPuckSizeScale)),
+                    iconSize(vehicleTurntableZoomScaleExpr(isCarSurface, clampedScale)),
                     iconAllowOverlap(true),
                     iconIgnorePlacement(true)
                 )
@@ -3023,8 +3034,29 @@ object MapRouteRenderer {
                             if (role == SahlMapStyles.TomTomLayerRole.BUILDING_FOOTPRINT) {
                                 hasExisting3dBuildings = true
                                 layer.setProperties(
-                                    fillExtrusionColor(palette.buildingMid),
-                                    fillExtrusionOpacity(if (isDark) 0.50f else 0.45f),
+                                    fillExtrusionColor(
+                                        Expression.interpolate(
+                                            Expression.linear(),
+                                            Expression.coalesce(
+                                                Expression.get("render_height"),
+                                                Expression.get("height"),
+                                                Expression.literal(12.0)
+                                            ),
+                                            Expression.stop(0.0, Expression.color(Color.parseColor(palette.building))),
+                                            Expression.stop(40.0, Expression.color(Color.parseColor(palette.buildingMid))),
+                                            Expression.stop(150.0, Expression.color(Color.parseColor(palette.buildingHigh)))
+                                        )
+                                    ),
+                                    fillExtrusionOpacity(
+                                        Expression.interpolate(
+                                            Expression.linear(),
+                                            Expression.zoom(),
+                                            Expression.stop(14.0, 0.0),
+                                            Expression.stop(15.2, if (isDark) 0.54 else 0.50),
+                                            Expression.stop(17.5, if (isDark) 0.54 else 0.50),
+                                            Expression.stop(19.0, if (isDark) 0.36 else 0.34)
+                                        )
+                                    ),
                                     fillExtrusionVerticalGradient(true)
                                 )
                             }
@@ -3109,9 +3141,21 @@ object MapRouteRenderer {
                         buildingSourceId!!
                     ).apply {
                         sourceLayer = buildingSourceLayer!!
-                        minZoom = 15.6f
+                        minZoom = 14.0f
                         setProperties(
-                            fillExtrusionColor(palette.buildingMid),
+                            fillExtrusionColor(
+                                Expression.interpolate(
+                                    Expression.linear(),
+                                    Expression.coalesce(
+                                        Expression.get("render_height"),
+                                        Expression.get("height"),
+                                        Expression.literal(12.0)
+                                    ),
+                                    Expression.stop(0.0, Expression.color(Color.parseColor(palette.building))),
+                                    Expression.stop(40.0, Expression.color(Color.parseColor(palette.buildingMid))),
+                                    Expression.stop(150.0, Expression.color(Color.parseColor(palette.buildingHigh)))
+                                )
+                            ),
                             fillExtrusionHeight(
                                 Expression.min(
                                     Expression.literal(125.0),
@@ -3196,11 +3240,12 @@ object MapRouteRenderer {
                 return@runOnMainIfLoaded
             }
 
+            val st = stateFor(style)
             if (useStudioVehiclePuck) {
                 addRawImageIfValid(
                     style,
                     IMG_PUCK_CHEVRON,
-                    NavAvatarRenderer.renderVehiclePuck(currentVehiclePuckStyle)
+                    NavAvatarRenderer.renderVehiclePuck(st.vehiclePuckStyle)
                 )
             } else {
                 addImageIfValid(
@@ -3209,7 +3254,6 @@ object MapRouteRenderer {
                     NavAvatarRenderer.renderPuckBitmap(currentAvatarStyle, currentAvatarColor)
                 )
             }
-            val st = stateFor(style)
             addImageIfValid(style, IMG_HEADING_CONE, renderHeadingConeBitmap())
             addImageIfValid(style, IMG_INC_ACCIDENT, incidentBadgeBitmap(IMG_INC_ACCIDENT, "#EF4444", "!"))
             addImageIfValid(style, IMG_INC_ROADWORK, incidentBadgeBitmap(IMG_INC_ROADWORK, "#F59E0B", "▲"))
@@ -3229,6 +3273,7 @@ object MapRouteRenderer {
             addImageIfValid(style, IMG_PIN_HOME, incidentBadgeBitmap(IMG_PIN_HOME, "#0E6B53", "H"))
             addImageIfValid(style, IMG_PIN_WORK, incidentBadgeBitmap(IMG_PIN_WORK, "#1D4ED8", "W"))
             addImageIfValid(style, IMG_PIN_CAR, incidentBadgeBitmap(IMG_PIN_CAR, "#D4A359", "P"))
+            addImageIfValid(style, IMG_PIN_FAVORITE, createFavoritePinBitmap())
             addImageIfValid(style, IMG_ROUTE_CHEVRON, routeChevronBitmap())
             addImageIfValid(style, IMG_TURN_ARROW_HEAD, turnArrowHeadBitmap())
             addImageIfValid(style, IMG_FORK_DOT_GOLD_DARK, forkDotBitmap(deltaTone = AlternativeRoutePolicy.AltRouteDeltaTone.SLOWER, isDark = true))
@@ -3257,6 +3302,7 @@ object MapRouteRenderer {
             addSourceIfMissing(style, GeoJsonSource(SRC_SPEED_BUMPS))
             addSourceIfMissing(style, GeoJsonSource(SRC_CAMERAS))
             addSourceIfMissing(style, GeoJsonSource(SRC_SAVED_PINS))
+            addSourceIfMissing(style, GeoJsonSource(SRC_WAYPOINTS))
             addSourceIfMissing(style, GeoJsonSource(SRC_DEST_CONNECTOR))
             addSourceIfMissing(style, GeoJsonSource(SRC_DEST))
             addSourceIfMissing(style, GeoJsonSource(SRC_DROPPED_PIN))
@@ -3355,12 +3401,23 @@ object MapRouteRenderer {
                 )
             )
 
-            // Home, Work & Parked Car map pins
+            // Home, Work, Parked Car & Favorite map pins
             addLayerIfMissing(
                 style,
                 SymbolLayer(LYR_SAVED_PINS, SRC_SAVED_PINS).withProperties(
                     iconImage(Expression.get("icon")),
                     iconSize(zoomWidthExpr(1.2f, 10 to 0.48f, 14 to 0.64f, 17 to 0.76f)),
+                    iconAllowOverlap(true),
+                    iconIgnorePlacement(true)
+                )
+            )
+
+            // Numbered intermediate route waypoint pins (1..9)
+            addLayerIfMissing(
+                style,
+                SymbolLayer(LYR_WAYPOINT_PIN, SRC_WAYPOINTS).withProperties(
+                    iconImage(Expression.get("icon")),
+                    iconSize(zoomWidthExpr(1.2f, 10 to 0.52f, 14 to 0.70f, 17 to 0.84f)),
                     iconAllowOverlap(true),
                     iconIgnorePlacement(true)
                 )
@@ -3497,8 +3554,8 @@ object MapRouteRenderer {
                     iconImage(Expression.coalesce(Expression.get("shadowIcon"), Expression.literal(IMG_PUCK_SHADOW))),
                     iconSize(
                         vehicleTurntableZoomScaleExpr(
-                            isCarSurface = currentPuckIsCarSurface,
-                            userScale = currentPuckSizeScale,
+                            isCarSurface = st.puckIsCarSurface,
+                            userScale = st.puckSizeScale,
                             extraMultiplier = VEHICLE_SHADOW_SIZE_MULTIPLIER
                         )
                     ),
@@ -3510,7 +3567,7 @@ object MapRouteRenderer {
                     iconAllowOverlap(true),
                     iconIgnorePlacement(true),
                     visibility(
-                        if (useStudioVehiclePuck && currentVehiclePuckStyle.hasTurntable3D) {
+                        if (useStudioVehiclePuck && st.vehiclePuckStyle.hasTurntable3D) {
                             Property.VISIBLE
                         } else {
                             Property.NONE
@@ -3524,11 +3581,11 @@ object MapRouteRenderer {
                     iconImage(Expression.coalesce(Expression.get("icon"), Expression.literal(IMG_PUCK_CHEVRON))),
                     iconSize(
                         if (useStudioVehiclePuck) {
-                            if (currentVehiclePuckStyle.hasTurntable3D) {
-                                vehicleTurntableZoomScaleExpr(currentPuckIsCarSurface, currentPuckSizeScale)
+                            if (st.vehiclePuckStyle.hasTurntable3D) {
+                                vehicleTurntableZoomScaleExpr(st.puckIsCarSurface, st.puckSizeScale)
                             } else {
                                 Expression.literal(
-                                    studioPuckIconSize(currentPuckIsCarSurface, currentPuckIsNavigating, currentPuckSizeScale)
+                                    studioPuckIconSize(st.puckIsCarSurface, st.puckIsNavigating, st.puckSizeScale)
                                 )
                             }
                         } else {
@@ -3540,7 +3597,7 @@ object MapRouteRenderer {
                     iconOffset(arrayOf(0f, 0f)),
                     iconRotationAlignment(Property.ICON_ROTATION_ALIGNMENT_MAP),
                     iconPitchAlignment(
-                        if (useStudioVehiclePuck) studioPuckPitchAlignment(currentVehiclePuckStyle)
+                        if (useStudioVehiclePuck) studioPuckPitchAlignment(st.vehiclePuckStyle)
                         else Property.ICON_PITCH_ALIGNMENT_MAP
                     ),
                     iconAllowOverlap(true),
@@ -3679,6 +3736,7 @@ object MapRouteRenderer {
                 if (!cam.lat.isFinite() || !cam.lon.isFinite()) continue
                 val speedKmh = if (cam.type == CameraType.SPEED || cam.type == CameraType.AVERAGE_SPEED) {
                     CameraIconRenderer.extractSpeedLimitKmh(cam.label, cam.lat, cam.lon)
+                        ?: com.sahl.maps.nav.SpeedHudPolicy.sanitizeSpeedLimitForLocation(cam.speedLimitKmh, cam.lat, cam.lon)
                 } else {
                     null
                 }
@@ -4047,42 +4105,217 @@ object MapRouteRenderer {
         }
     }
 
-    fun updateSavedPins(style: Style, home: PlaceResult?, work: PlaceResult?, parkedCar: ParkedCar?) {
+    private fun createFavoritePinBitmap(): Bitmap {
+        badgeCache[IMG_PIN_FAVORITE]?.let { if (!it.isRecycled) return it }
+        val size = 76
+        val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+        val cx = size / 2f
+        val cy = size / 2f
+        val r = size * 0.40f
+        canvas.drawCircle(cx, cy + 2f, r + 2f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0x55000000
+            style = Paint.Style.FILL
+        })
+        canvas.drawCircle(cx, cy, r + 2f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#E5BC54")
+            style = Paint.Style.FILL
+        })
+        canvas.drawCircle(cx, cy, r - 1.5f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#0D2B22")
+            style = Paint.Style.FILL
+        })
+        val starPath = Path()
+        val outerR = r * 0.56f
+        val innerR = r * 0.25f
+        for (i in 0 until 10) {
+            val angle = Math.toRadians(-90.0 + i * 36.0)
+            val rad = if (i % 2 == 0) outerR else innerR
+            val x = cx + (kotlin.math.cos(angle) * rad).toFloat()
+            val y = cy + (kotlin.math.sin(angle) * rad).toFloat()
+            if (i == 0) starPath.moveTo(x, y) else starPath.lineTo(x, y)
+        }
+        starPath.close()
+        canvas.drawPath(starPath, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#F5D68B")
+            style = Paint.Style.FILL
+        })
+        badgeCache[IMG_PIN_FAVORITE] = bmp
+        return bmp
+    }
+
+    private fun createWaypointBadgeBitmap(index: Int): Bitmap {
+        val clamped = index.coerceIn(1, 9)
+        val key = "$IMG_WAYPOINT_PREFIX$clamped"
+        badgeCache[key]?.let { if (!it.isRecycled) return it }
+        val size = 80
+        val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+        val cx = size / 2f
+        val cy = size / 2f
+        val r = size * 0.39f
+        canvas.drawCircle(cx, cy + 2.5f, r + 3f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0x55000000
+            style = Paint.Style.FILL
+        })
+        canvas.drawCircle(cx, cy, r + 3f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            style = Paint.Style.FILL
+        })
+        canvas.drawCircle(cx, cy, r, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#E5BC54")
+            style = Paint.Style.FILL
+        })
+        canvas.drawCircle(cx, cy, r - 3.5f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#0D2B22")
+            style = Paint.Style.FILL
+        })
+        val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#F5D68B")
+            textAlign = Paint.Align.CENTER
+            textSize = size * 0.44f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        }
+        val fm = textPaint.fontMetrics
+        canvas.drawText(clamped.toString(), cx, cy - (fm.ascent + fm.descent) / 2f, textPaint)
+        badgeCache[key] = bmp
+        return bmp
+    }
+
+    /**
+     * Plots numbered intermediate route waypoint pins (`1`, `2`, `3`...) on both Phone and Android Auto.
+     */
+    fun updateWaypoints(style: Style, waypoints: List<PlaceResult>) {
         runOnMainIfLoaded(style) {
             val st = stateFor(style)
-            val sig = listOfNotNull(
+            val sig = if (waypoints.isEmpty()) 0 else {
+                var h = waypoints.size
+                for (w in waypoints) {
+                    h = h * 31 + w.point.lat.hashCode() * 7 + w.point.lon.hashCode()
+                }
+                h
+            }
+            if (sig == st.lastWaypointsSig) return@runOnMainIfLoaded
+            ensureLayers(style)
+            st.lastWaypointsSig = sig
+            val src = style.getSourceAs<GeoJsonSource>(SRC_WAYPOINTS) ?: return@runOnMainIfLoaded
+            if (waypoints.isEmpty()) {
+                src.setGeoJson(emptyFeatureCollection)
+                return@runOnMainIfLoaded
+            }
+            val features = ArrayList<Feature>(waypoints.size)
+            waypoints.forEachIndexed { idx, wp ->
+                if (!wp.point.lat.isFinite() || !wp.point.lon.isFinite()) return@forEachIndexed
+                val num = (idx + 1).coerceIn(1, 9)
+                val iconId = "$IMG_WAYPOINT_PREFIX$num"
+                if (st.registeredWaypointIcons.add(iconId)) {
+                    addImageIfValid(style, iconId, createWaypointBadgeBitmap(num))
+                }
+                features.add(
+                    Feature.fromGeometry(Point.fromLngLat(wp.point.lon, wp.point.lat)).apply {
+                        addStringProperty("icon", iconId)
+                        addNumberProperty("index", idx + 1)
+                    }
+                )
+            }
+            src.setGeoJson(FeatureCollection.fromFeatures(features))
+        }
+    }
+
+    /**
+     * Lightweight, leak-free destination approach/arrival pulse ring update for final 300 m or `ARRIVED`.
+     * Caller drives [phase01] in `[0f, 1f]` without creating per-frame animators inside MapRouteRenderer.
+     */
+    fun updateDestinationPulse(style: Style, active: Boolean, phase01: Float) {
+        if (!style.isFullyLoaded) return
+        runOnMainIfLoaded(style) {
+            val st = stateFor(style)
+            if (!active) {
+                if (!st.lastDestPulseActive) return@runOnMainIfLoaded
+                st.lastDestPulseActive = false
+                st.lastDestPulseBucket = -1
+                style.getLayerAs<CircleLayer>(LYR_DEST_GLOW)?.setProperties(
+                    circleRadius(11.5f),
+                    circleOpacity(0.55f)
+                )
+                style.getLayerAs<CircleLayer>(LYR_DEST_RING)?.setProperties(
+                    circleRadius(7.2f),
+                    circleStrokeWidth(2.4f)
+                )
+                return@runOnMainIfLoaded
+            }
+            val clamped = if (phase01.isFinite()) phase01.coerceIn(0f, 1f) else 0f
+            val bucket = (clamped * 24f).toInt()
+            if (st.lastDestPulseActive && bucket == st.lastDestPulseBucket) return@runOnMainIfLoaded
+            st.lastDestPulseActive = true
+            st.lastDestPulseBucket = bucket
+            val wave = kotlin.math.sin(clamped * Math.PI).toFloat()
+            style.getLayerAs<CircleLayer>(LYR_DEST_GLOW)?.setProperties(
+                circleRadius(11.5f + wave * 12f),
+                circleOpacity(0.55f - wave * 0.25f)
+            )
+            style.getLayerAs<CircleLayer>(LYR_DEST_RING)?.setProperties(
+                circleRadius(7.2f + wave * 3.2f),
+                circleStrokeWidth(2.4f + wave * 1.1f)
+            )
+        }
+    }
+
+    fun updateSavedPins(
+        style: Style,
+        home: PlaceResult?,
+        work: PlaceResult?,
+        parkedCar: ParkedCar?,
+        favorites: List<PlaceResult> = emptyList()
+    ) {
+        runOnMainIfLoaded(style) {
+            val st = stateFor(style)
+            var sig = listOfNotNull(
                 home?.let { "h:${it.point.lat},${it.point.lon}" },
                 work?.let { "w:${it.point.lat},${it.point.lon}" },
                 parkedCar?.let { "p:${it.point.lat},${it.point.lon}" }
             ).hashCode()
+            if (favorites.isNotEmpty()) {
+                sig = sig * 31 + favorites.size
+                for (fav in favorites) {
+                    sig = sig * 31 + fav.point.lat.hashCode() * 7 + fav.point.lon.hashCode()
+                }
+            }
             if (sig == st.lastSavedPinsSig) return@runOnMainIfLoaded
             ensureLayers(style)
             st.lastSavedPinsSig = sig
             val src = style.getSourceAs<GeoJsonSource>(SRC_SAVED_PINS) ?: return@runOnMainIfLoaded
-            val features = buildList {
-                home?.let {
-                    if (it.point.lat.isFinite() && it.point.lon.isFinite()) {
-                        add(Feature.fromGeometry(Point.fromLngLat(it.point.lon, it.point.lat)).apply {
-                            addStringProperty("icon", IMG_PIN_HOME)
-                            addStringProperty("kind", "home")
-                        })
-                    }
+            val features = ArrayList<Feature>(3 + favorites.size)
+            home?.let {
+                if (it.point.lat.isFinite() && it.point.lon.isFinite()) {
+                    features.add(Feature.fromGeometry(Point.fromLngLat(it.point.lon, it.point.lat)).apply {
+                        addStringProperty("icon", IMG_PIN_HOME)
+                        addStringProperty("kind", "home")
+                    })
                 }
-                work?.let {
-                    if (it.point.lat.isFinite() && it.point.lon.isFinite()) {
-                        add(Feature.fromGeometry(Point.fromLngLat(it.point.lon, it.point.lat)).apply {
-                            addStringProperty("icon", IMG_PIN_WORK)
-                            addStringProperty("kind", "work")
-                        })
-                    }
+            }
+            work?.let {
+                if (it.point.lat.isFinite() && it.point.lon.isFinite()) {
+                    features.add(Feature.fromGeometry(Point.fromLngLat(it.point.lon, it.point.lat)).apply {
+                        addStringProperty("icon", IMG_PIN_WORK)
+                        addStringProperty("kind", "work")
+                    })
                 }
-                parkedCar?.let {
-                    if (it.point.lat.isFinite() && it.point.lon.isFinite()) {
-                        add(Feature.fromGeometry(Point.fromLngLat(it.point.lon, it.point.lat)).apply {
-                            addStringProperty("icon", IMG_PIN_CAR)
-                            addStringProperty("kind", "parked")
-                        })
-                    }
+            }
+            parkedCar?.let {
+                if (it.point.lat.isFinite() && it.point.lon.isFinite()) {
+                    features.add(Feature.fromGeometry(Point.fromLngLat(it.point.lon, it.point.lat)).apply {
+                        addStringProperty("icon", IMG_PIN_CAR)
+                        addStringProperty("kind", "parked")
+                    })
+                }
+            }
+            for (fav in favorites) {
+                if (fav.point.lat.isFinite() && fav.point.lon.isFinite()) {
+                    features.add(Feature.fromGeometry(Point.fromLngLat(fav.point.lon, fav.point.lat)).apply {
+                        addStringProperty("icon", IMG_PIN_FAVORITE)
+                        addStringProperty("kind", "favorite")
+                    })
                 }
             }
             src.setGeoJson(FeatureCollection.fromFeatures(features))
@@ -4144,7 +4377,7 @@ object MapRouteRenderer {
             if (activeTurntable != null) {
                 val effectivePitch = if (cameraPitch.isFinite()) {
                     cameraPitch
-                } else if (currentPuckIsNavigating) {
+                } else if (st.puckIsNavigating) {
                     52.0
                 } else {
                     0.0
@@ -4234,9 +4467,11 @@ object MapRouteRenderer {
     fun updateDroppedPin(style: Style, point: GeoPoint?) {
         runOnMainIfLoaded(style) {
             ensureLayers(style)
+            val st = stateFor(style)
             val src = style.getSourceAs<GeoJsonSource>(SRC_DROPPED_PIN) ?: return@runOnMainIfLoaded
             if (point == null) {
-                droppedPinAnimator?.cancel()
+                st.droppedPinAnimator?.cancel()
+                st.droppedPinAnimator = null
                 src.setGeoJson(emptyFeatureCollection)
             } else {
                 if (!point.lat.isFinite() || !point.lon.isFinite()) return@runOnMainIfLoaded
@@ -4249,9 +4484,10 @@ object MapRouteRenderer {
         if (!point.lat.isFinite() || !point.lon.isFinite()) return
         runOnMainIfLoaded(style) {
             updateDroppedPin(style, point)
+            val st = stateFor(style)
             val ringLayer = style.getLayerAs<CircleLayer>(LYR_DROPPED_RING) ?: return@runOnMainIfLoaded
-            droppedPinAnimator?.cancel()
-            droppedPinAnimator = ValueAnimator.ofFloat(2f, 9.5f).apply {
+            st.droppedPinAnimator?.cancel()
+            st.droppedPinAnimator = ValueAnimator.ofFloat(2f, 9.5f).apply {
                 duration = 260L
                 interpolator = OvershootInterpolator(1.8f)
                 addUpdateListener { va ->
@@ -4675,8 +4911,10 @@ object MapRouteRenderer {
             st.lastGradientProgressFrac = 0.0
             st.lastStructuralTrimTimeMs = 0L
             st.lastTrafficSig = ""
+            st.lastTrafficBandStructSig = ""
             st.routeCache = null
             st.lastAltPillsSig = ""
+            st.lastAltPillsCheapSig = ""
             st.lastTurnArrowSig = ""
             st.lastTurnArrowGeomSig = ""
             st.lastTurnArrowGeom = null
@@ -4697,6 +4935,8 @@ object MapRouteRenderer {
                 style.getSourceAs<GeoJsonSource>(SRC_ROUTE_TRAFFIC_HEAVY)?.setGeoJson(emptyFeatureCollection)
                 style.getSourceAs<GeoJsonSource>(SRC_DEST_CONNECTOR)?.setGeoJson(emptyFeatureCollection)
                 style.getSourceAs<GeoJsonSource>(SRC_DEST)?.setGeoJson(emptyFeatureCollection)
+                updateWaypoints(style, emptyList())
+                updateDestinationPulse(style, active = false, phase01 = 0f)
                 style.getSourceAs<GeoJsonSource>(SRC_TURN_ARROW_LINE)?.setGeoJson(emptyFeatureCollection)
                 style.getSourceAs<GeoJsonSource>(SRC_TURN_ARROW_HEAD)?.setGeoJson(emptyFeatureCollection)
                 style.getLayerAs<LineLayer>(LYR_TURN_ARROW_SHADOW)?.setProperties(lineOpacity(0f))
@@ -4994,6 +5234,7 @@ object MapRouteRenderer {
                     connSrc?.setGeoJson(emptyFeatureCollection)
                 }
                 style.getSourceAs<GeoJsonSource>(SRC_DEST)?.setGeoJson(destFeature)
+                updateWaypoints(style, route.waypoints)
                 if (proj != null) {
                     st.lastTrimmedLat = proj.projected.lat
                     st.lastTrimmedLon = proj.projected.lon
@@ -5116,19 +5357,25 @@ object MapRouteRenderer {
                 }
                 if (nextBandSig != st.lastTrafficSig) {
                     st.lastTrafficSig = nextBandSig
-                    ensureRouteTrafficLayersOrdered(style)
-                    val modCollection = if (bands.moderate.isEmpty()) emptyFeatureCollection else FeatureCollection.fromFeatures(
-                        bands.moderate.map { pts -> Feature.fromGeometry(LineString.fromLngLats(pts.map { Point.fromLngLat(it.lon, it.lat) })) }
-                    )
-                    val slowCollection = if (bands.slow.isEmpty()) emptyFeatureCollection else FeatureCollection.fromFeatures(
-                        bands.slow.map { pts -> Feature.fromGeometry(LineString.fromLngLats(pts.map { Point.fromLngLat(it.lon, it.lat) })) }
-                    )
-                    val heavyCollection = if (bands.heavy.isEmpty()) emptyFeatureCollection else FeatureCollection.fromFeatures(
-                        bands.heavy.map { pts -> Feature.fromGeometry(LineString.fromLngLats(pts.map { Point.fromLngLat(it.lon, it.lat) })) }
-                    )
-                    style.getSourceAs<GeoJsonSource>(SRC_ROUTE_TRAFFIC_MOD)?.setGeoJson(modCollection)
-                    style.getSourceAs<GeoJsonSource>(SRC_ROUTE_TRAFFIC_SLOW)?.setGeoJson(slowCollection)
-                    style.getSourceAs<GeoJsonSource>(SRC_ROUTE_TRAFFIC_HEAVY)?.setGeoJson(heavyCollection)
+                    if (bands.signature != st.lastTrafficBandStructSig) {
+                        st.lastTrafficBandStructSig = bands.signature
+                        ensureRouteTrafficLayersOrdered(style)
+                    }
+                    fun toFeatureCollection(segments: List<List<GeoPoint>>): FeatureCollection {
+                        if (segments.isEmpty()) return emptyFeatureCollection
+                        val feats = ArrayList<Feature>(segments.size)
+                        for (pts in segments) {
+                            val mlPts = ArrayList<Point>(pts.size)
+                            for (p in pts) {
+                                mlPts.add(Point.fromLngLat(p.lon, p.lat))
+                            }
+                            feats.add(Feature.fromGeometry(LineString.fromLngLats(mlPts)))
+                        }
+                        return FeatureCollection.fromFeatures(feats)
+                    }
+                    style.getSourceAs<GeoJsonSource>(SRC_ROUTE_TRAFFIC_MOD)?.setGeoJson(toFeatureCollection(bands.moderate))
+                    style.getSourceAs<GeoJsonSource>(SRC_ROUTE_TRAFFIC_SLOW)?.setGeoJson(toFeatureCollection(bands.slow))
+                    style.getSourceAs<GeoJsonSource>(SRC_ROUTE_TRAFFIC_HEAVY)?.setGeoJson(toFeatureCollection(bands.heavy))
                 }
             }
         }
@@ -5275,6 +5522,7 @@ object MapRouteRenderer {
         if (alternatives.size <= 1) {
             if (st.lastAltPillsSig == "empty") return
             st.lastAltPillsSig = "empty"
+            st.lastAltPillsCheapSig = "empty"
             st.etaPillJob?.cancel()
             runOnMainIfLoaded(style) {
                 ensureLayers(style)
@@ -5283,10 +5531,24 @@ object MapRouteRenderer {
             }
             return
         }
-        val labels = alternatives.mapIndexed { idx, alt -> formatEta(alt, idx, idx == selectedIndex) }
         val forkBucket = if (isNavigating) activeTraversedIndex / 2 else 0
         val remBucket = activeRemainingTimeSeconds?.let { it / 15 } ?: -1
-        val sig = "$selectedIndex|$isDark|$isNavigating|$forkBucket|$remBucket|${alternatives.size}|${labels.joinToString("|")}|${alternatives.first().lengthMeters}"
+        val cheapBuilder = StringBuilder(64)
+            .append(selectedIndex).append('|')
+            .append(isDark).append('|')
+            .append(isNavigating).append('|')
+            .append(forkBucket).append('|')
+            .append(remBucket).append('|')
+            .append(alternatives.size)
+        for (alt in alternatives) {
+            cheapBuilder.append('|').append(alt.travelTimeSeconds).append(':').append(alt.lengthMeters)
+        }
+        val cheapSig = cheapBuilder.toString()
+        if (cheapSig == st.lastAltPillsCheapSig) return
+        st.lastAltPillsCheapSig = cheapSig
+
+        val labels = alternatives.mapIndexed { idx, alt -> formatEta(alt, idx, idx == selectedIndex) }
+        val sig = "$cheapSig|${labels.joinToString("|")}"
         if (sig == st.lastAltPillsSig) return
         st.lastAltPillsSig = sig
 

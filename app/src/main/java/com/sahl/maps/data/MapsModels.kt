@@ -38,7 +38,13 @@ data class PlaceResult(
     val lastVisitedAt: Long = 0L,
     val updatedAt: Long = 0L,
     val googlePlaceId: String? = null,
-    val needsCoordinatesLookup: Boolean = false
+    val needsCoordinatesLookup: Boolean = false,
+    /** Distance ahead along the active route to the closest corridor point, when searched along route. */
+    val alongRouteMeters: Int? = null,
+    /** Estimated extra round-trip / road-aware detour distance in meters, when searched along route. */
+    val detourMeters: Int? = null,
+    /** Estimated extra detour time in seconds, when searched along route. */
+    val detourSeconds: Int? = null
 ) {
     val displayTitle: String
         get() = customName?.takeIf { it.isNotBlank() } ?: name
@@ -84,6 +90,7 @@ enum class ManeuverKind {
     ROUNDABOUT,
     EXIT_RIGHT,
     EXIT_LEFT,
+    WAYPOINT,
     ARRIVE,
     DEPART
 }
@@ -158,6 +165,13 @@ data class SpeedLimitSection(
     val maxSpeedKmh: Int
 )
 
+data class RouteLeg(
+    val distanceMeters: Int,
+    val durationSeconds: Int,
+    /** Inclusive index into [RoutePlan.points] where this leg ends (or -1 if unknown). */
+    val endPointIndex: Int = -1
+)
+
 data class RoutePlan(
     val destination: PlaceResult,
     val points: List<GeoPoint>,
@@ -167,7 +181,8 @@ data class RoutePlan(
     val travelTimeSeconds: Int,
     val trafficDelaySeconds: Int,
     val speedLimitSections: List<SpeedLimitSection> = emptyList(),
-    val waypoints: List<PlaceResult> = emptyList()
+    val waypoints: List<PlaceResult> = emptyList(),
+    val legs: List<RouteLeg> = emptyList()
 )
 
 enum class NavMode {
@@ -199,7 +214,10 @@ data class TripSummary(
     val destinationName: String,
     val distanceMeters: Int,
     val elapsedSeconds: Int,
-    val arrivedAtMillis: Long
+    val arrivedAtMillis: Long,
+    val averageSpeedKmh: Int = 0,
+    val maxSpeedKmh: Int = 0,
+    val timeSavedSeconds: Int = 0
 )
 
 data class NavState(
@@ -251,6 +269,7 @@ data class NavState(
     val routeSpeedBumps: List<GeoPoint> = emptyList(),
     val upcomingSpeedBump: GeoPoint? = null,
     val distanceToUpcomingSpeedBumpMeters: Int? = null,
+    val isInTunnelDeadReckoning: Boolean = false,
     val errorMessage: String? = null
 ) {
     val displayLocation: GeoPoint

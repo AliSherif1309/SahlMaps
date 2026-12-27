@@ -118,6 +118,8 @@ class NavigationEngine(
     @Volatile private var lastAltRefreshPos: GeoPoint? = null
     @Volatile private var fasterRouteOfferedAtMs: Long = 0L
     @Volatile private var navigationStartTimeMs: Long = 0L
+    @Volatile private var tripMaxSpeedKmh: Int = 0
+    @Volatile private var tripTimeSavedSeconds: Int = 0
     @Volatile private var consecutiveOffRouteFixes: Int = 0
     @Volatile private var offRouteSinceMs: Long = 0L
     @Volatile private var consecutiveWrongWayFixes: Int = 0
@@ -378,6 +380,7 @@ class NavigationEngine(
         val suggestion = cur.fasterRoute ?: return
         val wasSimulating = cur.isSimulating
         if (wasSimulating) stopSimulation()
+        tripTimeSavedSeconds += suggestion.savedSeconds.coerceAtLeast(0)
         val withWp = suggestion.route.copy(waypoints = cur.waypoints)
         fasterRouteOfferedAtMs = 0L
         val (retainedPlans, selectedIdx) = mergeLiveAlternatives(
@@ -563,12 +566,46 @@ class NavigationEngine(
         val st = _state.value
         val route = st.route
         if (route == null || route.points.size < 2) {
-            return searchCategory(category)
+            return searchCategory(category).recoverCatching {
+                searchPlaces(category).getOrThrow()
+            }
         }
         val startIdx = st.traversedPointIndex.coerceIn(0, route.points.lastIndex)
         val remaining = route.points.subList(startIdx, route.points.size)
-        return client.searchAlongRoute(category, remaining, apiLanguageTag(), prefs.tomtomApiKey)
-            .map { SearchCoordinateHelper.deduplicatePlaces(it) }
+        if (remaining.size < 2) {
+            return searchCategory(category).recoverCatching {
+                searchPlaces(category).getOrThrow()
+            }
+        }
+        if (prefs.tomtomApiKey.isNotBlank()) {
+            val ttRes = client.searchAlongRoute(category, remaining, apiLanguageTag(), prefs.tomtomApiKey)
+            if (ttRes.isSuccess) {
+                return ttRes.map { SearchCoordinateHelper.deduplicatePlaces(it) }
+            }
+        }
+        // Graceful fallback to federated search around route midpoint/user location
+        return runCatching {
+            val anchor = remaining[remaining.size / 2]
+            val fed = FederatedSearchEngine.create(appContext, client, savedPlaces)
+            val update = fed.search(
+                rawQuery = category,
+                context = SearchContext(
+                    userLocation = anchor,
+                    mapCenter = anchor,
+                    tomtomApiKey = prefs.tomtomApiKey,
+                    googlePlacesApiKey = prefs.googlePlacesApiKey,
+                    isArabicUi = isArabicLocale(),
+                    countryCode = currentCountryCode
+                )
+            )
+            val deduped = SearchCoordinateHelper.deduplicatePlaces(update.results)
+            TomTomClient.rankAlongRouteCandidates(
+                candidates = deduped,
+                routePoints = remaining,
+                maxDetourMeters = 4500,
+                limit = 10
+            )
+        }
     }
 
     suspend fun reverseGeocode(lat: Double, lon: Double): Result<PlaceResult> {
@@ -582,12 +619,53 @@ class NavigationEngine(
         }
     }
 
+    fun recalculateActiveOrPreview() {
+        val cur = _state.value
+        val dest = cur.route?.destination ?: return
+        when (cur.mode) {
+            NavMode.PREVIEW -> previewRouteTo(dest, autoStart = false, waypoints = cur.waypoints)
+            NavMode.NAVIGATING -> previewRouteTo(dest, autoStart = true, waypoints = cur.waypoints, isReroute = true)
+            else -> Unit
+        }
+    }
+
     fun addWaypointStop(stop: PlaceResult) {
         val cur = _state.value
         val dest = cur.route?.destination ?: return
         val updatedWaypoints = cur.waypoints + stop
         val keepNavigating = cur.mode == NavMode.NAVIGATING
         previewRouteTo(dest, autoStart = keepNavigating, waypoints = updatedWaypoints)
+    }
+
+    fun removeWaypoint(index: Int) {
+        val cur = _state.value
+        val dest = cur.route?.destination ?: return
+        if (index !in cur.waypoints.indices) return
+        val updatedWaypoints = cur.waypoints.filterIndexed { i, _ -> i != index }
+        _state.update { it.copy(waypoints = updatedWaypoints) }
+        val keepNavigating = cur.mode == NavMode.NAVIGATING
+        previewRouteTo(dest, autoStart = keepNavigating, waypoints = updatedWaypoints)
+    }
+
+    fun reorderWaypoints(fromIndex: Int, toIndex: Int) {
+        val cur = _state.value
+        val dest = cur.route?.destination ?: return
+        if (fromIndex !in cur.waypoints.indices || toIndex !in cur.waypoints.indices || fromIndex == toIndex) return
+        val mutable = cur.waypoints.toMutableList()
+        val moved = mutable.removeAt(fromIndex)
+        mutable.add(toIndex, moved)
+        _state.update { it.copy(waypoints = mutable) }
+        val keepNavigating = cur.mode == NavMode.NAVIGATING
+        previewRouteTo(dest, autoStart = keepNavigating, waypoints = mutable)
+    }
+
+    fun clearWaypoints() {
+        val cur = _state.value
+        val dest = cur.route?.destination ?: return
+        if (cur.waypoints.isEmpty()) return
+        _state.update { it.copy(waypoints = emptyList()) }
+        val keepNavigating = cur.mode == NavMode.NAVIGATING
+        previewRouteTo(dest, autoStart = keepNavigating, waypoints = emptyList())
     }
 
     /**
@@ -664,6 +742,7 @@ class NavigationEngine(
                         avoidTolls = prefs.avoidTolls,
                         avoidHighways = prefs.avoidHighways,
                         avoidFerries = prefs.avoidFerries,
+                        avoidUnpaved = prefs.avoidUnpaved,
                         travelMode = mode,
                         maxAlternatives = if (waypoints.isNotEmpty()) 0 else 2,
                         waypoints = waypoints.map { it.point },
@@ -689,6 +768,7 @@ class NavigationEngine(
                     avoidTolls = prefs.avoidTolls,
                     avoidHighways = prefs.avoidHighways,
                     avoidFerries = prefs.avoidFerries,
+                    avoidUnpaved = prefs.avoidUnpaved,
                     travelMode = mode,
                     maxAlternatives = if (waypoints.isNotEmpty()) 0 else 2,
                     waypoints = waypoints.map { it.point },
@@ -887,6 +967,8 @@ class NavigationEngine(
         if (autoStart && !preserveTripStart) {
             navigationStartTimeMs = System.currentTimeMillis()
             lastFasterRouteCheckMs = navigationStartTimeMs
+            tripMaxSpeedKmh = 0
+            tripTimeSavedSeconds = 0
         }
         _state.update {
             val upcoming = if (autoStart) GeoMath.findUpcomingIncident(it.incidents, plan.points, initialTraversed) else null
@@ -979,6 +1061,8 @@ class NavigationEngine(
         consecutiveWrongWayFixes = 0
         wrongWaySinceMs = 0L
         isTunnelDeadReckoning = false
+        tripMaxSpeedKmh = 0
+        tripTimeSavedSeconds = 0
         lastValidNavAlongMeters = -1.0
         lastSnappedAlongMeters = -1.0
         navigationStartTimeMs = System.currentTimeMillis()
@@ -1042,6 +1126,8 @@ class NavigationEngine(
         wrongWaySinceMs = 0L
         _state.update { it.copy(isCalculatingRoute = false, pendingDestination = null) }
         isTunnelDeadReckoning = false
+        tripMaxSpeedKmh = 0
+        tripTimeSavedSeconds = 0
         lastValidNavSpeedKmh = 0f
         lastValidNavFixWallMs = 0L
         lastValidNavAlongMeters = -1.0
@@ -1090,6 +1176,7 @@ class NavigationEngine(
                 speedAlertLevel = SpeedAlertLevel.NORMAL,
                 isRerouting = false,
                 isOffRoute = false,
+                isInTunnelDeadReckoning = false,
                 destinationSide = DestinationSide.AHEAD,
                 arrivalSideCue = null,
                 routeTrafficSignals = emptyList(),
@@ -1266,6 +1353,9 @@ class NavigationEngine(
         val wasTunnelDr = isTunnelDeadReckoning
         if (!fromSimulation) {
             isTunnelDeadReckoning = false
+        }
+        if (speedKmh > tripMaxSpeedKmh) {
+            tripMaxSpeedKmh = speedKmh
         }
 
         // Distance-bounded, bearing-aware polyline snap prevents U-turn/roundabout/return-leg jumps
@@ -1491,13 +1581,17 @@ class NavigationEngine(
                     distanceToUpcomingCameraMeters = null,
                     fasterRoute = null,
                     isSimulating = false,
+                    isInTunnelDeadReckoning = false,
                     destinationSide = destSide,
                     arrivalSideCue = arrivalCue,
                     tripSummary = TripSummary(
                         destinationName = route.destination.name,
                         distanceMeters = route.lengthMeters,
                         elapsedSeconds = elapsedSec,
-                        arrivedAtMillis = now
+                        arrivedAtMillis = now,
+                        averageSpeedKmh = if (elapsedSec > 0) ((route.lengthMeters.toDouble() / elapsedSec) * 3.6).roundToInt().coerceAtLeast(0) else 0,
+                        maxSpeedKmh = max(tripMaxSpeedKmh, speedKmh),
+                        timeSavedSeconds = tripTimeSavedSeconds
                     ),
                     distanceToNextStepMeters = 0,
                     remainingDistanceMeters = 0,
@@ -1765,6 +1859,7 @@ class NavigationEngine(
                 fasterRoute = if (clearStaleFasterRoute) null else it.fasterRoute,
                 isRerouting = it.isRerouting || shouldReroute,
                 isOffRoute = isOffRouteNow || shouldReroute,
+                isInTunnelDeadReckoning = false,
                 destinationSide = destSide,
                 arrivalSideCue = arrivalSideCue
             )
@@ -2067,6 +2162,7 @@ class NavigationEngine(
                 avoidTolls = prefs.avoidTolls,
                 avoidHighways = prefs.avoidHighways,
                 avoidFerries = prefs.avoidFerries,
+                avoidUnpaved = prefs.avoidUnpaved,
                 travelMode = TravelMode.CAR,
                 maxAlternatives = 2,
                 waypoints = emptyList(),
@@ -2240,8 +2336,11 @@ class NavigationEngine(
             fallbackBearingDeg = cur.bearingDegrees
         )
         if (ext == null) {
-            if (gapMs > TUNNEL_DR_MAX_DURATION_MS) {
+            if (gapMs > TUNNEL_DR_MAX_DURATION_MS && isTunnelDeadReckoning) {
                 isTunnelDeadReckoning = false
+                _state.update { st ->
+                    if (st.isInTunnelDeadReckoning) st.copy(isInTunnelDeadReckoning = false) else st
+                }
             }
             return false
         }
@@ -2286,7 +2385,8 @@ class NavigationEngine(
                 currentStepIndex = max(st.currentStepIndex, nextStepIdx),
                 distanceToNextStepMeters = distToStep,
                 remainingDistanceMeters = remainingDist,
-                remainingTimeSeconds = remainingSec
+                remainingTimeSeconds = remainingSec,
+                isInTunnelDeadReckoning = true
             )
         }
         return true
@@ -3099,7 +3199,8 @@ class NavigationEngine(
             ManeuverKind.SLIGHT_LEFT,
             ManeuverKind.SLIGHT_RIGHT,
             ManeuverKind.DEPART,
-            ManeuverKind.ARRIVE -> false
+            ManeuverKind.ARRIVE,
+            ManeuverKind.WAYPOINT -> false
         }
 
         internal fun finalLegBearingDeg(routePoints: List<GeoPoint>): Float? {
@@ -3190,8 +3291,9 @@ class NavigationEngine(
         const val REROUTE_MIN_SUSTAINED_OFF_ROUTE_MS = 3_000L
         const val TUNNEL_DR_MIN_SPEED_KMH = 20f
         const val TUNNEL_DR_ACTIVATION_GAP_MS = 2_500L
-        const val TUNNEL_DR_MAX_DURATION_MS = 20_000L
+        const val TUNNEL_DR_MAX_DURATION_MS = 90_000L
         const val TUNNEL_DR_TICK_MS = 500L
+        private const val TUNNEL_DR_STEADY_DURATION_MS = 30_000L
         private const val TUNNEL_DR_DECAY_RATE_PER_SEC = 0.035
         const val ARRIVAL_SIDE_MIN_LATERAL_M = 4.0
         const val ARRIVAL_SIDE_CALLOUT_MAX_M = 80
@@ -3325,9 +3427,10 @@ class NavigationEngine(
         }
 
         /**
-         * Gentle tunnel dead-reckoning along the active route polyline.
+         * Tunnel dead-reckoning along the active route polyline.
          * Activates ONLY when active navigation is running, last valid speed >= 20 km/h,
-         * and no fresh GPS fix has arrived for > 2.5s (strictly capped at 20s max).
+         * and no fresh GPS fix has arrived for > 2.5s (up to 90s max, with gentle speed
+         * decay starting after 30s so projected position doesn't overshoot in traffic).
          */
         internal fun extrapolateTunnelPosition(
             activeRoute: RoutePlan?,
@@ -3346,9 +3449,17 @@ class NavigationEngine(
             if (routeGeom.points.size < 2 || routeGeom.totalLengthMeters <= 1.0) return null
 
             val activeDtSec = (elapsedGapMs - TUNNEL_DR_ACTIVATION_GAP_MS) / 1000.0
+            val steadySec = (TUNNEL_DR_STEADY_DURATION_MS / 1000.0)
             val v0Mps = lastValidSpeedKmh / 3.6
-            val decay = exp(-TUNNEL_DR_DECAY_RATE_PER_SEC * activeDtSec)
-            val deltaMeters = (v0Mps / TUNNEL_DR_DECAY_RATE_PER_SEC) * (1.0 - decay)
+            val (deltaMeters, decay) = if (activeDtSec <= steadySec) {
+                (v0Mps * activeDtSec) to 1.0
+            } else {
+                val decayDt = activeDtSec - steadySec
+                val d = exp(-TUNNEL_DR_DECAY_RATE_PER_SEC * decayDt)
+                val steadyDist = v0Mps * steadySec
+                val decayDist = (v0Mps / TUNNEL_DR_DECAY_RATE_PER_SEC) * (1.0 - d)
+                (steadyDist + decayDist) to d
+            }
             val maxSafeAlong = (routeGeom.totalLengthMeters - ARRIVAL_THRESHOLD_M - 5.0)
                 .coerceAtLeast(baseAlongMeters.coerceAtMost(routeGeom.totalLengthMeters))
             val targetAlong = (baseAlongMeters + deltaMeters).coerceIn(0.0, maxSafeAlong)
@@ -3649,6 +3760,7 @@ class NavigationEngine(
             if (activeStep.maneuver == ManeuverKind.STRAIGHT ||
                 activeStep.maneuver == ManeuverKind.DEPART ||
                 activeStep.maneuver == ManeuverKind.ARRIVE ||
+                activeStep.maneuver == ManeuverKind.WAYPOINT ||
                 activeStep.maneuver == ManeuverKind.ROUNDABOUT
             ) return null
             if (geom.points.size < 2) return null

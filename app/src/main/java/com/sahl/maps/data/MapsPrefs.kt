@@ -22,7 +22,8 @@ class MapsPrefs(context: Context) {
 
     enum class MapBaseEngine {
         OPEN_FREE_MAP,
-        TOMTOM_MAPS
+        TOMTOM_MAPS,
+        SATELLITE_HYBRID
     }
 
     enum class RoutingEngine {
@@ -303,6 +304,20 @@ class MapsPrefs(context: Context) {
             markSyncablePrefChanged()
         }
 
+    var avoidUnpaved: Boolean
+        get() = prefs.getBoolean(KEY_AVOID_UNPAVED, false)
+        set(value) {
+            prefs.edit().putBoolean(KEY_AVOID_UNPAVED, value).apply()
+            markSyncablePrefChanged()
+        }
+
+    var showFavoritePins: Boolean
+        get() = prefs.getBoolean(KEY_SHOW_FAVORITE_PINS, false)
+        set(value) {
+            prefs.edit().putBoolean(KEY_SHOW_FAVORITE_PINS, value).apply()
+            markSyncablePrefChanged()
+        }
+
     var travelMode: TravelMode
         get() {
             val raw = prefs.getString(KEY_TRAVEL_MODE, TravelMode.CAR.name)
@@ -504,6 +519,8 @@ class MapsPrefs(context: Context) {
         private const val KEY_AVOID_TOLLS = "avoid_tolls"
         private const val KEY_AVOID_HIGHWAYS = "avoid_highways"
         private const val KEY_AVOID_FERRIES = "avoid_ferries"
+        private const val KEY_AVOID_UNPAVED = "avoid_unpaved"
+        const val KEY_SHOW_FAVORITE_PINS = "show_favorite_pins"
         private const val KEY_TRAVEL_MODE = "travel_mode"
         private const val KEY_SPEED_ALERTS = "speed_alerts"
         private const val KEY_AVATAR_STYLE = "nav_avatar_style"

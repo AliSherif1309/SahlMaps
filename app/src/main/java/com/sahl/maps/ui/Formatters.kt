@@ -146,7 +146,7 @@ object Formatters {
         ManeuverKind.SLIGHT_RIGHT, ManeuverKind.EXIT_RIGHT -> R.drawable.ic_maneuver_slight_right
         ManeuverKind.UTURN -> R.drawable.ic_maneuver_uturn
         ManeuverKind.ROUNDABOUT -> R.drawable.ic_maneuver_roundabout
-        ManeuverKind.ARRIVE -> R.drawable.ic_maneuver_arrive
+        ManeuverKind.ARRIVE, ManeuverKind.WAYPOINT -> R.drawable.ic_maneuver_arrive
         else -> R.drawable.ic_maneuver_straight
     }
 

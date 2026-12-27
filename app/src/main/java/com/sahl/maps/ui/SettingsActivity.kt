@@ -519,7 +519,11 @@ class SettingsActivity : AppCompatActivity() {
             return if (parts.isEmpty()) getString(R.string.settings_toggle_off) else parts.joinToString(" · ")
         }
         fun mapsEngineSummaryText(): String {
-            val mapName = if (prefs.mapBaseEngine == MapsPrefs.MapBaseEngine.OPEN_FREE_MAP) "OpenFreeMap" else "TomTom"
+            val mapName = when (prefs.mapBaseEngine) {
+                MapsPrefs.MapBaseEngine.OPEN_FREE_MAP -> "OpenFreeMap"
+                MapsPrefs.MapBaseEngine.TOMTOM_MAPS -> "TomTom"
+                MapsPrefs.MapBaseEngine.SATELLITE_HYBRID -> getString(R.string.map_engine_satellite)
+            }
             val routeName = if (prefs.routingEngine == MapsPrefs.RoutingEngine.TOMTOM_ROUTING) "TomTom" else "Google"
             return "$mapName · $routeName"
         }
@@ -1285,6 +1289,10 @@ class SettingsActivity : AppCompatActivity() {
                 navToggleRow(R.drawable.ic_sahl_ferry, getString(R.string.settings_avoid_ferries), null, prefs.avoidFerries) {
                     prefs.avoidFerries = it
                     navEngine.recalculatePreviewIfActive()
+                },
+                navToggleRow(R.drawable.ic_roadwork, getString(R.string.avoid_unpaved), null, prefs.avoidUnpaved) {
+                    prefs.avoidUnpaved = it
+                    navEngine.recalculatePreviewIfActive()
                 }
             )
             navToggles.forEachIndexed { idx, row ->
@@ -1303,6 +1311,26 @@ class SettingsActivity : AppCompatActivity() {
                 }
             }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
                 topMargin = dp(this@SettingsActivity, 10f)
+            })
+            addView(MaterialButton(this@SettingsActivity, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply {
+                text = getString(R.string.saved_places_export_btn)
+                setIconResource(R.drawable.ic_share)
+                iconTint = ColorStateList.valueOf(accentTitle)
+                setTextColor(accentTitle)
+                strokeColor = ColorStateList.valueOf(pal.hairline)
+                cornerRadius = dp(this@SettingsActivity, 14f)
+                setOnClickListener {
+                    val json = (application as com.sahl.maps.SahlMapsApp).savedPlaces.exportAllSavedPlacesJson()
+                    val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                        type = "application/json"
+                        putExtra(Intent.EXTRA_SUBJECT, "sahl_saved_places.json")
+                        putExtra(Intent.EXTRA_TEXT, json)
+                    }
+                    startActivity(Intent.createChooser(shareIntent, getString(R.string.saved_places_export_btn)))
+                    Toast.makeText(this@SettingsActivity, R.string.saved_places_export_done, Toast.LENGTH_SHORT).show()
+                }
+            }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(this@SettingsActivity, 8f)
             })
         })
 
@@ -2085,6 +2113,7 @@ class SettingsActivity : AppCompatActivity() {
 
             lateinit var ofmRow: Triple<LinearLayout, View, View>
             lateinit var ttMapRow: Triple<LinearLayout, View, View>
+            lateinit var satMapRow: Triple<LinearLayout, View, View>
             val currentMapEngine = prefs.mapBaseEngine
             ofmRow = makeEngineRow(
                 title = getString(R.string.engine_map_openfreemap_title),
@@ -2095,6 +2124,7 @@ class SettingsActivity : AppCompatActivity() {
                 prefs.mapBaseEngine = MapsPrefs.MapBaseEngine.OPEN_FREE_MAP
                 updateRowSelected(ofmRow, true)
                 updateRowSelected(ttMapRow, false)
+                updateRowSelected(satMapRow, false)
                 Toast.makeText(this@SettingsActivity, R.string.engine_map_applied, Toast.LENGTH_SHORT).show()
             }
             ttMapRow = makeEngineRow(
@@ -2106,6 +2136,7 @@ class SettingsActivity : AppCompatActivity() {
                 prefs.mapBaseEngine = MapsPrefs.MapBaseEngine.TOMTOM_MAPS
                 updateRowSelected(ofmRow, false)
                 updateRowSelected(ttMapRow, true)
+                updateRowSelected(satMapRow, false)
                 val msg = if (prefs.tomtomApiKey.isBlank()) {
                     R.string.engine_map_tomtom_fallback_note
                 } else {
@@ -2113,10 +2144,25 @@ class SettingsActivity : AppCompatActivity() {
                 }
                 Toast.makeText(this@SettingsActivity, msg, Toast.LENGTH_SHORT).show()
             }
+            satMapRow = makeEngineRow(
+                title = getString(R.string.map_engine_satellite),
+                subtitle = getString(R.string.engine_map_openfreemap_sub),
+                recommended = false,
+                selected = currentMapEngine == MapsPrefs.MapBaseEngine.SATELLITE_HYBRID
+            ) {
+                prefs.mapBaseEngine = MapsPrefs.MapBaseEngine.SATELLITE_HYBRID
+                updateRowSelected(ofmRow, false)
+                updateRowSelected(ttMapRow, false)
+                updateRowSelected(satMapRow, true)
+                Toast.makeText(this@SettingsActivity, R.string.engine_map_applied, Toast.LENGTH_SHORT).show()
+            }
             addView(ofmRow.first, LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply { bottomMargin = dp(this@SettingsActivity, 8f) })
             addView(ttMapRow.first, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(this@SettingsActivity, 8f) })
+            addView(satMapRow.first, LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
             ))
 

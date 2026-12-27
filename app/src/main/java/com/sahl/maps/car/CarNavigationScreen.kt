@@ -238,8 +238,11 @@ class CarNavigationScreen(
         lastCameraAlertUpdateMs = 0L
     }
 
-    private val mapActionStrip: ActionStrip by lazy {
-        ActionStrip.Builder()
+    private fun buildMapActionStrip(st: NavState): ActionStrip {
+        val showOverviewToggle = (st.mode == NavMode.NAVIGATING || st.mode == NavMode.PREVIEW) && st.route != null
+        val isOverview = showOverviewToggle && mapRenderer.isOverviewModeActive
+        val fourthIcon = if (showOverviewToggle && !isOverview) R.drawable.ic_overview else R.drawable.ic_recenter
+        return ActionStrip.Builder()
             .addAction(Action.PAN)
             .addAction(
                 Action.Builder()
@@ -255,8 +258,15 @@ class CarNavigationScreen(
             )
             .addAction(
                 Action.Builder()
-                    .setIcon(CarIconCache.get(carContext, R.drawable.ic_recenter))
-                    .setOnClickListener { mapRenderer.recenter() }
+                    .setIcon(CarIconCache.get(carContext, fourthIcon))
+                    .setOnClickListener {
+                        if (showOverviewToggle) {
+                            mapRenderer.toggleOverviewMode()
+                            safeInvalidate()
+                        } else {
+                            mapRenderer.recenter()
+                        }
+                    }
                     .build()
             )
             .build()
@@ -272,7 +282,7 @@ class CarNavigationScreen(
 
         // Car App API 2 guards for setMapActionStrip / Action.PAN / setPanModeListener
         if (carContext.carAppApiLevel >= 2) {
-            builder.setMapActionStrip(mapActionStrip)
+            builder.setMapActionStrip(buildMapActionStrip(st))
             builder.setPanModeListener { inPanMode -> mapRenderer.setPanMode(inPanMode) }
         }
 
@@ -311,6 +321,10 @@ class CarNavigationScreen(
                 .setImage(CarIconCache.get(carContext, R.drawable.ic_warning))
                 .build()
             builder.setNavigationInfo(msgInfo)
+        } else {
+            buildExploreShortcutMessage(st)?.let { msgInfo ->
+                builder.setNavigationInfo(msgInfo)
+            }
         }
 
         return builder.build()
@@ -470,13 +484,11 @@ class CarNavigationScreen(
                         }
                         .build()
                 )
-                // Always keep Add Stop accessible during active navigation (never hidden by alternatives)
+                // Always keep Report Hazard accessible during active navigation (never displaced by alt-routes)
                 builder.addAction(
                     Action.Builder()
-                        .setIcon(CarIconCache.get(carContext, R.drawable.ic_add_stop))
-                        .setOnClickListener {
-                            screenManager.push(CarQuickStopsScreen(carContext, app, asWaypoint = true))
-                        }
+                        .setIcon(CarIconCache.get(carContext, R.drawable.ic_report))
+                        .setOnClickListener { screenManager.push(CarReportScreen(carContext, app)) }
                         .build()
                 )
                 if (shouldShowAltRouteActionInNav(st)) {
@@ -497,8 +509,10 @@ class CarNavigationScreen(
                 } else {
                     builder.addAction(
                         Action.Builder()
-                            .setIcon(CarIconCache.get(carContext, R.drawable.ic_report))
-                            .setOnClickListener { screenManager.push(CarReportScreen(carContext, app)) }
+                            .setIcon(CarIconCache.get(carContext, R.drawable.ic_add_stop))
+                            .setOnClickListener {
+                                screenManager.push(CarQuickStopsScreen(carContext, app, asWaypoint = true))
+                            }
                             .build()
                     )
                 }
@@ -635,6 +649,46 @@ class CarNavigationScreen(
             }
         }
         return builder.build()
+    }
+
+    private fun buildExploreShortcutMessage(st: NavState): MessageInfo? {
+        val parked = app.savedPlaces.parkedCar
+        if (parked != null) {
+            val label = parked.address.ifBlank {
+                parked.note.ifBlank { carContext.getString(R.string.car_parking_label) }
+            }
+            return MessageInfo.Builder(carContext.getString(R.string.car_saved_parking_action))
+                .setText(label)
+                .setImage(CarIconCache.get(carContext, R.drawable.ic_parking))
+                .build()
+        }
+        val home = app.savedPlaces.home
+        val work = app.savedPlaces.work
+        if (home == null && work == null) return null
+
+        val origin = if (st.hasLocationFix) st.displayLocation else null
+        fun estMinutes(dest: com.sahl.maps.data.PlaceResult): Int? {
+            if (origin == null) return null
+            val dM = com.sahl.maps.nav.GeoMath.distanceMeters(origin, dest.point)
+            if (!dM.isFinite() || dM < 50.0) return null
+            return ((dM / 11.1) / 60.0).toInt().coerceAtLeast(1)
+        }
+        val parts = buildList {
+            home?.let {
+                val min = estMinutes(it)
+                if (min != null) add(carContext.getString(R.string.car_commute_home_fmt, min))
+                else add(carContext.getString(R.string.chip_home))
+            }
+            work?.let {
+                val min = estMinutes(it)
+                if (min != null) add(carContext.getString(R.string.car_commute_work_fmt, min))
+                else add(carContext.getString(R.string.chip_work))
+            }
+        }
+        return MessageInfo.Builder(carContext.getString(R.string.car_quick_commute_title))
+            .setText(parts.joinToString(" · "))
+            .setImage(CarIconCache.get(carContext, R.drawable.ic_home))
+            .build()
     }
 
     private fun shouldShowMosqueOnRouteAction(st: NavState): Boolean {
@@ -794,7 +848,7 @@ class CarNavigationScreen(
                     .addAction(
                         Action.Builder()
                             .setTitle(carContext.getString(R.string.faster_route_switch))
-                            .setBackgroundColor(CarIconCache.EMERALD_ACCENT)
+                            .setBackgroundColor(CarIconCache.sanitizeStandardColor(CarColor.GREEN))
                             .setOnClickListener { app.navEngine.acceptFasterRoute() }
                             .build()
                     )

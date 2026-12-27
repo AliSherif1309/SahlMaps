@@ -55,7 +55,7 @@ object LaneGuidancePolicy {
         ManeuverKind.SLIGHT_LEFT, ManeuverKind.EXIT_LEFT -> arrowDir == LaneArrow.SLIGHT_LEFT || arrowDir == LaneArrow.LEFT
         ManeuverKind.UTURN -> arrowDir == LaneArrow.UTURN
         ManeuverKind.STRAIGHT, ManeuverKind.DEPART -> arrowDir == LaneArrow.STRAIGHT
-        ManeuverKind.ROUNDABOUT, ManeuverKind.ARRIVE -> true
+        ManeuverKind.ROUNDABOUT, ManeuverKind.ARRIVE, ManeuverKind.WAYPOINT -> true
     }
 
     /**

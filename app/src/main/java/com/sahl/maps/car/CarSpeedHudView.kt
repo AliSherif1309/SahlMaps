@@ -15,7 +15,6 @@ import com.aly.typography.ArabicFonts
 import com.sahl.maps.R
 import com.sahl.maps.data.CongestionLevel
 import com.sahl.maps.data.RoutePlan
-import com.sahl.maps.nav.GeoMath
 import com.sahl.maps.nav.SpeedAlertLevel
 import com.sahl.maps.nav.SpeedHudPolicy
 import com.sahl.maps.ui.HudCraftAnimator
@@ -75,8 +74,6 @@ internal class CarSpeedHudView(context: Context) : View(context) {
     private var isNavigating: Boolean = false
     private var route: RoutePlan? = null
     private var traversedIndex: Int = 0
-    private var cumDist: DoubleArray = DoubleArray(0)
-    private var totalDistM: Double = 1.0
     private var trafficState: HudTrafficState = evaluateTrafficHud(
         speedAlertLevel = SpeedAlertLevel.NORMAL,
         isNavigating = false,
@@ -253,18 +250,6 @@ internal class CarSpeedHudView(context: Context) : View(context) {
 
         if (routeChanged) {
             this.route = route
-            val pts = route?.points.orEmpty()
-            if (pts.size >= 2) {
-                val arr = DoubleArray(pts.size)
-                for (i in 0 until pts.lastIndex) {
-                    arr[i + 1] = arr[i] + GeoMath.distanceMeters(pts[i], pts[i + 1])
-                }
-                cumDist = arr
-                totalDistM = arr.last().coerceAtLeast(1.0)
-            } else {
-                cumDist = DoubleArray(0)
-                totalDistM = 1.0
-            }
         }
 
         val previousLimit = this.speedLimitKmh
@@ -444,14 +429,6 @@ internal class CarSpeedHudView(context: Context) : View(context) {
         } else {
             updateOverspeedPulseState()
         }
-    }
-
-    private fun fracForIndex(idx: Int, totalPts: Int): Float {
-        if (cumDist.isNotEmpty()) {
-            val safe = idx.coerceIn(0, cumDist.lastIndex)
-            return (cumDist[safe] / totalDistM).toFloat().coerceIn(0f, 1f)
-        }
-        return (idx.toFloat() / totalPts.toFloat()).coerceIn(0f, 1f)
     }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {

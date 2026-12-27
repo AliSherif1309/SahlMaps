@@ -9,6 +9,8 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import androidx.core.content.ContextCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import com.aly.typography.ArabicFonts
 import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.google.android.material.button.MaterialButton
@@ -31,6 +33,22 @@ internal fun MainActivity.showMapLayersSheet() {
     val accent = SahlDesignComponents.accentOf(pal)
     val textDark = ContextCompat.getColor(this, R.color.sahl_text_dark)
     val root = createSheetRoot(this, pal)
+    val basePadLeft = root.paddingLeft
+    val basePadTop = root.paddingTop
+    val basePadRight = root.paddingRight
+    val basePadBottom = root.paddingBottom
+    ViewCompat.setOnApplyWindowInsetsListener(root) { v, insets ->
+        val bars = insets.getInsets(
+            WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
+        )
+        v.setPadding(
+            basePadLeft + bars.left,
+            basePadTop,
+            basePadRight + bars.right,
+            basePadBottom + bars.bottom
+        )
+        insets
+    }
 
     root.addView(
         SahlDesignComponents.createSheetHeader(
@@ -186,6 +204,40 @@ internal fun MainActivity.showMapLayersSheet() {
                     showCameras = on
                 )
             }
+        },
+        SahlDesignComponents.createToggleRow(
+            context = this,
+            pal = pal,
+            iconRes = R.drawable.ic_star,
+            label = getString(R.string.map_layers_show_favorites),
+            subtitle = null,
+            checked = app.prefs.showFavoritePins
+        ) { on ->
+            app.prefs.showFavoritePins = on
+            map?.getStyle { style ->
+                com.sahl.maps.ui.MapRouteRenderer.updateSavedPins(
+                    style = style,
+                    home = app.savedPlaces.home,
+                    work = app.savedPlaces.work,
+                    parkedCar = app.savedPlaces.parkedCar,
+                    favorites = if (on) app.savedPlaces.getFavorites() else emptyList()
+                )
+            }
+        },
+        SahlDesignComponents.createToggleRow(
+            context = this,
+            pal = pal,
+            iconRes = R.drawable.ic_sahl_map_engine,
+            label = getString(R.string.map_engine_satellite),
+            subtitle = null,
+            checked = app.prefs.mapBaseEngine == MapsPrefs.MapBaseEngine.SATELLITE_HYBRID
+        ) { on ->
+            app.prefs.mapBaseEngine = if (on) {
+                MapsPrefs.MapBaseEngine.SATELLITE_HYBRID
+            } else {
+                MapsPrefs.MapBaseEngine.OPEN_FREE_MAP
+            }
+            applyMapStyle(force = true)
         }
     )
     contentCol.addView(
@@ -219,6 +271,30 @@ internal fun MainActivity.showMapLayersSheet() {
         ) { on ->
             app.prefs.avoidHighways = on
             chipPreviewAvoidHighways.isChecked = on
+            app.navEngine.recalculatePreviewIfActive()
+        },
+        SahlDesignComponents.createToggleRow(
+            context = this,
+            pal = pal,
+            iconRes = R.drawable.ic_sahl_ferry,
+            label = getString(R.string.avoid_ferries),
+            subtitle = null,
+            checked = app.prefs.avoidFerries
+        ) { on ->
+            app.prefs.avoidFerries = on
+            syncPreviewAvoidChips()
+            app.navEngine.recalculatePreviewIfActive()
+        },
+        SahlDesignComponents.createToggleRow(
+            context = this,
+            pal = pal,
+            iconRes = R.drawable.ic_roadwork,
+            label = getString(R.string.avoid_unpaved),
+            subtitle = null,
+            checked = app.prefs.avoidUnpaved
+        ) { on ->
+            app.prefs.avoidUnpaved = on
+            syncPreviewAvoidChips()
             app.navEngine.recalculatePreviewIfActive()
         }
     )

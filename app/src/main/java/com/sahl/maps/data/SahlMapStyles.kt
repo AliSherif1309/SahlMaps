@@ -247,6 +247,8 @@ object SahlMapStyles {
 
     private const val OPENFREEMAP_TILES = "https://tiles.openfreemap.org/planet"
     private const val OPENFREEMAP_GLYPHS = "https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf"
+    private const val ESRI_WORLD_IMAGERY_TILES =
+        "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}"
     private const val TOMTOM_STYLE_V2_VERSION = "22.2.1-9"
     private const val TOMTOM_STYLE_V1_VERSION = "20.3.4-6"
 
@@ -285,12 +287,15 @@ object SahlMapStyles {
     fun resolveMapBaseEngine(
         requested: MapsPrefs.MapBaseEngine,
         tomtomApiKey: String
-    ): MapsPrefs.MapBaseEngine =
-        if (requested == MapsPrefs.MapBaseEngine.TOMTOM_MAPS && tomtomApiKey.isNotBlank()) {
+    ): MapsPrefs.MapBaseEngine = when (requested) {
+        MapsPrefs.MapBaseEngine.SATELLITE_HYBRID -> MapsPrefs.MapBaseEngine.SATELLITE_HYBRID
+        MapsPrefs.MapBaseEngine.TOMTOM_MAPS -> if (tomtomApiKey.isNotBlank()) {
             MapsPrefs.MapBaseEngine.TOMTOM_MAPS
         } else {
             MapsPrefs.MapBaseEngine.OPEN_FREE_MAP
         }
+        MapsPrefs.MapBaseEngine.OPEN_FREE_MAP -> MapsPrefs.MapBaseEngine.OPEN_FREE_MAP
+    }
 
     /**
      * Builds TomTom Map Display API Merged Vector Style URL.
@@ -345,6 +350,18 @@ object SahlMapStyles {
     ): List<ResolvedStyleSource> {
         val resolved = resolveTheme(theme, systemDarkMode)
         val isDark = resolved == MapTheme.DOHA_DUSK
+        val resolvedEngine = resolveMapBaseEngine(mapBaseEngine, tomtomApiKey)
+        if (resolvedEngine == MapsPrefs.MapBaseEngine.SATELLITE_HYBRID) {
+            return listOf(
+                ResolvedStyleSource.InlineJson(
+                    buildSatelliteHybridStyleJson(
+                        showTraffic = showTraffic,
+                        tomtomApiKey = tomtomApiKey,
+                        labelLanguage = labelLanguage
+                    )
+                )
+            )
+        }
         val openFreeMapJson = buildStyleJson(
             theme = theme,
             showTraffic = showTraffic,
@@ -355,7 +372,7 @@ object SahlMapStyles {
             mapBaseEngine = MapsPrefs.MapBaseEngine.OPEN_FREE_MAP,
             darkContrast = darkContrast
         )
-        if (resolveMapBaseEngine(mapBaseEngine, tomtomApiKey) != MapsPrefs.MapBaseEngine.TOMTOM_MAPS) {
+        if (resolvedEngine != MapsPrefs.MapBaseEngine.TOMTOM_MAPS) {
             return listOf(ResolvedStyleSource.InlineJson(openFreeMapJson))
         }
         return listOf(
@@ -721,6 +738,248 @@ object SahlMapStyles {
         }
     }
 
+    private fun buildLabelExpression(labelLanguage: MapsPrefs.LabelLanguage): JSONArray {
+        val preferArabic = when (labelLanguage) {
+            MapsPrefs.LabelLanguage.ARABIC -> true
+            MapsPrefs.LabelLanguage.ENGLISH -> false
+            MapsPrefs.LabelLanguage.BILINGUAL -> false
+            MapsPrefs.LabelLanguage.AUTO -> Locale.getDefault().language.equals("ar", ignoreCase = true)
+        }
+        val primaryNameField = if (preferArabic) "name:ar" else "name:en"
+        return if (labelLanguage == MapsPrefs.LabelLanguage.BILINGUAL) {
+            val arExpr = JSONArray().put("coalesce").put(JSONArray().put("get").put("name:ar")).put("")
+            val enExpr = JSONArray().put("coalesce")
+                .put(JSONArray().put("get").put("name:en"))
+                .put(JSONArray().put("get").put("name:latin"))
+                .put("")
+            val fallback = JSONArray().put("coalesce").put(JSONArray().put("get").put("name")).put("")
+            JSONArray()
+                .put("case")
+                .put(
+                    JSONArray().put("all")
+                        .put(JSONArray().put("!=").put(arExpr).put(""))
+                        .put(JSONArray().put("!=").put(enExpr).put(""))
+                        .put(JSONArray().put("!=").put(arExpr).put(enExpr))
+                )
+                .put(JSONArray().put("concat").put(arExpr).put("\n").put(enExpr))
+                .put(JSONArray().put("!=").put(arExpr).put(""))
+                .put(arExpr)
+                .put(JSONArray().put("!=").put(enExpr).put(""))
+                .put(enExpr)
+                .put(fallback)
+        } else {
+            JSONArray()
+                .put("coalesce")
+                .put(JSONArray().put("get").put(primaryNameField))
+                .put(JSONArray().put("get").put("name:latin"))
+                .put(JSONArray().put("get").put("name"))
+        }
+    }
+
+    /**
+     * Builds the Satellite / Hybrid MapLibre style JSON using Esri World Imagery raster tiles
+     * with OpenFreeMap vector road outlines, highway shields, bilingual/Arabic/English labels
+     * (high-contrast dark halos), and optional TomTom live traffic overlay.
+     */
+    fun buildSatelliteHybridStyleJson(
+        showTraffic: Boolean,
+        tomtomApiKey: String,
+        labelLanguage: MapsPrefs.LabelLanguage = MapsPrefs.LabelLanguage.AUTO
+    ): String {
+        val labelExpr = buildLabelExpression(labelLanguage)
+        val sources = JSONObject().apply {
+            put("esri-satellite", JSONObject().apply {
+                put("type", "raster")
+                put("tiles", JSONArray().put(ESRI_WORLD_IMAGERY_TILES))
+                put("tileSize", 256)
+                put("minzoom", 0)
+                put("maxzoom", 19)
+            })
+            put("openmaptiles", JSONObject().apply {
+                put("type", "vector")
+                put("url", OPENFREEMAP_TILES)
+            })
+            if (tomtomApiKey.isNotBlank()) {
+                put("tomtom-traffic", JSONObject().apply {
+                    put("type", "raster")
+                    put("tiles", JSONArray().put(trafficTileUrl(tomtomApiKey)))
+                    put("tileSize", 256)
+                    put("minzoom", 6)
+                    put("maxzoom", 20)
+                })
+            }
+        }
+        val layers = JSONArray().apply {
+            put(JSONObject().apply {
+                put("id", "background")
+                put("type", "background")
+                put("paint", JSONObject().put("background-color", "#0B1210"))
+            })
+            put(JSONObject().apply {
+                put("id", "satellite-imagery")
+                put("type", "raster")
+                put("source", "esri-satellite")
+            })
+            put(JSONObject().apply {
+                put("id", "road-minor")
+                put("type", "line")
+                put("source", "openmaptiles")
+                put("source-layer", "transportation")
+                put("minzoom", 13)
+                put("filter", JSONArray().put("in").put("class").put("minor").put("tertiary"))
+                put("layout", JSONObject().put("line-cap", "round").put("line-join", "round"))
+                put("paint", JSONObject().apply {
+                    put("line-color", "#FFFFFF")
+                    put("line-opacity", 0.34)
+                    put("line-width", expZoomWidth(1.4, 13 to 0.9, 16 to 2.2, 19 to 5.0))
+                })
+            })
+            put(JSONObject().apply {
+                put("id", "road-secondary")
+                put("type", "line")
+                put("source", "openmaptiles")
+                put("source-layer", "transportation")
+                put("minzoom", 10)
+                put("filter", JSONArray().put("==").put("class").put("secondary"))
+                put("layout", JSONObject().put("line-cap", "round").put("line-join", "round"))
+                put("paint", JSONObject().apply {
+                    put("line-color", "#F4F6F5")
+                    put("line-opacity", 0.48)
+                    put("line-width", expZoomWidth(1.4, 10 to 0.9, 14 to 2.6, 18 to 6.5))
+                })
+            })
+            put(JSONObject().apply {
+                put("id", "road-primary")
+                put("type", "line")
+                put("source", "openmaptiles")
+                put("source-layer", "transportation")
+                put("minzoom", 8)
+                put("filter", JSONArray().put("==").put("class").put("primary"))
+                put("layout", JSONObject().put("line-cap", "round").put("line-join", "round"))
+                put("paint", JSONObject().apply {
+                    put("line-color", "#FFF6DC")
+                    put("line-opacity", 0.56)
+                    put("line-width", expZoomWidth(1.4, 8 to 0.8, 13 to 2.6, 18 to 7.5))
+                })
+            })
+            put(JSONObject().apply {
+                put("id", "road-highway")
+                put("type", "line")
+                put("source", "openmaptiles")
+                put("source-layer", "transportation")
+                put("filter", JSONArray().put("in").put("class").put("motorway").put("trunk"))
+                put("layout", JSONObject().put("line-cap", "round").put("line-join", "round"))
+                put("paint", JSONObject().apply {
+                    put("line-color", "#F5D68B")
+                    put("line-opacity", 0.65)
+                    put("line-width", expZoomWidth(1.4, 6 to 0.9, 12 to 2.8, 18 to 8.5))
+                })
+            })
+            if (tomtomApiKey.isNotBlank()) {
+                put(JSONObject().apply {
+                    put("id", "tomtom-traffic-layer")
+                    put("type", "raster")
+                    put("source", "tomtom-traffic")
+                    put("layout", JSONObject().put("visibility", if (showTraffic) "visible" else "none"))
+                    put("paint", JSONObject().put("raster-opacity", 0.86))
+                })
+            }
+            put(JSONObject().apply {
+                put("id", "highway-shields")
+                put("type", "symbol")
+                put("source", "openmaptiles")
+                put("source-layer", "transportation_name")
+                put("minzoom", 11)
+                put("filter", JSONArray()
+                    .put("all")
+                    .put(JSONArray().put("match")
+                        .put(JSONArray().put("get").put("class"))
+                        .put(JSONArray().put("motorway").put("trunk").put("primary"))
+                        .put(true)
+                        .put(false))
+                    .put(JSONArray().put("has").put("ref"))
+                    .put(JSONArray().put("<=")
+                        .put(JSONArray().put("length").put(JSONArray().put("to-string").put(JSONArray().put("get").put("ref"))))
+                        .put(8)))
+                put("layout", JSONObject().apply {
+                    put("symbol-placement", "line")
+                    put("symbol-spacing", 460)
+                    put("text-field", JSONArray().put("get").put("ref"))
+                    put("text-font", JSONArray().put("Noto Sans Bold"))
+                    put("text-size", expZoomWidth(1.2, 11 to 10.5, 16 to 12.5))
+                    put("text-rotation-alignment", "viewport")
+                    put("text-pitch-alignment", "viewport")
+                    put("text-padding", 10)
+                })
+                put("paint", JSONObject().apply {
+                    put("text-color", "#F5D68B")
+                    put("text-halo-color", "#060D0B")
+                    put("text-halo-width", 2.8)
+                    put("text-halo-blur", 0.2)
+                })
+            })
+            put(JSONObject().apply {
+                put("id", "road-labels")
+                put("type", "symbol")
+                put("source", "openmaptiles")
+                put("source-layer", "transportation_name")
+                put("minzoom", 12)
+                put("layout", JSONObject().apply {
+                    put("symbol-placement", "line")
+                    put("symbol-spacing", 400)
+                    put("symbol-sort-key", JSONArray()
+                        .put("match")
+                        .put(JSONArray().put("get").put("class"))
+                        .put("motorway").put(1)
+                        .put("trunk").put(2)
+                        .put("primary").put(3)
+                        .put("secondary").put(4)
+                        .put("tertiary").put(5)
+                        .put("minor").put(7)
+                        .put("service").put(9)
+                        .put(10))
+                    put("text-field", labelExpr)
+                    put("text-font", JSONArray().put("Noto Sans Bold"))
+                    put("text-size", expZoomWidth(1.2, 12 to 11.5, 16 to 13.5))
+                    put("text-padding", 6)
+                    put("text-max-angle", 30)
+                })
+                put("paint", JSONObject().apply {
+                    put("text-color", "#FFFFFF")
+                    put("text-halo-color", "#060D0B")
+                    put("text-halo-width", 2.4)
+                    put("text-halo-blur", 0.35)
+                })
+            })
+            put(JSONObject().apply {
+                put("id", "place-labels")
+                put("type", "symbol")
+                put("source", "openmaptiles")
+                put("source-layer", "place")
+                put("layout", JSONObject().apply {
+                    put("text-field", labelExpr)
+                    put("text-font", JSONArray().put("Noto Sans Bold"))
+                    put("text-size", expZoomWidth(1.2, 8 to 12.0, 14 to 15.0))
+                    put("symbol-sort-key", JSONArray().put("coalesce").put(JSONArray().put("get").put("rank")).put(10))
+                    put("text-padding", 4)
+                })
+                put("paint", JSONObject().apply {
+                    put("text-color", "#F7D674")
+                    put("text-halo-color", "#060D0B")
+                    put("text-halo-width", 2.6)
+                    put("text-halo-blur", 0.45)
+                })
+            })
+        }
+        return JSONObject().apply {
+            put("version", 8)
+            put("name", "Sahl Satellite Hybrid")
+            put("glyphs", OPENFREEMAP_GLYPHS)
+            put("sources", sources)
+            put("layers", layers)
+        }.toString()
+    }
+
     fun buildStyleJson(
         theme: MapTheme,
         showTraffic: Boolean,
@@ -733,7 +992,15 @@ object SahlMapStyles {
     ): String {
         val resolved = resolveTheme(theme, systemDarkMode)
         val isDark = resolved == MapTheme.DOHA_DUSK
-        if (resolveMapBaseEngine(mapBaseEngine, tomtomApiKey) == MapsPrefs.MapBaseEngine.TOMTOM_MAPS) {
+        val resolvedEngine = resolveMapBaseEngine(mapBaseEngine, tomtomApiKey)
+        if (resolvedEngine == MapsPrefs.MapBaseEngine.SATELLITE_HYBRID) {
+            return buildSatelliteHybridStyleJson(
+                showTraffic = showTraffic,
+                tomtomApiKey = tomtomApiKey,
+                labelLanguage = labelLanguage
+            )
+        }
+        if (resolvedEngine == MapsPrefs.MapBaseEngine.TOMTOM_MAPS) {
             return buildTomTomStyleJson(
                 isDark = isDark,
                 showTraffic = showTraffic,

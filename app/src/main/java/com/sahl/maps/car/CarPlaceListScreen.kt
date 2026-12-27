@@ -132,14 +132,20 @@ class CarPlaceListScreen(
                 .takeIf { it.isFinite() && it >= 0.0 } ?: 0.0
             val dist = CarNavModelMapper.toCarDistance(distM.toInt())
 
-            val line1 = SpannableStringBuilder(" ")
-            line1.setSpan(DistanceSpan.create(dist), 0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-            val statusLabel = formatOpenStatus(place, now)
-            if (statusLabel != null) {
-                line1.append(" \u00b7 ").append(statusLabel)
-            } else if (!place.customName.isNullOrBlank()) {
-                val catLabel = carContext.getString(com.sahl.maps.ui.placeCategoryLabelRes(place.savedCategory))
-                line1.append(" \u00b7 ").append(catLabel)
+            val detourLine = if (asWaypointStop) CarPlaceRowFormatter.formatDetourMetaLine(carContext, place) else null
+            val line1: CharSequence = if (detourLine != null) {
+                detourLine
+            } else {
+                SpannableStringBuilder(" ").apply {
+                    setSpan(DistanceSpan.create(dist), 0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                    val statusLabel = formatOpenStatus(place, now)
+                    if (statusLabel != null) {
+                        append(" \u00b7 ").append(statusLabel)
+                    } else if (!place.customName.isNullOrBlank()) {
+                        val catLabel = carContext.getString(com.sahl.maps.ui.placeCategoryLabelRes(place.savedCategory))
+                        append(" \u00b7 ").append(catLabel)
+                    }
+                }
             }
 
             val line2 = CarPlaceRowFormatter.cleanAddressForCar(place.address, safeTitle)
@@ -189,9 +195,10 @@ class CarPlaceListScreen(
 
         validPlaces.take(maxItems).forEach { place ->
             val safeTitle = CarPlaceRowFormatter.cleanTitle(place) ?: return@forEach
+            val detourLine = if (asWaypointStop) CarPlaceRowFormatter.formatDetourMetaLine(carContext, place) else null
             val distText = CarPlaceRowFormatter.formatDistanceText(carContext, origin, place)
             val statusLabel = formatOpenStatus(place, now)
-            val line1 = CarPlaceRowFormatter.joinMetaLine(distText, statusLabel)
+            val line1 = detourLine ?: CarPlaceRowFormatter.joinMetaLine(distText, statusLabel)
             val line2 = CarPlaceRowFormatter.cleanAddressForCar(place.address, safeTitle)
             val iconSpec = CarPlaceRowFormatter.resolveIconSpec(
                 place,

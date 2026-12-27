@@ -46,7 +46,7 @@ class SahlCarSession(private val isCluster: Boolean = false) : Session() {
         val app = carContext.applicationContext as SahlMapsApp
         // Guard against Session.onCreateScreen re-entry leaking previous renderer/observers
         mapRenderer?.release()
-        val renderer = CarMapSurfaceRenderer(carContext, app)
+        val renderer = CarMapSurfaceRenderer(carContext, app, isCluster = isCluster)
         mapRenderer = renderer
 
         val nm = carContext.getCarService(NavigationManager::class.java)
@@ -282,16 +282,48 @@ class SahlCarSession(private val isCluster: Boolean = false) : Session() {
         )
         val tripBuilder = Trip.Builder()
             .setLoading(st.isRerouting)
-        st.waypoints.forEach { wp ->
+        val finalEstimate = CarNavModelMapper.buildDestinationEstimate(st)
+        val finalRemDistM = st.remainingDistanceMeters.coerceAtLeast(0)
+        val finalRemSec = st.remainingTimeSeconds.coerceAtLeast(0).toLong()
+        val nowMs = System.currentTimeMillis()
+        val tz = java.util.TimeZone.getDefault()
+
+        val traversedM = (route.lengthMeters - finalRemDistM).coerceIn(0, route.lengthMeters.coerceAtLeast(0))
+        val traversedS = (route.travelTimeSeconds - finalRemSec.toInt()).coerceIn(0, route.travelTimeSeconds.coerceAtLeast(0))
+        var lastWpDistM = 0
+        var lastWpEtaSec = 0L
+
+        st.waypoints.forEachIndexed { i, wp ->
             val wpDest = Destination.Builder()
                 .setName(wp.name.ifBlank { carContext.getString(com.sahl.maps.R.string.car_navigate_title) })
                 .build()
-            val wpDistMeters = com.sahl.maps.nav.GeoMath.distanceMeters(st.displayLocation, wp.point)
-                .takeIf { it.isFinite() && it >= 0.0 }?.toInt() ?: 0
-            val wpSpeedMps = (st.speedKmh / 3.6).coerceIn(8.0, 34.0)
-            val wpEtaSec = (wpDistMeters / wpSpeedMps).toLong().coerceAtLeast(5L)
-            val wpEtaMs = System.currentTimeMillis() + wpEtaSec * 1000L
-            val tz = java.util.TimeZone.getDefault()
+
+            val (rawWpDistM, rawWpEtaSec) = if (route.legs.size > i) {
+                var cumLegDist = 0
+                var cumLegSec = 0L
+                for (legIdx in 0..i) {
+                    cumLegDist += route.legs[legIdx].distanceMeters.coerceAtLeast(0)
+                    cumLegSec += route.legs[legIdx].durationSeconds.coerceAtLeast(0).toLong()
+                }
+                val remLegDist = (cumLegDist - traversedM).coerceAtLeast(0)
+                val remLegSec = (cumLegSec - traversedS).coerceAtLeast(0L)
+                remLegDist to remLegSec
+            } else {
+                // Fallback only when route.legs is empty (e.g. test mock without legs)
+                val straightDistM = com.sahl.maps.nav.GeoMath.distanceMeters(st.displayLocation, wp.point)
+                    .takeIf { it.isFinite() && it >= 0.0 }?.toInt() ?: 0
+                val wpSpeedMps = (st.speedKmh / 3.6).coerceIn(8.0, 34.0)
+                val straightEtaSec = (straightDistM / wpSpeedMps).toLong().coerceAtLeast(5L)
+                straightDistM to straightEtaSec
+            }
+
+            // Guarantee monotonic non-decreasing order bounded by final destination
+            val wpDistMeters = rawWpDistM.coerceIn(lastWpDistM, finalRemDistM)
+            val wpEtaSec = rawWpEtaSec.coerceIn(lastWpEtaSec, finalRemSec)
+            lastWpDistM = wpDistMeters
+            lastWpEtaSec = wpEtaSec
+
+            val wpEtaMs = nowMs + wpEtaSec * 1000L
             val wpArrival = androidx.car.app.model.DateTimeWithZone.create(
                 wpEtaMs,
                 tz.getOffset(wpEtaMs) / 1000,
@@ -305,7 +337,7 @@ class SahlCarSession(private val isCluster: Boolean = false) : Session() {
                 .build()
             tripBuilder.addDestination(wpDest, wpEstimate)
         }
-        tripBuilder.addDestination(dest, CarNavModelMapper.buildDestinationEstimate(st))
+        tripBuilder.addDestination(dest, finalEstimate)
 
         if (!st.isRerouting) {
             tripBuilder.addStep(step, CarNavModelMapper.buildStepEstimate(st))

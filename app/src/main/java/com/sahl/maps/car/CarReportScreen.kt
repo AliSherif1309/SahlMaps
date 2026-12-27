@@ -26,7 +26,7 @@ class CarReportScreen(
 
     private sealed class ReportTile(val labelRes: Int, val iconRes: Int) {
         class Hazard(val kind: HazardKind, labelRes: Int, iconRes: Int) : ReportTile(labelRes, iconRes)
-        object AddCamera : ReportTile(R.string.car_add_camera_action, R.drawable.ic_speed_camera)
+        object SpeedBump : ReportTile(R.string.car_report_speed_bump, R.drawable.ic_speed_bump)
     }
 
     override fun onGetTemplate(): Template {
@@ -37,7 +37,7 @@ class CarReportScreen(
 
         val listBuilder = ItemList.Builder()
         val tiles = listOf(
-            ReportTile.AddCamera,
+            ReportTile.SpeedBump,
             ReportTile.Hazard(HazardKind.ACCIDENT, R.string.hazard_accident, R.drawable.ic_warning),
             ReportTile.Hazard(HazardKind.TRAFFIC_JAM, R.string.hazard_jam, R.drawable.ic_traffic),
             ReportTile.Hazard(HazardKind.POLICE, R.string.hazard_police, R.drawable.ic_police),
@@ -52,8 +52,13 @@ class CarReportScreen(
                     .setImage(CarIconCache.get(carContext, tile.iconRes))
                     .setOnClickListener {
                         when (tile) {
-                            ReportTile.AddCamera -> {
-                                screenManager.push(CarCameraPinScreen(carContext, app))
+                            ReportTile.SpeedBump -> {
+                                val pt = app.navEngine.state.value.displayLocation
+                                val added = app.savedBumps.addBump(pt)
+                                if (added != null) {
+                                    CarToast.makeText(carContext, R.string.speed_bump_saved, CarToast.LENGTH_SHORT).show()
+                                }
+                                screenManager.pop()
                             }
                             is ReportTile.Hazard -> {
                                 app.navEngine.reportHazard(tile.kind)
@@ -67,19 +72,6 @@ class CarReportScreen(
         }
 
         val actionStrip = ActionStrip.Builder()
-            .addAction(
-                Action.Builder()
-                    .setIcon(CarIconCache.get(carContext, R.drawable.ic_speed_bump))
-                    .setOnClickListener {
-                        val pt = app.navEngine.state.value.displayLocation
-                        val added = app.savedBumps.addBump(pt)
-                        if (added != null) {
-                            CarToast.makeText(carContext, R.string.speed_bump_saved, CarToast.LENGTH_SHORT).show()
-                        }
-                        screenManager.pop()
-                    }
-                    .build()
-            )
             .addAction(
                 Action.Builder()
                     .setTitle(carContext.getString(R.string.car_add_camera_action))

@@ -135,42 +135,73 @@ class SavedPlacesSearchIndex(context: Context) :
 
         val safeLimit = limit.coerceIn(1, 200)
         val db = readableDatabase
+        val out = ArrayList<String>()
         if (hasFts5(db)) {
             val ftsMatch = buildFtsMatchQuery(tokens)
             val ftsResults = runCatching {
-                val out = ArrayList<String>()
+                val hits = ArrayList<String>()
                 db.rawQuery(
                     "SELECT doc_key FROM $TABLE_FTS WHERE $TABLE_FTS MATCH ? ORDER BY rank LIMIT ?",
                     arrayOf(ftsMatch, safeLimit.toString())
                 ).use { cursor ->
                     while (cursor.moveToNext()) {
-                        out.add(cursor.getString(0))
+                        hits.add(cursor.getString(0))
                     }
                 }
-                out
+                hits
             }.getOrNull()
-            if (ftsResults != null) return ftsResults
-        }
+            if (ftsResults != null) {
+                out.addAll(ftsResults)
+            }
+        } else {
+            // Fallback LIKE search when FTS5 module is unavailable
+            val whereClauses = tokens.joinToString(" AND ") {
+                "(name LIKE ? OR custom_name LIKE ? OR address LIKE ? OR note LIKE ? OR favorite_category LIKE ?)"
+            }
+            val args = ArrayList<String>(tokens.size * 5 + 1)
+            for (token in tokens) {
+                val like = "%$token%"
+                repeat(5) { args.add(like) }
+            }
+            args.add(safeLimit.toString())
 
-        // Fallback LIKE search when FTS5 module is unavailable
-        val out = ArrayList<String>()
-        val whereClauses = tokens.joinToString(" AND ") {
-            "(name LIKE ? OR custom_name LIKE ? OR address LIKE ? OR note LIKE ? OR favorite_category LIKE ?)"
+            db.rawQuery(
+                "SELECT doc_key FROM $TABLE_META WHERE $whereClauses LIMIT ?",
+                args.toTypedArray()
+            ).use { cursor ->
+                while (cursor.moveToNext()) {
+                    out.add(cursor.getString(0))
+                }
+            }
         }
-        val args = ArrayList<String>(tokens.size * 5 + 1)
-        for (token in tokens) {
-            val like = "%$token%"
-            repeat(5) { args.add(like) }
-        }
-        args.add(safeLimit.toString())
+        if (out.size >= safeLimit) return out
 
+        // Typo-tolerant & Arabic<->English transliteration fallback when exact/prefix yields few hits
+        val existingKeys = out.toHashSet()
+        val fuzzyHits = ArrayList<Pair<String, Int>>()
         db.rawQuery(
-            "SELECT doc_key FROM $TABLE_META WHERE $whereClauses LIMIT ?",
-            args.toTypedArray()
+            "SELECT doc_key, name, custom_name, address, note, favorite_category FROM $TABLE_META",
+            null
         ).use { cursor ->
             while (cursor.moveToNext()) {
-                out.add(cursor.getString(0))
+                val docKey = cursor.getString(0)
+                if (docKey in existingKeys) continue
+                val best = maxOf(
+                    SearchCoordinateHelper.fuzzyScore(normQuery, cursor.getString(1)),
+                    SearchCoordinateHelper.fuzzyScore(normQuery, cursor.getString(2)),
+                    SearchCoordinateHelper.fuzzyScore(normQuery, cursor.getString(3)),
+                    SearchCoordinateHelper.fuzzyScore(normQuery, cursor.getString(4)),
+                    SearchCoordinateHelper.fuzzyScore(normQuery, cursor.getString(5))
+                )
+                if (best >= MIN_FUZZY_SCORE) {
+                    fuzzyHits.add(docKey to best)
+                }
             }
+        }
+        if (fuzzyHits.isNotEmpty()) {
+            fuzzyHits.sortedByDescending { it.second }
+                .take(safeLimit - out.size)
+                .forEach { out.add(it.first) }
         }
         return out
     }
@@ -180,6 +211,7 @@ class SavedPlacesSearchIndex(context: Context) :
         private const val DB_VERSION = 1
         private const val TABLE_META = "saved_places_meta"
         private const val TABLE_FTS = "saved_places_fts"
+        private const val MIN_FUZZY_SCORE = 54
 
         internal fun sanitizeToken(token: String): String =
             token.filter { it.isLetterOrDigit() || it == '_' }

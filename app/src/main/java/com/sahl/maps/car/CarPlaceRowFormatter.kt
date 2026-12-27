@@ -113,6 +113,22 @@ internal object CarPlaceRowFormatter {
         return Formatters.formatDistance(context, meters)
     }
 
+    /**
+     * Formats along-route stop detour summary (e.g. "+2 min · 8.4 km ahead" or "On route · 3.1 km ahead")
+     * when [PlaceResult.alongRouteMeters] is populated.
+     */
+    fun formatDetourMetaLine(context: Context, place: PlaceResult): String? {
+        val aheadM = place.alongRouteMeters ?: return null
+        val aheadText = Formatters.formatDistance(context, aheadM.coerceAtLeast(0))
+        val detourSec = place.detourSeconds
+        return if (detourSec != null && detourSec >= 60) {
+            val detourMin = (detourSec / 60).coerceAtLeast(1)
+            context.getString(R.string.stop_detour_fmt, detourMin, aheadText)
+        } else {
+            context.getString(R.string.stop_on_route_fmt, aheadText)
+        }
+    }
+
     fun joinMetaLine(first: String?, second: String?): String {
         val a = first?.trim().orEmpty()
         val b = second?.trim().orEmpty()

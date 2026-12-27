@@ -14,6 +14,8 @@ import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import androidx.core.content.ContextCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.lifecycleScope
 import com.aly.typography.ArabicDialogBuilder
 import com.aly.typography.ArabicFonts
@@ -51,6 +53,22 @@ internal fun MainActivity.showOfflineMapsSheet() {
         .build()
 
     val root = createSheetRoot(this, pal)
+    val basePadLeft = root.paddingLeft
+    val basePadTop = root.paddingTop
+    val basePadRight = root.paddingRight
+    val basePadBottom = root.paddingBottom
+    ViewCompat.setOnApplyWindowInsetsListener(root) { v, insets ->
+        val bars = insets.getInsets(
+            WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
+        )
+        v.setPadding(
+            basePadLeft + bars.left,
+            basePadTop,
+            basePadRight + bars.right,
+            basePadBottom + bars.bottom
+        )
+        insets
+    }
     root.addView(
         SahlDesignComponents.createSheetHeader(
             context = this,
@@ -265,10 +283,10 @@ internal fun MainActivity.showOfflineMapsSheet() {
     }
 
     cancelBtn.setOnClickListener {
-        val handle = activeOfflineDownload ?: return@setOnClickListener
+        val handle = activeOfflineDownload
         activeOfflineDownload = null
         cancelBtn.isEnabled = false
-        handle.cancel {
+        val onDone = {
             runOnUiThread {
                 if (isFinishing || isDestroyed) return@runOnUiThread
                 progressBar.visibility = View.GONE
@@ -279,6 +297,11 @@ internal fun MainActivity.showOfflineMapsSheet() {
                 statusView.text = getString(R.string.offline_cancelled)
                 refreshRegions()
             }
+        }
+        if (handle != null) {
+            handle.cancel(onDone)
+        } else {
+            OfflineRegionManager.cancelActiveDownload(onDone)
         }
     }
 
@@ -417,6 +440,44 @@ internal fun MainActivity.showOfflineMapsSheet() {
     root.addView(ScrollView(this).apply {
         addView(listContainer)
     }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(this, 240f)))
+
+    val downloadJob = lifecycleScope.launch {
+        OfflineRegionManager.activeDownload.collect { progress ->
+            if (isFinishing || isDestroyed) return@collect
+            if (progress == null) return@collect
+            if (!progress.isComplete && progress.errorMessage == null) {
+                setDownloadButtonsEnabled(false)
+                val pct = if (progress.requiredTiles > 0) {
+                    ((progress.completedTiles * 100L) / progress.requiredTiles).toInt().coerceIn(0, 100)
+                } else 0
+                progressBar.visibility = View.VISIBLE
+                progressBar.progress = pct
+                cancelBtn.visibility = View.VISIBLE
+                statusView.visibility = View.VISIBLE
+                statusView.text = if (progress.regionName.isNotBlank()) {
+                    "${progress.regionName} · $pct%"
+                } else {
+                    getString(R.string.offline_downloading_mb_fmt, pct, 0.0)
+                }
+            } else if (progress.isComplete) {
+                progressBar.visibility = View.GONE
+                cancelBtn.visibility = View.GONE
+                setDownloadButtonsEnabled(true)
+                statusView.visibility = View.VISIBLE
+                statusView.text = getString(R.string.offline_saved_fmt, progress.regionName)
+                refreshRegions()
+            } else if (progress.errorMessage != null) {
+                progressBar.visibility = View.GONE
+                cancelBtn.visibility = View.GONE
+                setDownloadButtonsEnabled(true)
+                statusView.visibility = View.VISIBLE
+                statusView.text = progress.errorMessage
+            }
+        }
+    }
+    sheet.setOnDismissListener {
+        downloadJob.cancel()
+    }
 
     ArabicFonts.watchRoot(root)
     sheet.setContentView(root)
