@@ -55,7 +55,8 @@ import java.util.Locale
  */
 class CarMapSurfaceRenderer(
     private val carContext: CarContext,
-    private val app: SahlMapsApp
+    private val app: SahlMapsApp,
+    private val isCluster: Boolean = false
 ) : SurfaceCallback {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -72,8 +73,13 @@ class CarMapSurfaceRenderer(
     private var lastMode: NavMode = NavMode.EXPLORE
     private var lastCameraRouteId: Long? = null
     private var isOverviewMode: Boolean = false
+    internal val isOverviewModeActive: Boolean get() = isOverviewMode
     private var isPanMode: Boolean = false
+    private var isInternalCameraMove: Boolean = false
     private var hostVisible: Boolean = true
+    private var destinationPulseAnimator: android.animation.ValueAnimator? = null
+    private var destinationPulsePhase: Float = 0f
+    private var destinationPulseActive: Boolean = false
     private val followController = FreeDriveCameraPolicy.FollowController()
     private var lastFramedPreviewRouteId: Long = -1L
     private var activeStyleChain: List<SahlMapStyles.ResolvedStyleSource> = emptyList()
@@ -138,7 +144,12 @@ class CarMapSurfaceRenderer(
                     .bearing(frame.cameraBearing.toDouble())
                     .tilt(frame.cameraPitch)
                     .build()
-                mlMap.moveCamera(CameraUpdateFactory.newCameraPosition(pos))
+                isInternalCameraMove = true
+                try {
+                    mlMap.moveCamera(CameraUpdateFactory.newCameraPosition(pos))
+                } finally {
+                    isInternalCameraMove = false
+                }
             }
         }
     }
@@ -214,21 +225,27 @@ class CarMapSurfaceRenderer(
             )
         )
 
-        val hud = CarSpeedHudView(pCtx)
-        val hudLp = FrameLayout.LayoutParams(
-            ViewGroup.LayoutParams.WRAP_CONTENT,
-            ViewGroup.LayoutParams.WRAP_CONTENT,
-            Gravity.BOTTOM or Gravity.RIGHT
-        )
-        container.addView(hud, hudLp)
+        var hud: CarSpeedHudView? = null
+        var trafficBar: CarRouteTrafficBarView? = null
+        if (!isCluster) {
+            val hView = CarSpeedHudView(pCtx)
+            val hudLp = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.BOTTOM or Gravity.RIGHT
+            )
+            container.addView(hView, hudLp)
+            hud = hView
 
-        val trafficBar = CarRouteTrafficBarView(pCtx)
-        val trafficBarLp = FrameLayout.LayoutParams(
-            ViewGroup.LayoutParams.WRAP_CONTENT,
-            ViewGroup.LayoutParams.WRAP_CONTENT,
-            Gravity.BOTTOM or Gravity.LEFT
-        )
-        container.addView(trafficBar, trafficBarLp)
+            val tView = CarRouteTrafficBarView(pCtx)
+            val trafficBarLp = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.BOTTOM or Gravity.LEFT
+            )
+            container.addView(tView, trafficBarLp)
+            trafficBar = tView
+        }
         container.addOnLayoutChangeListener { _, l, t, r, b, oldL, oldT, oldR, oldB ->
             if ((r - l) != (oldR - oldL) || (b - t) != (oldB - oldT)) {
                 updateCarHorizonHazeSize(b - t)
@@ -256,17 +273,17 @@ class CarMapSurfaceRenderer(
         val curState = app.navEngine.state.value
         val useDark = useDarkEmeraldOnCar()
         hazeIsDark = useDark
-        haze.background = HorizonHazePolicy.createDrawable(useDark, isCarSurface = true)
-        hud.setDarkTheme(useDark)
-        trafficBar.setDarkTheme(useDark)
-        hud.update(
+        haze.background = HorizonHazePolicy.createDrawable(useDark, isCarSurface = true, darkContrast = app.prefs.darkMapContrast)
+        hud?.setDarkTheme(useDark)
+        trafficBar?.setDarkTheme(useDark)
+        hud?.update(
             speedKmh = curState.speedKmh,
             speedLimitKmh = curState.currentSpeedLimitKmh,
             route = curState.route,
             traversedPointIndex = curState.traversedPointIndex,
             isNavigating = curState.mode == NavMode.NAVIGATING
         )
-        trafficBar.update(
+        trafficBar?.update(
             route = curState.route,
             traversedPointIndex = curState.traversedPointIndex,
             isNavigating = curState.mode == NavMode.NAVIGATING
@@ -287,9 +304,11 @@ class CarMapSurfaceRenderer(
             mlMap.addOnCameraMoveListener {
                 val camPos = mlMap.cameraPosition
                 updateCarHorizonHaze(camPos.tilt)
-                mlMap.getStyle { style ->
-                    if (style.isFullyLoaded) {
-                        MapRouteRenderer.updateVehicleCameraPerspective(style, camPos.bearing.toFloat(), camPos.tilt)
+                if (!isInternalCameraMove) {
+                    mlMap.getStyle { style ->
+                        if (style.isFullyLoaded) {
+                            MapRouteRenderer.updateVehicleCameraPerspective(style, camPos.bearing.toFloat(), camPos.tilt)
+                        }
                     }
                 }
             }
@@ -485,7 +504,23 @@ class CarMapSurfaceRenderer(
         followController.onManualPan(System.currentTimeMillis())
         val curZoom = mlMap.cameraPosition.zoom
         val delta = kotlin.math.ln(scaleFactor.toDouble()) / kotlin.math.ln(2.0)
-        mlMap.moveCamera(CameraUpdateFactory.zoomTo((curZoom + delta).coerceIn(3.0, 19.0)))
+        val newZoom = (curZoom + delta).coerceIn(3.0, 19.0)
+        if (focusX > 0f && focusY > 0f && focusX.isFinite() && focusY.isFinite()) {
+            val focalScreen = PointF(focusX, focusY)
+            val beforeGeo = runCatching { mlMap.projection.fromScreenLocation(focalScreen) }.getOrNull()
+            if (beforeGeo != null) {
+                mlMap.moveCamera(CameraUpdateFactory.zoomTo(newZoom))
+                val afterGeo = runCatching { mlMap.projection.fromScreenLocation(focalScreen) }.getOrNull()
+                val curTarget = mlMap.cameraPosition.target
+                if (afterGeo != null && curTarget != null) {
+                    val shiftedLat = (curTarget.latitude + (beforeGeo.latitude - afterGeo.latitude)).coerceIn(-85.0, 85.0)
+                    val shiftedLon = curTarget.longitude + (beforeGeo.longitude - afterGeo.longitude)
+                    mlMap.moveCamera(CameraUpdateFactory.newLatLng(LatLng(shiftedLat, shiftedLon)))
+                }
+                return
+            }
+        }
+        mlMap.moveCamera(CameraUpdateFactory.zoomTo(newZoom))
     }
 
     override fun onClick(x: Float, y: Float) {
@@ -579,6 +614,11 @@ class CarMapSurfaceRenderer(
             MapsPrefs.KEY_LABEL_LANG,
             MapsPrefs.KEY_ALWAYS_DARK_ON_CAR -> refreshStyle()
             MapsPrefs.KEY_DARK_MAP_CONTRAST -> {
+                horizonHazeView?.background = HorizonHazePolicy.createDrawable(
+                    hazeIsDark,
+                    isCarSurface = true,
+                    darkContrast = app.prefs.darkMapContrast
+                )
                 map?.getStyle { style ->
                     MapRouteRenderer.applyLiveMapPalette(
                         style = style,
@@ -629,6 +669,7 @@ class CarMapSurfaceRenderer(
      * chrome permanently dark, which used to force the Night map in broad daylight.
      */
     private fun useDarkEmeraldOnCar(): Boolean {
+        if (app.prefs.alwaysDarkOnCar) return true
         val st = app.navEngine.state.value
         return SahlMapStyles.resolveIsDarkSolar(
             mode = app.prefs.mapThemeMode,
@@ -652,10 +693,8 @@ class CarMapSurfaceRenderer(
     private fun effectiveShowTraffic(st: NavState): Boolean =
         st.showTraffic || (
             st.travelMode == com.sahl.maps.data.TravelMode.CAR &&
-                (
-                    (st.mode == NavMode.EXPLORE && CameraAlertEngine.isFreeDriveCoPilotSpeed(st.speedKmh)) ||
-                        ((st.mode == NavMode.PREVIEW || st.mode == NavMode.NAVIGATING) && lastEffectiveTraffic == true)
-                    )
+                st.mode == NavMode.EXPLORE &&
+                CameraAlertEngine.isFreeDriveCoPilotSpeed(st.speedKmh)
             )
 
     private var lastEffectiveTraffic: Boolean? = null
@@ -683,7 +722,7 @@ class CarMapSurfaceRenderer(
         activeStyleChainIsDark = useDark
         activeStyleLoadGen++
         hazeIsDark = useDark
-        horizonHazeView?.background = HorizonHazePolicy.createDrawable(useDark, isCarSurface = true)
+        horizonHazeView?.background = HorizonHazePolicy.createDrawable(useDark, isCarSurface = true, darkContrast = app.prefs.darkMapContrast)
         updateCarHorizonHaze(mlMap.cameraPosition.tilt)
         speedHudView?.setDarkTheme(useDark)
         trafficBarView?.setDarkTheme(useDark)
@@ -725,7 +764,7 @@ class CarMapSurfaceRenderer(
                     )
                 }
                 hazeIsDark = useDark
-                horizonHazeView?.background = HorizonHazePolicy.createDrawable(useDark, isCarSurface = true)
+                horizonHazeView?.background = HorizonHazePolicy.createDrawable(useDark, isCarSurface = true, darkContrast = app.prefs.darkMapContrast)
                 updateCarHorizonHaze(mlMap.cameraPosition.tilt)
                 val st = app.navEngine.state.value
                 val showAlts = st.mode == NavMode.PREVIEW || st.mode == NavMode.NAVIGATING
@@ -961,7 +1000,6 @@ class CarMapSurfaceRenderer(
                     emptyList()
                 }
             )
-            MapRouteRenderer.updateCameras(style, app.cameraStore.getAllCameras())
             MapRouteRenderer.updateSavedPins(
                 style,
                 app.savedPlaces.home,
@@ -997,6 +1035,9 @@ class CarMapSurfaceRenderer(
                 hintSegmentIndex = st.traversedPointIndex,
                 maneuver = st.currentStep?.maneuver
             )
+            val arrivingOrArrived = st.mode == NavMode.ARRIVED ||
+                (isNav && st.remainingDistanceMeters in 1..300)
+            updateDestinationPulseState(arrivingOrArrived, style)
         }
         if (isPreview && st.route != null && st.routeId != lastFramedPreviewRouteId) {
             lastFramedPreviewRouteId = st.routeId
@@ -1150,8 +1191,55 @@ class CarMapSurfaceRenderer(
         }
     }
 
+    private fun updateDestinationPulseState(active: Boolean, style: Style? = null) {
+        if (active == destinationPulseActive) {
+            if (style != null) {
+                MapRouteRenderer.updateDestinationPulse(style, active, destinationPulsePhase)
+            }
+            return
+        }
+        destinationPulseActive = active
+        if (!active) {
+            destinationPulseAnimator?.cancel()
+            destinationPulseAnimator = null
+            destinationPulsePhase = 0f
+            val targetStyle = style
+            if (targetStyle != null) {
+                MapRouteRenderer.updateDestinationPulse(targetStyle, active = false, phase01 = 0f)
+            } else {
+                map?.getStyle { s ->
+                    if (s.isFullyLoaded) MapRouteRenderer.updateDestinationPulse(s, active = false, phase01 = 0f)
+                }
+            }
+            return
+        }
+        destinationPulseAnimator?.cancel()
+        destinationPulseAnimator = android.animation.ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = 1_400L
+            repeatCount = android.animation.ValueAnimator.INFINITE
+            repeatMode = android.animation.ValueAnimator.RESTART
+            interpolator = android.view.animation.LinearInterpolator()
+            addUpdateListener { anim ->
+                val phase = anim.animatedValue as Float
+                destinationPulsePhase = phase
+                if (hostVisible) {
+                    map?.getStyle { s ->
+                        if (s.isFullyLoaded) {
+                            MapRouteRenderer.updateDestinationPulse(s, active = true, phase01 = phase)
+                        }
+                    }
+                }
+            }
+            start()
+        }
+    }
+
     private fun releaseSurface() {
         app.prefs.unregisterOnChangeListener(prefsChangeListener)
+        destinationPulseAnimator?.cancel()
+        destinationPulseAnimator = null
+        destinationPulseActive = false
+        destinationPulsePhase = 0f
         navFrameLoop.setHostActive(false)
         speedHudView?.setHostActive(false)
         mapView?.let { mv ->

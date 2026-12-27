@@ -1,5 +1,8 @@
 package com.sahl.maps.car
 
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
 import android.text.SpannableStringBuilder
 import android.text.Spanned
 import androidx.car.app.CarContext
@@ -11,17 +14,87 @@ import androidx.car.app.model.ItemList
 import androidx.car.app.model.ListTemplate
 import androidx.car.app.model.Row
 import androidx.car.app.model.Template
+import androidx.lifecycle.DefaultLifecycleObserver
+import androidx.lifecycle.LifecycleOwner
 import com.sahl.maps.R
 import com.sahl.maps.SahlMapsApp
 import com.sahl.maps.ui.Formatters
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.launch
 
 /**
  * Driving-safe upcoming turn-by-turn steps list for Android Auto.
+ * Stays live while driving with throttled template refreshes (~1500 ms).
  */
 class CarTurnsListScreen(
     carContext: CarContext,
     private val app: SahlMapsApp
 ) : Screen(carContext) {
+
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var collectScope: CoroutineScope? = null
+    private var lastSig: String = ""
+    private var lastInvalidateMs: Long = 0L
+    private var pendingInvalidateRunnable: Runnable? = null
+
+    init {
+        lifecycle.addObserver(object : DefaultLifecycleObserver {
+            override fun onStart(owner: LifecycleOwner) {
+                collectScope?.cancel()
+                val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+                collectScope = scope
+                scope.launch {
+                    app.navEngine.state.collectLatest { st ->
+                        val distBucket = st.distanceToNextStepMeters / 50
+                        val sig = "${st.routeId}|${st.currentStepIndex}|$distBucket|${st.mode}"
+                        if (sig == lastSig) return@collectLatest
+                        val now = SystemClock.elapsedRealtime()
+                        val elapsed = now - lastInvalidateMs
+                        val urgent = lastSig.isEmpty() || !sig.startsWith("${st.routeId}|${st.currentStepIndex}|")
+                        lastSig = sig
+                        if (urgent || elapsed >= REFRESH_THROTTLE_MS) {
+                            cancelPendingRefresh()
+                            lastInvalidateMs = now
+                            CarPlaceRowFormatter.safeInvalidate(this@CarTurnsListScreen)
+                        } else if (pendingInvalidateRunnable == null) {
+                            val r = Runnable {
+                                pendingInvalidateRunnable = null
+                                lastInvalidateMs = SystemClock.elapsedRealtime()
+                                CarPlaceRowFormatter.safeInvalidate(this@CarTurnsListScreen)
+                            }
+                            pendingInvalidateRunnable = r
+                            mainHandler.postDelayed(r, (REFRESH_THROTTLE_MS - elapsed).coerceIn(50L, REFRESH_THROTTLE_MS))
+                        }
+                    }
+                }
+            }
+
+            override fun onStop(owner: LifecycleOwner) {
+                cancelPendingRefresh()
+                collectScope?.cancel()
+                collectScope = null
+            }
+
+            override fun onDestroy(owner: LifecycleOwner) {
+                cancelPendingRefresh()
+                collectScope?.cancel()
+                collectScope = null
+            }
+        })
+    }
+
+    private fun cancelPendingRefresh() {
+        pendingInvalidateRunnable?.let { mainHandler.removeCallbacks(it) }
+        pendingInvalidateRunnable = null
+    }
+
+    companion object {
+        private const val REFRESH_THROTTLE_MS = 1_500L
+    }
 
     override fun onGetTemplate(): Template {
         val st = app.navEngine.state.value

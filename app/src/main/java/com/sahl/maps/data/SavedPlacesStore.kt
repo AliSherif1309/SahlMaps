@@ -134,6 +134,137 @@ class SavedPlacesStore(context: Context) {
         return all.filter { it.effectiveFavoriteCategory.equals(target, ignoreCase = true) }
     }
 
+    /**
+     * Renames a custom favorite category across all matching favorites and triggers
+     * sync/revision notifications. Returns the number of updated places.
+     */
+    fun renameFavoriteCategory(oldName: String, newName: String): Int {
+        val cleanOld = oldName.trim()
+        val cleanNew = newName.trim()
+        if (cleanOld.isEmpty() || cleanNew.isEmpty()) return 0
+        val now = System.currentTimeMillis()
+        var changed = 0
+        synchronized(storeLock) {
+            val updated = getFavorites().map { fav ->
+                if (fav.effectiveFavoriteCategory.equals(cleanOld, ignoreCase = true)) {
+                    changed++
+                    fav.copy(favoriteCategory = cleanNew, updatedAt = now)
+                } else fav
+            }
+            if (changed > 0) {
+                cachedFavorites = updated
+                writeList(KEY_FAVORITES, updated)
+            }
+        }
+        if (changed > 0) bumpRevisionAndNotify()
+        return changed
+    }
+
+    /**
+     * Deletes a custom favorite category. When [deletePlaces] is false (default), places
+     * are moved back to uncategorized (`""`). When true, places in that category are removed.
+     * Returns the number of affected places.
+     */
+    fun deleteFavoriteCategory(categoryName: String, deletePlaces: Boolean = false): Int {
+        val target = categoryName.trim()
+        if (target.isEmpty()) return 0
+        val now = System.currentTimeMillis()
+        var affected = 0
+        synchronized(storeLock) {
+            val current = getFavorites()
+            val updated = if (deletePlaces) {
+                val removed = current.filter { it.effectiveFavoriteCategory.equals(target, ignoreCase = true) }
+                affected = removed.size
+                if (removed.isNotEmpty()) {
+                    val map = readTombstones(KEY_PLACE_TOMBSTONES).toMutableMap()
+                    removed.forEach { map[CloudSyncEngine.favoriteDocId(it)] = now }
+                    writeTombstones(KEY_PLACE_TOMBSTONES, map)
+                }
+                current.filterNot { it.effectiveFavoriteCategory.equals(target, ignoreCase = true) }
+            } else {
+                current.map { fav ->
+                    if (fav.effectiveFavoriteCategory.equals(target, ignoreCase = true)) {
+                        affected++
+                        fav.copy(favoriteCategory = "", updatedAt = now)
+                    } else fav
+                }
+            }
+            if (affected > 0) {
+                cachedFavorites = updated
+                writeList(KEY_FAVORITES, updated)
+            }
+        }
+        if (affected > 0) bumpRevisionAndNotify()
+        return affected
+    }
+
+    /**
+     * Exports all favorites as a valid RFC 7946 GeoJSON FeatureCollection string.
+     */
+    fun exportFavoritesToGeoJson(): String {
+        val features = JSONArray()
+        for (fav in getFavorites()) {
+            val coords = JSONArray().apply {
+                put(fav.point.lon)
+                put(fav.point.lat)
+            }
+            val geometry = JSONObject().apply {
+                put("type", "Point")
+                put("coordinates", coords)
+            }
+            val props = JSONObject().apply {
+                put("id", fav.id)
+                put("name", fav.displayTitle)
+                put("originalName", fav.name)
+                if (fav.address.isNotBlank()) put("address", fav.address)
+                put("category", fav.effectiveFavoriteCategory)
+                put("savedCategory", fav.savedCategory.name)
+                if (!fav.note.isNullOrBlank()) put("note", fav.note)
+                if (!fav.phone.isNullOrBlank()) put("phone", fav.phone)
+                if (!fav.website.isNullOrBlank()) put("website", fav.website)
+            }
+            features.put(
+                JSONObject().apply {
+                    put("type", "Feature")
+                    put("geometry", geometry)
+                    put("properties", props)
+                }
+            )
+        }
+        return JSONObject().apply {
+            put("type", "FeatureCollection")
+            put("features", features)
+        }.toString(2)
+    }
+
+    /**
+     * Exports Home, Work, Favorites, Recents, and Parked Car as a structured JSON backup string.
+     */
+    fun exportAllSavedPlacesJson(): String {
+        val favArr = JSONArray().apply { getFavorites().forEach { put(toJson(it)) } }
+        val recArr = JSONArray().apply { getRecents().forEach { put(toJson(it)) } }
+        return JSONObject().apply {
+            put("schemaVersion", 1)
+            put("exportedAtMillis", System.currentTimeMillis())
+            home?.let { put("home", toJson(it)) }
+            work?.let { put("work", toJson(it)) }
+            put("favorites", favArr)
+            put("recents", recArr)
+            parkedCar?.let { car ->
+                put(
+                    "parkedCar",
+                    JSONObject().apply {
+                        put("lat", car.point.lat)
+                        put("lon", car.point.lon)
+                        put("savedAtMillis", car.savedAtMillis)
+                        put("address", car.address)
+                        if (car.note.isNotBlank()) put("note", car.note)
+                    }
+                )
+            }
+        }.toString(2)
+    }
+
     fun countByCategory(): Map<PlaceCategory, Int> {
         val counts = mutableMapOf<PlaceCategory, Int>()
         PlaceCategory.entries.forEach { counts[it] = 0 }

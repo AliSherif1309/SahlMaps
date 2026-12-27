@@ -24,7 +24,8 @@ class GoogleRoutesLocalCapException(val dailyCount: Int, val dailyCap: Int, mess
  */
 class GoogleRoutesClient(
     private val androidPackageName: String? = defaultAndroidPackageName,
-    private val androidCertSha1: String? = defaultAndroidCertSha1
+    private val androidCertSha1: String? = defaultAndroidCertSha1,
+    private val dailyCap: Int = DEFAULT_DAILY_CAP
 ) {
 
     suspend fun calculateRoutes(
@@ -35,6 +36,7 @@ class GoogleRoutesClient(
         avoidTolls: Boolean = false,
         avoidHighways: Boolean = false,
         avoidFerries: Boolean = false,
+        avoidUnpaved: Boolean = false,
         travelMode: TravelMode = TravelMode.CAR,
         maxAlternatives: Int = 2,
         waypoints: List<GeoPoint> = emptyList(),
@@ -43,6 +45,16 @@ class GoogleRoutesClient(
         if (apiKey.isBlank()) {
             return@withContext Result.failure(GoogleRoutesAuthException("Missing Google Maps API key"))
         }
+        val currentCount = checkAndIncrementDailyCounter(dailyCap)
+        if (currentCount == null) {
+            return@withContext Result.failure(
+                GoogleRoutesLocalCapException(dailyCount = dailyRequestCount, dailyCap = dailyCap)
+            )
+        }
+        // Note: Google Routes v2 routeModifiers does not expose an avoidUnpaved flag;
+        // parameter accepted for signature parity with TomTomClient.
+        @Suppress("UNUSED_VARIABLE")
+        val _unusedAvoidUnpaved = avoidUnpaved
         val body = buildRequestJson(
             origin = origin,
             destination = destination.point,
@@ -100,6 +112,36 @@ class GoogleRoutesClient(
     }
 
     companion object {
+        const val DEFAULT_DAILY_CAP = 500
+        private val dailyCounterLock = Any()
+        @Volatile private var dailyCounterDay: Long = 0L
+        @Volatile private var dailyRequestCount: Int = 0
+
+        private fun checkAndIncrementDailyCounter(cap: Int): Int? {
+            if (cap <= 0) return 0
+            val today = System.currentTimeMillis() / 86_400_000L
+            synchronized(dailyCounterLock) {
+                if (today != dailyCounterDay) {
+                    dailyCounterDay = today
+                    dailyRequestCount = 0
+                }
+                if (dailyRequestCount >= cap) {
+                    return null
+                }
+                dailyRequestCount++
+                return dailyRequestCount
+            }
+        }
+
+        fun resetDailyCounter() {
+            synchronized(dailyCounterLock) {
+                dailyCounterDay = 0L
+                dailyRequestCount = 0
+            }
+        }
+
+        fun getDailyRequestCount(): Int = synchronized(dailyCounterLock) { dailyRequestCount }
+
         @Volatile private var defaultAndroidPackageName: String? = null
         @Volatile private var defaultAndroidCertSha1: String? = null
 
@@ -404,6 +446,7 @@ class GoogleRoutesClient(
 
                 // Steps across legs
                 val steps = mutableListOf<NavStep>()
+                val parsedLegs = mutableListOf<RouteLeg>()
                 val legs = r.optJSONArray("legs")
                 val trafficTimeScale = if (staticDurationSec > 0 && durationSec > 0) {
                     durationSec.toDouble() / staticDurationSec.toDouble()
@@ -412,71 +455,120 @@ class GoogleRoutesClient(
                 }
                 var offsetMeters = 0
                 var offsetSeconds = 0
+                var lastLegEndIdx = 0
                 if (legs != null) {
                     for (li in 0 until legs.length()) {
                         val leg = legs.optJSONObject(li) ?: continue
-                        val legSteps = leg.optJSONArray("steps") ?: continue
-                        for (si in 0 until legSteps.length()) {
-                            val s = legSteps.optJSONObject(si) ?: continue
-                            val navInstr = s.optJSONObject("navigationInstruction")
-                            val rawManeuver = navInstr?.optString("maneuver")
-                            val instruction = cleanHtmlInstruction(navInstr?.optString("instructions"))
-                            val startLoc = s.optJSONObject("startLocation")?.optJSONObject("latLng")
-                            val stepPt = if (startLoc != null) {
-                                GeoPoint(
-                                    startLoc.optDouble("latitude", points.first().lat),
-                                    startLoc.optDouble("longitude", points.first().lon)
-                                )
-                            } else {
-                                points.first()
-                            }
-                            val stepDist = s.optInt("distanceMeters", 0).coerceAtLeast(0)
-                            val stepDur = parseDurationSeconds(s.optString("staticDuration"))
-                            val mappedKind = mapManeuver(rawManeuver, instruction)
-                            // Google Routes v2 frequently omits maneuver or emits STRAIGHT on steps[0]
-                            // ("Head north on ..."). Mark as DEPART so navigation never stalls on step 0.
-                            val maneuverKind = if (
-                                li == 0 && si == 0 &&
-                                (rawManeuver.isNullOrBlank() ||
-                                    rawManeuver.equals("DEPART", ignoreCase = true) ||
-                                    rawManeuver.equals("STRAIGHT", ignoreCase = true))
-                            ) {
-                                ManeuverKind.DEPART
-                            } else {
-                                mappedKind
-                            }
-                            val exitNum = if (maneuverKind == ManeuverKind.ROUNDABOUT) {
-                                com.sahl.maps.nav.RoundaboutExitHelper.extractExitNumber(instruction)
-                            } else null
-                            val highwayExit = com.sahl.maps.nav.HighwayExitHelper.extractFromInstruction(
-                                instruction = instruction,
-                                maneuver = maneuverKind
-                            )
-                            val signpostText = com.sahl.maps.nav.HighwayExitHelper.extractSignpostFromInstruction(
-                                instruction = instruction,
-                                maneuver = maneuverKind
-                            )
-                            val parsedLanes = parseStepLanes(s.optJSONArray("lanes") ?: navInstr?.optJSONArray("lanes"))
-                            val extractedStreet = com.sahl.maps.nav.RouteStepAligner.extractStreetFromInstruction(instruction)
-                            val scaledOffsetSec = kotlin.math.round(offsetSeconds * trafficTimeScale).toInt()
-                                .coerceIn(0, durationSec.coerceAtLeast(offsetSeconds))
-                            steps.add(
-                                NavStep(
-                                    point = stepPt,
-                                    routeOffsetMeters = offsetMeters,
-                                    maneuver = maneuverKind,
+                        val legSteps = leg.optJSONArray("steps")
+                        var legDistAccum = 0
+                        var legDurAccum = 0
+                        if (legSteps != null) {
+                            for (si in 0 until legSteps.length()) {
+                                val s = legSteps.optJSONObject(si) ?: continue
+                                val navInstr = s.optJSONObject("navigationInstruction")
+                                val rawManeuver = navInstr?.optString("maneuver")
+                                val instruction = cleanHtmlInstruction(navInstr?.optString("instructions"))
+                                val startLoc = s.optJSONObject("startLocation")?.optJSONObject("latLng")
+                                val stepPt = if (startLoc != null) {
+                                    GeoPoint(
+                                        startLoc.optDouble("latitude", points.first().lat),
+                                        startLoc.optDouble("longitude", points.first().lon)
+                                    )
+                                } else {
+                                    points.first()
+                                }
+                                val stepDist = s.optInt("distanceMeters", 0).coerceAtLeast(0)
+                                val stepDur = parseDurationSeconds(s.optString("staticDuration"))
+                                val mappedKind = mapManeuver(rawManeuver, instruction)
+                                // Google Routes v2 frequently omits maneuver or emits STRAIGHT on steps[0]
+                                // ("Head north on ..."). Mark as DEPART so navigation never stalls on step 0.
+                                val maneuverKind = if (
+                                    li == 0 && si == 0 &&
+                                    (rawManeuver.isNullOrBlank() ||
+                                        rawManeuver.equals("DEPART", ignoreCase = true) ||
+                                        rawManeuver.equals("STRAIGHT", ignoreCase = true))
+                                ) {
+                                    ManeuverKind.DEPART
+                                } else {
+                                    mappedKind
+                                }
+                                val exitNum = if (maneuverKind == ManeuverKind.ROUNDABOUT) {
+                                    com.sahl.maps.nav.RoundaboutExitHelper.extractExitNumber(instruction)
+                                } else null
+                                val highwayExit = com.sahl.maps.nav.HighwayExitHelper.extractFromInstruction(
                                     instruction = instruction,
-                                    street = extractedStreet,
-                                    roundaboutExitNumber = exitNum,
-                                    lanes = parsedLanes,
-                                    routeOffsetSeconds = scaledOffsetSec,
-                                    signpostText = signpostText,
-                                    exitNumber = highwayExit
+                                    maneuver = maneuverKind
                                 )
-                            )
-                            offsetMeters += stepDist
-                            offsetSeconds += stepDur
+                                val signpostText = com.sahl.maps.nav.HighwayExitHelper.extractSignpostFromInstruction(
+                                    instruction = instruction,
+                                    maneuver = maneuverKind
+                                )
+                                val parsedLanes = parseStepLanes(s.optJSONArray("lanes") ?: navInstr?.optJSONArray("lanes"))
+                                val extractedStreet = com.sahl.maps.nav.RouteStepAligner.extractStreetFromInstruction(instruction)
+                                val scaledOffsetSec = kotlin.math.round(offsetSeconds * trafficTimeScale).toInt()
+                                    .coerceIn(0, durationSec.coerceAtLeast(offsetSeconds))
+                                steps.add(
+                                    NavStep(
+                                        point = stepPt,
+                                        routeOffsetMeters = offsetMeters,
+                                        maneuver = maneuverKind,
+                                        instruction = instruction,
+                                        street = extractedStreet,
+                                        roundaboutExitNumber = exitNum,
+                                        lanes = parsedLanes,
+                                        routeOffsetSeconds = scaledOffsetSec,
+                                        signpostText = signpostText,
+                                        exitNumber = highwayExit
+                                    )
+                                )
+                                offsetMeters += stepDist
+                                offsetSeconds += stepDur
+                                legDistAccum += stepDist
+                                legDurAccum += stepDur
+                            }
                         }
+                        val legDistance = leg.optInt("distanceMeters", legDistAccum).coerceAtLeast(0)
+                        val legDurationRaw = parseDurationSeconds(leg.optString("duration"))
+                        val legDuration = if (legDurationRaw > 0) legDurationRaw else {
+                            kotlin.math.round(legDurAccum * trafficTimeScale).toInt().coerceAtLeast(0)
+                        }
+                        val legEndPt = legSteps?.let { ls ->
+                            if (ls.length() > 0) {
+                                ls.optJSONObject(ls.length() - 1)
+                                    ?.optJSONObject("endLocation")
+                                    ?.optJSONObject("latLng")
+                                    ?.let { GeoPoint(it.optDouble("latitude", Double.NaN), it.optDouble("longitude", Double.NaN)) }
+                                    ?.takeIf { it.lat.isFinite() && it.lon.isFinite() }
+                            } else null
+                        }
+                        val legEndIdx = if (li == legs.length() - 1) {
+                            points.lastIndex
+                        } else if (legEndPt != null) {
+                            var best = lastLegEndIdx
+                            var bestDist = Double.MAX_VALUE
+                            for (pi in lastLegEndIdx..points.lastIndex) {
+                                val d = com.sahl.maps.nav.GeoMath.distanceMeters(points[pi], legEndPt)
+                                if (d < bestDist) {
+                                    bestDist = d
+                                    best = pi
+                                }
+                            }
+                            best
+                        } else {
+                            if (lengthMeters > 0) {
+                                ((offsetMeters.toDouble() / lengthMeters.toDouble()) * points.lastIndex)
+                                    .toInt()
+                                    .coerceIn(lastLegEndIdx, points.lastIndex)
+                            } else lastLegEndIdx
+                        }
+                        lastLegEndIdx = legEndIdx
+                        parsedLegs.add(
+                            RouteLeg(
+                                distanceMeters = legDistance,
+                                durationSeconds = legDuration,
+                                endPointIndex = legEndIdx
+                            )
+                        )
                     }
                 }
                 if (steps.isEmpty() || steps.last().maneuver != ManeuverKind.ARRIVE) {
@@ -498,7 +590,8 @@ class GoogleRoutesClient(
                     trafficSections = trafficSections,
                     lengthMeters = lengthMeters,
                     travelTimeSeconds = durationSec,
-                    trafficDelaySeconds = trafficDelaySec
+                    trafficDelaySeconds = trafficDelaySec,
+                    legs = parsedLegs
                 )
                 parsed.add(
                     isDefault to com.sahl.maps.nav.RouteStepAligner.alignRoutePlan(rawPlan)

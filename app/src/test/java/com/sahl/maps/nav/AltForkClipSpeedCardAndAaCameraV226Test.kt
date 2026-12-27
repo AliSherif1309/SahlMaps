@@ -352,8 +352,8 @@ class AltForkClipSpeedCardAndAaCameraV226Test {
         assertNotNull(reportTemplate.actionStrip)
         ActionsConstraints.ACTIONS_CONSTRAINTS_SIMPLE.validateOrThrow(reportTemplate.actionStrip!!.actions)
         assertNotNull(Bundleable.create(reportTemplate))
-        val addCameraTile = reportItems.first() as GridItem
-        assertEquals(carContext.getString(R.string.car_add_camera_action), addCameraTile.title.toString())
+        val speedBumpTile = reportItems.first() as GridItem
+        assertEquals(carContext.getString(R.string.car_report_speed_bump), speedBumpTile.title.toString())
 
         // 2) CarCameraPinScreen presents exactly 3 crisp driver-safe options: Seatbelt & Phone, Speed, Red-Light
         val pinScreen = CarCameraPinScreen(carContext, app)

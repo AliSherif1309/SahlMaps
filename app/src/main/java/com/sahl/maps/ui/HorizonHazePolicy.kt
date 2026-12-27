@@ -2,6 +2,7 @@ package com.sahl.maps.ui
 
 import android.graphics.drawable.GradientDrawable
 import android.view.View
+import com.sahl.maps.data.MapsPrefs
 import kotlin.math.abs
 
 /**
@@ -14,6 +15,9 @@ import kotlin.math.abs
 object HorizonHazePolicy {
 
     const val DARK_RGB: Int = 0x121D1A
+    const val DARK_DEEP_RGB: Int = 0x121D1A
+    const val DARK_BALANCED_RGB: Int = 0x1A2824
+    const val DARK_HIGH_CONTRAST_RGB: Int = 0x263632
     const val DAY_RGB: Int = 0xD6C4A0
 
     /** Android Auto Night haze matches the raised-contrast charcoal-slate car land (`#172220`). */
@@ -52,9 +56,15 @@ object HorizonHazePolicy {
         return alphaForTilt(tiltDegrees) * CAR_NIGHT_MAX_ALPHA
     }
 
+    fun darkRgbFor(darkContrast: MapsPrefs.DarkMapContrast): Int = when (darkContrast) {
+        MapsPrefs.DarkMapContrast.DEEP_NIGHT -> DARK_DEEP_RGB
+        MapsPrefs.DarkMapContrast.BALANCED -> DARK_BALANCED_RGB
+        MapsPrefs.DarkMapContrast.HIGH_CONTRAST -> DARK_HIGH_CONTRAST_RGB
+    }
+
     /**
      * Exact sky/background-matched vertical gradient stops (`TOP_BOTTOM`) with eased atmospheric falloff.
-     * Every stop shares the exact RGB `#071813` (dark) or `#E9F0EE` (day); Android Auto Night uses
+     * Every stop shares the exact RGB `#121D1A` (dark) or `#D6C4A0` (day); Android Auto Night uses
      * [CAR_NIGHT_RGB] so the haze blends into the raised-contrast car land colour.
      */
     fun gradientColors(isDark: Boolean, isCarSurface: Boolean = false): IntArray {
@@ -63,16 +73,41 @@ object HorizonHazePolicy {
             isDark -> DARK_RGB
             else -> DAY_RGB
         }
-        return intArrayOf(
-            (0xEB shl 24) or rgb,
-            (0x96 shl 24) or rgb,
-            (0x36 shl 24) or rgb,
-            rgb // 0x00 alpha at bottom edge
-        )
+        return stopsForRgb(rgb)
     }
+
+    /**
+     * Contrast-matched variant of [gradientColors] aligned to [MapsPrefs.DarkMapContrast]
+     * (`DEEP_NIGHT` -> `#121D1A`, `BALANCED` -> `#1A2824`, `HIGH_CONTRAST` -> `#263632`).
+     */
+    fun gradientColors(
+        isDark: Boolean,
+        isCarSurface: Boolean,
+        darkContrast: MapsPrefs.DarkMapContrast
+    ): IntArray {
+        val rgb = if (isDark) darkRgbFor(darkContrast) else DAY_RGB
+        return stopsForRgb(rgb)
+    }
+
+    private fun stopsForRgb(rgb: Int): IntArray = intArrayOf(
+        (0xEB shl 24) or rgb,
+        (0x96 shl 24) or rgb,
+        (0x36 shl 24) or rgb,
+        rgb // 0x00 alpha at bottom edge
+    )
 
     fun createDrawable(isDark: Boolean, isCarSurface: Boolean = false): GradientDrawable =
         GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, gradientColors(isDark, isCarSurface))
+
+    fun createDrawable(
+        isDark: Boolean,
+        isCarSurface: Boolean,
+        darkContrast: MapsPrefs.DarkMapContrast
+    ): GradientDrawable =
+        GradientDrawable(
+            GradientDrawable.Orientation.TOP_BOTTOM,
+            gradientColors(isDark, isCarSurface, darkContrast)
+        )
 
     /**
      * Computes a proportional horizon haze band height for Android Auto head-unit surfaces of varying aspect ratios.

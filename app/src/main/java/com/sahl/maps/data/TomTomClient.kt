@@ -70,8 +70,8 @@ class TomTomClient {
     }
 
     /**
-     * Corridor POI search sampled along the remaining route polyline, deduplicated and
-     * sorted by proximity to the route so mid-trip stops require minimal detour.
+     * Corridor POI search sampled by distance along the remaining route polyline,
+     * deduplicated and annotated with accurate along-route distance and detour estimates.
      */
     suspend fun searchAlongRoute(
         categoryQuery: String,
@@ -82,22 +82,13 @@ class TomTomClient {
         if (apiKey.isBlank()) return@withContext Result.failure(IllegalStateException("Missing TomTom API key"))
         if (remainingPoints.isEmpty()) return@withContext Result.success(emptyList())
 
-        val sampleIndices = when {
-            remainingPoints.size <= 2 -> listOf(0)
-            else -> listOf(
-                (remainingPoints.size * 0.25).toInt(),
-                (remainingPoints.size * 0.55).toInt(),
-                (remainingPoints.size * 0.80).toInt()
-            ).distinct()
-        }
-
+        val sampleAnchors = samplePointsAlongRouteByDistance(remainingPoints)
         val combined = LinkedHashMap<String, PlaceResult>()
         var anySuccess = false
         var lastError: Throwable? = null
         coroutineScope {
-            val deferreds = sampleIndices.map { idx ->
+            val deferreds = sampleAnchors.map { anchor ->
                 async {
-                    val anchor = remainingPoints[idx.coerceIn(0, remainingPoints.lastIndex)]
                     searchCategory(categoryQuery, anchor, language, apiKey, radiusMeters = 3500)
                 }
             }
@@ -113,13 +104,14 @@ class TomTomClient {
         if (!anySuccess && lastError != null) {
             return@withContext Result.failure(lastError!!)
         }
-        val sorted = combined.values
-            .map { p -> p to GeoMath.distanceToPolylineMeters(p.point, remainingPoints) }
-            .filter { (_, detourDist) -> detourDist <= 2500.0 }
-            .sortedBy { it.second }
-            .map { (p, detourDist) -> p.copy(distanceMeters = detourDist) }
-            .take(8)
-        Result.success(sorted)
+        Result.success(
+            rankAlongRouteCandidates(
+                candidates = combined.values.toList(),
+                routePoints = remainingPoints,
+                maxDetourMeters = 3500,
+                limit = 10
+            )
+        )
     }
 
     suspend fun calculateRoute(
@@ -138,6 +130,7 @@ class TomTomClient {
         avoidTolls: Boolean = false,
         avoidHighways: Boolean = false,
         avoidFerries: Boolean = false,
+        avoidUnpaved: Boolean = false,
         travelMode: TravelMode = TravelMode.CAR,
         maxAlternatives: Int = 2,
         waypoints: List<GeoPoint> = emptyList(),
@@ -154,6 +147,7 @@ class TomTomClient {
             avoidTolls = avoidTolls,
             avoidHighways = avoidHighways,
             avoidFerries = avoidFerries,
+            avoidUnpaved = avoidUnpaved,
             travelMode = travelMode,
             maxAlternatives = if (waypoints.isNotEmpty()) 0 else maxAlternatives
         )
@@ -252,6 +246,67 @@ class TomTomClient {
 
     companion object {
 
+        internal fun samplePointsAlongRouteByDistance(
+            routePoints: List<GeoPoint>,
+            maxSamples: Int = 5
+        ): List<GeoPoint> {
+            if (routePoints.isEmpty()) return emptyList()
+            if (routePoints.size == 1) return listOf(routePoints.first())
+            val geom = GeoMath.precomputeRoute(routePoints)
+            val totalM = geom.totalLengthMeters
+            if (totalM <= 2_000.0) {
+                return listOf(routePoints[routePoints.size / 2])
+            }
+            val startM = 1_500.0
+            val remainingM = (totalM - startM).coerceAtLeast(0.0)
+            val intervalM = maxOf(6_500.0, remainingM / (maxSamples - 1).coerceAtLeast(1))
+            val anchors = ArrayList<GeoPoint>(maxSamples)
+            var d = startM
+            while (d < totalM && anchors.size < maxSamples) {
+                GeoMath.pointAtDistanceAlongRoute(geom, d)?.first?.let { anchors.add(it) }
+                d += intervalM
+            }
+            if (anchors.isEmpty()) {
+                anchors.add(routePoints[routePoints.size / 2])
+            }
+            return anchors
+        }
+
+        internal fun rankAlongRouteCandidates(
+            candidates: List<PlaceResult>,
+            routePoints: List<GeoPoint>,
+            maxDetourMeters: Int = 3500,
+            limit: Int = 10
+        ): List<PlaceResult> {
+            if (candidates.isEmpty() || routePoints.size < 2) return candidates.take(limit)
+            return candidates.mapNotNull { place ->
+                val snap = GeoMath.snapToPolyline(place.point, routePoints)
+                val offRouteM = snap.distanceOffRouteMeters
+                if (offRouteM > maxDetourMeters) return@mapNotNull null
+                val alongM = kotlin.math.round(snap.distanceAlongRouteMeters).toInt().coerceAtLeast(0)
+                val (detourM, detourSec) = if (offRouteM <= 80.0) {
+                    0 to 0
+                } else {
+                    val estDetourM = kotlin.math.round(2.0 * offRouteM * 1.25).toInt()
+                    val urbanSpeedMps = 40.0 / 3.6
+                    val estDetourSec = kotlin.math.round(estDetourM / urbanSpeedMps + 45.0).toInt().coerceAtLeast(60)
+                    estDetourM to estDetourSec
+                }
+                val enriched = place.copy(
+                    distanceMeters = alongM.toDouble(),
+                    alongRouteMeters = alongM,
+                    detourMeters = detourM,
+                    detourSeconds = detourSec
+                )
+                // Prefer low detour while keeping reasonably soon along-route stops near the top.
+                val rankScore = detourM * 2.0 + alongM * 0.15
+                enriched to rankScore
+            }
+                .sortedBy { it.second }
+                .map { it.first }
+                .take(limit)
+        }
+
         fun buildRouteUrl(
             origin: GeoPoint,
             destination: GeoPoint,
@@ -261,6 +316,7 @@ class TomTomClient {
             avoidTolls: Boolean = false,
             avoidHighways: Boolean = false,
             avoidFerries: Boolean = false,
+            avoidUnpaved: Boolean = false,
             travelMode: TravelMode = TravelMode.CAR,
             maxAlternatives: Int = 2,
             vehicleHeadingDeg: Int? = null
@@ -277,6 +333,7 @@ class TomTomClient {
                     if (avoidTolls) append("&avoid=tollRoads")
                     if (avoidHighways) append("&avoid=motorways")
                     if (avoidFerries) append("&avoid=ferries")
+                    if (avoidUnpaved) append("&avoid=unpavedRoads")
                 }
             } else ""
             val altParam = if (maxAlternatives > 0 && waypoints.isEmpty()) {
@@ -641,21 +698,35 @@ class TomTomClient {
 
             val points = mutableListOf<GeoPoint>()
             val indexRemap = ArrayList<Int>()
+            val parsedLegs = mutableListOf<RouteLeg>()
             val legs = route.optJSONArray("legs")
             if (legs != null) {
                 for (l in 0 until legs.length()) {
-                    val legPoints = legs.getJSONObject(l).optJSONArray("points") ?: continue
-                    for (p in 0 until legPoints.length()) {
-                        val pt = legPoints.getJSONObject(p)
-                        val gp = GeoPoint(pt.getDouble("latitude"), pt.getDouble("longitude"))
-                        val last = points.lastOrNull()
-                        if (last != null && GeoMath.distanceMeters(last, gp) < 0.25) {
-                            indexRemap.add(points.lastIndex)
-                        } else {
-                            points.add(gp)
-                            indexRemap.add(points.lastIndex)
+                    val legObj = legs.getJSONObject(l)
+                    val legPoints = legObj.optJSONArray("points")
+                    if (legPoints != null) {
+                        for (p in 0 until legPoints.length()) {
+                            val pt = legPoints.getJSONObject(p)
+                            val gp = GeoPoint(pt.getDouble("latitude"), pt.getDouble("longitude"))
+                            val last = points.lastOrNull()
+                            if (last != null && GeoMath.distanceMeters(last, gp) < 0.25) {
+                                indexRemap.add(points.lastIndex)
+                            } else {
+                                points.add(gp)
+                                indexRemap.add(points.lastIndex)
+                            }
                         }
                     }
+                    val legSummary = legObj.optJSONObject("summary")
+                    val legDist = legSummary?.optInt("lengthInMeters", 0)?.coerceAtLeast(0) ?: 0
+                    val legDur = legSummary?.optInt("travelTimeInSeconds", 0)?.coerceAtLeast(0) ?: 0
+                    parsedLegs.add(
+                        RouteLeg(
+                            distanceMeters = legDist,
+                            durationSeconds = legDur,
+                            endPointIndex = points.lastIndex.coerceAtLeast(-1)
+                        )
+                    )
                 }
             }
             fun remapIdx(rawIdx: Int): Int =
@@ -832,7 +903,8 @@ class TomTomClient {
                 lengthMeters = lengthMeters,
                 travelTimeSeconds = travelTimeSeconds,
                 trafficDelaySeconds = trafficDelaySeconds,
-                speedLimitSections = speedLimitSections
+                speedLimitSections = speedLimitSections,
+                legs = parsedLegs
             )
             return com.sahl.maps.nav.RouteStepAligner.alignRoutePlan(rawPlan)
         }
@@ -931,8 +1003,8 @@ class TomTomClient {
                     -1 -> ManeuverKind.SLIGHT_LEFT
                     else -> ManeuverKind.STRAIGHT
                 }
-            "ARRIVE", "ARRIVE_LEFT", "ARRIVE_RIGHT",
-            "WAYPOINT_REACHED", "WAYPOINT_LEFT", "WAYPOINT_RIGHT" -> ManeuverKind.ARRIVE
+            "ARRIVE", "ARRIVE_LEFT", "ARRIVE_RIGHT" -> ManeuverKind.ARRIVE
+            "WAYPOINT_REACHED", "WAYPOINT_LEFT", "WAYPOINT_RIGHT" -> ManeuverKind.WAYPOINT
             "DEPART" -> ManeuverKind.DEPART
             else -> ManeuverKind.STRAIGHT
         }

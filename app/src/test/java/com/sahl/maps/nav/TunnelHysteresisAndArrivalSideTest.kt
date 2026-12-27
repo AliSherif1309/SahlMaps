@@ -275,7 +275,7 @@ class TunnelHysteresisAndArrivalSideTest {
             )
         )
 
-        // Active at 5s, 10s, and 20s with monotonic forward progress and gentle speed decay
+        // Active at 5s, 40s, and 90s with monotonic forward progress and gentle speed decay after 30s
         val at5s = NavigationEngine.extrapolateTunnelPosition(
             activeRoute = route,
             geom = geom,
@@ -283,39 +283,39 @@ class TunnelHysteresisAndArrivalSideTest {
             lastValidSpeedKmh = 72f,
             elapsedGapMs = 5_000L
         )
-        val at10s = NavigationEngine.extrapolateTunnelPosition(
+        val at40s = NavigationEngine.extrapolateTunnelPosition(
             activeRoute = route,
             geom = geom,
             baseAlongMeters = 200.0,
             lastValidSpeedKmh = 72f,
-            elapsedGapMs = 10_000L
+            elapsedGapMs = 40_000L
         )
-        val at20s = NavigationEngine.extrapolateTunnelPosition(
+        val at90s = NavigationEngine.extrapolateTunnelPosition(
             activeRoute = route,
             geom = geom,
             baseAlongMeters = 200.0,
             lastValidSpeedKmh = 72f,
-            elapsedGapMs = 20_000L
+            elapsedGapMs = 90_000L
         )
         assertNotNull(at5s)
-        assertNotNull(at10s)
-        assertNotNull(at20s)
+        assertNotNull(at40s)
+        assertNotNull(at90s)
         assertTrue(at5s!!.distanceAlongRouteMeters > 200.0)
-        assertTrue(at10s!!.distanceAlongRouteMeters > at5s.distanceAlongRouteMeters)
-        assertTrue(at20s!!.distanceAlongRouteMeters > at10s.distanceAlongRouteMeters)
-        assertTrue("Speed should gently decay over time", at10s.decayedSpeedKmh < at5s.decayedSpeedKmh)
-        assertTrue("Speed should continue gentle decay at 20s", at20s.decayedSpeedKmh < at10s.decayedSpeedKmh)
+        assertTrue(at40s!!.distanceAlongRouteMeters > at5s.distanceAlongRouteMeters)
+        assertTrue(at90s!!.distanceAlongRouteMeters > at40s.distanceAlongRouteMeters)
+        assertTrue("Speed should gently decay after 30s steady cruise", at40s.decayedSpeedKmh < at5s.decayedSpeedKmh)
+        assertTrue("Speed should continue gentle decay at 90s", at90s.decayedSpeedKmh < at40s.decayedSpeedKmh)
         assertTrue("Decayed distance must be strictly less than constant speed",
-            (at20s.distanceAlongRouteMeters - 200.0) < (20.0 * 17.5))
+            (at90s.distanceAlongRouteMeters - 200.0) < (87.5 * 20.0))
 
-        // Strictly capped at 20s max (20_001ms returns null so it never runs away)
+        // Strictly capped at 90s max (90_001ms returns null so it never runs away)
         assertNull(
             NavigationEngine.extrapolateTunnelPosition(
                 activeRoute = route,
                 geom = geom,
                 baseAlongMeters = 200.0,
                 lastValidSpeedKmh = 72f,
-                elapsedGapMs = 20_001L
+                elapsedGapMs = 90_001L
             )
         )
     }
@@ -362,8 +362,8 @@ class TunnelHysteresisAndArrivalSideTest {
         assertEquals(25.2800, drDisplay.lat, 1e-4)
         assertFalse("Tunnel DR must never trigger false reroute", engine.state.value.isRerouting)
 
-        // At +21.0s (> 20s cap): deactivates so it never runs away
-        assertFalse(engine.tickTunnelDeadReckoning(fixWallMs + 21_000L))
+        // At +91.0s (> 90s cap): deactivates so it never runs away
+        assertFalse(engine.tickTunnelDeadReckoning(fixWallMs + 91_000L))
         assertEquals(drDisplay, engine.state.value.displayLocation)
 
         // Re-activate at +10s then send a fresh real GPS fix behind the DR estimate -> instant snap-back!

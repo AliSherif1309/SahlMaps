@@ -115,7 +115,7 @@ class ElevationV184Test {
         assertEquals(ManeuverKind.EXIT_LEFT, TomTomClient.mapManeuver("EXIT_MOTORWAY_LEFT"))
         assertEquals(ManeuverKind.UTURN, TomTomClient.mapManeuver("TRY_MAKE_UTURN"))
         assertEquals(ManeuverKind.ROUNDABOUT, TomTomClient.mapManeuver("ROUNDABOUT_CROSS"))
-        assertEquals(ManeuverKind.ARRIVE, TomTomClient.mapManeuver("WAYPOINT_REACHED"))
+        assertEquals(ManeuverKind.WAYPOINT, TomTomClient.mapManeuver("WAYPOINT_REACHED"))
     }
 
     @Test

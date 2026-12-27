@@ -69,6 +69,21 @@ class CarQuickStopsScreen(
             }
         }
 
+        if (asWaypoint && app.navEngine.state.value.waypoints.isNotEmpty() && count < limit) {
+            count++
+            val stopCount = app.navEngine.state.value.waypoints.size
+            listBuilder.addItem(
+                Row.Builder()
+                    .setTitle(carContext.getString(R.string.stops_chip_label_fmt, stopCount))
+                    .addText(carContext.getString(R.string.car_stops_remove_hint))
+                    .setImage(CarIconCache.get(carContext, R.drawable.ic_pin))
+                    .setOnClickListener {
+                        screenManager.push(CarStopsScreen(carContext, app))
+                    }
+                    .build()
+            )
+        }
+
         if (asWaypoint && count < limit) {
             count++
             listBuilder.addItem(
