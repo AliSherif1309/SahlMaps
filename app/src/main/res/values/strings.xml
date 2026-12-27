@@ -686,4 +686,19 @@
     <string name="car_saved_parking_action">My Car</string>
     <string name="car_cluster_arrived">Arrived</string>
     <string name="car_cluster_free_drive">Free drive</string>
+    <string name="search_paste_link">Paste link</string>
+    <string name="search_paste_coords">Paste coordinates</string>
+    <string name="search_paste_blue_plate">Paste address</string>
+    <string name="nav_repeating_instruction">Repeating instruction</string>
+    <string name="nav_back_again_to_exit">Press back again to leave navigation</string>
+    <string name="clear_history_confirm_title">Clear history?</string>
+    <string name="clear_history_confirm_msg">This removes all recent searches and destinations from this device.</string>
+    <string name="qol_undo">Undo</string>
+    <string name="qol_recent_removed">Removed from history</string>
+    <string name="theme_day_short">Day</string>
+    <string name="theme_night_short">Night</string>
+    <string name="theme_changed_fmt">Map theme: %1$s</string>
+    <string name="share_my_location_title">Share my location</string>
+    <string name="share_my_location_fmt">My current location: %1$s</string>
+    <string name="location_unavailable_toast">Current location is not available yet</string>
 </resources>

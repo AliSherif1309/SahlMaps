@@ -686,4 +686,19 @@
     <string name="car_saved_parking_action">سيارتي</string>
     <string name="car_cluster_arrived">وصلت</string>
     <string name="car_cluster_free_drive">قيادة حرة</string>
+    <string name="search_paste_link">لصق الرابط</string>
+    <string name="search_paste_coords">لصق الإحداثيات</string>
+    <string name="search_paste_blue_plate">لصق العنوان</string>
+    <string name="nav_repeating_instruction">إعادة التوجيه الصوتي</string>
+    <string name="nav_back_again_to_exit">اضغط رجوع مرة أخرى للخروج من الملاحة</string>
+    <string name="clear_history_confirm_title">مسح السجل؟</string>
+    <string name="clear_history_confirm_msg">سيؤدي هذا إلى إزالة جميع عمليات البحث والوجهات الأخيرة من هذا الجهاز.</string>
+    <string name="qol_undo">تراجع</string>
+    <string name="qol_recent_removed">تمت الإزالة من السجل</string>
+    <string name="theme_day_short">نهاري</string>
+    <string name="theme_night_short">ليلي</string>
+    <string name="theme_changed_fmt">نمط الخريطة: %1$s</string>
+    <string name="share_my_location_title">مشاركة موقعي</string>
+    <string name="share_my_location_fmt">موقعي الحالي: %1$s</string>
+    <string name="location_unavailable_toast">الموقع الحالي غير متاح بعد</string>
 </resources>
