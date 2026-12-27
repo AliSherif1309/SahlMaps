@@ -42,6 +42,33 @@ object SahlDesignComponents {
         return (alpha shl 24) or (c and 0x00FFFFFF)
     }
 
+    /** Adaptive tonal circular surface for floating icon actions (Share, Simulate, Settings, Arrived). */
+    fun tonalCircleDrawable(
+        context: Context,
+        pal: SahlUiPalette,
+        customAccent: Int? = null
+    ): GradientDrawable {
+        val fill = if (customAccent != null) {
+            badgeFillOf(pal, customAccent)
+        } else if (pal.isDark) {
+            0x22FFFFFF
+        } else {
+            0x120B5D4B
+        }
+        val stroke = if (customAccent != null) {
+            badgeStrokeOf(pal, customAccent)
+        } else if (pal.isDark) {
+            0x33FFFFFF
+        } else {
+            0x260B5D4B
+        }
+        return GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(fill)
+            setStroke(dp(context, 1f).coerceAtLeast(1), stroke)
+        }
+    }
+
     /** Subtle luxury hero gradient card background. */
     fun heroCardBackground(context: Context, pal: SahlUiPalette): GradientDrawable {
         val colors = if (pal.isDark) {

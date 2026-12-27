@@ -32,8 +32,8 @@
         <item name="chipStrokeWidth">1dp</item>
         <item name="chipMinHeight">38dp</item>
         <item name="chipCornerRadius">19dp</item>
-        <item name="chipStartPadding">10dp</item>
-        <item name="chipEndPadding">12dp</item>
+        <item name="chipStartPadding">11dp</item>
+        <item name="chipEndPadding">13dp</item>
         <item name="iconStartPadding">2dp</item>
         <item name="iconEndPadding">2dp</item>
         <item name="textStartPadding">6dp</item>
@@ -42,6 +42,6 @@
         <item name="chipIconTint">@color/sahl_warm_gold</item>
         <item name="ensureMinTouchTargetSize">false</item>
         <item name="android:textColor">@color/sahl_text_dark</item>
-        <item name="elevation">2dp</item>
+        <item name="elevation">3dp</item>
     </style>
 </resources>

@@ -171,7 +171,7 @@ internal fun MainActivity.showReportHazardSheet() {
         val tileCard = MaterialCardView(this).apply {
             radius = dp(this@showReportHazardSheet, 16f).toFloat()
             setCardBackgroundColor(pal.innerBg)
-            strokeColor = pal.hairline
+            strokeColor = (haloColor and 0x00FFFFFF) or (if (pal.isDark) 0x55000000 else 0x44000000)
             strokeWidth = dp(this@showReportHazardSheet, 1f)
             cardElevation = 0f
             attachSahlPressSpring()

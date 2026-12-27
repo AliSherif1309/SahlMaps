@@ -27,6 +27,7 @@ import com.sahl.maps.data.OfflineRegionManager
 import com.sahl.maps.ui.MainActivity
 import com.sahl.maps.ui.SahlDesignComponents
 import com.sahl.maps.ui.SahlUiPalette
+import com.sahl.maps.ui.attachSahlPressSpring
 import com.sahl.maps.ui.buildHairlineDivider
 import com.sahl.maps.ui.createSheetRoot
 import com.sahl.maps.ui.dp
@@ -106,6 +107,7 @@ internal fun MainActivity.showOfflineMapsSheet() {
         strokeColor = ColorStateList.valueOf(pal.stroke)
         cornerRadius = dp(this@showOfflineMapsSheet, 14f)
         visibility = View.GONE
+        attachSahlPressSpring()
     }
     val downloadBtn = MaterialButton(this).apply {
         text = getString(R.string.offline_download_visible_btn)
@@ -115,6 +117,7 @@ internal fun MainActivity.showOfflineMapsSheet() {
         setTextColor(textDark)
         cornerRadius = dp(this@showOfflineMapsSheet, 14f)
         minHeight = dp(this@showOfflineMapsSheet, 48f)
+        attachSahlPressSpring()
     }
     val homePlace = app.savedPlaces.home
     val downloadHomeBtn = if (homePlace != null) {

@@ -19,6 +19,7 @@ import com.sahl.maps.nav.GeoMath
 import com.sahl.maps.ui.Formatters
 import com.sahl.maps.ui.MainActivity
 import com.sahl.maps.ui.SahlDesignComponents
+import com.sahl.maps.ui.attachSahlPressSpring
 import com.sahl.maps.ui.createSheetRoot
 import com.sahl.maps.ui.dp
 import com.sahl.maps.ui.roundedDrawable
@@ -88,6 +89,7 @@ internal fun MainActivity.showParkingSheet(parked: ParkedCar) {
             setTextColor(textDark)
             cornerRadius = dp(this@showParkingSheet, 14f)
             minHeight = dp(this@showParkingSheet, 48f)
+            attachSahlPressSpring()
             setOnClickListener {
                 sheet.dismiss()
                 app.navEngine.previewRouteTo(

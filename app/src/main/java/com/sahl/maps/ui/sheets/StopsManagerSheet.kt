@@ -167,6 +167,7 @@ internal fun MainActivity.showStopsManagerSheet() {
                     isEnabled = idx > 0
                     background = null
                     contentDescription = getString(R.string.stops_manager_title)
+                    attachSahlPressSpring()
                     setOnClickListener {
                         it.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                         app.navEngine.reorderWaypoints(idx, idx - 1)
@@ -181,6 +182,7 @@ internal fun MainActivity.showStopsManagerSheet() {
                     isEnabled = idx < waypoints.lastIndex
                     background = null
                     contentDescription = getString(R.string.stops_manager_title)
+                    attachSahlPressSpring()
                     setOnClickListener {
                         it.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                         app.navEngine.reorderWaypoints(idx, idx + 1)
@@ -193,6 +195,7 @@ internal fun MainActivity.showStopsManagerSheet() {
                     imageTintList = ColorStateList.valueOf(redColor)
                     background = null
                     contentDescription = getString(R.string.offline_delete)
+                    attachSahlPressSpring()
                     setOnClickListener {
                         it.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
                         app.navEngine.removeWaypoint(idx)
