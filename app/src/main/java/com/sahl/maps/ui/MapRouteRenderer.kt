@@ -4213,6 +4213,80 @@ object MapRouteRenderer {
         if (!movedMeters.isFinite() || movedMeters < GEOJSON_TRIM_MIN_MOVE_M) return false
         return movedMeters >= GEOJSON_TRIM_FAST_MOVE_M || elapsedMs >= GEOJSON_TRIM_MIN_INTERVAL_MS
     }
+
+    // Active navigation zero-tail anchor & gate: anchor vertex 0 directly at the puck center
+    // (0.0m behind) so LINE_CAP_ROUND stays hidden beneath the arrow/car body with zero tail.
+    internal const val ACTIVE_ROUTE_PUCK_ANCHOR_OFFSET_M = 0.0
+    internal const val ACTIVE_TRIM_MIN_MOVE_M = 1.0
+    internal const val ACTIVE_TRIM_FAST_MOVE_M = 2.5
+    internal const val ACTIVE_TRIM_MIN_INTERVAL_MS = 60L
+
+    internal fun shouldTrimActiveRouteTail(
+        elapsedMs: Long,
+        movedMeters: Double,
+        isInitialTrim: Boolean = false
+    ): Boolean {
+        if (isInitialTrim) return true
+        if (!movedMeters.isFinite() || movedMeters < ACTIVE_TRIM_MIN_MOVE_M) return false
+        return movedMeters >= ACTIVE_TRIM_FAST_MOVE_M || elapsedMs >= ACTIVE_TRIM_MIN_INTERVAL_MS
+    }
+
+    internal data class RouteTrimSlice(
+        val segIdx: Int,
+        val splitPoint: GeoPoint,
+        val remainingPoints: List<Point>,
+        val newBaseLengthMeters: Double
+    )
+
+    internal fun sliceRemainingRouteAtAlongMeters(
+        smoothedPoints: List<GeoPoint>,
+        smoothedMapLibrePts: List<Point>,
+        cumulativeDistances: DoubleArray,
+        targetAlongMeters: Double
+    ): RouteTrimSlice? {
+        if (smoothedPoints.size < 2 || smoothedMapLibrePts.size < smoothedPoints.size || cumulativeDistances.size < 2) {
+            return null
+        }
+        val totalSmoothedLen = cumulativeDistances.lastOrNull() ?: return null
+        if (!totalSmoothedLen.isFinite() || totalSmoothedLen <= 0.0) return null
+        val safeTarget = if (targetAlongMeters.isFinite()) targetAlongMeters else 0.0
+        val clampedAnchor = safeTarget.coerceIn(0.0, (totalSmoothedLen - 0.5).coerceAtLeast(0.0))
+
+        // Binary-search exact segment at clampedAnchor on the smoothed polyline
+        var lo = 0
+        var hi = (cumulativeDistances.size - 2).coerceAtLeast(0)
+        while (lo < hi) {
+            val mid = (lo + hi + 1) ushr 1
+            if (cumulativeDistances[mid] <= clampedAnchor) lo = mid else hi = mid - 1
+        }
+        val segIdx = lo
+        val segStartD = cumulativeDistances[segIdx]
+        val segEndD = cumulativeDistances.getOrElse(segIdx + 1) { segStartD }
+        val segLen = (segEndD - segStartD).coerceAtLeast(1e-6)
+        val segT = ((clampedAnchor - segStartD) / segLen).coerceIn(0.0, 1.0)
+        val a = smoothedPoints[segIdx]
+        val b = smoothedPoints[(segIdx + 1).coerceAtMost(smoothedPoints.lastIndex)]
+        val splitGeo = GeoPoint(
+            lat = a.lat + (b.lat - a.lat) * segT,
+            lon = a.lon + (b.lon - a.lon) * segT
+        )
+
+        // Reuse pre-converted smoothedMapLibrePts (zero Point.fromLngLat loop)
+        val startIdx = if (segT > 1.0 - 1e-4 && segIdx + 1 < smoothedMapLibrePts.lastIndex) segIdx + 2 else segIdx + 1
+        if (startIdx > smoothedMapLibrePts.lastIndex) return null
+        val remainingMl = ArrayList<Point>(smoothedMapLibrePts.size - startIdx + 1)
+        remainingMl.add(Point.fromLngLat(splitGeo.lon, splitGeo.lat))
+        remainingMl.addAll(smoothedMapLibrePts.subList(startIdx, smoothedMapLibrePts.size))
+        if (remainingMl.size < 2) return null
+
+        val newBaseLen = (totalSmoothedLen - clampedAnchor).coerceAtLeast(1.0)
+        return RouteTrimSlice(
+            segIdx = segIdx,
+            splitPoint = splitGeo,
+            remainingPoints = remainingMl,
+            newBaseLengthMeters = newBaseLen
+        )
+    }
     internal const val GRADIENT_TRIM_MIN_MOVE_M = 0.75
     internal const val STRUCTURAL_TRIM_MIN_MOVE_M = 50.0
     internal const val STRUCTURAL_TRIM_MIN_INTERVAL_MS = 2_000L
@@ -4865,149 +4939,122 @@ object MapRouteRenderer {
         knownAlongMeters: Double = Double.NaN
     ) {
         if (!point.lat.isFinite() || !point.lon.isFinite() || !style.isFullyLoaded) return
-        val st = stateFor(style)
-        val cache = st.routeCache ?: return
-        if (cache.smoothedPoints.size < 2) return
-
-        val nowMs = SystemClock.uptimeMillis()
-        val mappedHint = if (cache.origToSmoothed.isNotEmpty()) {
-            val clamped = hintSegmentIndex.coerceIn(0, cache.origToSmoothed.lastIndex)
-            cache.origToSmoothed[clamped]
-        } else {
-            hintSegmentIndex
-        }
-        val effectiveHint = if (st.lastTrimmedSegIdx >= 0) {
-            maxOf(mappedHint, st.lastTrimmedSegIdx)
-        } else {
-            mappedHint
-        }
-
-        // Anchor vertex 0 of SRC_ROUTE_BASE cleanly 1.5m BEHIND the puck center (tucked directly
-        // beneath the car body / arrow base) with progressFrac = 0.0 (100% opaque texel[0]!).
-        // Why: MapLibre's 256-texel line-gradient texture has 82m/texel on a 21 km route, so a
-        // non-zero transparent prefix on a long LineString erases 20-40m AHEAD of the puck and
-        // snaps backward across async GeoJSON chops. Reusing pre-built smoothedMapLibrePts gives
-        // exact meter-accurate trimming at every route length while preserving all traffic colors!
-        val nextAlongM: Double
-        var cachedProj: SegmentProjection? = null
-        if (knownAlongMeters.isFinite() && knownAlongMeters >= 0.0) {
-            nextAlongM = knownAlongMeters.coerceIn(0.0, cache.smoothedCumulativeDistances.lastOrNull() ?: knownAlongMeters)
-        } else {
-            val proj = projectOntoPolyline(cache.smoothedPoints, point, effectiveHint) ?: return
-            cachedProj = proj
-            nextAlongM = computeAlongDistance(cache.smoothedPoints, cache.smoothedCumulativeDistances, proj.segmentIndex, proj.projected)
-        }
-
-        val anchorAlongM = (nextAlongM - ROUTE_BEHIND_PUCK_ANCHOR_M).coerceAtLeast(0.0)
-        if (st.lastTrimmedAlongM >= 0.0 && anchorAlongM < st.lastTrimmedAlongM) {
-            return
-        }
-        val movedSinceTrimM = if (st.lastTrimmedAlongM >= 0.0) anchorAlongM - st.lastTrimmedAlongM else Double.MAX_VALUE
-        val elapsedMs = nowMs - st.lastTrimTimeMs
-        if (!shouldPerformGeoJsonRouteTrim(elapsedMs, movedSinceTrimM, isInitialTrim = st.lastTrimmedAlongM < 0.0)) return
-
-        val jobRouteKey = cache.key
-        st.trimJob?.cancel()
-        st.trimJob = computeScope.launch {
+        runOnMainIfLoaded(style) {
+            val st = stateFor(style)
+            val cache = st.routeCache ?: return@runOnMainIfLoaded
+            if (cache.smoothedPoints.size < 2) return@runOnMainIfLoaded
             val cum = cache.smoothedCumulativeDistances
-            val totalSmoothedLen = cum.lastOrNull() ?: return@launch
-            val clampedAnchor = anchorAlongM.coerceIn(0.0, (totalSmoothedLen - 0.5).coerceAtLeast(0.0))
-            // Binary-search exact segment at clampedAnchor on the smoothed polyline
-            var lo = 0
-            var hi = (cum.size - 2).coerceAtLeast(0)
-            while (lo < hi) {
-                val mid = (lo + hi + 1) ushr 1
-                if (cum[mid] <= clampedAnchor) lo = mid else hi = mid - 1
-            }
-            val segIdx = lo
-            val segStartD = cum[segIdx]
-            val segEndD = cum.getOrElse(segIdx + 1) { segStartD }
-            val segLen = (segEndD - segStartD).coerceAtLeast(1e-6)
-            val segT = ((clampedAnchor - segStartD) / segLen).coerceIn(0.0, 1.0)
-            val a = cache.smoothedPoints[segIdx]
-            val b = cache.smoothedPoints[(segIdx + 1).coerceAtMost(cache.smoothedPoints.lastIndex)]
-            val splitGeo = GeoPoint(
-                lat = a.lat + (b.lat - a.lat) * segT,
-                lon = a.lon + (b.lon - a.lon) * segT
-            )
+            val totalSmoothedLen = cum.lastOrNull() ?: return@runOnMainIfLoaded
 
-            // Reuse pre-converted cache.smoothedMapLibrePts (zero Point.fromLngLat loop!)
-            val allMl = cache.smoothedMapLibrePts
-            val startIdx = if (segT > 1.0 - 1e-4 && segIdx + 1 < allMl.lastIndex) segIdx + 2 else segIdx + 1
-            if (startIdx > allMl.lastIndex) return@launch
-            val remainingMl = ArrayList<Point>(allMl.size - startIdx + 1)
-            remainingMl.add(Point.fromLngLat(splitGeo.lon, splitGeo.lat))
-            remainingMl.addAll(allMl.subList(startIdx, allMl.size))
-            if (remainingMl.size < 2) return@launch
-
-            val aheadFeature = Feature.fromGeometry(LineString.fromLngLats(remainingMl))
-            val newBaseLen = (totalSmoothedLen - clampedAnchor).coerceAtLeast(1.0)
-            val nextSpans = buildTrafficGradientSpans(
-                cumulativeDistances = cum,
-                trafficSections = cache.trafficSections,
-                baseStartAlongM = clampedAnchor
-            )
-            val bands = buildTrimmedTrafficBands(
-                smoothedPoints = cache.smoothedPoints,
-                trafficSections = cache.trafficSections,
-                splitSegmentIndex = segIdx,
-                splitPoint = splitGeo
-            )
-            val nextBandSig = if (cache.trafficSections.any { segIdx in it.startIdx..it.endIdx }) {
-                "${bands.signature}@$segIdx:${kotlin.math.round(splitGeo.lat * 100_000.0).toLong()}:${kotlin.math.round(splitGeo.lon * 100_000.0).toLong()}"
+            val nowMs = SystemClock.uptimeMillis()
+            val mappedHint = if (cache.origToSmoothed.isNotEmpty()) {
+                val clamped = hintSegmentIndex.coerceIn(0, cache.origToSmoothed.lastIndex)
+                cache.origToSmoothed[clamped]
             } else {
-                bands.signature
+                hintSegmentIndex
             }
-            val shouldUpdateTrafficSources = nextBandSig != st.lastTrafficSig
-            val modCollection = if (shouldUpdateTrafficSources) {
-                FeatureCollection.fromFeatures(
-                    bands.moderate.map { pts -> Feature.fromGeometry(LineString.fromLngLats(pts.map { Point.fromLngLat(it.lon, it.lat) })) }
-                )
-            } else null
-            val slowCollection = if (shouldUpdateTrafficSources) {
-                FeatureCollection.fromFeatures(
-                    bands.slow.map { pts -> Feature.fromGeometry(LineString.fromLngLats(pts.map { Point.fromLngLat(it.lon, it.lat) })) }
-                )
-            } else null
-            val heavyCollection = if (shouldUpdateTrafficSources) {
-                FeatureCollection.fromFeatures(
-                    bands.heavy.map { pts -> Feature.fromGeometry(LineString.fromLngLats(pts.map { Point.fromLngLat(it.lon, it.lat) })) }
-                )
-            } else null
+            val effectiveHint = if (st.lastTrimmedSegIdx >= 0) {
+                maxOf(mappedHint, st.lastTrimmedSegIdx)
+            } else {
+                mappedHint
+            }
 
-            runOnMainIfLoaded(style) {
-                if (st.lastRouteKey != jobRouteKey) return@runOnMainIfLoaded
-                if (st.lastTrimmedAlongM >= 0.0 && clampedAnchor < st.lastTrimmedAlongM) return@runOnMainIfLoaded
-                val applyNow = SystemClock.uptimeMillis()
-                st.lastTrimmedLat = splitGeo.lat
-                st.lastTrimmedLon = splitGeo.lon
-                st.lastTrimmedSegIdx = segIdx
-                st.lastTrimmedAlongM = clampedAnchor
-                st.lastTrimTimeMs = applyNow
-                st.lastStructuralTrimTimeMs = applyNow
-                st.baseRouteStartAlongM = clampedAnchor
-                st.baseRouteLengthM = newBaseLen
-                st.lastGradientAlongM = nextAlongM
+            val nextAlongM: Double = if (knownAlongMeters.isFinite() && knownAlongMeters >= 0.0) {
+                knownAlongMeters.coerceIn(0.0, totalSmoothedLen)
+            } else {
+                val proj = projectOntoPolyline(cache.smoothedPoints, point, effectiveHint) ?: return@runOnMainIfLoaded
+                computeAlongDistance(cache.smoothedPoints, cum, proj.segmentIndex, proj.projected)
+            }
+
+            val anchorAlongM = (nextAlongM - ACTIVE_ROUTE_PUCK_ANCHOR_OFFSET_M).coerceAtLeast(0.0)
+            if (st.lastTrimmedAlongM >= 0.0 && anchorAlongM < st.lastTrimmedAlongM) {
+                return@runOnMainIfLoaded
+            }
+            val movedSinceTrimM = if (st.lastTrimmedAlongM >= 0.0) anchorAlongM - st.lastTrimmedAlongM else Double.MAX_VALUE
+            val elapsedMs = nowMs - st.lastTrimTimeMs
+            if (!shouldTrimActiveRouteTail(elapsedMs, movedSinceTrimM, isInitialTrim = st.lastTrimmedAlongM < 0.0)) {
+                return@runOnMainIfLoaded
+            }
+
+            val clampedAnchor = anchorAlongM.coerceIn(0.0, (totalSmoothedLen - 0.5).coerceAtLeast(0.0))
+            if (st.lastTrimmedAlongM >= 0.0 && clampedAnchor < st.lastTrimmedAlongM) {
+                return@runOnMainIfLoaded
+            }
+            val slice = sliceRemainingRouteAtAlongMeters(
+                smoothedPoints = cache.smoothedPoints,
+                smoothedMapLibrePts = cache.smoothedMapLibrePts,
+                cumulativeDistances = cum,
+                targetAlongMeters = clampedAnchor
+            ) ?: return@runOnMainIfLoaded
+
+            // Update trim bookkeeping synchronously BEFORE returning so rapid 60 FPS VSync frames
+            // can never cancel or starve trims (fixes async computeScope.launch livelock).
+            val applyNow = SystemClock.uptimeMillis()
+            st.lastTrimmedLat = slice.splitPoint.lat
+            st.lastTrimmedLon = slice.splitPoint.lon
+            st.lastTrimmedSegIdx = slice.segIdx
+            st.lastTrimmedAlongM = clampedAnchor
+            st.lastTrimTimeMs = applyNow
+            st.lastStructuralTrimTimeMs = applyNow
+            st.baseRouteStartAlongM = clampedAnchor
+            st.baseRouteLengthM = slice.newBaseLengthMeters
+            st.lastGradientAlongM = nextAlongM
+
+            val aheadFeature = Feature.fromGeometry(LineString.fromLngLats(slice.remainingPoints))
+            style.getSourceAs<GeoJsonSource>(SRC_ROUTE_BASE)?.setGeoJson(aheadFeature)
+
+            val nextSpans = if (cache.trafficSections.isEmpty()) {
+                emptyList()
+            } else {
+                buildTrafficGradientSpans(
+                    cumulativeDistances = cum,
+                    trafficSections = cache.trafficSections,
+                    baseStartAlongM = clampedAnchor
+                )
+            }
+            st.activeTrafficSpans = nextSpans
+
+            // Only re-upload the 5 GPU lineGradient expressions when progressFrac isn't already 0.0.
+            if (st.lastGradientProgressFrac != 0.0) {
                 st.lastGradientProgressFrac = 0.0
-                style.getSourceAs<GeoJsonSource>(SRC_ROUTE_BASE)?.setGeoJson(aheadFeature)
-                st.activeTrafficSpans = nextSpans
                 val isDark = st.lastRouteThemeIsDark ?: true
-                // Structural trims replace the complete GeoJSON LineString. Reset every gradient
-                // layer to progress 0.0 on the new remaining-route length, not only the clear layer.
                 applyRouteTrimGradients(
                     style = style,
                     progressFrac = 0.0,
                     trafficSpans = nextSpans,
                     isDark = isDark,
                     includeTrafficInCore = false,
-                    routeLengthMeters = newBaseLen
+                    routeLengthMeters = slice.newBaseLengthMeters
                 )
-                if (shouldUpdateTrafficSources && nextBandSig != st.lastTrafficSig) {
+            }
+
+            if (cache.trafficSections.isNotEmpty() || st.lastTrafficSig.isNotEmpty()) {
+                val bands = buildTrimmedTrafficBands(
+                    smoothedPoints = cache.smoothedPoints,
+                    trafficSections = cache.trafficSections,
+                    splitSegmentIndex = slice.segIdx,
+                    splitPoint = slice.splitPoint
+                )
+                val nextBandSig = if (cache.trafficSections.any { slice.segIdx in it.startIdx..it.endIdx }) {
+                    "${bands.signature}@${slice.segIdx}:${kotlin.math.round(slice.splitPoint.lat * 100_000.0).toLong()}:${kotlin.math.round(slice.splitPoint.lon * 100_000.0).toLong()}"
+                } else {
+                    bands.signature
+                }
+                if (nextBandSig != st.lastTrafficSig) {
                     st.lastTrafficSig = nextBandSig
                     ensureRouteTrafficLayersOrdered(style)
-                    style.getSourceAs<GeoJsonSource>(SRC_ROUTE_TRAFFIC_MOD)?.setGeoJson(modCollection ?: emptyFeatureCollection)
-                    style.getSourceAs<GeoJsonSource>(SRC_ROUTE_TRAFFIC_SLOW)?.setGeoJson(slowCollection ?: emptyFeatureCollection)
-                    style.getSourceAs<GeoJsonSource>(SRC_ROUTE_TRAFFIC_HEAVY)?.setGeoJson(heavyCollection ?: emptyFeatureCollection)
+                    val modCollection = if (bands.moderate.isEmpty()) emptyFeatureCollection else FeatureCollection.fromFeatures(
+                        bands.moderate.map { pts -> Feature.fromGeometry(LineString.fromLngLats(pts.map { Point.fromLngLat(it.lon, it.lat) })) }
+                    )
+                    val slowCollection = if (bands.slow.isEmpty()) emptyFeatureCollection else FeatureCollection.fromFeatures(
+                        bands.slow.map { pts -> Feature.fromGeometry(LineString.fromLngLats(pts.map { Point.fromLngLat(it.lon, it.lat) })) }
+                    )
+                    val heavyCollection = if (bands.heavy.isEmpty()) emptyFeatureCollection else FeatureCollection.fromFeatures(
+                        bands.heavy.map { pts -> Feature.fromGeometry(LineString.fromLngLats(pts.map { Point.fromLngLat(it.lon, it.lat) })) }
+                    )
+                    style.getSourceAs<GeoJsonSource>(SRC_ROUTE_TRAFFIC_MOD)?.setGeoJson(modCollection)
+                    style.getSourceAs<GeoJsonSource>(SRC_ROUTE_TRAFFIC_SLOW)?.setGeoJson(slowCollection)
+                    style.getSourceAs<GeoJsonSource>(SRC_ROUTE_TRAFFIC_HEAVY)?.setGeoJson(heavyCollection)
                 }
             }
         }
