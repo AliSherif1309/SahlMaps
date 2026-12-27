@@ -9,6 +9,7 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import androidx.core.content.ContextCompat
+import com.aly.typography.ArabicFonts
 import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.google.android.material.button.MaterialButton
 import com.sahl.maps.R
@@ -17,6 +18,7 @@ import com.sahl.maps.data.PlaceResult
 import com.sahl.maps.nav.GeoMath
 import com.sahl.maps.ui.Formatters
 import com.sahl.maps.ui.MainActivity
+import com.sahl.maps.ui.SahlDesignComponents
 import com.sahl.maps.ui.createSheetRoot
 import com.sahl.maps.ui.dp
 import com.sahl.maps.ui.roundedDrawable
@@ -44,23 +46,18 @@ internal fun MainActivity.showParkingSheet(parked: ParkedCar) {
     }
 
     val root = createSheetRoot(this, pal).apply {
-        addView(TextView(this@showParkingSheet).apply {
-            text = getString(R.string.chip_parking)
-            setTextColor(if (pal.isDark) pal.gold else pal.emerald)
-            textSize = 18f
-            setTypeface(typeface, Typeface.BOLD)
-            textAlignment = View.TEXT_ALIGNMENT_VIEW_START
-        })
-        addView(TextView(this@showParkingSheet).apply {
-            val distStr = Formatters.formatDistance(this@showParkingSheet, dist)
-            val savedStr = getString(R.string.parking_saved_at_fmt, timeStr)
-            text = if (parked.address.isNotBlank()) "$distStr · $savedStr · ${parked.address}"
-            else "$distStr · $savedStr"
-            setTextColor(pal.textSecondary)
-            textSize = 13f
-            textAlignment = View.TEXT_ALIGNMENT_VIEW_START
-            setPadding(0, dp(this@showParkingSheet, 4f), 0, dp(this@showParkingSheet, 12f))
-        })
+        val distStr = Formatters.formatDistance(this@showParkingSheet, dist)
+        val savedStr = getString(R.string.parking_saved_at_fmt, timeStr)
+        val subLine = if (parked.address.isNotBlank()) "$distStr · $savedStr · ${parked.address}" else "$distStr · $savedStr"
+        addView(
+            SahlDesignComponents.createSheetHeader(
+                context = this@showParkingSheet,
+                pal = pal,
+                iconRes = R.drawable.ic_parking,
+                title = getString(R.string.chip_parking),
+                subtitle = subLine
+            )
+        )
         addView(TextView(this@showParkingSheet).apply {
             text = getString(R.string.parking_note_label)
             setTextColor(pal.textPrimary)
@@ -127,6 +124,7 @@ internal fun MainActivity.showParkingSheet(parked: ParkedCar) {
         }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
         addView(row)
     }
+    ArabicFonts.watchRoot(root)
     sheet.setContentView(root)
     sheet.show()
 }

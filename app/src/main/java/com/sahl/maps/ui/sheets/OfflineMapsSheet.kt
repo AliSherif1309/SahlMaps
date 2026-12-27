@@ -16,12 +16,14 @@ import android.widget.Toast
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import com.aly.typography.ArabicDialogBuilder
+import com.aly.typography.ArabicFonts
 import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.google.android.material.button.MaterialButton
 import com.sahl.maps.R
 import com.sahl.maps.data.GeoPoint
 import com.sahl.maps.data.OfflineRegionManager
 import com.sahl.maps.ui.MainActivity
+import com.sahl.maps.ui.SahlDesignComponents
 import com.sahl.maps.ui.SahlUiPalette
 import com.sahl.maps.ui.buildHairlineDivider
 import com.sahl.maps.ui.createSheetRoot
@@ -49,14 +51,14 @@ internal fun MainActivity.showOfflineMapsSheet() {
         .build()
 
     val root = createSheetRoot(this, pal)
-    root.addView(TextView(this).apply {
-        text = getString(R.string.offline_title)
-        setTextColor(accent)
-        textSize = 18f
-        setTypeface(typeface, Typeface.BOLD)
-        textAlignment = View.TEXT_ALIGNMENT_VIEW_START
-        setPadding(0, 0, 0, dp(this@showOfflineMapsSheet, 4f))
-    })
+    root.addView(
+        SahlDesignComponents.createSheetHeader(
+            context = this,
+            pal = pal,
+            iconRes = R.drawable.ic_download,
+            title = getString(R.string.offline_title)
+        )
+    )
 
     val storageSummaryView = TextView(this).apply {
         setTextColor(pal.textSecondary)
@@ -416,6 +418,7 @@ internal fun MainActivity.showOfflineMapsSheet() {
         addView(listContainer)
     }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(this, 240f)))
 
+    ArabicFonts.watchRoot(root)
     sheet.setContentView(root)
     sheet.show()
     refreshRegions()

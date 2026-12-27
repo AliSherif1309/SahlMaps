@@ -4,7 +4,19 @@
     android:height="24dp"
     android:viewportWidth="24"
     android:viewportHeight="24">
+    <!-- Sahl Police Crest Shield -->
+    <path
+        android:fillAlpha="0.22"
+        android:fillColor="#3B82F6"
+        android:pathData="M12,3L19.5,6V11.5C19.5,16.1 16.3,19.7 12,21C7.7,19.7 4.5,16.1 4.5,11.5V6Z" />
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M12,3L19.5,6V11.5C19.5,16.1 16.3,19.7 12,21C7.7,19.7 4.5,16.1 4.5,11.5V6Z"
+        android:strokeColor="#3B82F6"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="1.85" />
     <path
         android:fillColor="#3B82F6"
-        android:pathData="M12,1L3,5v6c0,5.55 3.84,10.74 9,12 5.16,-1.26 9,-6.45 9,-12V5l-9,-4zm0,10.99h7c-0.53,4.12 -3.28,7.79 -7,8.94V12H5V6.3l7,-3.11v8.8z" />
+        android:pathData="M12,7.8L13.1,10.2L15.7,10.5L13.8,12.3L14.3,14.8L12,13.6L9.7,14.8L10.2,12.3L8.3,10.5L10.9,10.2Z" />
 </vector>

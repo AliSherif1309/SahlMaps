@@ -900,13 +900,16 @@ class MainActivity : AppCompatActivity(), LocationListener {
 
         tripTrafficBar.setDarkTheme(isDark)
 
+        val accentColor = SahlDesignComponents.accentOf(pal)
+        val glassBorder = if (pal.isDark) 0x42E2C25B else pal.hairline
         val focusStroke = if (searchInput.hasFocus()) {
             ContextCompat.getColor(this, R.color.sahl_stroke_gold_strong)
         } else {
-            pal.hairline
+            glassBorder
         }
         searchBarCard.setCardBackgroundColor(pal.glassSurface)
         searchBarCard.strokeColor = focusStroke
+        findViewById<ImageView?>(R.id.ivSearchIcon)?.imageTintList = ColorStateList.valueOf(accentColor)
 
         horizonHazeView.background = HorizonHazePolicy.createDrawable(isDark)
         HorizonHazePolicy.applyTilt(horizonHazeView, map?.cameraPosition?.tilt ?: 0.0)
@@ -915,7 +918,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
         searchInput.setHintTextColor(pal.textSecondary)
         btnVoiceSearch.imageTintList = ColorStateList.valueOf(pal.textSecondary)
         btnClearSearch.imageTintList = ColorStateList.valueOf(pal.textSecondary)
-        btnSettings.imageTintList = ColorStateList.valueOf(if (pal.isDark) pal.gold else pal.emerald)
+        btnSettings.imageTintList = ColorStateList.valueOf(accentColor)
 
         val quickChips = listOf(chipHome, chipWork, chipMyCar, chipMosque, chipFuel, chipCoffee, chipPharmacy, chipParking)
         quickChips.forEach { chip -> styleQuickChip(chip, pal) }
@@ -928,23 +931,26 @@ class MainActivity : AppCompatActivity(), LocationListener {
         }
 
         searchResultsCard.setCardBackgroundColor(pal.glassSurface)
-        searchResultsCard.strokeColor = pal.hairline
+        searchResultsCard.strokeColor = glassBorder
 
         mapControlDockCard.setCardBackgroundColor(pal.glassSurface)
-        mapControlDockCard.strokeColor = pal.hairline
+        mapControlDockCard.strokeColor = glassBorder
+        btnMapLayers.imageTintList = ColorStateList.valueOf(accentColor)
+        btnAddStop.imageTintList = ColorStateList.valueOf(accentColor)
+        btnOverview.imageTintList = ColorStateList.valueOf(accentColor)
         fabCompass.backgroundTintList = ColorStateList.valueOf(pal.glassSurface)
         fabRecenter.backgroundTintList = ColorStateList.valueOf(0xFF1F6F50.toInt())
         fabRecenter.imageTintList = ColorStateList.valueOf(0xFFF4E3B8.toInt())
-        listOf(divDock1, divDock2, divDock3, divDock4, divDock5).forEach {
+        listOf(divDock1, divDock2, divDock3, divDock4, divDock5, divDock6).forEach {
             it.setBackgroundColor(pal.divider)
         }
 
         speedUnitUpdate(pal)
         applyEtaTrafficColors(app.navEngine.state.value, pal)
 
-        exploreBottomSheet.background = topRoundedSheetDrawable(pal.cardSurface, pal.hairline, this)
+        exploreBottomSheet.background = topRoundedSheetDrawable(pal.cardSurface, glassBorder, this)
         bottomCard.setCardBackgroundColor(pal.glassSurface)
-        bottomCard.strokeColor = pal.hairline
+        bottomCard.strokeColor = glassBorder
         arrivedDistCard.setCardBackgroundColor(pal.innerBg)
         arrivedDistCard.strokeColor = pal.hairline
         arrivedTimeCard.setCardBackgroundColor(pal.innerBg)
@@ -4001,11 +4007,12 @@ class MainActivity : AppCompatActivity(), LocationListener {
             .toBuilder()
             .setAllCornerSizes(com.google.android.material.shape.RelativeCornerSize(0.5f))
             .build()
-        chip.chipBackgroundColor = ColorStateList.valueOf(pal.chipBg)
-        chip.chipStrokeColor = ColorStateList.valueOf(pal.hairline)
+        chip.chipBackgroundColor = ColorStateList.valueOf(if (pal.isDark) 0xEB132520.toInt() else pal.glassSurface)
+        chip.chipStrokeColor = ColorStateList.valueOf(if (pal.isDark) 0x4CE2C25B else pal.hairline)
         chip.chipStrokeWidth = dp(this, 1f).toFloat()
+        chip.chipIconSize = dp(this, 17f).toFloat()
         chip.setTextColor(pal.textPrimary)
-        chip.chipIconTint = ColorStateList.valueOf(if (pal.isDark) pal.gold else pal.emerald)
+        chip.chipIconTint = ColorStateList.valueOf(SahlDesignComponents.accentOf(pal))
     }
 
     internal fun refreshParkingChip() {

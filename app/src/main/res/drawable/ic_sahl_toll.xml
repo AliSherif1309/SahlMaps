@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Sahl Toll Gate Barrier -->
+    <path
+        android:fillAlpha="0.20"
+        android:fillColor="#FFFFFF"
+        android:pathData="M4.5,10H10.5V20H4.5Z" />
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M4.5,20V10.5A1.5,1.5 0,0 1,6 9H9A1.5,1.5 0,0 1,10.5 10.5V20M3,20H12"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="1.8" />
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M10.5,12L20.5,7.2"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineCap="round"
+        android:strokeWidth="2.0" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M7.5,12.2A1.2,1.2 0,1 1,6.3 13.4A1.2,1.2 0,0 1,7.5 12.2Z" />
+</vector>

@@ -4,7 +4,31 @@
     android:height="24dp"
     android:viewportWidth="24"
     android:viewportHeight="24">
+    <!-- Sahl Isometric Map Layers -->
     <path
-        android:fillColor="#FFFFFFFF"
-        android:pathData="M11.99,18.54l-7.37,-5.73L3,14.07l9,7 9,-7 -1.63,-1.27 -7.38,5.74zM12,16l7.36,-5.73L21,9l-9,-7 -9,7 1.63,1.27L12,16z" />
+        android:fillAlpha="0.22"
+        android:fillColor="#FFFFFF"
+        android:pathData="M12,3.5L20.5,8.2L12,12.9L3.5,8.2Z" />
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M12,3.5L20.5,8.2L12,12.9L3.5,8.2Z"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="1.85" />
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M3.5,12.3L12,17L20.5,12.3"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="1.85" />
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M3.5,16.1L12,20.8L20.5,16.1"
+        android:strokeAlpha="0.72"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="1.85" />
 </vector>

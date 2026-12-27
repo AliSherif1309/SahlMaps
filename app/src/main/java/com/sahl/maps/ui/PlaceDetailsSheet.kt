@@ -5,6 +5,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.res.ColorStateList
+import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.Typeface
 import android.net.Uri
@@ -24,16 +25,18 @@ import com.aly.typography.ArabicFonts
 import com.google.android.material.bottomsheet.BottomSheetBehavior
 import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.sahl.maps.R
+import com.sahl.maps.SahlMapsApp
 import com.sahl.maps.data.PlaceDetails
 import com.sahl.maps.data.PlaceDetailsSource
 import com.sahl.maps.data.PlaceResult
 import com.sahl.maps.data.PlaceReview
+import com.sahl.maps.data.SahlMapStyles
 import java.text.NumberFormat
 import java.util.Locale
 
 /**
- * Pure platform Android View bottom sheet styled with SahlMaps' dark emerald (#091E18 / #0E2A22)
- * & Sahl Gold (#E5BC54) palette and offline Thmanyah typography.
+ * Adaptive luxury Android View bottom sheet styled with SahlMaps' Doha Dusk (dark emerald & gold)
+ * and Daylight Cream (warm parchment & deep emerald) palettes and offline Thmanyah typography.
  *
  * Shows known POI metadata immediately and populates rich hours, rating, reviews, phone, website,
  * and address asynchronously via [updateDetails].
@@ -51,16 +54,25 @@ class PlaceDetailsSheet(
     private val onDismissCallback: () -> Unit
 ) {
     private val dialog = BottomSheetDialog(context)
-    private val bgDark = 0xFF091E18.toInt()
-    private val surfaceDark = 0xFF0E2A22.toInt()
-    private val cardInner = 0xFF13362C.toInt()
-    private val gold = ContextCompat.getColor(context, R.color.sahl_warm_gold)
+    private val isDarkTheme: Boolean = run {
+        val systemDark = (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+            Configuration.UI_MODE_NIGHT_YES
+        val app = context.applicationContext as? SahlMapsApp
+        if (app != null) SahlMapStyles.resolveIsDark(app.prefs.mapThemeMode, systemDark) else systemDark
+    }
+    private val pal = SahlUiPalette.of(context, isDarkTheme)
+    private val bgDark = if (isDarkTheme) 0xFF091E18.toInt() else pal.cardSurface
+    private val surfaceDark = if (isDarkTheme) 0xFF0E2A22.toInt() else pal.innerBg
+    private val cardInner = if (isDarkTheme) 0xFF13362C.toInt() else 0xFFEDE8DC.toInt()
+    private val gold = if (isDarkTheme) ContextCompat.getColor(context, R.color.sahl_warm_gold) else pal.emerald
+    private val primaryBtnFg = if (isDarkTheme) 0xFF091E18.toInt() else 0xFFF7F5EE.toInt()
     private val green = ContextCompat.getColor(context, R.color.sahl_traffic_green)
     private val red = ContextCompat.getColor(context, R.color.sahl_traffic_red)
-    private val textPrimary = ContextCompat.getColor(context, R.color.sahl_text_dark)
-    private val textMuted = 0xFFB2C5BE.toInt()
-    private val hairline = 0x38E5BC54
-    private val dividerColor = 0x22FFFFFF
+    private val textPrimary = pal.textPrimary
+    private val textMuted = if (isDarkTheme) 0xFFB2C5BE.toInt() else pal.textSecondary
+    private val hairline = if (isDarkTheme) 0x38E5BC54 else pal.hairline
+    private val cardStroke = if (isDarkTheme) 0x22E5BC54 else pal.hairline
+    private val dividerColor = pal.divider
 
     private var currentDetails = PlaceDetails(
         id = "poi:${String.format(Locale.US, "%.5f,%.5f", initialLat, initialLon)}",
@@ -100,11 +112,11 @@ class PlaceDetailsSheet(
     }
 
     fun show() {
-        val pal = SahlUiPalette.of(context, isDark = true).copy(
+        val sheetPal = pal.copy(
             cardSurface = bgDark,
             hairline = hairline
         )
-        val sheetRoot = createSheetRoot(context, pal, horizontalPaddingDp = 0).apply {
+        val sheetRoot = createSheetRoot(context, sheetPal, horizontalPaddingDp = 0).apply {
             setPadding(0, dp(context, 10f), 0, 0)
         }
 
@@ -229,7 +241,7 @@ class PlaceDetailsSheet(
             label = context.getString(R.string.action_directions),
             iconRes = R.drawable.ic_nav_arrow,
             bgColor = gold,
-            fgColor = bgDark,
+            fgColor = primaryBtnFg,
             strokeColor = gold
         ) {
             val place = currentDetails.toPlaceResult()
@@ -302,7 +314,7 @@ class PlaceDetailsSheet(
         // 3. Hours & Status Card
         hoursCard = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
-            background = roundedDrawable(surfaceDark, 16f, context, 0x22E5BC54, 1f)
+            background = roundedDrawable(surfaceDark, 16f, context, cardStroke, 1f)
             setPadding(dp(context, 14f), dp(context, 12f), dp(context, 14f), dp(context, 12f))
             visibility = View.GONE
             isClickable = true
@@ -371,7 +383,7 @@ class PlaceDetailsSheet(
         val ratingSummaryCard = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            background = roundedDrawable(surfaceDark, 16f, context, 0x22E5BC54, 1f)
+            background = roundedDrawable(surfaceDark, 16f, context, cardStroke, 1f)
             setPadding(dp(context, 14f), dp(context, 12f), dp(context, 14f), dp(context, 12f))
         }
         ratingSummaryCard.addView(ImageView(context).apply {
@@ -412,7 +424,7 @@ class PlaceDetailsSheet(
         addressSection = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            background = roundedDrawable(surfaceDark, 16f, context, 0x22E5BC54, 1f)
+            background = roundedDrawable(surfaceDark, 16f, context, cardStroke, 1f)
             setPadding(dp(context, 14f), dp(context, 12f), dp(context, 14f), dp(context, 12f))
             visibility = View.GONE
             isClickable = true

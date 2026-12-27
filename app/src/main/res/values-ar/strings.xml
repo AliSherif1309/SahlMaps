@@ -597,4 +597,24 @@
     <string name="offline_region_qatar">قطر (كاملة)</string>
     <string name="offline_download_corridor_btn">تنزيل مسار الرحلة الحالي</string>
     <string name="offline_region_corridor">مسار الرحلة</string>
+
+    <string name="settings_search_hint">ابحث في الإعدادات والكاميرات والمظهر…</string>
+    <string name="settings_search_empty">لم يُعثر على إعدادات مطابقة.</string>
+    <string name="settings_hero_tagline">ملاحة خاصة ومصمّمة بعناية لقطر والعالم</string>
+    <string name="settings_jump_setup">الجاهزية</string>
+    <string name="settings_jump_appearance">المظهر</string>
+    <string name="settings_jump_navigation">القيادة</string>
+    <string name="settings_jump_offline">الكاميرات</string>
+    <string name="settings_jump_maps">المحركات</string>
+    <string name="settings_jump_advanced">السيارة والمفاتيح</string>
+    <string name="settings_jump_about">حول</string>
+    <string name="settings_spiritual_section">الصلاة والذكر</string>
+    <string name="settings_pointer_pill_fmt">%1$s · %2$d%%</string>
+    <string name="settings_camera_preview_label">حجم شارة الكاميرا على الخريطة</string>
+    <string name="settings_offline_summary_fmt">%1$s كاميرا</string>
+    <string name="settings_auto_summary_keys">مفاتيح API مفعّلة</string>
+    <string name="settings_auto_summary_default">دليل التثبيت ومفاتيح API</string>
+    <string name="map_layers_subtitle">تبديل مظهر الخريطة والطبقات وقواعد المسار</string>
+    <string name="map_layers_overlays_title">طبقات الخريطة المباشرة</string>
+    <string name="map_layers_routing_title">تفضيلات المسار</string>
 </resources>
