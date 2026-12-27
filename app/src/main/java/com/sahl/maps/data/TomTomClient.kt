@@ -710,6 +710,11 @@ class TomTomClient {
                         instruction = message,
                         maneuver = maneuver
                     )
+                    val arrivalSideHint = when (rawManeuver.uppercase(java.util.Locale.ROOT)) {
+                        "ARRIVE_LEFT", "WAYPOINT_LEFT" -> DestinationSide.LEFT
+                        "ARRIVE_RIGHT", "WAYPOINT_RIGHT" -> DestinationSide.RIGHT
+                        else -> null
+                    }
                     steps.add(
                         NavStep(
                             point = pt,
@@ -723,7 +728,8 @@ class TomTomClient {
                             else if (ins.has("travelTimeInSeconds")) ins.optInt("travelTimeInSeconds", -1) else -1,
                             roadNumbers = roadNumbers,
                             signpostText = signpostText,
-                            exitNumber = exitNumber
+                            exitNumber = exitNumber,
+                            arrivalSideHint = arrivalSideHint
                         )
                     )
                 }

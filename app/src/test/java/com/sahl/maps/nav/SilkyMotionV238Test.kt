@@ -291,8 +291,8 @@ class SilkyMotionV238Test {
         ).toString()
         assertTrue(exprDark.contains("line-progress"))
         assertTrue("Expected transparent passed prefix in $exprDark", exprDark.contains("[\"rgba\", 0.0, 0.0, 0.0, 0.0]"))
-        assertTrue("Expected MODERATE amber color (#FFB300)", exprDark.contains("255.0, 179.0, 0.0"))
-        assertTrue("Expected HEAVY red color (#FF3B30)", exprDark.contains("255.0, 59.0, 48.0"))
+        assertTrue("Expected MODERATE amber color (#FFD43B)", exprDark.contains("255.0, 212.0, 59.0"))
+        assertTrue("Expected HEAVY red color (#FF2D2D)", exprDark.contains("255.0, 45.0, 45.0"))
 
         // Daylight palette preserves day traffic colors too
         val exprDay = MapRouteRenderer.buildRouteGradientExpression(
@@ -301,7 +301,7 @@ class SilkyMotionV238Test {
             clearColorHex = MapRouteRenderer.DAY_ROUTE_CLEAR_COLOR,
             isDark = false
         ).toString()
-        assertTrue("Expected DAY HEAVY red color (#E53935)", exprDay.contains("229.0, 57.0, 53.0"))
+        assertTrue("Expected DAY HEAVY red color (#C62828)", exprDay.contains("198.0, 40.0, 40.0"))
     }
 
     // ── 6. Unified Android Auto Free-Drive Camera Follow Inside ChoreographerNavLoop ─────────

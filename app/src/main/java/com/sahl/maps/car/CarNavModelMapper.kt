@@ -38,12 +38,14 @@ internal object CarNavModelMapper {
     internal fun resolveEffectiveLanes(
         step: NavStep?,
         distanceToStepMeters: Int,
-        speedKmh: Int = 0
+        speedKmh: Int = 0,
+        nextStep: NavStep? = null
     ): List<com.sahl.maps.data.LaneHint> =
         com.sahl.maps.nav.LaneGuidancePolicy.resolveEffectiveLanes(
             step = step,
             distanceToStepMeters = distanceToStepMeters,
-            speedKmh = speedKmh
+            speedKmh = speedKmh,
+            nextStep = nextStep
         )
 
     internal fun buildCarStep(
@@ -51,7 +53,8 @@ internal object CarNavModelMapper {
         step: NavStep?,
         context: Context? = null,
         distanceToStepMeters: Int = -1,
-        speedKmh: Int = 0
+        speedKmh: Int = 0,
+        nextStep: NavStep? = null
     ): Step {
         val maneuver = buildManeuver(step?.maneuver, step?.roundaboutExitNumber, context)
         val instruction = step?.instruction?.takeIf { it.isNotBlank() } ?: fallbackInstruction
@@ -78,15 +81,32 @@ internal object CarNavModelMapper {
             if (!cueApplied) {
                 runCatching { builder.setCue(plainFallback) }
             }
+        } else if (step?.maneuver == ManeuverKind.ROUNDABOUT &&
+            step.roundaboutExitNumber != null &&
+            step.roundaboutExitNumber > 0
+        ) {
+            val roundaboutBadge = com.sahl.maps.nav.RoundaboutExitHelper.formatExitBadge(
+                step.roundaboutExitNumber,
+                isArabic
+            )
+            val cueApplied = runCatching {
+                val cue = CarExitShieldRenderer.buildExitCue(roundaboutBadge, roadName.orEmpty())
+                builder.setCue(cue)
+            }.isSuccess
+            if (!cueApplied) {
+                val plainFallback = if (!roadName.isNullOrBlank()) "$roundaboutBadge · $roadName" else roundaboutBadge
+                runCatching { builder.setCue(plainFallback) }
+            }
         }
 
         // STRICT Car App Library Invariant: build both Lane list and LanesImage icon atomically
         // BEFORE mutating Step.Builder so addLane(...) and setLanesImage(...) are ALWAYS paired
         // or BOTH omitted safely on any error.
-        val validLanes = resolveEffectiveLanes(step, distanceToStepMeters, speedKmh)
+        val validLanes = resolveEffectiveLanes(step, distanceToStepMeters, speedKmh, nextStep)
         if (validLanes.isNotEmpty()) {
             val laneBundle = runCatching {
-                val lanesIcon = CarLaneGuidanceRenderer.buildLanesIcon(validLanes) ?: return@runCatching null
+                val lanesIcon = CarLaneGuidanceRenderer.buildLanesIcon(validLanes, step?.maneuver)
+                    ?: return@runCatching null
                 val carLanes = validLanes.map { hint ->
                     val laneBuilder = Lane.Builder()
                     hint.directions.forEach { dir ->
@@ -129,7 +149,8 @@ internal object CarNavModelMapper {
         if (kind == ManeuverKind.ROUNDABOUT && hasExit) {
             mb.setRoundaboutExitNumber(exitNum!!)
         }
-        if (context != null) {
+        // Omit unnumbered roundabout icon override so AA renders its native numbered roundabout graphic.
+        if (context != null && !(kind == ManeuverKind.ROUNDABOUT && hasExit)) {
             runCatching {
                 mb.setIcon(CarIconCache.get(context, Formatters.maneuverIconRes(kind)))
             }
@@ -250,15 +271,12 @@ internal object CarNavModelMapper {
         next: NavStep?,
         speedKmh: Int = 0
     ): Boolean {
-        if (current == null || next == null) return false
-        if (next.maneuver == ManeuverKind.DEPART) return false
-        val lookahead = if (speedKmh >= 80) 450.0 else NEXT_STEP_LOOKAHEAD_M.toDouble()
-        val gapMeters = if (current.routeOffsetMeters >= 0 && next.routeOffsetMeters > current.routeOffsetMeters) {
-            (next.routeOffsetMeters - current.routeOffsetMeters).toDouble()
-        } else {
-            com.sahl.maps.nav.GeoMath.distanceMeters(current.point, next.point)
-        }
-        return gapMeters in 1.0..lookahead
+        if (current == null) return false
+        return com.sahl.maps.nav.LaneGuidancePolicy.shouldIncludeNextStep(
+            curStep = current,
+            nextStep = next,
+            speedKmh = speedKmh.toDouble()
+        )
     }
 
     internal fun toCarManeuverType(kind: ManeuverKind?): Int = when (kind) {

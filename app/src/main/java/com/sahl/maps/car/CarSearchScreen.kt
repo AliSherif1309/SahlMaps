@@ -140,10 +140,14 @@ class CarSearchScreen(
             onItemClick = { place ->
                 if (asWaypoint) {
                     app.navEngine.addWaypointStop(place)
+                    screenManager.popToRoot()
                 } else {
                     app.navEngine.previewRouteTo(place, autoStart = false, travelModeOverride = TravelMode.CAR)
+                    screenManager.popToRoot()
+                    if (screenManager.top !is CarRoutePreviewScreen) {
+                        screenManager.push(CarRoutePreviewScreen(carContext, app))
+                    }
                 }
-                screenManager.popToRoot()
             }
         )
     }

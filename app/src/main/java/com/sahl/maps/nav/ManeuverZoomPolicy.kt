@@ -140,6 +140,10 @@ object ManeuverZoomPolicy {
     const val TURN_IN_VIEW_MAX_M = 500
     const val TURN_APPROACH_PITCH_FLOOR = 47.0
     const val TURN_APPROACH_ZOOM_CAP = 16.45
+    const val ARRIVAL_APPROACH_START_M = 150
+    const val ARRIVAL_APPROACH_ZOOM = 17.7
+    const val ARRIVAL_APPROACH_PITCH = 32.0
+    const val ARRIVAL_APPROACH_LOOK_AHEAD_M = 18.0
 
     internal fun isJunctionManeuver(maneuver: ManeuverKind?): Boolean =
         maneuver != null &&
@@ -249,11 +253,29 @@ object ManeuverZoomPolicy {
                 )
             }
             Band.CRUISE -> {
-                if (isJunctionManeuver(upcomingManeuver) && distanceToNextStepMeters in 1..TURN_IN_VIEW_MAX_M) {
+                if (upcomingManeuver == ManeuverKind.ARRIVE && distanceToNextStepMeters in 1..ARRIVAL_APPROACH_START_M) {
+                    val arriveW = smoothstep(
+                        (ARRIVAL_APPROACH_START_M - distanceToNextStepMeters).toDouble() / ARRIVAL_APPROACH_START_M.toDouble()
+                    )
+                    val targetZoom = (baseZoom + (ARRIVAL_APPROACH_ZOOM - baseZoom) * arriveW)
+                        .coerceIn(MIN_ZOOM, MAX_ZOOM)
+                    val targetPitch = (basePitch + (ARRIVAL_APPROACH_PITCH - basePitch) * arriveW)
+                        .coerceAtMost(MAX_PITCH)
+                    val defaultLook = defaultLookAheadMeters(safeSpeed)
+                    val targetLook = defaultLook + (ARRIVAL_APPROACH_LOOK_AHEAD_M - defaultLook) * arriveW
+                    NavCameraTarget(
+                        zoom = targetZoom,
+                        pitch = targetPitch,
+                        lookAheadMeters = targetLook,
+                        zoomTauSec = NEAR_ZOOM_TAU_SEC,
+                        pitchTauSec = NEAR_PITCH_TAU_SEC
+                    )
+                } else if (isJunctionManeuver(upcomingManeuver) && distanceToNextStepMeters in 1..TURN_IN_VIEW_MAX_M) {
                     // Within < 500 m of an upcoming turn, gently flatten tilt, bound zoom, and slide
                     // camera look-ahead forward so the turn corner sits comfortably inside the visible
                     // upper-center of the Android Auto viewport instead of clipping at the top edge.
-                    val span = (TURN_IN_VIEW_MAX_M - NEAR_ENTER_M).toDouble().coerceAtLeast(1.0)
+                    val enter = nearEnter(upcomingManeuver)
+                    val span = (TURN_IN_VIEW_MAX_M - enter).toDouble().coerceAtLeast(1.0)
                     val approachW = smoothstep((TURN_IN_VIEW_MAX_M - distanceToNextStepMeters) / span)
                     val framedZoom = if (baseZoom > TURN_APPROACH_ZOOM_CAP) {
                         baseZoom + (TURN_APPROACH_ZOOM_CAP - baseZoom) * (approachW * 0.65)
@@ -288,30 +310,43 @@ object ManeuverZoomPolicy {
             }
             Band.NEAR -> {
                 val isRoundabout = upcomingManeuver == ManeuverKind.ROUNDABOUT
+                val enter = nearEnter(upcomingManeuver)
                 val focus = nearFocus(distanceToNextStepMeters, upcomingManeuver)
                 val birdsEye = birdseyeFocus(distanceToNextStepMeters)
                 val zoomIn = if (isRoundabout) ROUNDABOUT_NEAR_ZOOM_IN else NEAR_ZOOM_IN
                 val nearPitch = if (isRoundabout) ROUNDABOUT_NEAR_TARGET_PITCH else NEAR_TARGET_PITCH
-                val effectivePitchFocus = maxOf(birdsEye, focus * 0.20)
-                val pitch = if (basePitch > nearPitch) {
-                    basePitch + (nearPitch - basePitch) * effectivePitchFocus
+                // Strictly C0-continuous with Band.CRUISE exit values at d = nearEnter(maneuver)
+                val cruiseExitZoom = if (baseZoom > TURN_APPROACH_ZOOM_CAP) {
+                    baseZoom + (TURN_APPROACH_ZOOM_CAP - baseZoom) * 0.65
+                } else {
+                    baseZoom
+                }
+                val cruiseExitPitch = if (basePitch > TURN_APPROACH_PITCH_FLOOR) {
+                    basePitch + (TURN_APPROACH_PITCH_FLOOR - basePitch) * 0.75
                 } else {
                     basePitch
                 }
-                val birdsEyeZoomTarget = (baseZoom + zoomIn).coerceIn(
-                    APPROACH_BIRDSEYE_MIN_ZOOM,
-                    APPROACH_BIRDSEYE_MAX_ZOOM
+                val targetNearPitch = minOf(cruiseExitPitch, nearPitch)
+                val effectivePitchFocus = maxOf(birdsEye, focus * 0.25)
+                val pitch = cruiseExitPitch + (targetNearPitch - cruiseExitPitch) * effectivePitchFocus
+                val birdsEyeZoomTarget = maxOf(
+                    cruiseExitZoom,
+                    (baseZoom + zoomIn).coerceIn(APPROACH_BIRDSEYE_MIN_ZOOM, APPROACH_BIRDSEYE_MAX_ZOOM)
                 )
-                val preApproachZoom = (baseZoom + 0.45 * focus).coerceIn(MIN_ZOOM, MAX_ZOOM)
+                val preApproachZoom = cruiseExitZoom +
+                    (maxOf(cruiseExitZoom, baseZoom + 0.45) - cruiseExitZoom) * focus
                 val zoom = (preApproachZoom + (birdsEyeZoomTarget - preApproachZoom) * birdsEye)
                     .coerceIn(MIN_ZOOM, MAX_ZOOM)
                 val defaultLook = defaultLookAheadMeters(safeSpeed)
+                val cruiseExitLook = (enter * NEAR_ANCHOR_FRACTION)
+                    .coerceIn(defaultLook, NEAR_ANCHOR_MAX_M)
                 val anchor = (distanceToNextStepMeters.coerceAtLeast(0) * NEAR_ANCHOR_FRACTION)
                     .coerceIn(NEAR_ANCHOR_MIN_M, NEAR_ANCHOR_MAX_M)
+                val lookAhead = cruiseExitLook + (anchor - cruiseExitLook) * maxOf(focus, birdsEye)
                 NavCameraTarget(
                     zoom = zoom,
                     pitch = pitch,
-                    lookAheadMeters = defaultLook + (anchor - defaultLook) * maxOf(focus, birdsEye),
+                    lookAheadMeters = lookAhead,
                     zoomTauSec = NEAR_ZOOM_TAU_SEC,
                     pitchTauSec = NEAR_PITCH_TAU_SEC
                 )
@@ -341,9 +376,11 @@ object ManeuverZoomPolicy {
         private var viewportSpec: ViewportSafeBottomSpec? = null
         private var lastEmittedZoom: Double? = null
         private var lastEmittedPitch: Double? = null
+        private var lastEmittedLookAhead: Double? = null
         private var transitionStartMs: Long = 0L
         private var transitionFromZoom: Double = 0.0
         private var transitionFromPitch: Double = 0.0
+        private var transitionFromLookAhead: Double = 0.0
         private var transitionActive: Boolean = false
         private var lastJunctionDistanceM: Int? = null
         private var postTurnHoldRemainingM: Double = 0.0
@@ -372,7 +409,9 @@ object ManeuverZoomPolicy {
             band = null
             lastEmittedZoom = null
             lastEmittedPitch = null
+            lastEmittedLookAhead = null
             transitionStartMs = 0L
+            transitionFromLookAhead = 0.0
             transitionActive = false
             lastJunctionDistanceM = null
             postTurnHoldRemainingM = 0.0
@@ -446,20 +485,24 @@ object ManeuverZoomPolicy {
                     postTurnHoldRemainingM = 0.0
                     transitionFromZoom = postTurnHoldZoom
                     transitionFromPitch = postTurnHoldPitch
+                    transitionFromLookAhead = lastEmittedLookAhead ?: (raw.lookAheadMeters ?: defaultLookAheadMeters(speedKmh))
                     transitionStartMs = nowMs
                     transitionActive = true
                 }
             }
 
+            val rawDesiredLook = raw.lookAheadMeters ?: defaultLookAheadMeters(speedKmh)
             if (prev != null && next != prev) {
                 transitionFromZoom = lastEmittedZoom ?: raw.zoom
                 transitionFromPitch = lastEmittedPitch ?: raw.pitch
+                transitionFromLookAhead = lastEmittedLookAhead ?: rawDesiredLook
                 transitionStartMs = nowMs
                 transitionActive = true
             }
 
             val outZoom: Double
             val outPitch: Double
+            val outLookAhead: Double?
             val outZoomTau: Double
             val outPitchTau: Double
             val outDeadband: Double
@@ -471,6 +514,7 @@ object ManeuverZoomPolicy {
                         .coerceIn(MIN_ZOOM, MAX_ZOOM)
                     outPitch = (transitionFromPitch + (raw.pitch - transitionFromPitch) * ease)
                         .coerceAtMost(MAX_PITCH)
+                    outLookAhead = transitionFromLookAhead + (rawDesiredLook - transitionFromLookAhead) * ease
                     outZoomTau = BAND_TRANSITION_TRACK_TAU_SEC
                     outPitchTau = BAND_TRANSITION_TRACK_TAU_SEC
                     outDeadband = 0.0
@@ -478,6 +522,7 @@ object ManeuverZoomPolicy {
                     transitionActive = false
                     outZoom = raw.zoom
                     outPitch = raw.pitch
+                    outLookAhead = raw.lookAheadMeters
                     outZoomTau = raw.zoomTauSec
                     outPitchTau = raw.pitchTauSec
                     outDeadband = raw.zoomDeadband
@@ -485,6 +530,7 @@ object ManeuverZoomPolicy {
             } else {
                 outZoom = raw.zoom
                 outPitch = raw.pitch
+                outLookAhead = raw.lookAheadMeters
                 outZoomTau = raw.zoomTauSec
                 outPitchTau = raw.pitchTauSec
                 outDeadband = raw.zoomDeadband
@@ -492,10 +538,11 @@ object ManeuverZoomPolicy {
 
             lastEmittedZoom = outZoom
             lastEmittedPitch = outPitch
+            lastEmittedLookAhead = outLookAhead ?: defaultLookAheadMeters(speedKmh)
 
             val spec = viewportSpec
             val finalLookAhead = if (spec != null) {
-                val desiredLook = raw.lookAheadMeters ?: defaultLookAheadMeters(speedKmh)
+                val desiredLook = outLookAhead ?: defaultLookAheadMeters(speedKmh)
                 clampLookAheadForSafeBottom(
                     desiredLookAheadMeters = desiredLook,
                     zoom = outZoom,
@@ -505,7 +552,7 @@ object ManeuverZoomPolicy {
                     density = spec.density
                 )
             } else {
-                raw.lookAheadMeters
+                outLookAhead
             }
 
             return NavCameraTarget(

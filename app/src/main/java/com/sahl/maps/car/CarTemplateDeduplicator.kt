@@ -1,6 +1,7 @@
 package com.sahl.maps.car
 
 import com.sahl.maps.data.HazardKind
+import com.sahl.maps.data.MapsPrefs
 import com.sahl.maps.data.NavMode
 import com.sahl.maps.data.NavState
 
@@ -29,7 +30,13 @@ object CarTemplateDeduplicator {
         val upcomingIncidentId: String?,
         val upcomingCameraId: String? = null,
         val upcomingCameraDistBucket: Int? = null,
-        val junctionSignVisible: Boolean = false
+        val junctionSignVisible: Boolean = false,
+        val lanesSignature: String = "",
+        val arrivalSideCue: String = "",
+        val alternativesCount: Int = 0,
+        val currentStepExitKey: String = "",
+        val voiceMode: MapsPrefs.VoiceMode = MapsPrefs.VoiceMode.ALL,
+        val isCalculatingRoute: Boolean = false
     )
 
     fun keyFor(st: NavState): Key {
@@ -39,6 +46,22 @@ object CarTemplateDeduplicator {
         val delayMin = st.trafficDelaySeconds.coerceAtLeast(0) / 60
         val repDistBucket = st.distanceToUpcomingReportMeters?.let { bucketDistance(it) }
         val camDistBucket = st.distanceToUpcomingCameraMeters?.let { bucketCameraDistance(it) }
+        val effectiveLanes = CarNavModelMapper.resolveEffectiveLanes(
+            step = st.currentStep,
+            distanceToStepMeters = st.distanceToNextStepMeters,
+            speedKmh = st.speedKmh,
+            nextStep = st.nextStep
+        )
+        val lanesSig = if (effectiveLanes.isNotEmpty()) {
+            CarLaneGuidanceRenderer.computeLaneSignature(effectiveLanes, st.currentStep?.maneuver)
+        } else {
+            ""
+        }
+        val stepExitKey = buildString {
+            append(st.currentStep?.exitNumber.orEmpty())
+            append(':')
+            append(st.currentStep?.roundaboutExitNumber?.toString().orEmpty())
+        }
 
         return Key(
             mode = st.mode,
@@ -59,7 +82,13 @@ object CarTemplateDeduplicator {
             upcomingIncidentId = st.upcomingIncident?.id,
             upcomingCameraId = st.upcomingCamera?.id,
             upcomingCameraDistBucket = camDistBucket,
-            junctionSignVisible = CarJunctionSignRenderer.shouldShowJunctionSign(st)
+            junctionSignVisible = CarJunctionSignRenderer.shouldShowJunctionSign(st),
+            lanesSignature = lanesSig,
+            arrivalSideCue = st.arrivalSideCue.orEmpty(),
+            alternativesCount = st.alternatives.size,
+            currentStepExitKey = stepExitKey,
+            voiceMode = st.voiceMode,
+            isCalculatingRoute = st.isCalculatingRoute
         )
     }
 

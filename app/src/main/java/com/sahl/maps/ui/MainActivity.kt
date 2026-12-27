@@ -149,7 +149,12 @@ class MainActivity : AppCompatActivity(), LocationListener {
                 if (!isFinishing && !isDestroyed) {
                     val contrast = app.prefs.darkMapContrast
                     lastAppliedDarkContrast = contrast
-                    val resolvedDark = SahlMapStyles.resolveIsDark(app.prefs.mapThemeMode, isSystemDarkMode())
+                    val resolvedDark = SahlMapStyles.resolveIsDarkSolar(
+                        app.prefs.mapThemeMode,
+                        isSystemDarkMode(),
+                        app.navEngine.state.value.displayLocation.takeIf { app.navEngine.state.value.hasLocationFix } ?: com.sahl.maps.data.GeoPoint(25.2854, 51.5310),
+                        followSystemDark = true
+                    )
                     map?.getStyle { style ->
                         MapRouteRenderer.applyLiveMapPalette(
                             style = style,
@@ -294,6 +299,24 @@ class MainActivity : AppCompatActivity(), LocationListener {
     private var lastApproachTargetFrac: Float = -1f
     private var previewStepOffset: Int = 0
     private var lastObservedStepIndex: Int = -1
+    private var lastAltRoutesRenderKey: String = ""
+    private var lastManeuverSubRowVisKey: String = ""
+    private var lastJamAheadKey: String = ""
+    private var jamAheadDismissedKey: String = ""
+    private val jamAheadAutoDismissRunnable = Runnable {
+        jamAheadDismissedKey = lastJamAheadKey
+        jamAheadPill?.let { HudCraftAnimator.setAlertBannerVisible(it, visible = false, slideOffsetPx = dp(this, 10f).toFloat()) }
+    }
+    private val solarRecheckHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private val solarRecheckRunnable = object : Runnable {
+        override fun run() {
+            if (isFinishing || isDestroyed) return
+            if (app.prefs.mapThemeMode == MapsPrefs.MapThemeMode.AUTO) {
+                applyMapStyle()
+            }
+            solarRecheckHandler.postDelayed(this, 60_000L)
+        }
+    }
     private var phoneSpeedCardController: PhoneSpeedCardController? = null
     private var cameraAlertPulseController: CameraAlertPulseController? = null
     private lateinit var exploreBottomSheet: LinearLayout
@@ -362,9 +385,16 @@ class MainActivity : AppCompatActivity(), LocationListener {
     private var jamAheadPill: android.widget.TextView? = null
     private lateinit var chipParking: Chip
     private lateinit var arrivedSummaryGroup: View
+    private lateinit var routeLoadingGroup: View
+    private lateinit var tvRouteLoadingTitle: TextView
+    private lateinit var btnCancelRouteCalc: MaterialButton
     private lateinit var arrivedDistCard: MaterialCardView
     private lateinit var arrivedTimeCard: MaterialCardView
     private lateinit var tvArrivedTitle: TextView
+    private lateinit var tvArrivedSideCue: TextView
+    private lateinit var tvArrivedParked: TextView
+    private lateinit var btnArrivedParkingNote: MaterialButton
+    private lateinit var btnArrivedFindParking: MaterialButton
     private lateinit var tvArrivedDistance: TextView
     private lateinit var tvArrivedDuration: TextView
     private lateinit var tvArrivedStats: TextView
@@ -429,6 +459,9 @@ class MainActivity : AppCompatActivity(), LocationListener {
     private lateinit var tvSearchBluePlateLabel: TextView
     private lateinit var tvSearchOverlayHint: TextView
     private lateinit var searchOverlayRecentsHeader: View
+    private lateinit var searchOverlayQuickChipsRow: View
+    private lateinit var chipSearchHome: com.google.android.material.chip.Chip
+    private lateinit var chipSearchWork: com.google.android.material.chip.Chip
     private lateinit var tvSearchOverlayRecentsTitle: TextView
     private lateinit var btnClearAllRecents: TextView
     private lateinit var searchOverlayRecentsList: LinearLayout
@@ -513,7 +546,8 @@ class MainActivity : AppCompatActivity(), LocationListener {
         compassProvider = CompassHeadingProvider(this) { heading ->
             lastCompassBearing = heading
             val st = app.navEngine.state.value
-            if (bearingSelector.shouldUseCompass(st.speedKmh, st.isSimulating, compassFollowMode)) {
+            val allowCompass = st.mode != NavMode.NAVIGATING || st.travelMode == TravelMode.WALK
+            if (allowCompass && bearingSelector.shouldUseCompass(st.speedKmh, st.isSimulating, compassFollowMode)) {
                 navFrameLoop.updateBearingImmediate(heading)
             }
         }
@@ -662,14 +696,28 @@ class MainActivity : AppCompatActivity(), LocationListener {
         chipCoffee = findViewById(R.id.chipCoffee)
         chipPharmacy = findViewById(R.id.chipPharmacy)
         chipParking = findViewById(R.id.chipParking)
+        routeLoadingGroup = findViewById(R.id.routeLoadingGroup)
+        tvRouteLoadingTitle = findViewById(R.id.tvRouteLoadingTitle)
+        btnCancelRouteCalc = findViewById(R.id.btnCancelRouteCalc)
         arrivedSummaryGroup = findViewById(R.id.arrivedSummaryGroup)
         arrivedDistCard = findViewById(R.id.arrivedDistCard)
         arrivedTimeCard = findViewById(R.id.arrivedTimeCard)
         tvArrivedTitle = findViewById(R.id.tvArrivedTitle)
+        tvArrivedSideCue = findViewById(R.id.tvArrivedSideCue)
+        tvArrivedParked = findViewById(R.id.tvArrivedParked)
+        btnArrivedParkingNote = findViewById(R.id.btnArrivedParkingNote)
+        btnArrivedFindParking = findViewById(R.id.btnArrivedFindParking)
         tvArrivedDistance = findViewById(R.id.tvArrivedDistance)
         tvArrivedDuration = findViewById(R.id.tvArrivedDuration)
         tvArrivedStats = findViewById(R.id.tvArrivedStats)
         btnArrivedDone = findViewById(R.id.btnArrivedDone)
+        btnCancelRouteCalc.setOnClickListener { app.navEngine.stopNavigation() }
+        btnArrivedParkingNote.setOnClickListener {
+            app.savedPlaces.parkedCar?.let { showParkingSheet(it) }
+        }
+        btnArrivedFindParking.setOnClickListener {
+            showAddStopSheet(initialCategory = "parking")
+        }
         tvDestinationTitle = findViewById(R.id.tvDestinationTitle)
         tvEtaMain = findViewById(R.id.tvEtaMain)
         tvTrafficBadge = findViewById(R.id.tvTrafficBadge)
@@ -742,6 +790,29 @@ class MainActivity : AppCompatActivity(), LocationListener {
         tvSearchBluePlateLabel = findViewById(R.id.tvSearchBluePlateLabel)
         tvSearchOverlayHint = findViewById(R.id.tvSearchOverlayHint)
         searchOverlayRecentsHeader = findViewById(R.id.searchOverlayRecentsHeader)
+        searchOverlayQuickChipsRow = findViewById(R.id.searchOverlayQuickChipsRow)
+        chipSearchHome = findViewById(R.id.chipSearchHome)
+        chipSearchWork = findViewById(R.id.chipSearchWork)
+        chipSearchHome.setOnClickListener {
+            val home = app.savedPlaces.home
+            if (home != null) {
+                closeSearchOverlay()
+                handleOverlayPlaceSelected(home)
+            } else {
+                closeSearchOverlay()
+                chipHome.performClick()
+            }
+        }
+        chipSearchWork.setOnClickListener {
+            val work = app.savedPlaces.work
+            if (work != null) {
+                closeSearchOverlay()
+                handleOverlayPlaceSelected(work)
+            } else {
+                closeSearchOverlay()
+                chipWork.performClick()
+            }
+        }
         tvSearchOverlayRecentsTitle = findViewById(R.id.tvSearchOverlayRecentsTitle)
         btnClearAllRecents = findViewById(R.id.btnClearAllRecents)
         searchOverlayRecentsList = findViewById(R.id.searchOverlayRecentsList)
@@ -896,6 +967,8 @@ class MainActivity : AppCompatActivity(), LocationListener {
     private fun applyUiPalette(isDark: Boolean) {
         val pal = SahlUiPalette.of(this, isDark)
         currentPalette = pal
+        val mapLandHex = SahlMapStyles.paletteFor(isDark, app.prefs.darkMapContrast).land
+        runCatching { rootContainer.setBackgroundColor(android.graphics.Color.parseColor(mapLandHex)) }
 
         WindowInsetsControllerCompat(window, window.decorView).apply {
             isAppearanceLightStatusBars = !isDark
@@ -1224,13 +1297,14 @@ class MainActivity : AppCompatActivity(), LocationListener {
                 val maxDistMeters = com.sahl.maps.nav.AlternativeRoutePolicy.screenMetersTolerance(
                     metersPerPixel = metersPerPx,
                     tolerancePx = tolPx.toDouble(),
-                    minMeters = 140.0
+                    minMeters = if (st.mode == NavMode.NAVIGATING) 60.0 else 120.0
                 )
                 val bestIdx = com.sahl.maps.nav.AlternativeRoutePolicy.findTappedAlternativeIndex(
                     tapPoint = tapPt,
                     alternatives = st.alternatives,
                     selectedIndex = st.selectedRouteIndex,
-                    maxDistanceMeters = maxDistMeters
+                    maxDistanceMeters = maxDistMeters,
+                    activeRoute = st.route
                 )
                 if (bestIdx >= 0) {
                     onAltRouteTapped(bestIdx)
@@ -1484,7 +1558,9 @@ class MainActivity : AppCompatActivity(), LocationListener {
         // One-tap "Mosque on route" stop button adds minimal-detour mosque as an intermediate waypoint
         mosqueOnRouteCard.setOnClickListener {
             mosqueOnRouteCard.isEnabled = false
-            Snackbar.make(rootContainer, R.string.mosque_on_route_searching, Snackbar.LENGTH_SHORT).show()
+            Snackbar.make(rootContainer, R.string.mosque_on_route_searching, Snackbar.LENGTH_SHORT)
+                .apply { snackbarAnchor()?.let { anchor -> setAnchorView(anchor) } }
+                .show()
             lifecycleScope.launch {
                 val res = app.navEngine.addBestMosqueStopOnRoute()
                 mosqueOnRouteCard.isEnabled = true
@@ -1493,9 +1569,11 @@ class MainActivity : AppCompatActivity(), LocationListener {
                         rootContainer,
                         getString(R.string.mosque_stop_added_fmt, place.name),
                         Snackbar.LENGTH_SHORT
-                    ).show()
+                    ).apply { snackbarAnchor()?.let { anchor -> setAnchorView(anchor) } }.show()
                 }.onFailure {
-                    Snackbar.make(rootContainer, R.string.mosque_on_route_none, Snackbar.LENGTH_SHORT).show()
+                    Snackbar.make(rootContainer, R.string.mosque_on_route_none, Snackbar.LENGTH_SHORT)
+                        .apply { snackbarAnchor()?.let { anchor -> setAnchorView(anchor) } }
+                        .show()
                 }
             }
         }
@@ -1645,14 +1723,30 @@ class MainActivity : AppCompatActivity(), LocationListener {
         btnTraffic.setOnClickListener {
             it.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
             val on = app.navEngine.toggleTraffic()
-            applyMapStyle(force = true)
+            val mlMap = map
+            if (mlMap != null) {
+                mlMap.getStyle { style ->
+                    val toggled = MapRouteRenderer.setTrafficLayerVisible(style, on)
+                    if (!toggled) {
+                        applyMapStyle(force = true)
+                    }
+                }
+            } else {
+                applyMapStyle(force = true)
+            }
             if (on) refreshIncidentsForVisibleBounds(force = true)
             Toast.makeText(this, if (on) R.string.traffic_on else R.string.traffic_off, Toast.LENGTH_SHORT).show()
         }
 
         btnVoice.setOnClickListener {
             it.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
-            app.navEngine.toggleVoiceMute()
+            val nextMode = app.navEngine.cycleVoiceMode()
+            val msgRes = when (nextMode) {
+                MapsPrefs.VoiceMode.ALL -> R.string.voice_mode_all
+                MapsPrefs.VoiceMode.ALERTS_ONLY -> R.string.voice_mode_alerts_only
+                MapsPrefs.VoiceMode.MUTED -> R.string.voice_mode_muted
+            }
+            Toast.makeText(this, msgRes, Toast.LENGTH_SHORT).show()
         }
 
         btnAddStop.setOnClickListener {
@@ -1701,10 +1795,11 @@ class MainActivity : AppCompatActivity(), LocationListener {
                     it,
                     R.string.speed_bump_saved,
                     com.google.android.material.snackbar.Snackbar.LENGTH_LONG
-                ).setAction(R.string.speed_bump_undo) {
-                    app.savedBumps.removeById(saved.id)
-                    refreshMapSpeedBumps()
-                }.show()
+                ).apply { snackbarAnchor()?.let { anchor -> setAnchorView(anchor) } }
+                    .setAction(R.string.speed_bump_undo) {
+                        app.savedBumps.removeById(saved.id)
+                        refreshMapSpeedBumps()
+                    }.show()
             } else {
                 Toast.makeText(this, R.string.speed_bump_already_saved, Toast.LENGTH_SHORT).show()
             }
@@ -1878,16 +1973,37 @@ class MainActivity : AppCompatActivity(), LocationListener {
         return pill
     }
 
+    private fun snackbarAnchor(): View? {
+        val candidate = if (app.navEngine.state.value.mode == NavMode.EXPLORE) {
+            exploreBottomSheet
+        } else {
+            bottomOverlayContainer
+        }
+        return candidate.takeIf { it.isAttachedToWindow && it.visibility == View.VISIBLE }
+    }
+
     private fun updateJamAheadPill(st: NavState) {
         val jam = if (st.mode == NavMode.NAVIGATING && st.upcomingCamera == null) {
             com.sahl.maps.nav.TrafficAheadPolicy.findJamAhead(st.route, st.traversedPointIndex)
         } else null
         val slidePx = dp(this, 10f).toFloat()
         if (jam == null) {
+            jamAheadPill?.removeCallbacks(jamAheadAutoDismissRunnable)
+            lastJamAheadKey = ""
+            jamAheadPill?.let { HudCraftAnimator.setAlertBannerVisible(it, visible = false, slideOffsetPx = slidePx) }
+            return
+        }
+        val jamKey = "${st.routeId}:${jam.distanceMeters / 100}:${jam.severity.name}"
+        if (jamKey == jamAheadDismissedKey) {
             jamAheadPill?.let { HudCraftAnimator.setAlertBannerVisible(it, visible = false, slideOffsetPx = slidePx) }
             return
         }
         val pill = ensureJamAheadPill()
+        if (jamKey != lastJamAheadKey) {
+            lastJamAheadKey = jamKey
+            pill.removeCallbacks(jamAheadAutoDismissRunnable)
+            pill.postDelayed(jamAheadAutoDismissRunnable, 12_000L)
+        }
         val isArabic = resources.configuration.locales.get(0)?.language?.equals("ar", ignoreCase = true) == true
         pill.text = com.sahl.maps.nav.TrafficAheadPolicy.formatJamAheadMessage(
             distanceMeters = jam.distanceMeters,
@@ -2091,6 +2207,8 @@ class MainActivity : AppCompatActivity(), LocationListener {
         val hasRecents = overlayRecents.isNotEmpty()
         searchOverlayRecentsHeader.visibility =
             if (activePlacesTab == PlacesTab.RECENT && hasRecents) View.VISIBLE else View.GONE
+        searchOverlayQuickChipsRow.visibility =
+            if (searchOverlayInput.text?.toString().isNullOrBlank()) View.VISIBLE else View.GONE
         btnClearAllRecents.text = getString(R.string.clear_history_short)
         searchOverlayRecentsList.visibility = View.VISIBLE
         populatePlacesPanel(
@@ -3222,6 +3340,9 @@ class MainActivity : AppCompatActivity(), LocationListener {
                 setTypeface(typeface, Typeface.BOLD)
                 textAlignment = View.TEXT_ALIGNMENT_VIEW_START
             })
+        }
+        val formContent = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
             addView(TextView(this@MainActivity).apply {
                 text = place.name
                 setTextColor(pal.textSecondary)
@@ -3333,9 +3454,15 @@ class MainActivity : AppCompatActivity(), LocationListener {
         }
         val scrollWrapper = android.widget.ScrollView(this).apply {
             isVerticalScrollBarEnabled = false
-            addView(root)
+            clipToPadding = false
+            addView(formContent)
         }
-        sheet.setContentView(scrollWrapper)
+        root.addView(scrollWrapper, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ))
+        sheet.setContentView(root)
+        sheet.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         sheet.window?.let { com.aly.typography.ArabicFonts.watch(it) }
         sheet.show()
     }
@@ -3922,9 +4049,11 @@ class MainActivity : AppCompatActivity(), LocationListener {
                 listCol.addView(buildHairlineDivider(this, pal, startMarginDp = 56f))
             }
         }
+        val maxTurnListH = minOf(dp(this, 360f), (resources.displayMetrics.heightPixels * 0.55f).toInt())
         root.addView(ScrollView(this).apply {
+            clipToPadding = false
             addView(listCol)
-        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(this, 360f)))
+        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, maxTurnListH))
         sheet.setContentView(root)
         sheet.show()
     }
@@ -4154,6 +4283,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
             gentleRemembrancePolicy.shouldShowTravelDua(st.routeId, isSimulating = false)
         ) {
             Snackbar.make(topOverlayContainer, R.string.remembrance_travel_dua, 5_000)
+                .apply { snackbarAnchor()?.let { anchor -> setAnchorView(anchor) } }
                 .setBackgroundTint(palette().glassSurface)
                 .setTextColor(palette().textPrimary)
                 .show()
@@ -4171,6 +4301,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
         )
         if (showDhikr && dhikrSnackbar == null) {
             dhikrSnackbar = Snackbar.make(topOverlayContainer, R.string.remembrance_dhikr, Snackbar.LENGTH_INDEFINITE)
+                .apply { snackbarAnchor()?.let { anchor -> setAnchorView(anchor) } }
                 .setBackgroundTint(palette().glassSurface)
                 .setTextColor(palette().textPrimary)
                 .also { it.show() }
@@ -4245,12 +4376,27 @@ class MainActivity : AppCompatActivity(), LocationListener {
         val trafficTint = if (st.showTraffic) pal.gold else pal.textSecondary
         btnTraffic.imageTintList = ColorStateList.valueOf(trafficTint)
 
-        btnVoice.setImageResource(if (st.voiceMuted) R.drawable.ic_voice_off else R.drawable.ic_voice)
-        val voiceTint = if (st.voiceMuted) {
-            if (pal.isDark) ContextCompat.getColor(this, R.color.sahl_muted_dark)
-            else ContextCompat.getColor(this, R.color.sahl_muted_light)
-        } else {
-            if (pal.isDark) pal.gold else pal.emerald
+        val voiceMode = st.voiceMode
+        btnVoice.setImageResource(
+            when (voiceMode) {
+                MapsPrefs.VoiceMode.MUTED -> R.drawable.ic_voice_off
+                else -> R.drawable.ic_voice
+            }
+        )
+        btnVoice.alpha = if (voiceMode == MapsPrefs.VoiceMode.ALERTS_ONLY) 0.72f else 1.0f
+        btnVoice.contentDescription = getString(
+            when (voiceMode) {
+                MapsPrefs.VoiceMode.ALL -> R.string.voice_mode_all
+                MapsPrefs.VoiceMode.ALERTS_ONLY -> R.string.voice_mode_alerts_only
+                MapsPrefs.VoiceMode.MUTED -> R.string.voice_mode_muted
+            }
+        )
+        val voiceTint = when (voiceMode) {
+            MapsPrefs.VoiceMode.MUTED ->
+                if (pal.isDark) ContextCompat.getColor(this, R.color.sahl_muted_dark)
+                else ContextCompat.getColor(this, R.color.sahl_muted_light)
+            MapsPrefs.VoiceMode.ALERTS_ONLY -> pal.gold
+            MapsPrefs.VoiceMode.ALL -> if (pal.isDark) pal.gold else pal.emerald
         }
         btnVoice.imageTintList = ColorStateList.valueOf(voiceTint)
 
@@ -4303,18 +4449,27 @@ class MainActivity : AppCompatActivity(), LocationListener {
         exploreTopGroup.visibility = if (isNav) View.GONE else View.VISIBLE
         quickChipsScroll.visibility = if (st.mode == NavMode.EXPLORE) View.VISIBLE else View.GONE
         mapControlDockCard.visibility = if (isPreview || st.mode == NavMode.ARRIVED) View.GONE else View.VISIBLE
-        btnTraffic.visibility = if (isPreview || st.mode == NavMode.ARRIVED) View.GONE else View.VISIBLE
+        btnMapLayers.visibility = if (isActivelyNavigating) View.GONE else View.VISIBLE
+        btnTraffic.visibility = if (isActivelyNavigating || isPreview || st.mode == NavMode.ARRIVED) View.GONE else View.VISIBLE
         btnReportHazard.visibility = if (isPreview || st.mode == NavMode.ARRIVED) View.GONE else View.VISIBLE
-        btnMarkSpeedBump.visibility = if (isPreview || st.mode == NavMode.ARRIVED) View.GONE else View.VISIBLE
+        btnMarkSpeedBump.visibility = if (isActivelyNavigating || isPreview || st.mode == NavMode.ARRIVED) View.GONE else View.VISIBLE
         fabRecenter.visibility = if (st.mode == NavMode.EXPLORE) View.VISIBLE else View.GONE
         maneuverBannerCard.visibility = if (isActivelyNavigating) View.VISIBLE else View.GONE
-        navTopGroup.visibility = if (isActivelyNavigating || showCameraAlert) View.VISIBLE else View.GONE
+        val showBumpAlertPrelim = !showCameraAlert &&
+            app.prefs.speedBumpsEnabled &&
+            st.upcomingSpeedBump != null &&
+            st.distanceToUpcomingSpeedBumpMeters != null
+        navTopGroup.visibility = if (isActivelyNavigating || showCameraAlert || showBumpAlertPrelim) View.VISIBLE else View.GONE
         NavHudTransitionHelper.setExploreSheetVisible(
             exploreBottomSheet,
             exploreSheetBehavior,
-            st.mode == NavMode.EXPLORE
+            st.mode == NavMode.EXPLORE && !st.isCalculatingRoute
         )
-        bottomCard.visibility = if (st.mode == NavMode.EXPLORE) View.GONE else View.VISIBLE
+        bottomCard.visibility = if (st.mode == NavMode.EXPLORE && !st.isCalculatingRoute) View.GONE else View.VISIBLE
+        routeLoadingGroup.visibility = if (st.isCalculatingRoute && !isPreview && !isNav) View.VISIBLE else View.GONE
+        if (st.isCalculatingRoute && !isPreview && !isNav) {
+            tvRouteLoadingTitle.text = st.pendingDestination?.displayTitle.orEmpty()
+        }
         arrivedSummaryGroup.visibility = if (isArrivedSummary) View.VISIBLE else View.GONE
         navBottomGroup.visibility = if ((isPreview || isNav) && !isArrivedSummary) View.VISIBLE else View.GONE
         previewOptionsScroll.visibility = if (isPreview) View.VISIBLE else View.GONE
@@ -4392,6 +4547,41 @@ class MainActivity : AppCompatActivity(), LocationListener {
                 Formatters.formatDistance(this, arrivedSummary.distanceMeters),
                 Formatters.formatDuration(this, arrivedSummary.elapsedSeconds)
             ) + "\n" + getString(R.string.safe_arrival_subtitle)
+            val sideCue = st.arrivalSideCue
+            if (!sideCue.isNullOrBlank()) {
+                tvArrivedSideCue.text = sideCue
+                tvArrivedSideCue.visibility = View.VISIBLE
+            } else {
+                tvArrivedSideCue.visibility = View.GONE
+            }
+            val showParked = st.travelMode == TravelMode.CAR && !st.isSimulating && app.savedPlaces.parkedCar != null
+            tvArrivedParked.visibility = if (showParked) View.VISIBLE else View.GONE
+            btnArrivedParkingNote.visibility = if (showParked) View.VISIBLE else View.GONE
+            if (modeChanged && st.mode == NavMode.ARRIVED) {
+                val destPt = st.route?.destination?.point
+                val mlMap = map
+                if (destPt != null && mlMap != null) {
+                    val mid = com.sahl.maps.data.GeoPoint(
+                        (st.displayLocation.lat + destPt.lat) * 0.5,
+                        (st.displayLocation.lon + destPt.lon) * 0.5
+                    )
+                    runCatching {
+                        mlMap.animateCamera(
+                            CameraUpdateFactory.newCameraPosition(
+                                org.maplibre.android.camera.CameraPosition.Builder()
+                                    .target(LatLng(mid.lat, mid.lon))
+                                    .zoom(18.0)
+                                    .tilt(30.0)
+                                    .build()
+                            ),
+                            800
+                        )
+                    }
+                    mlMap.getStyle { style ->
+                        MapRouteRenderer.updateSavedPins(style, app.savedPlaces.home, app.savedPlaces.work, app.savedPlaces.parkedCar)
+                    }
+                }
+            }
         }
 
         if (st.mode == NavMode.EXPLORE && (modeChanged || recentsDirty)) {
@@ -4414,13 +4604,19 @@ class MainActivity : AppCompatActivity(), LocationListener {
                 ContextCompat.getColor(this, if (isPreview) R.color.sahl_deep_emerald else R.color.sahl_traffic_red)
             )
 
-            // Rich alternative route selector cards in Preview mode
+            // Rich alternative route selector cards in Preview mode (cached to avoid 1 Hz recreation)
             if (isPreview && st.alternatives.size > 1) {
                 altRoutesScroll.visibility = View.VISIBLE
-                altRoutesContainer.removeAllViews()
+                val renderKey = "${st.routeId}:${st.selectedRouteIndex}:${st.alternatives.size}:${pal.isDark}:${st.alternatives.joinToString(",") { it.travelTimeSeconds.toString() }}"
                 val fastestSec = st.alternatives.minOf { it.travelTimeSeconds }
-                st.alternatives.forEachIndexed { idx, alt ->
+                val fastestIdx = st.alternatives.indexOfFirst { it.travelTimeSeconds == fastestSec }
+                if (renderKey != lastAltRoutesRenderKey) {
+                    lastAltRoutesRenderKey = renderKey
+                    altRoutesContainer.removeAllViews()
+                }
+                if (altRoutesContainer.childCount == 0) st.alternatives.forEachIndexed { idx, alt ->
                     val selected = idx == st.selectedRouteIndex
+                    val isFastest = idx == fastestIdx
                     val deltaMin = ((alt.travelTimeSeconds - fastestSec) / 60).coerceAtLeast(0)
                     val card = MaterialCardView(this).apply {
                         radius = dp(this@MainActivity, 14f).toFloat()
@@ -4446,13 +4642,13 @@ class MainActivity : AppCompatActivity(), LocationListener {
                                 textSize = 14.5f
                                 setTypeface(typeface, Typeface.BOLD)
                             })
-                            val badgeText = if (idx == 0) getString(R.string.route_fastest)
+                            val badgeText = if (isFastest) getString(R.string.route_fastest)
                             else if (deltaMin > 0) getString(R.string.route_slower_fmt, deltaMin)
                             else ""
                             if (badgeText.isNotEmpty()) {
                                 addView(TextView(this@MainActivity).apply {
                                     text = badgeText
-                                    setTextColor(if (idx == 0) pal.gold else pal.textSecondary)
+                                    setTextColor(if (isFastest) pal.gold else pal.textSecondary)
                                     textSize = 11f
                                     setTypeface(typeface, Typeface.BOLD)
                                     setPadding(dp(this@MainActivity, 6f), 0, 0, 0)
@@ -4461,7 +4657,9 @@ class MainActivity : AppCompatActivity(), LocationListener {
                         }
                         addView(topRow)
                         addView(TextView(this@MainActivity).apply {
-                            text = Formatters.formatDistance(this@MainActivity, alt.lengthMeters)
+                            val distStr = Formatters.formatDistance(this@MainActivity, alt.lengthMeters)
+                            val delayStr = Formatters.formatShortTrafficDelay(this@MainActivity, alt.trafficDelaySeconds)
+                            text = if (delayStr != null) "$distStr · $delayStr" else distStr
                             setTextColor(if (selected) 0xFFD6EAE2.toInt() else pal.textSecondary)
                             textSize = 12f
                             setPadding(0, dp(this@MainActivity, 2f), 0, 0)
@@ -4475,6 +4673,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
                 }
             } else {
                 altRoutesScroll.visibility = View.GONE
+                lastAltRoutesRenderKey = ""
             }
         }
 
@@ -4519,19 +4718,72 @@ class MainActivity : AppCompatActivity(), LocationListener {
                 st.isRerouting -> "..."
                 else -> Formatters.formatDistance(this, st.distanceToNextStepMeters)
             }
+            val isAr = resources.configuration.locales.get(0)?.language?.equals("ar", ignoreCase = true) == true
+            val roundaboutExitNum = if (!st.isRerouting && st.mode != NavMode.ARRIVED && displayStep?.maneuver == ManeuverKind.ROUNDABOUT) {
+                displayStep.roundaboutExitNumber?.takeIf { it > 0 }
+            } else null
+            val roundaboutBadgeText = roundaboutExitNum?.let {
+                com.sahl.maps.nav.RoundaboutExitHelper.formatExitBadge(it, isAr)
+            }
+            val exitBadgeText = roundaboutBadgeText ?: if (!st.isRerouting && st.mode != NavMode.ARRIVED) {
+                com.sahl.maps.nav.HighwayExitHelper.formatPhoneBadge(displayStep, isAr)
+            } else null
             tvTurnInstruction.text = when {
                 st.isRerouting -> getString(R.string.rerouting)
                 st.mode == NavMode.ARRIVED -> st.route?.destination?.name.orEmpty()
+                roundaboutBadgeText != null -> {
+                    val formatted = Formatters.formatStepInstruction(this, displayStep)
+                    val prefix = "$roundaboutBadgeText · "
+                    if (formatted.startsWith(prefix, ignoreCase = true)) {
+                        formatted.removePrefix(prefix).trim().ifBlank { displayStep?.street.orEmpty().ifBlank { formatted } }
+                    } else if (formatted.equals(roundaboutBadgeText, ignoreCase = true)) {
+                        displayStep?.street.orEmpty().ifBlank { formatted }
+                    } else {
+                        formatted
+                    }
+                }
                 else -> Formatters.formatStepInstruction(this, displayStep)
             }
-            val exitBadgeText = if (!st.isRerouting && st.mode != NavMode.ARRIVED) {
-                val isAr = resources.configuration.locales.get(0)?.language?.equals("ar", ignoreCase = true) == true
-                com.sahl.maps.nav.HighwayExitHelper.formatPhoneBadge(displayStep, isAr)
-            } else null
+            val nextExitRowVis = if (!exitBadgeText.isNullOrBlank()) View.VISIBLE else View.GONE
+            val curStepForAnim = st.currentStep
+            val nextForAnim = st.nextStep
+            val nextThenVis = if (
+                nextForAnim != null &&
+                curStepForAnim != null &&
+                st.mode == NavMode.NAVIGATING &&
+                !st.isRerouting &&
+                com.sahl.maps.nav.LaneGuidancePolicy.shouldIncludeNextStep(curStepForAnim, nextForAnim, st.speedKmh.toDouble())
+            ) View.VISIBLE else View.GONE
+            val activeLanesPreview = if (
+                st.mode == NavMode.NAVIGATING &&
+                clampedOffset == 0 &&
+                !st.isRerouting
+            ) {
+                com.sahl.maps.nav.LaneGuidancePolicy.resolveEffectiveLanes(
+                    step = st.currentStep,
+                    distanceToStepMeters = st.distanceToNextStepMeters,
+                    speedKmh = st.speedKmh,
+                    nextStep = st.nextStep
+                )
+            } else emptyList()
+            val nextLanesVis = if (activeLanesPreview.any { it.directions.isNotEmpty() }) View.VISIBLE else View.GONE
+            val subRowVisKey = "$nextExitRowVis:$nextLanesVis:$nextThenVis"
+            if (subRowVisKey != lastManeuverSubRowVisKey && maneuverBannerCard.isLaidOut && maneuverBannerCard.isAttachedToWindow) {
+                lastManeuverSubRowVisKey = subRowVisKey
+                runCatching {
+                    android.transition.TransitionManager.beginDelayedTransition(
+                        maneuverBannerCard,
+                        android.transition.TransitionSet()
+                            .addTransition(android.transition.ChangeBounds())
+                            .addTransition(android.transition.Fade())
+                            .setDuration(150L)
+                    )
+                }
+            }
             if (!exitBadgeText.isNullOrBlank()) {
                 tvHighwayExitBadge.text = exitBadgeText
                 tvHighwayExitBadge.visibility = View.VISIBLE
-                val signpostText = com.sahl.maps.nav.HighwayExitHelper.resolveStepExitSignpost(displayStep)
+                val signpostText = if (roundaboutBadgeText != null) "" else com.sahl.maps.nav.HighwayExitHelper.resolveStepExitSignpost(displayStep)
                 if (signpostText.isNotBlank()) {
                     tvHighwayExitSignpost.text = signpostText
                     tvHighwayExitSignpost.visibility = View.VISIBLE
@@ -4600,7 +4852,9 @@ class MainActivity : AppCompatActivity(), LocationListener {
 
             val curStep = st.currentStep
             val next = st.nextStep
-            if (next != null && curStep != null && st.mode == NavMode.NAVIGATING && !st.isRerouting && !st.isOffRoute) {
+            if (next != null && curStep != null && st.mode == NavMode.NAVIGATING && !st.isRerouting &&
+                com.sahl.maps.nav.LaneGuidancePolicy.shouldIncludeNextStep(curStep, next, st.speedKmh.toDouble())
+            ) {
                 val gapMeters = if (curStep.routeOffsetMeters >= 0 && next.routeOffsetMeters > curStep.routeOffsetMeters) {
                     next.routeOffsetMeters - curStep.routeOffsetMeters
                 } else {
@@ -4622,8 +4876,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
             val activeLanes = if (
                 st.mode == NavMode.NAVIGATING &&
                 clampedOffset == 0 &&
-                !st.isRerouting &&
-                !st.isOffRoute
+                !st.isRerouting
             ) {
                 com.sahl.maps.nav.LaneGuidancePolicy.resolveEffectiveLanes(
                     step = st.currentStep,
@@ -4634,7 +4887,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
             } else {
                 emptyList()
             }
-            renderLaneGuidance(activeLanes)
+            renderLaneGuidance(activeLanes, curStep?.maneuver)
 
             val dest = st.route?.destination?.point
             val prayerText = if (app.prefs.prayerEtaEnabled && dest != null && st.mode == NavMode.NAVIGATING) {
@@ -4768,7 +5021,8 @@ class MainActivity : AppCompatActivity(), LocationListener {
         }
 
         // Smooth 60fps puck interpolation + route, road report & incident layers update
-        val useCompass = bearingSelector.shouldUseCompass(st.speedKmh, st.isSimulating, compassFollowMode)
+        val allowCompass = st.mode != NavMode.NAVIGATING || st.travelMode == TravelMode.WALK
+        val useCompass = allowCompass && bearingSelector.shouldUseCompass(st.speedKmh, st.isSimulating, compassFollowMode)
         val compass = lastCompassBearing
         val effectiveBearing = if (useCompass && compass != null) {
             compass
@@ -4822,7 +5076,8 @@ class MainActivity : AppCompatActivity(), LocationListener {
                     selectedIndex = st.selectedRouteIndex,
                     traversedPointIndex = st.traversedPointIndex,
                     snappedPoint = if (isNav) st.displayLocation else null,
-                    isDark = palette().isDark
+                    isDark = palette().isDark,
+                    activeRemainingTimeSeconds = if (isNav) st.remainingTimeSeconds else null
                 )
                 MapRouteRenderer.updateVehiclePuck(
                     style = style,
@@ -4837,7 +5092,9 @@ class MainActivity : AppCompatActivity(), LocationListener {
                     selectedIndex = st.selectedRouteIndex,
                     isDark = palette().isDark,
                     activeTraversedIndex = st.traversedPointIndex,
-                    isNavigating = isNav
+                    isNavigating = isNav,
+                    snappedPoint = if (isNav) st.displayLocation else null,
+                    activeRemainingTimeSeconds = if (isNav) st.remainingTimeSeconds else null
                 ) { alt, _, isSelected ->
                     formatEtaPillLabel(st.alternatives, alt, isSelected)
                 }
@@ -4862,7 +5119,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
         }
     }
 
-    private fun renderLaneGuidance(lanes: List<LaneHint>) {
+    private fun renderLaneGuidance(lanes: List<LaneHint>, maneuver: ManeuverKind? = null) {
         if (lanes == lastRenderedLanes) return
         lastRenderedLanes = lanes
         // Force physical LTR on highway lane guidance so Arabic RTL never mirrors real road lanes!
@@ -4883,6 +5140,9 @@ class MainActivity : AppCompatActivity(), LocationListener {
         val marginPx = dp(this, 3f)
         valid.forEachIndexed { idx, hint ->
             val dirs = hint.directions.distinct()
+            val hasMatchingArrow = maneuver != null && dirs.any {
+                com.sahl.maps.nav.LaneGuidancePolicy.matchesManeuverDirection(it, maneuver)
+            }
             val laneCell = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER
@@ -4893,7 +5153,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
                 )
                 setPadding(padH, padV, padH, padV)
             }
-            dirs.forEachIndexed { dIdx, arrow ->
+            dirs.forEach { arrow ->
                 val iconRes = when (arrow) {
                     LaneArrow.LEFT -> R.drawable.ic_maneuver_left
                     LaneArrow.RIGHT -> R.drawable.ic_maneuver_right
@@ -4902,14 +5162,18 @@ class MainActivity : AppCompatActivity(), LocationListener {
                     LaneArrow.UTURN -> R.drawable.ic_maneuver_uturn
                     LaneArrow.STRAIGHT -> R.drawable.ic_maneuver_straight
                 }
+                val isEmphasized = hint.recommended && (
+                    !hasMatchingArrow || (maneuver != null && com.sahl.maps.nav.LaneGuidancePolicy.matchesManeuverDirection(arrow, maneuver))
+                )
                 val tint = when {
                     !hint.recommended -> dimCol
-                    dIdx == 0 -> goldCol
+                    isEmphasized -> goldCol
                     else -> whiteCol
                 }
                 val iv = ImageView(this).apply {
                     setImageResource(iconRes)
                     imageTintList = ColorStateList.valueOf(tint)
+                    alpha = if (hint.recommended && !isEmphasized) 0.55f else 1.0f
                     importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
                 }
                 laneCell.addView(iv, LinearLayout.LayoutParams(iconPx, iconPx))
@@ -4936,6 +5200,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
     private fun updateMapPadding(isNav: Boolean) {
         val mlMap = map ?: return
         val st = app.navEngine.state.value
+        val stableNavTopHeight = topOverlayContainer.paddingTop + dp(this, 108f)
         val pad = NavHudTransitionHelper.computeMapPadding(
             mode = st.mode,
             topOverlayHeight = topOverlayContainer.height,
@@ -4944,7 +5209,8 @@ class MainActivity : AppCompatActivity(), LocationListener {
             mapHeight = mapView.height,
             sheetTop = exploreBottomSheet.top,
             navBarBottomInset = navBarBottomInset,
-            dp96 = dp(this, 96f)
+            dp96 = dp(this, 96f),
+            stableNavTopHeight = stableNavTopHeight
         )
         val safeViewportH = (mapView.height - pad[1] - pad[3]).coerceAtLeast(0)
         if (safeViewportH > 0) {
@@ -4971,9 +5237,10 @@ class MainActivity : AppCompatActivity(), LocationListener {
         val mlMap = map ?: return
         val themeMode = app.prefs.mapThemeMode
         val theme = app.prefs.mapTheme
-        val resolvedDark = SahlMapStyles.resolveIsDark(themeMode, isSystemDarkMode())
-        val labelLang = app.prefs.labelLanguage
         val navState = app.navEngine.state.value
+        val solarLoc = navState.displayLocation.takeIf { navState.hasLocationFix } ?: com.sahl.maps.data.GeoPoint(25.2854, 51.5310)
+        val resolvedDark = SahlMapStyles.resolveIsDarkSolar(themeMode, isSystemDarkMode(), solarLoc, followSystemDark = true)
+        val labelLang = app.prefs.labelLanguage
         val freeDriveTraffic = navState.mode == NavMode.EXPLORE &&
             navState.travelMode == TravelMode.CAR &&
             com.sahl.maps.nav.CameraAlertEngine.isFreeDriveCoPilotSpeed(navState.speedKmh)
@@ -5040,7 +5307,8 @@ class MainActivity : AppCompatActivity(), LocationListener {
                             style = style,
                             isDark = resolvedDark,
                             isCarSurface = false,
-                            darkContrast = app.prefs.darkMapContrast
+                            darkContrast = app.prefs.darkMapContrast,
+                            labelLanguage = app.prefs.labelLanguage
                         )
                     } else {
                         MapRouteRenderer.applyLiveMapPalette(
@@ -5105,7 +5373,8 @@ class MainActivity : AppCompatActivity(), LocationListener {
                         selectedIndex = st.selectedRouteIndex,
                         traversedPointIndex = st.traversedPointIndex,
                         snappedPoint = if (st.mode == NavMode.NAVIGATING) st.displayLocation else null,
-                        isDark = resolvedDark
+                        isDark = resolvedDark,
+                        activeRemainingTimeSeconds = if (st.mode == NavMode.NAVIGATING) st.remainingTimeSeconds else null
                     )
                     MapRouteRenderer.updateAlternativeEtaPills(
                         style = style,
@@ -5113,10 +5382,24 @@ class MainActivity : AppCompatActivity(), LocationListener {
                         selectedIndex = st.selectedRouteIndex,
                         isDark = resolvedDark,
                         activeTraversedIndex = st.traversedPointIndex,
-                        isNavigating = st.mode == NavMode.NAVIGATING
+                        isNavigating = st.mode == NavMode.NAVIGATING,
+                        snappedPoint = if (st.mode == NavMode.NAVIGATING) st.displayLocation else null,
+                        activeRemainingTimeSeconds = if (st.mode == NavMode.NAVIGATING) st.remainingTimeSeconds else null
                     ) { alt, _, isSelected ->
                         formatEtaPillLabel(st.alternatives, alt, isSelected)
                     }
+                    val reloadManeuverPt = if (st.mode == NavMode.NAVIGATING) {
+                        st.currentStep?.takeIf {
+                            com.sahl.maps.nav.ManeuverZoomPolicy.isJunctionManeuver(it.maneuver)
+                        }?.point
+                    } else null
+                    MapRouteRenderer.updateTurnArrow(
+                        style = style,
+                        maneuverPoint = reloadManeuverPt,
+                        distanceToStepMeters = st.distanceToNextStepMeters,
+                        hintSegmentIndex = st.traversedPointIndex,
+                        maneuver = st.currentStep?.maneuver
+                    )
                     MapRouteRenderer.ensureAltRouteLayersOrdered(style)
                     MapRouteRenderer.ensureRouteTrafficLayersOrdered(style)
                     MapRouteRenderer.ensureCameraLayerOnTop(style)
@@ -5577,6 +5860,8 @@ class MainActivity : AppCompatActivity(), LocationListener {
         chipPreviewAvoidHighways.isChecked = app.prefs.avoidHighways
         syncTravelModeChips(app.prefs.travelMode)
         applyMapStyle()
+        solarRecheckHandler.removeCallbacks(solarRecheckRunnable)
+        solarRecheckHandler.postDelayed(solarRecheckRunnable, 60_000L)
         val puckStyle = app.prefs.vehiclePuckStyle
         val avStyle = puckStyle.toNavAvatarStyle()
         val avColor = puckStyle.toNavAvatarColor()
@@ -5641,6 +5926,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
     override fun onPause() {
         super.onPause()
         isUiVisible = false
+        solarRecheckHandler.removeCallbacks(solarRecheckRunnable)
         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         compassProvider.stop()
         autoRecenterJob?.cancel()
@@ -5704,7 +5990,34 @@ class MainActivity : AppCompatActivity(), LocationListener {
         }
     }
 
+    override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: android.content.res.Configuration) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        if (isInPictureInPictureMode) {
+            rightActionRail.visibility = View.GONE
+            bottomOverlayContainer.visibility = View.GONE
+            bottomStartHudGroup.visibility = View.GONE
+            tripTrafficBar.visibility = View.GONE
+            fabCompass.visibility = View.GONE
+            cameraAlertCard.visibility = View.GONE
+            reportAlertCard.visibility = View.GONE
+            incidentBannerCard.visibility = View.GONE
+            fasterRouteCard.visibility = View.GONE
+            speedBumpAlertPill.visibility = View.GONE
+            jamAheadPill?.visibility = View.GONE
+            prayerEtaPillCard.visibility = View.GONE
+            mosqueOnRouteCard.visibility = View.GONE
+        } else {
+            rightActionRail.visibility = View.VISIBLE
+            bottomOverlayContainer.visibility = View.VISIBLE
+            bottomStartHudGroup.visibility = View.VISIBLE
+            fabCompass.visibility = View.VISIBLE
+            renderState(app.navEngine.state.value)
+        }
+    }
+
     override fun onDestroy() {
+        solarRecheckHandler.removeCallbacks(solarRecheckRunnable)
+        jamAheadPill?.removeCallbacks(jamAheadAutoDismissRunnable)
         hideOverlayLoadingSkeleton()
         approachProgressAnimator?.cancel()
         approachProgressAnimator = null

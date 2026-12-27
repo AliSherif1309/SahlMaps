@@ -132,7 +132,8 @@ data class NavStep(
     val routeOffsetSeconds: Int = -1,
     val roadNumbers: List<String> = emptyList(),
     val signpostText: String = "",
-    val exitNumber: String = ""
+    val exitNumber: String = "",
+    val arrivalSideHint: DestinationSide? = null
 )
 
 enum class CongestionLevel {
@@ -235,8 +236,11 @@ data class NavState(
     val isSimulating: Boolean = false,
     val tripSummary: TripSummary? = null,
     val isRerouting: Boolean = false,
+    val isCalculatingRoute: Boolean = false,
+    val pendingDestination: PlaceResult? = null,
     val isOffRoute: Boolean = false,
     val voiceMuted: Boolean = false,
+    val voiceMode: MapsPrefs.VoiceMode = MapsPrefs.VoiceMode.ALL,
     val showTraffic: Boolean = true,
     val travelMode: TravelMode = TravelMode.CAR,
     val destinationSide: DestinationSide = DestinationSide.AHEAD,

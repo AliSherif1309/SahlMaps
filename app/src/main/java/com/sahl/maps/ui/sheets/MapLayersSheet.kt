@@ -139,7 +139,17 @@ internal fun MainActivity.showMapLayersSheet() {
         ) { on ->
             if (app.navEngine.state.value.showTraffic != on) {
                 app.navEngine.toggleTraffic()
-                applyMapStyle(force = true)
+                val mlMap = map
+                if (mlMap != null) {
+                    mlMap.getStyle { style ->
+                        val toggled = com.sahl.maps.ui.MapRouteRenderer.setTrafficLayerVisible(style, on)
+                        if (!toggled) {
+                            applyMapStyle(force = true)
+                        }
+                    }
+                } else {
+                    applyMapStyle(force = true)
+                }
                 if (on) refreshIncidentsForVisibleBounds(force = true)
             }
         },

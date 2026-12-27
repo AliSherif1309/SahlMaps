@@ -40,8 +40,24 @@ class DrivingExperienceV261Test {
         )
         assertEquals(liveEastHeading, offRouteCamBearing, 0.01f)
 
-        // When snapped on-route well before the next turn, predictive bearing follows the route north
+        // When snapped on-route with spline tangent well before the next turn, predictive bearing blends from puck (25) toward route (0)
         val onRouteCamBearing = ChoreographerNavLoop.resolveTargetCameraBearing(
+            useRoutePredictiveBearing = true,
+            puckBearing = 25f,
+            puckPoint = GeoPoint(25.2805, 51.5300),
+            routePoints = northRoute,
+            hintSegmentIndex = 0,
+            speedKmh = 60f,
+            distanceToNextStepMeters = 600,
+            hasSplineTangent = true
+        )
+        assertTrue(
+            "Expected on-route predictive bearing blended toward 0 deg (north), got $onRouteCamBearing",
+            onRouteCamBearing > 0f && onRouteCamBearing < 25f
+        )
+
+        // When hasSplineTangent == false, bearing smoothstep-tapers (max 0.30 weight) over 140m -> 80m
+        val noSplineFar = ChoreographerNavLoop.resolveTargetCameraBearing(
             useRoutePredictiveBearing = true,
             puckBearing = 25f,
             puckPoint = GeoPoint(25.2805, 51.5300),
@@ -51,10 +67,29 @@ class DrivingExperienceV261Test {
             distanceToNextStepMeters = 600,
             hasSplineTangent = false
         )
-        assertTrue(
-            "Expected on-route predictive bearing near 0 deg (north), got $onRouteCamBearing",
-            onRouteCamBearing < 5f || onRouteCamBearing > 355f
+        val noSplineMid = ChoreographerNavLoop.resolveTargetCameraBearing(
+            useRoutePredictiveBearing = true,
+            puckBearing = 25f,
+            puckPoint = GeoPoint(25.2805, 51.5300),
+            routePoints = northRoute,
+            hintSegmentIndex = 0,
+            speedKmh = 60f,
+            distanceToNextStepMeters = 110,
+            hasSplineTangent = false
         )
+        val noSplineClose = ChoreographerNavLoop.resolveTargetCameraBearing(
+            useRoutePredictiveBearing = true,
+            puckBearing = 25f,
+            puckPoint = GeoPoint(25.2805, 51.5300),
+            routePoints = northRoute,
+            hintSegmentIndex = 0,
+            speedKmh = 60f,
+            distanceToNextStepMeters = 80,
+            hasSplineTangent = false
+        )
+        assertEquals(17.5f, noSplineFar, 0.2f)
+        assertTrue("Expected smoothstep taper at 110m between far ($noSplineFar) and close ($noSplineClose), got $noSplineMid", noSplineMid > noSplineFar && noSplineMid < noSplineClose)
+        assertEquals(25f, noSplineClose, 0.01f)
     }
 
     @Test

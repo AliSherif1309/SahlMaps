@@ -98,6 +98,7 @@ object CameraAlertEngine {
         var bestDist = Double.POSITIVE_INFINITY
 
         for (cam in cameras) {
+            if (cam.type == com.sahl.maps.data.CameraType.SURVEILLANCE) continue
             val lastAlert = cooldownMap[cam.id]
             if (lastAlert != null && (nowMs - lastAlert) < cooldownMs) continue
 
@@ -184,6 +185,7 @@ object CameraAlertEngine {
         var bestDist = Double.POSITIVE_INFINITY
 
         for (cam in cameras) {
+            if (cam.type == com.sahl.maps.data.CameraType.SURVEILLANCE) continue
             val isRedLight = cam.type == com.sahl.maps.data.CameraType.RED_LIGHT
             // Suppress false RED_LIGHT alerts in tunnels/underpasses (degraded GPS accuracy)
             if (isRedLight && accuracyMeters > RED_LIGHT_MAX_ACCURACY_M) continue
@@ -220,12 +222,10 @@ object CameraAlertEngine {
             }
 
             if (upcomingSlice != null) {
-                val distToRoute = GeoMath.distanceToPolylineMeters(cam.point, upcomingSlice)
+                val camSnap = GeoMath.snapToPolyline(cam.point, upcomingSlice)
                 val maxCorridor = if (isRedLight) RED_LIGHT_MAX_CORRIDOR_M else 35.0
-                if (distToRoute > maxCorridor) continue
-                // Require camera to lie strictly ahead of the current traversed segment on the route
-                val camSnap = GeoMath.snapToPolyline(cam.point, routePoints!!)
-                if (camSnap.segmentIndex < startIdx) continue
+                if (camSnap.distanceOffRouteMeters > maxCorridor) continue
+                if (camSnap.distanceAlongRouteMeters < 1.0) continue
 
                 // Suppress false RED_LIGHT alerts when passing under/over at highway speed with no nearby turn
                 if (isRedLight && speedKmh.isFinite() && speedKmh > RED_LIGHT_HIGH_SPEED_KMH &&

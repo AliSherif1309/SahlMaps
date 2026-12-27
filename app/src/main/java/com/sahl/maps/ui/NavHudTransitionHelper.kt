@@ -127,10 +127,15 @@ object NavHudTransitionHelper {
         mapHeight: Int,
         sheetTop: Int,
         navBarBottomInset: Int,
-        dp96: Int
+        dp96: Int,
+        stableNavTopHeight: Int = 0
     ): IntArray {
         val isNav = mode == NavMode.NAVIGATING || mode == NavMode.ARRIVED
-        val topPad = topOverlayHeight.coerceAtLeast(180)
+        val topPad = if (mode == NavMode.NAVIGATING && stableNavTopHeight > 0) {
+            stableNavTopHeight.coerceAtLeast(180)
+        } else {
+            topOverlayHeight.coerceAtLeast(180)
+        }
         var bottomPad = if (isNav || mode == NavMode.PREVIEW) {
             bottomOverlayHeight.coerceAtLeast(180)
         } else {

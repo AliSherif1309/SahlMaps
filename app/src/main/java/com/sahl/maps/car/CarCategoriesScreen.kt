@@ -2,6 +2,7 @@ package com.sahl.maps.car
 
 import androidx.car.app.CarContext
 import androidx.car.app.Screen
+import androidx.car.app.constraints.ConstraintManager
 import androidx.car.app.model.Action
 import androidx.car.app.model.ItemList
 import androidx.car.app.model.ListTemplate
@@ -19,8 +20,12 @@ class CarCategoriesScreen(
 ) : Screen(carContext) {
 
     override fun onGetTemplate(): Template {
+        val maxItems = CarPlaceRowFormatter.resolveContentLimit(
+            carContext,
+            ConstraintManager.CONTENT_LIMIT_TYPE_LIST
+        )
         val listBuilder = ItemList.Builder()
-        CATEGORIES.forEach { (titleRes, query, iconRes) ->
+        CATEGORIES.take(maxItems).forEach { (titleRes, query, iconRes) ->
             val label = carContext.getString(titleRes)
             listBuilder.addItem(
                 Row.Builder()

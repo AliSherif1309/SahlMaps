@@ -27,10 +27,12 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import com.sahl.maps.R
 import com.sahl.maps.SahlMapsApp
+import com.sahl.maps.data.MapsPrefs
 import com.sahl.maps.data.NavMode
 import com.sahl.maps.data.NavState
 import com.sahl.maps.nav.CameraAlertEngine
 import com.sahl.maps.nav.IncidentAlertDeduplicator
+import com.sahl.maps.nav.NavAlertPriorityQueue
 import com.sahl.maps.nav.TrafficAheadPolicy
 import com.sahl.maps.ui.Formatters
 import kotlinx.coroutines.CoroutineScope
@@ -65,6 +67,9 @@ class CarNavigationScreen(
     private var lastShownAlertId: Int? = null
     private var lastShownCameraId: String? = null
     private var lastCameraAlertUpdateMs: Long = 0L
+    private var deferredInvalidateRunnable: Runnable? = null
+    private var pendingTemplateKey: CarTemplateDeduplicator.Key? = null
+    private var pendingCameraDistBucket: Int? = null
     private val alertDeduplicator = IncidentAlertDeduplicator()
     private var carDhikrVisible = false
     private var lastShownError: String? = null
@@ -139,40 +144,87 @@ class CarNavigationScreen(
                         val nowElapsedMs = SystemClock.elapsedRealtime()
                         val nonCamChanged = nonCamKey != lastTemplateKey ||
                             (st.mode == NavMode.NAVIGATING && lastTemplateKey == null)
-                        val modeOrStepChanged = lastTemplateKey == null ||
-                            nonCamKey.mode != lastTemplateKey?.mode ||
-                            nonCamKey.stepIndex != lastTemplateKey?.stepIndex ||
-                            nonCamKey.isRerouting != lastTemplateKey?.isRerouting
+                        val prevKey = lastTemplateKey
+                        val urgentChange = prevKey == null ||
+                            nonCamKey.mode != prevKey.mode ||
+                            nonCamKey.stepIndex != prevKey.stepIndex ||
+                            nonCamKey.isRerouting != prevKey.isRerouting ||
+                            nonCamKey.isCalculatingRoute != prevKey.isCalculatingRoute ||
+                            nonCamKey.voiceMode != prevKey.voiceMode ||
+                            nonCamKey.showTraffic != prevKey.showTraffic ||
+                            nonCamKey.alternativesCount != prevKey.alternativesCount ||
+                            nonCamKey.fasterRouteSavedSec != prevKey.fasterRouteSavedSec ||
+                            nonCamKey.upcomingCameraId != prevKey.upcomingCameraId ||
+                            nonCamKey.upcomingReportId != prevKey.upcomingReportId ||
+                            nonCamKey.upcomingIncidentId != prevKey.upcomingIncidentId ||
+                            nonCamKey.junctionSignVisible != prevKey.junctionSignVisible ||
+                            nonCamKey.lanesSignature != prevKey.lanesSignature ||
+                            nonCamKey.currentStepExitKey != prevKey.currentStepExitKey ||
+                            nonCamKey.arrivalSideCue != prevKey.arrivalSideCue
                         val camStepDue = shouldInvalidateForCameraCountdown(
                             prevBucket = lastInvalidatedCameraDistBucket,
                             nextBucket = fullKey.upcomingCameraDistBucket,
                             nowElapsedMs = nowElapsedMs,
                             lastInvalidateElapsedMs = lastCameraInvalidateMs
                         )
-                        if ((nonCamChanged && (modeOrStepChanged || nowElapsedMs - lastCameraInvalidateMs >= 1_000L)) || camStepDue) {
+                        val elapsedSinceLast = nowElapsedMs - lastCameraInvalidateMs
+                        if ((nonCamChanged && (urgentChange || elapsedSinceLast >= 1_000L)) || camStepDue) {
+                            cancelDeferredInvalidate()
                             lastTemplateKey = nonCamKey
                             lastCameraInvalidateMs = nowElapsedMs
                             if (fullKey.upcomingCameraDistBucket != lastInvalidatedCameraDistBucket) {
                                 lastInvalidatedCameraDistBucket = fullKey.upcomingCameraDistBucket
                             }
                             safeInvalidate()
+                        } else if (nonCamChanged || fullKey.upcomingCameraDistBucket != lastInvalidatedCameraDistBucket) {
+                            pendingTemplateKey = nonCamKey
+                            pendingCameraDistBucket = fullKey.upcomingCameraDistBucket
+                            if (deferredInvalidateRunnable == null) {
+                                val delayMs = (1_000L - elapsedSinceLast).coerceIn(50L, 1_000L)
+                                val r = Runnable {
+                                    deferredInvalidateRunnable = null
+                                    val pKey = pendingTemplateKey
+                                    val pCam = pendingCameraDistBucket
+                                    pendingTemplateKey = null
+                                    pendingCameraDistBucket = null
+                                    if (pKey != null) {
+                                        lastTemplateKey = pKey
+                                        lastCameraInvalidateMs = SystemClock.elapsedRealtime()
+                                        if (pCam != lastInvalidatedCameraDistBucket) {
+                                            lastInvalidatedCameraDistBucket = pCam
+                                        }
+                                        safeInvalidate()
+                                    }
+                                }
+                                deferredInvalidateRunnable = r
+                                mainHandler.postDelayed(r, delayMs)
+                            }
                         }
                     }
                 }
             }
 
             override fun onStop(owner: LifecycleOwner) {
+                cancelDeferredInvalidate()
                 collectScope?.cancel()
                 collectScope = null
                 dismissActiveAlert()
             }
 
             override fun onDestroy(owner: LifecycleOwner) {
+                cancelDeferredInvalidate()
                 collectScope?.cancel()
                 collectScope = null
                 dismissActiveAlert()
             }
         })
+    }
+
+    private fun cancelDeferredInvalidate() {
+        deferredInvalidateRunnable?.let { mainHandler.removeCallbacks(it) }
+        deferredInvalidateRunnable = null
+        pendingTemplateKey = null
+        pendingCameraDistBucket = null
     }
 
     private fun dismissActiveAlert() {
@@ -285,15 +337,22 @@ class CarNavigationScreen(
         val jamAhead = if (st.mode == NavMode.NAVIGATING) {
             TrafficAheadPolicy.findJamAhead(st.route, st.traversedPointIndex)
         } else null
+        val activeSlot = NavAlertPriorityQueue.selectActiveSlot(
+            hasCamera = st.upcomingCamera != null,
+            hasReport = st.upcomingReport != null && st.mode == NavMode.NAVIGATING,
+            hasIncident = st.upcomingIncident != null && st.mode == NavMode.NAVIGATING,
+            hasFasterRoute = st.fasterRoute != null && st.mode == NavMode.NAVIGATING,
+            hasSpeedBump = st.upcomingSpeedBump != null && app.prefs.speedBumpsEnabled,
+            hasJamAhead = jamAhead != null && st.mode == NavMode.NAVIGATING
+        )
         var isCameraUpdate = false
-        val (sig, alert) = when {
-            st.fasterRoute != null && st.mode == NavMode.NAVIGATING ->
-                "faster:${st.routeId}:${st.fasterRoute.savedSeconds}" to buildActiveAlert(st)
-            st.upcomingCamera != null -> {
+        val (sig, alert) = when (activeSlot) {
+            NavAlertPriorityQueue.AlertSlot.CAMERA -> {
+                val cam = st.upcomingCamera!!
                 val steppedDist = CameraAlertEngine.stepDistanceMeters(st.distanceToUpcomingCameraMeters ?: 0)
-                val sig = cameraAlertSignature(st.upcomingCamera.id, steppedDist)
+                val sig = cameraAlertSignature(cam.id, steppedDist)
                 if (shouldUpdateCameraAlert(
-                        cameraId = st.upcomingCamera.id,
+                        cameraId = cam.id,
                         steppedDistanceMeters = steppedDist,
                         lastShownSig = lastShownAlertSig,
                         lastShownCameraId = lastShownCameraId,
@@ -307,8 +366,8 @@ class CarNavigationScreen(
                     (lastShownAlertSig ?: sig) to null
                 }
             }
-            st.upcomingReport != null && st.mode == NavMode.NAVIGATING -> {
-                val rep = st.upcomingReport
+            NavAlertPriorityQueue.AlertSlot.REPORT -> {
+                val rep = st.upcomingReport!!
                 val sig = "rep:${st.routeId}:${rep.id}"
                 if (sig == lastShownAlertSig) {
                     sig to null
@@ -318,25 +377,8 @@ class CarNavigationScreen(
                     null to null
                 }
             }
-            jamAhead != null && st.mode == NavMode.NAVIGATING -> {
-                val jamPt = st.route?.points?.getOrNull(jamAhead.startPointIndex)
-                val sig = "jam:${st.routeId}:${jamAhead.startPointIndex}"
-                if (sig == lastShownAlertSig) {
-                    sig to null
-                } else if (alertDeduplicator.shouldShowJam(
-                        routeId = st.routeId,
-                        startPointIndex = jamAhead.startPointIndex,
-                        lat = jamPt?.lat ?: Double.NaN,
-                        lon = jamPt?.lon ?: Double.NaN
-                    )
-                ) {
-                    sig to runCatching { buildJamAlert(jamAhead) }.getOrNull()
-                } else {
-                    null to null
-                }
-            }
-            st.upcomingIncident != null && st.mode == NavMode.NAVIGATING -> {
-                val inc = st.upcomingIncident
+            NavAlertPriorityQueue.AlertSlot.INCIDENT -> {
+                val inc = st.upcomingIncident!!
                 val sig = "inc:${st.routeId}:${inc.id}"
                 if (sig == lastShownAlertSig) {
                     sig to null
@@ -346,8 +388,12 @@ class CarNavigationScreen(
                     null to null
                 }
             }
-            st.upcomingSpeedBump != null && app.prefs.speedBumpsEnabled -> {
-                val bump = st.upcomingSpeedBump
+            NavAlertPriorityQueue.AlertSlot.FASTER_ROUTE -> {
+                val faster = st.fasterRoute!!
+                "faster:${st.routeId}:${faster.savedSeconds}" to buildActiveAlert(st)
+            }
+            NavAlertPriorityQueue.AlertSlot.SPEED_BUMP -> {
+                val bump = st.upcomingSpeedBump!!
                 val dist = st.distanceToUpcomingSpeedBumpMeters ?: 0
                 val keyLat = (bump.lat * 10000).toInt()
                 val keyLon = (bump.lon * 10000).toInt()
@@ -356,6 +402,24 @@ class CarNavigationScreen(
                     sig to null
                 } else if (alertDeduplicator.shouldShowReport(sig, bump.lat, bump.lon, "SPEED_BUMP", st.routeId)) {
                     sig to runCatching { buildSpeedBumpAlert(dist) }.getOrNull()
+                } else {
+                    null to null
+                }
+            }
+            NavAlertPriorityQueue.AlertSlot.JAM_AHEAD -> {
+                val jam = jamAhead!!
+                val jamPt = st.route?.points?.getOrNull(jam.startPointIndex)
+                val sig = "jam:${st.routeId}:${jam.startPointIndex}"
+                if (sig == lastShownAlertSig) {
+                    sig to null
+                } else if (alertDeduplicator.shouldShowJam(
+                        routeId = st.routeId,
+                        startPointIndex = jam.startPointIndex,
+                        lat = jamPt?.lat ?: Double.NaN,
+                        lon = jamPt?.lon ?: Double.NaN
+                    )
+                ) {
+                    sig to runCatching { buildJamAlert(jam) }.getOrNull()
                 } else {
                     null to null
                 }
@@ -387,11 +451,23 @@ class CarNavigationScreen(
         val builder = ActionStrip.Builder()
         when (st.mode) {
             NavMode.NAVIGATING -> {
-                val voiceIconRes = if (st.voiceMuted) R.drawable.ic_voice_off else R.drawable.ic_voice
+                val (voiceIconRes, voiceTint) = when (st.voiceMode) {
+                    MapsPrefs.VoiceMode.ALL -> R.drawable.ic_voice to CarColor.DEFAULT
+                    MapsPrefs.VoiceMode.ALERTS_ONLY -> R.drawable.ic_voice to CarColor.YELLOW
+                    MapsPrefs.VoiceMode.MUTED -> R.drawable.ic_voice_off to CarColor.DEFAULT
+                }
                 builder.addAction(
                     Action.Builder()
-                        .setIcon(CarIconCache.get(carContext, voiceIconRes))
-                        .setOnClickListener { app.navEngine.toggleVoiceMute() }
+                        .setIcon(CarIconCache.get(carContext, voiceIconRes, voiceTint))
+                        .setOnClickListener {
+                            val next = app.navEngine.cycleVoiceMode()
+                            val labelRes = when (next) {
+                                MapsPrefs.VoiceMode.ALL -> R.string.voice_mode_all
+                                MapsPrefs.VoiceMode.ALERTS_ONLY -> R.string.voice_mode_alerts_only
+                                MapsPrefs.VoiceMode.MUTED -> R.string.voice_mode_muted
+                            }
+                            CarToast.makeText(carContext, labelRes, CarToast.LENGTH_SHORT).show()
+                        }
                         .build()
                 )
                 // Always keep Add Stop accessible during active navigation (never hidden by alternatives)
@@ -602,140 +678,148 @@ class CarNavigationScreen(
 
     @VisibleForTesting
     internal fun buildActiveAlert(st: NavState): Alert? {
-        st.fasterRoute?.let { faster ->
-            val savedMin = (faster.savedSeconds / 60).coerceAtLeast(1)
-            return Alert.Builder(
-                ALERT_ID_FASTER_ROUTE,
-                CarText.create(carContext.getString(R.string.faster_route_saved_fmt, savedMin)),
-                15_000L
-            )
-                .setSubtitle(CarText.create(carContext.getString(R.string.faster_route_title)))
-                .setIcon(CarIconCache.get(carContext, R.drawable.ic_traffic))
-                .addAction(
-                    Action.Builder()
-                        .setTitle(carContext.getString(R.string.faster_route_switch))
-                        .setBackgroundColor(CarIconCache.EMERALD_ACCENT)
-                        .setOnClickListener { app.navEngine.acceptFasterRoute() }
-                        .build()
+        val activeSlot = NavAlertPriorityQueue.selectActiveSlot(
+            hasCamera = st.upcomingCamera != null,
+            hasReport = st.upcomingReport != null,
+            hasIncident = st.upcomingIncident != null,
+            hasFasterRoute = st.fasterRoute != null
+        )
+        return when (activeSlot) {
+            NavAlertPriorityQueue.AlertSlot.CAMERA -> {
+                val cam = st.upcomingCamera ?: return null
+                val steppedDist = CameraAlertEngine.stepDistanceMeters(st.distanceToUpcomingCameraMeters ?: 0)
+                val verifiedLimit = com.sahl.maps.data.CameraStore.verifiedSpeedLimitKmh(cam)
+                val title = carContext.getString(
+                    R.string.camera_ahead_banner_fmt,
+                    app.navEngine.cameraTypeLabel(cam.type),
+                    steppedDist
                 )
-                .addAction(
-                    Action.Builder()
-                        .setTitle(carContext.getString(R.string.faster_route_keep))
-                        .setOnClickListener { app.navEngine.dismissFasterRoute() }
-                        .build()
+                val alertIcon = if (verifiedLimit != null) {
+                    runCatching {
+                        CarIcon.Builder(
+                            IconCompat.createWithBitmap(
+                                com.sahl.maps.ui.CameraIconRenderer.renderSpeedLimitSignIcon(verifiedLimit)
+                            )
+                        ).build()
+                    }.getOrElse { CarIconCache.get(carContext, R.drawable.ic_speed_camera) }
+                } else {
+                    CarIconCache.get(carContext, R.drawable.ic_speed_camera)
+                }
+                Alert.Builder(
+                    ALERT_ID_CAMERA,
+                    CarText.create(title),
+                    60_000L
                 )
-                .setCallback(object : AlertCallback {
-                    override fun onCancel(reason: Int) {
-                        lastShownAlertId = null
-                        lastShownAlertSig = null
-                        app.navEngine.dismissFasterRoute()
-                    }
-                    override fun onDismiss() {
-                        lastShownAlertId = null
-                        lastShownAlertSig = null
-                        app.navEngine.dismissFasterRoute()
-                    }
-                })
-                .build()
-        }
-
-        st.upcomingCamera?.let { cam ->
-            val steppedDist = CameraAlertEngine.stepDistanceMeters(st.distanceToUpcomingCameraMeters ?: 0)
-            val verifiedLimit = com.sahl.maps.data.CameraStore.verifiedSpeedLimitKmh(cam)
-            val title = carContext.getString(
-                R.string.camera_ahead_banner_fmt,
-                app.navEngine.cameraTypeLabel(cam.type),
-                steppedDist
-            )
-            val alertIcon = if (verifiedLimit != null) {
-                runCatching {
-                    CarIcon.Builder(
-                        IconCompat.createWithBitmap(
-                            com.sahl.maps.ui.CameraIconRenderer.renderSpeedLimitSignIcon(verifiedLimit)
-                        )
-                    ).build()
-                }.getOrElse { CarIconCache.get(carContext, R.drawable.ic_speed_camera) }
-            } else {
-                CarIconCache.get(carContext, R.drawable.ic_speed_camera)
+                    .setIcon(alertIcon)
+                    .setCallback(object : AlertCallback {
+                        override fun onCancel(reason: Int) {
+                            lastShownAlertId = null
+                            lastShownAlertSig = null
+                            lastShownCameraId = null
+                            lastCameraAlertUpdateMs = 0L
+                        }
+                        override fun onDismiss() {
+                            lastShownAlertId = null
+                            lastShownAlertSig = null
+                            lastShownCameraId = null
+                            lastCameraAlertUpdateMs = 0L
+                        }
+                    })
+                    .build()
             }
-            return Alert.Builder(
-                ALERT_ID_CAMERA,
-                CarText.create(title),
-                60_000L
-            )
-                .setIcon(alertIcon)
-                .setCallback(object : AlertCallback {
-                    override fun onCancel(reason: Int) {
-                        lastShownAlertId = null
-                        lastShownAlertSig = null
-                        lastShownCameraId = null
-                        lastCameraAlertUpdateMs = 0L
-                    }
-                    override fun onDismiss() {
-                        lastShownAlertId = null
-                        lastShownAlertSig = null
-                        lastShownCameraId = null
-                        lastCameraAlertUpdateMs = 0L
-                    }
-                })
-                .build()
-        }
-
-        st.upcomingReport?.let { rep ->
-            val dist = st.distanceToUpcomingReportMeters ?: 0
-            val title = carContext.getString(R.string.report_banner_fmt, app.navEngine.hazardLabel(rep.kind), dist)
-            return Alert.Builder(
-                ALERT_ID_REPORT,
-                CarText.create(title),
-                IncidentAlertDeduplicator.BANNER_AUTO_DISMISS_MS
-            )
-                .setIcon(CarIconCache.get(carContext, R.drawable.ic_report))
-                .addAction(
-                    Action.Builder()
-                        .setTitle(carContext.getString(R.string.report_still_there))
-                        .setOnClickListener { app.navEngine.confirmUpcomingReport(rep.id) }
-                        .build()
+            NavAlertPriorityQueue.AlertSlot.REPORT -> {
+                val rep = st.upcomingReport ?: return null
+                val dist = st.distanceToUpcomingReportMeters ?: 0
+                val title = carContext.getString(R.string.report_banner_fmt, app.navEngine.hazardLabel(rep.kind), dist)
+                Alert.Builder(
+                    ALERT_ID_REPORT,
+                    CarText.create(title),
+                    IncidentAlertDeduplicator.BANNER_AUTO_DISMISS_MS
                 )
-                .addAction(
-                    Action.Builder()
-                        .setTitle(carContext.getString(R.string.report_not_there))
-                        .setOnClickListener { app.navEngine.dismissUpcomingReport(rep.id) }
-                        .build()
+                    .setIcon(CarIconCache.get(carContext, R.drawable.ic_report))
+                    .addAction(
+                        Action.Builder()
+                            .setTitle(carContext.getString(R.string.report_still_there))
+                            .setOnClickListener { app.navEngine.confirmUpcomingReport(rep.id) }
+                            .build()
+                    )
+                    .addAction(
+                        Action.Builder()
+                            .setTitle(carContext.getString(R.string.report_not_there))
+                            .setOnClickListener { app.navEngine.dismissUpcomingReport(rep.id) }
+                            .build()
+                    )
+                    .setCallback(object : AlertCallback {
+                        override fun onCancel(reason: Int) {
+                            lastShownAlertId = null
+                            lastShownAlertSig = null
+                        }
+                        override fun onDismiss() {
+                            lastShownAlertId = null
+                            lastShownAlertSig = null
+                        }
+                    })
+                    .build()
+            }
+            NavAlertPriorityQueue.AlertSlot.INCIDENT -> {
+                val inc = st.upcomingIncident ?: return null
+                Alert.Builder(
+                    ALERT_ID_INCIDENT,
+                    CarText.create(inc.description.ifBlank { carContext.getString(R.string.hazard_road) }),
+                    IncidentAlertDeduplicator.BANNER_AUTO_DISMISS_MS
                 )
-                .setCallback(object : AlertCallback {
-                    override fun onCancel(reason: Int) {
-                        lastShownAlertId = null
-                        lastShownAlertSig = null
-                    }
-                    override fun onDismiss() {
-                        lastShownAlertId = null
-                        lastShownAlertSig = null
-                    }
-                })
-                .build()
+                    .setIcon(CarIconCache.get(carContext, R.drawable.ic_warning))
+                    .setCallback(object : AlertCallback {
+                        override fun onCancel(reason: Int) {
+                            lastShownAlertId = null
+                            lastShownAlertSig = null
+                        }
+                        override fun onDismiss() {
+                            lastShownAlertId = null
+                            lastShownAlertSig = null
+                        }
+                    })
+                    .build()
+            }
+            NavAlertPriorityQueue.AlertSlot.FASTER_ROUTE -> {
+                val faster = st.fasterRoute ?: return null
+                val savedMin = (faster.savedSeconds / 60).coerceAtLeast(1)
+                Alert.Builder(
+                    ALERT_ID_FASTER_ROUTE,
+                    CarText.create(carContext.getString(R.string.faster_route_saved_fmt, savedMin)),
+                    15_000L
+                )
+                    .setSubtitle(CarText.create(carContext.getString(R.string.faster_route_title)))
+                    .setIcon(CarIconCache.get(carContext, R.drawable.ic_traffic))
+                    .addAction(
+                        Action.Builder()
+                            .setTitle(carContext.getString(R.string.faster_route_switch))
+                            .setBackgroundColor(CarIconCache.EMERALD_ACCENT)
+                            .setOnClickListener { app.navEngine.acceptFasterRoute() }
+                            .build()
+                    )
+                    .addAction(
+                        Action.Builder()
+                            .setTitle(carContext.getString(R.string.faster_route_keep))
+                            .setOnClickListener { app.navEngine.dismissFasterRoute() }
+                            .build()
+                    )
+                    .setCallback(object : AlertCallback {
+                        override fun onCancel(reason: Int) {
+                            lastShownAlertId = null
+                            lastShownAlertSig = null
+                            app.navEngine.dismissFasterRoute()
+                        }
+                        override fun onDismiss() {
+                            lastShownAlertId = null
+                            lastShownAlertSig = null
+                            app.navEngine.dismissFasterRoute()
+                        }
+                    })
+                    .build()
+            }
+            else -> null
         }
-
-        st.upcomingIncident?.let { inc ->
-            return Alert.Builder(
-                ALERT_ID_INCIDENT,
-                CarText.create(inc.description.ifBlank { carContext.getString(R.string.hazard_road) }),
-                IncidentAlertDeduplicator.BANNER_AUTO_DISMISS_MS
-            )
-                .setIcon(CarIconCache.get(carContext, R.drawable.ic_warning))
-                .setCallback(object : AlertCallback {
-                    override fun onCancel(reason: Int) {
-                        lastShownAlertId = null
-                        lastShownAlertSig = null
-                    }
-                    override fun onDismiss() {
-                        lastShownAlertId = null
-                        lastShownAlertSig = null
-                    }
-                })
-                .build()
-        }
-
-        return null
     }
 
     @VisibleForTesting
@@ -895,7 +979,9 @@ class CarNavigationScreen(
                 distanceText.isNotEmpty() -> distanceText
                 else -> ""
             }
-            val text = listOf(locationOrDistance, context.getString(R.string.safe_arrival_subtitle))
+            val sideCue = st.arrivalSideCue?.trim()?.takeIf { it.isNotEmpty() }
+            val text = listOf(locationOrDistance, sideCue, context.getString(R.string.safe_arrival_subtitle))
+                .filterNotNull()
                 .filter { it.isNotBlank() }
                 .joinToString(" · ")
 
@@ -946,7 +1032,7 @@ class CarNavigationScreen(
             fallbackTitle: String,
             context: CarContext? = null
         ): RoutingInfo {
-            if (st.isRerouting || st.isOffRoute) {
+            if (st.isRerouting || st.isCalculatingRoute) {
                 return RoutingInfo.Builder().setLoading(true).build()
             }
             val carStep = CarNavModelMapper.buildCarStep(
@@ -954,7 +1040,8 @@ class CarNavigationScreen(
                 st.currentStep,
                 context,
                 distanceToStepMeters = st.distanceToNextStepMeters,
-                speedKmh = st.speedKmh
+                speedKmh = st.speedKmh,
+                nextStep = st.nextStep
             )
             val dist = CarNavModelMapper.toCarDistance(st.distanceToNextStepMeters)
             val infoBuilder = RoutingInfo.Builder()

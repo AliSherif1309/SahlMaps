@@ -84,7 +84,8 @@ class NavigationEngine(
 
     private val _state = MutableStateFlow(
         NavState(
-            voiceMuted = !prefs.voiceEnabled,
+            voiceMuted = prefs.voiceMode == MapsPrefs.VoiceMode.MUTED,
+            voiceMode = prefs.voiceMode,
             showTraffic = prefs.showTraffic,
             travelMode = prefs.travelMode,
             roadReports = roadReports?.getActiveReports().orEmpty()
@@ -120,6 +121,7 @@ class NavigationEngine(
     @Volatile private var consecutiveOffRouteFixes: Int = 0
     @Volatile private var offRouteSinceMs: Long = 0L
     @Volatile private var consecutiveWrongWayFixes: Int = 0
+    @Volatile private var wrongWaySinceMs: Long = 0L
     @Volatile private var lastValidNavSpeedKmh: Float = 0f
     @Volatile private var lastValidNavFixWallMs: Long = 0L
     @Volatile private var lastValidNavAlongMeters: Double = -1.0
@@ -244,12 +246,27 @@ class NavigationEngine(
         return next
     }
 
-    fun setVoiceMuted(muted: Boolean) {
-        prefs.voiceEnabled = !muted
-        _state.update { it.copy(voiceMuted = muted) }
+    fun setVoiceMode(mode: MapsPrefs.VoiceMode) {
+        prefs.voiceMode = mode
+        val muted = mode == MapsPrefs.VoiceMode.MUTED
+        _state.update { it.copy(voiceMode = mode, voiceMuted = muted) }
         if (muted) {
             runCatching { voice?.stop() }
         }
+    }
+
+    fun cycleVoiceMode(): MapsPrefs.VoiceMode {
+        val next = when (_state.value.voiceMode) {
+            MapsPrefs.VoiceMode.ALL -> MapsPrefs.VoiceMode.ALERTS_ONLY
+            MapsPrefs.VoiceMode.ALERTS_ONLY -> MapsPrefs.VoiceMode.MUTED
+            MapsPrefs.VoiceMode.MUTED -> MapsPrefs.VoiceMode.ALL
+        }
+        setVoiceMode(next)
+        return next
+    }
+
+    fun setVoiceMuted(muted: Boolean) {
+        setVoiceMode(if (muted) MapsPrefs.VoiceMode.MUTED else MapsPrefs.VoiceMode.ALL)
     }
 
     fun toggleVoiceMute(): Boolean {
@@ -622,6 +639,13 @@ class NavigationEngine(
         val mode = travelModeOverride ?: prefs.travelMode
         if (!isReroute) {
             savedPlaces.addRecent(destination)
+            _state.update {
+                it.copy(
+                    isCalculatingRoute = true,
+                    pendingDestination = destination,
+                    errorMessage = null
+                )
+            }
         }
         val effectiveHeadingDeg = vehicleHeadingDeg ?: resolveLiveHeadingForRouting()
         routingJob?.cancel()
@@ -650,7 +674,7 @@ class NavigationEngine(
                 } ?: run {
                     if (reqGen == routingGeneration.get()) {
                         rerouteFailureCount = (rerouteFailureCount + 1).coerceAtMost(4)
-                        _state.update { it.copy(isRerouting = false) }
+                        _state.update { it.copy(isRerouting = false, isCalculatingRoute = false, pendingDestination = null) }
                     }
                     return@launch
                 }
@@ -683,6 +707,7 @@ class NavigationEngine(
                 rerouteFailureCount = 0
                 val withWp = plans.map { it.copy(waypoints = waypoints) }
                 applySelectedRoute(withWp, 0, autoStart, waypoints, mode, preserveTripStart = isReroute)
+                _state.update { it.copy(isCalculatingRoute = false, pendingDestination = null) }
                 if (autoStart) {
                     if (!isReroute) runCatching { NavigationService.start(appContext) }
                     runCatching { announceTieredPromptIfNeeded() }
@@ -705,6 +730,8 @@ class NavigationEngine(
                 _state.update {
                     it.copy(
                         isRerouting = false,
+                        isCalculatingRoute = false,
+                        pendingDestination = null,
                         errorMessage = friendlyMsg
                     )
                 }
@@ -748,12 +775,12 @@ class NavigationEngine(
             waypoints = cur.waypoints,
             travelMode = cur.travelMode,
             preserveTripStart = keepNavigating,
-            snapImmediatelyPoint = if (silentAutoAdopt || wasSimulating) cur.displayLocation else null
+            snapImmediatelyPoint = if (keepNavigating) cur.displayLocation else null
         )
         if (wasSimulating && keepNavigating) {
             startSimulatedDrive()
         }
-        if (silentAutoAdopt && !cur.voiceMuted) {
+        if (silentAutoAdopt && cur.voiceMode == MapsPrefs.VoiceMode.ALL) {
             speakSafely(appContext.getString(R.string.route_switched_spoken), VoiceGuidance.Priority.NORMAL)
         }
     }
@@ -806,6 +833,8 @@ class NavigationEngine(
         consecutiveOffRouteFixes = 0
         offRouteSinceMs = 0L
         consecutiveWrongWayFixes = 0
+        wrongWaySinceMs = 0L
+        _state.update { it.copy(isCalculatingRoute = false, pendingDestination = null) }
         isTunnelDeadReckoning = false
         lastValidNavAlongMeters = -1.0
         lastSnappedAlongMeters = -1.0
@@ -947,12 +976,14 @@ class NavigationEngine(
         activeCameraId = null
         activeCameraMinDistMeters = null
         offRouteSinceMs = 0L
+        consecutiveWrongWayFixes = 0
+        wrongWaySinceMs = 0L
         isTunnelDeadReckoning = false
         lastValidNavAlongMeters = -1.0
         lastSnappedAlongMeters = -1.0
         navigationStartTimeMs = System.currentTimeMillis()
         lastFasterRouteCheckMs = navigationStartTimeMs
-        val destSide = computeDestinationSide(route.points, route.destination.point)
+        val destSide = computeDestinationSide(route.points, route.destination.point, finalStep = route.steps.lastOrNull())
         _state.update {
             val activeReports = roadReports?.getActiveReports() ?: it.roadReports
             val upcomingRep = GeoMath.findUpcomingReport(
@@ -1008,6 +1039,8 @@ class NavigationEngine(
         consecutiveOffRouteFixes = 0
         offRouteSinceMs = 0L
         consecutiveWrongWayFixes = 0
+        wrongWaySinceMs = 0L
+        _state.update { it.copy(isCalculatingRoute = false, pendingDestination = null) }
         isTunnelDeadReckoning = false
         lastValidNavSpeedKmh = 0f
         lastValidNavFixWallMs = 0L
@@ -1228,7 +1261,7 @@ class NavigationEngine(
             pendingStops = pendingStops.drop(1)
             if (!cur.voiceMuted) speakSafely(appContext.getString(R.string.arrived_at_stop), VoiceGuidance.Priority.HIGH)
         }
-        val destSide = computeDestinationSide(route.points, route.destination.point)
+        val destSide = computeDestinationSide(route.points, route.destination.point, finalStep = route.steps.lastOrNull())
 
         val wasTunnelDr = isTunnelDeadReckoning
         if (!fromSimulation) {
@@ -1238,6 +1271,7 @@ class NavigationEngine(
         // Distance-bounded, bearing-aware polyline snap prevents U-turn/roundabout/return-leg jumps
         val now = System.currentTimeMillis()
         val effectiveSpeedMps = if (speedMps.isFinite() && speedMps >= 0f) speedMps else (speedKmh / 3.6f)
+        val dtSec = if (prevNavFixWallMs > 0L) ((now - prevNavFixWallMs) / 1000.0).coerceAtLeast(0.0) else 0.0
         val activeStepBeforeSnap = route.steps.getOrNull(cur.currentStepIndex.coerceIn(0, max(0, route.steps.lastIndex)))
         val prevStepBeforeSnap = route.steps.getOrNull((cur.currentStepIndex - 1).coerceAtLeast(0))
         val inRoundaboutZone = isInsideRoundaboutZone(
@@ -1247,18 +1281,24 @@ class NavigationEngine(
             distanceToNextStepMeters = cur.distanceToNextStepMeters,
             steps = route.steps
         )
+        val inUturnZone = (activeStepBeforeSnap?.maneuver == ManeuverKind.UTURN &&
+            GeoMath.distanceMeters(point, activeStepBeforeSnap.point) <= 50.0) ||
+            (prevStepBeforeSnap?.maneuver == ManeuverKind.UTURN &&
+                GeoMath.distanceMeters(point, prevStepBeforeSnap.point) <= 50.0)
+        val baseWindow = if (inRoundaboutZone) ROUNDABOUT_SNAP_FORWARD_WINDOW_M else 260.0
+        val fwdWindowM = maxOf(baseWindow, effectiveSpeedMps * dtSec * 1.4 + 80.0)
         val rawSnap = GeoMath.snapToPolylineBearingAware(
             point = point,
             geom = geom,
             hintSegmentIndex = cur.traversedPointIndex,
             bearingDeg = safeBearing,
             hasValidBearing = hasValidBearing,
-            maxForwardWindowMeters = if (inRoundaboutZone) ROUNDABOUT_SNAP_FORWARD_WINDOW_M else 260.0,
+            maxForwardWindowMeters = fwdWindowM,
             hintAlongMeters = lastSnappedAlongMeters.takeIf { it >= 0.0 },
-            speedMps = effectiveSpeedMps
+            speedMps = effectiveSpeedMps,
+            relaxForwardPenalty = dtSec > 3.0
         )
         val rawSegBearing = geom.segmentBearings.getOrNull(rawSnap.segmentIndex)?.takeIf { it.isFinite() }
-        val dtSec = if (prevNavFixWallMs > 0L) ((now - prevNavFixWallMs) / 1000.0).coerceAtLeast(0.0) else 0.0
         val spikeEval = if (!fromSimulation && route.points.size >= 2) {
             PuckAntiJumpFilter.evaluateNavFix(
                 rawPoint = point,
@@ -1304,7 +1344,7 @@ class NavigationEngine(
             baseOffRouteLimit
         }
         val isOnRoute = postTurnLock != null || spikeEval.keepSnapped || snap.distanceOffRouteMeters <= offRouteLimit
-        val isWrongWay = !spikeEval.isSuppressedSpike && !inRoundaboutZone && isOnRoute && hasValidBearing && speedKmh >= 15 && segBearing != null &&
+        val isWrongWay = !spikeEval.isSuppressedSpike && !inRoundaboutZone && !inUturnZone && isOnRoute && hasValidBearing && speedKmh >= 15 && segBearing != null &&
             abs(GeoMath.shortestAngleDelta(safeBearing, segBearing)) > WRONG_WAY_ANGLE_DEG
 
         val snapAligned = if (postTurnLock != null || spikeEval.keepSnapped || (inRoundaboutZone && snap.distanceOffRouteMeters <= offRouteLimit)) {
@@ -1364,6 +1404,7 @@ class NavigationEngine(
                 val step = route.steps[stepIdx]
                 val nextStepOutgoingBearing = outgoingBearingAfterStep(geom, step, stepIdx, cur.traversedPointIndex)
                 val incomingStepBearing = incomingBearingBeforeStep(geom, step, cur.traversedPointIndex)
+                val nextStepForRb = route.steps.getOrNull(stepIdx + 1)
                 val shouldAdvance = shouldAdvanceStep(
                     step = step,
                     stepIndex = stepIdx,
@@ -1373,7 +1414,8 @@ class NavigationEngine(
                     hasValidBearing = hasValidBearing,
                     incomingBearingDeg = incomingStepBearing,
                     outgoingBearingDeg = nextStepOutgoingBearing,
-                    allowProximityAdvance = !(lockedStepAdvanced && advancesInLoop == 0)
+                    allowProximityAdvance = !(lockedStepAdvanced && advancesInLoop == 0),
+                    nextStep = nextStepForRb
                 )
                 if (shouldAdvance) {
                     stepIdx++
@@ -1515,7 +1557,8 @@ class NavigationEngine(
                 alternatives = cur.alternatives,
                 activeRouteIndex = cur.selectedRouteIndex,
                 currentBearingDeg = if (hasValidBearing) safeBearing else null,
-                accuracyMeters = safeAccuracy
+                accuracyMeters = safeAccuracy,
+                activeRemainingSeconds = remainingSec
             )
             if (adoptedIdx != null) {
                 selectAlternativeRoute(adoptedIdx, silentAutoAdopt = true)
@@ -1532,11 +1575,14 @@ class NavigationEngine(
             offRouteSinceMs = 0L
         }
         if (isWrongWay) {
+            if (consecutiveWrongWayFixes == 0) wrongWaySinceMs = now
             consecutiveWrongWayFixes++
         } else {
             consecutiveWrongWayFixes = 0
+            wrongWaySinceMs = 0L
         }
         val offRouteSustainedMs = if (offRouteSinceMs > 0L) (now - offRouteSinceMs).coerceAtLeast(0L) else 0L
+        val wrongWaySustainedMs = if (wrongWaySinceMs > 0L) (now - wrongWaySinceMs).coerceAtLeast(0L) else 0L
         val rerouteCooldownMs = when (rerouteFailureCount) {
             0 -> REROUTE_COOLDOWN_MS
             1 -> 20_000L
@@ -1544,7 +1590,7 @@ class NavigationEngine(
         }
         val allowNetwork = shouldAllowNetworkCallDuringNav(cur.isSimulating, fromSimulation)
         val isOffRouteNow = (!isOnRoute && (consecutiveOffRouteFixes >= 2 || snap.distanceOffRouteMeters > offRouteLimit * 1.35)) ||
-            (isWrongWay && consecutiveWrongWayFixes >= 2)
+            (isWrongWay && consecutiveWrongWayFixes >= 3 && wrongWaySustainedMs >= REROUTE_MIN_SUSTAINED_OFF_ROUTE_MS)
         val offRouteTriggered = if (!allowNetwork || (wasTunnelDr && consecutiveOffRouteFixes <= 1 && consecutiveWrongWayFixes <= 1)) {
             false
         } else {
@@ -1556,7 +1602,7 @@ class NavigationEngine(
                 segBearingDeg = segBearing,
                 consecutiveOffRouteFixes = consecutiveOffRouteFixes,
                 offRouteSustainedMs = offRouteSustainedMs,
-                consecutiveWrongWayFixes = consecutiveWrongWayFixes,
+                consecutiveWrongWayFixes = if (wrongWaySustainedMs >= REROUTE_MIN_SUSTAINED_OFF_ROUTE_MS) consecutiveWrongWayFixes else 0,
                 inRoundaboutZone = inRoundaboutZone
             )
         }
@@ -1678,12 +1724,14 @@ class NavigationEngine(
                 hasValidBearing = hasNavBearing,
                 bumps = mergedBumps,
                 nowMs = now,
-                enabled = true
+                enabled = true,
+                routePoints = route.points,
+                traversedPointIndex = effectiveTraversed,
+                recordCooldown = false
             )
         } else null
-        if (navBumpAlert?.shouldAnnounce == true && !cur.voiceMuted && prefs.voiceEnabled) {
-            speakSafely(appContext.getString(R.string.speed_bump_ahead_voice), VoiceGuidance.Priority.NORMAL)
-        }
+        val canSpeakTurns = cur.voiceMode == MapsPrefs.VoiceMode.ALL
+        val canSpeakAlerts = cur.voiceMode != MapsPrefs.VoiceMode.MUTED
         _state.update {
             // Guard against overwriting stopNavigation() or a newer route switch!
             if (it.mode != NavMode.NAVIGATING || it.routeId != curRouteId) return@update it
@@ -1731,7 +1779,8 @@ class NavigationEngine(
             consecutiveOffRouteFixes = 0
             offRouteSinceMs = 0L
             consecutiveWrongWayFixes = 0
-            if (!cur.voiceMuted) speakSafely(appContext.getString(R.string.rerouting), VoiceGuidance.Priority.HIGH)
+            wrongWaySinceMs = 0L
+            if (canSpeakTurns) speakSafely(appContext.getString(R.string.rerouting), VoiceGuidance.Priority.HIGH)
             previewRouteTo(
                 route.destination,
                 autoStart = true,
@@ -1744,15 +1793,25 @@ class NavigationEngine(
             val deferredCamCue = camEval?.voiceCue
             if (distToStep <= IMMINENT_TURN_DISTANCE_M) {
                 // Imminent turn takes precedence; camera alert queues behind it via QUEUE_ADD.
-                announceTieredPromptIfNeeded()
-                deferredCamCue?.let { speakSafely(it.text, it.priority) }
+                if (canSpeakTurns) announceTieredPromptIfNeeded()
+                deferredCamCue?.let { if (canSpeakAlerts) speakSafely(it.text, it.priority) }
             } else {
                 // Camera alert speaks first at HIGH; far turn/incident/report queue cleanly via QUEUE_ADD.
-                deferredCamCue?.let { speakSafely(it.text, it.priority) }
-                announceTieredPromptIfNeeded()
+                deferredCamCue?.let { if (canSpeakAlerts) speakSafely(it.text, it.priority) }
+                if (canSpeakTurns) announceTieredPromptIfNeeded()
+                // Defer speed-bump speech behind reroutes, imminent turns, and camera alerts on the same tick.
+                if (deferredCamCue == null && navBumpAlert?.shouldAnnounce == true && canSpeakAlerts) {
+                    speedBumpPolicy.recordAnnounced(navBumpAlert.bumpPoint, now)
+                    speakSafely(appContext.getString(R.string.speed_bump_ahead_voice), VoiceGuidance.Priority.NORMAL)
+                }
+                if (canSpeakAlerts) {
+                    announceJamAheadIfNeeded(route, effectiveTraversed, cur.routeId)
+                }
             }
-            announceUpcomingIncidentIfNeeded()
-            announceUpcomingReportIfNeeded()
+            if (canSpeakAlerts) {
+                announceUpcomingIncidentIfNeeded()
+                announceUpcomingReportIfNeeded()
+            }
             checkFasterRouteIfDue(now)
         }
     }
@@ -1814,30 +1873,28 @@ class NavigationEngine(
         // 2. Voice cooldown gated separately so TTS speaks once per 90s while banner counts down
         var deferredCue: CameraVoiceCue? = null
         val lastSpoken = cameraAlertCooldowns[visibleAlert.camera.id]
-        if (lastSpoken == null || (nowMs - lastSpoken) >= CameraAlertEngine.DEFAULT_COOLDOWN_MS) {
+        if (!voiceMuted && (lastSpoken == null || (nowMs - lastSpoken) >= CameraAlertEngine.DEFAULT_COOLDOWN_MS)) {
             cameraAlertCooldowns[visibleAlert.camera.id] = nowMs
             // Prune stale cooldown entries to prevent unbounded growth
             if (cameraAlertCooldowns.size > 200) {
                 cameraAlertCooldowns.entries.removeIf { (nowMs - it.value) > CameraAlertEngine.DEFAULT_COOLDOWN_MS * 2 }
             }
-            if (!voiceMuted) {
-                val camLabel = cameraTypeLabel(visibleAlert.camera.type)
-                val verifiedLimit = CameraStore.verifiedSpeedLimitKmh(visibleAlert.camera)
-                val spokenText = formatCameraSpokenAlert(
-                    context = appContext,
-                    camLabel = camLabel,
-                    distanceMeters = visibleAlert.distanceMeters,
-                    verifiedSpeedLimitKmh = verifiedLimit
-                )
-                val camPriority = cameraAlertPriority(
-                    isNavigating = routePoints != null,
-                    distanceToNextStepMeters = imminentTurnMeters
-                )
-                if (deferVoice) {
-                    deferredCue = CameraVoiceCue(spokenText, camPriority)
-                } else {
-                    speakSafely(spokenText, camPriority)
-                }
+            val camLabel = cameraTypeLabel(visibleAlert.camera.type)
+            val verifiedLimit = CameraStore.verifiedSpeedLimitKmh(visibleAlert.camera)
+            val spokenText = formatCameraSpokenAlert(
+                context = appContext,
+                camLabel = camLabel,
+                distanceMeters = visibleAlert.distanceMeters,
+                verifiedSpeedLimitKmh = verifiedLimit
+            )
+            val camPriority = cameraAlertPriority(
+                isNavigating = routePoints != null,
+                distanceToNextStepMeters = imminentTurnMeters
+            )
+            if (deferVoice) {
+                deferredCue = CameraVoiceCue(spokenText, camPriority)
+            } else {
+                speakSafely(spokenText, camPriority)
             }
         }
         return CameraEvaluation(visibleAlert, deferredCue)
@@ -2089,7 +2146,7 @@ class NavigationEngine(
     private fun announceUpcomingIncidentIfNeeded() {
         val st = _state.value
         if (st.travelMode != TravelMode.CAR) return
-        if (st.voiceMuted || st.mode != NavMode.NAVIGATING) return
+        if (st.voiceMode == MapsPrefs.VoiceMode.MUTED || st.mode != NavMode.NAVIGATING) return
         val inc = st.upcomingIncident ?: return
         val shouldAnnounce = incidentAlertDeduplicator.shouldShowIncident(
             id = inc.id,
@@ -2100,8 +2157,41 @@ class NavigationEngine(
         )
         if (shouldAnnounce) {
             announcedIncidentIds.add(inc.id)
-            speakSafely(appContext.getString(R.string.incident_ahead_spoken, inc.description), VoiceGuidance.Priority.NORMAL)
+            val isAr = isArabicLocale()
+            val cleaned = sanitizeForSpeech(inc.description, isAr)
+            val desc = cleaned.ifBlank {
+                when (inc.kind) {
+                    IncidentKind.ACCIDENT -> if (isAr) "حادث" else "accident"
+                    IncidentKind.ROADWORK -> if (isAr) "أعمال طريق" else "roadwork"
+                    IncidentKind.CLOSURE -> if (isAr) "إغلاق طريق" else "road closure"
+                    IncidentKind.JAM -> if (isAr) "ازدحام مروري" else "traffic jam"
+                    IncidentKind.OTHER -> if (isAr) "عائق مروري" else "traffic alert"
+                }
+            }
+            speakSafely(appContext.getString(R.string.incident_ahead_spoken, desc), VoiceGuidance.Priority.NORMAL)
         }
+    }
+
+    private fun announceJamAheadIfNeeded(route: RoutePlan, traversedPointIndex: Int, routeId: Long) {
+        val jam = TrafficAheadPolicy.findJamAhead(route, traversedPointIndex) ?: return
+        if (jam.delaySeconds < 180 && !jam.isSevere) return
+        val startPt = route.points.getOrNull(jam.startPointIndex)
+        val shouldAnnounce = incidentAlertDeduplicator.shouldShowJam(
+            routeId = routeId,
+            startPointIndex = jam.startPointIndex,
+            lat = startPt?.lat ?: Double.NaN,
+            lon = startPt?.lon ?: Double.NaN
+        )
+        if (!shouldAnnounce) return
+        val isAr = isArabicLocale()
+        val roundedDist = roundVoiceDistance(jam.distanceMeters)
+        val distText = if (roundedDist >= 1000) {
+            formatSpokenKilometers(roundedDist, isAr)
+        } else {
+            if (isAr) "$roundedDist متر" else "$roundedDist meters"
+        }
+        val delayMin = (jam.delaySeconds / 60.0).roundToInt().coerceAtLeast(1)
+        speakSafely(appContext.getString(R.string.jam_ahead_spoken, distText, delayMin), VoiceGuidance.Priority.NORMAL)
     }
 
     private fun localizedArrivalSideCue(side: DestinationSide): String? = when (side) {
@@ -2156,6 +2246,7 @@ class NavigationEngine(
             return false
         }
         isTunnelDeadReckoning = true
+        lastSnappedAlongMeters = ext.distanceAlongRouteMeters
         val totalLen = geom.totalLengthMeters.takeIf { it > 1.0 } ?: route.lengthMeters.toDouble().coerceAtLeast(1.0)
         val offsetScale = route.lengthMeters.toDouble() / totalLen
         val scaledAlong = ext.distanceAlongRouteMeters * offsetScale
@@ -2210,7 +2301,7 @@ class NavigationEngine(
 
     private fun announceTieredPromptIfNeeded() {
         val st = _state.value
-        if (st.voiceMuted || st.mode != NavMode.NAVIGATING) return
+        if (st.voiceMode != MapsPrefs.VoiceMode.ALL || st.mode != NavMode.NAVIGATING) return
         val step = st.currentStep ?: return
         synchronized(promptLock) {
             if (st.currentStepIndex != lastPromptStepIndex) {
@@ -2380,6 +2471,54 @@ class NavigationEngine(
         private val JCT_ABBREV_REGEX = Regex("""\bJct\.?(?=$|[\s,،;:])""", RegexOption.IGNORE_CASE)
         private val EN_CARDINAL_EXIT_REGEX = Regex("""\b(take)\s+exit\s+(\d+)\b""", RegexOption.IGNORE_CASE)
         private val AR_CARDINAL_EXIT_REGEX = Regex("""المخرج\s+(\d+)""")
+        private val ROUNDABOUT_TEXT_HINT_REGEX = Regex("""(?i)\broundabout\b|\bR\s*/\s*A\b|دوار""")
+        private val SECONDARY_CLAUSE_EN_REGEX = Regex("""(?i)(?<![,،.!?])\s+(?=(?:go through|pass by|destination will be)\b)""")
+        private val SECONDARY_CLAUSE_AR_REGEX = Regex("""(?<![,،.!?؟])\s+(?=(?:المرور بـ|ستكون وجهتك))""")
+        private val EN_INT_ABBREV_REGEX = Regex("""\bInt\.?(?=$|[\s,،;:])""", RegexOption.IGNORE_CASE)
+        private val EN_FWY_ABBREV_REGEX = Regex("""\bFwy\.?(?=$|[\s,،;:])""", RegexOption.IGNORE_CASE)
+        private val EN_SQ_ABBREV_REGEX = Regex("""\bSq\.?(?=$|[\s,،;:])""", RegexOption.IGNORE_CASE)
+        private val EN_LN_ABBREV_REGEX = Regex("""\bLn\.?(?=$|[\s,،;:])""", RegexOption.IGNORE_CASE)
+        private val EN_TRAILING_CARDINAL_REGEX = Regex("""\b(Road|Street|Ring|Expressway|Boulevard|Avenue|Highway|Freeway)\s+([NSEW])\.?(?=$|[\s,،;:])""", RegexOption.IGNORE_CASE)
+        private val AR_ST_ABBREV_REGEX = Regex("""(?<!\p{L})ش\.?(?=\s|$)""")
+        private val AR_RD_ABBREV_REGEX = Regex("""(?<!\p{L})ط\.?(?=\s|$)""")
+        private val EN_ARRIVE_VERB_REGEX = Regex("""(?i)\b(?:arrive|destination)\b""")
+        private val AR_ARRIVE_VERB_REGEX = Regex("""(?:وصلت|ستصل|وجهتك)""")
+        private val EN_CONTINUE_START_REGEX = Regex("""(?i)^continue\b""")
+        private val AR_CONTINUE_START_REGEX = Regex("""^واصل السير""")
+        private val EN_SIDE_RIGHT_TEXT_REGEX = Regex("""(?i)\bon\s+(?:the|your)\s+right\b""")
+        private val EN_SIDE_LEFT_TEXT_REGEX = Regex("""(?i)\bon\s+(?:the|your)\s+left\b""")
+        private val AR_SIDE_RIGHT_TEXT_REGEX = Regex("""على\s+(?:اليمين|يمينك)""")
+        private val AR_SIDE_LEFT_TEXT_REGEX = Regex("""على\s+(?:اليسار|يسارك)""")
+
+        private fun normalizeArabicIndicDigits(text: String): String {
+            var changed = false
+            val sb = StringBuilder(text.length)
+            for (ch in text) {
+                when (ch) {
+                    in '\u0660'..'\u0669' -> {
+                        sb.append('0' + (ch - '\u0660'))
+                        changed = true
+                    }
+                    in '\u06F0'..'\u06F9' -> {
+                        sb.append('0' + (ch - '\u06F0'))
+                        changed = true
+                    }
+                    else -> sb.append(ch)
+                }
+            }
+            return if (changed) sb.toString() else text
+        }
+
+        private fun arabicRingOrdinal(letter: String): String = when (letter.uppercase(Locale.ROOT)) {
+            "A" -> "الدائري الأول"
+            "B" -> "الدائري الثاني"
+            "C" -> "الدائري الثالث"
+            "D" -> "الدائري الرابع"
+            "E" -> "الدائري الخامس"
+            "F" -> "الدائري السادس"
+            "G" -> "الدائري السابع"
+            else -> letter
+        }
 
         /**
          * Formats roundabout exits as natural ordinals (`2nd exit` / `المخرج الثاني`).
@@ -2417,19 +2556,34 @@ class NavigationEngine(
 
         /**
          * Cleans navigation text for bilingual Arabic/English TTS with Qatar/GCC road
-         * abbreviation expansion (`St`/`St.` -> `Street`, `Rd` -> `Road`, `R/A` -> `Roundabout`,
-         * `D-Ring`/`C-Ring`, dual-name `/` separators, and `&` -> `and`/`و`).
+         * abbreviation expansion. Auto-detects roundabouts from text when [isRoundabout]
+         * is not explicitly supplied.
          */
-        internal fun sanitizeForSpeech(text: String, isArabic: Boolean): String {
+        internal fun sanitizeForSpeech(text: String, isArabic: Boolean): String =
+            sanitizeForSpeech(
+                text = text,
+                isArabic = isArabic,
+                isRoundabout = ROUNDABOUT_TEXT_HINT_REGEX.containsMatchIn(text)
+            )
+
+        internal fun sanitizeForSpeech(text: String, isArabic: Boolean, isRoundabout: Boolean): String {
             val trimmed = text.trim()
             if (trimmed.isEmpty()) return ""
             if (RAW_ENUM_INSTRUCTION_REGEX.matches(trimmed)) {
                 return TomTomClient.humanizeManeuver(trimmed, isArabic)
             }
             val sep = if (isArabic) "، " else ", "
-            var out = trimmed
+            var out = normalizeArabicIndicDigits(trimmed)
+            // Turn newlines, middots, and unpunctuated secondary clauses into natural pauses.
+            out = out.replace(Regex("""\r?\n+"""), sep)
+                .replace("·", sep)
+            out = if (isArabic) {
+                SECONDARY_CLAUSE_AR_REGEX.replace(out, sep)
+            } else {
+                SECONDARY_CLAUSE_EN_REGEX.replace(out, sep)
+            }
             // Expand R/A before generic slash cleanup.
-            out = ROUNDABOUT_ABBREV_REGEX.replace(out, "Roundabout")
+            out = ROUNDABOUT_ABBREV_REGEX.replace(out, if (isArabic) "دوار" else "Roundabout")
             // Clean dual-name "/" separators without touching km/h or كم/س.
             out = SPACED_SLASH_REGEX.replace(out, sep)
             out = TIGHT_WORD_SLASH_REGEX.replace(out) { m ->
@@ -2445,31 +2599,61 @@ class NavigationEngine(
             }
             // Expand ampersands to spoken conjunctions.
             out = AMPERSAND_REGEX.replace(out, if (isArabic) " و " else " and ")
-            // Pronounce Doha ring roads cleanly ("D-Ring Rd" -> "D Ring Road").
-            out = QATAR_RING_ROAD_REGEX.replace(out) { m ->
-                "${m.groupValues[1].uppercase(Locale.ROOT)} Ring"
-            }
-            // Expand common Qatar/GCC street & road abbreviations safely.
-            out = ST_ABBREV_REGEX.replace(out, "Street")
-            out = RD_ABBREV_REGEX.replace(out, "Road")
-            out = AVE_ABBREV_REGEX.replace(out, "Avenue")
-            out = BLVD_ABBREV_REGEX.replace(out, "Boulevard")
-            out = EXPY_ABBREV_REGEX.replace(out, "Expressway")
-            out = HWY_ABBREV_REGEX.replace(out, "Highway")
-            out = PKWY_ABBREV_REGEX.replace(out, "Parkway")
-            out = DR_ABBREV_REGEX.replace(out, "Drive")
-            out = JCT_ABBREV_REGEX.replace(out, "Junction")
-            // Upgrade cardinal roundabout exits in prebuilt instructions to natural ordinals.
-            out = if (isArabic) {
-                AR_CARDINAL_EXIT_REGEX.replace(out) { m ->
-                    val n = m.groupValues[1].toIntOrNull()
-                    if (n != null && n > 0) formatRoundaboutExitOrdinal(n, isArabic = true) else m.value
-                }
+            // Branch road abbreviation expansion on language so Arabic TTS never reads English words.
+            if (isArabic) {
+                out = QATAR_RING_ROAD_REGEX.replace(out) { m -> arabicRingOrdinal(m.groupValues[1]) }
+                out = AR_ST_ABBREV_REGEX.replace(out, "شارع")
+                out = AR_RD_ABBREV_REGEX.replace(out, "طريق")
+                out = ST_ABBREV_REGEX.replace(out, "شارع")
+                out = RD_ABBREV_REGEX.replace(out, "طريق")
+                out = BLVD_ABBREV_REGEX.replace(out, "بوليفارد")
+                out = EXPY_ABBREV_REGEX.replace(out, "الطريق السريع")
+                out = HWY_ABBREV_REGEX.replace(out, "الطريق السريع")
+                out = EN_FWY_ABBREV_REGEX.replace(out, "الطريق السريع")
+                out = EN_INT_ABBREV_REGEX.replace(out, "تقاطع")
+                out = JCT_ABBREV_REGEX.replace(out, "تقاطع")
             } else {
-                EN_CARDINAL_EXIT_REGEX.replace(out) { m ->
-                    val verb = m.groupValues[1]
-                    val n = m.groupValues[2].toIntOrNull()
-                    if (n != null && n > 0) "$verb the ${formatRoundaboutExitOrdinal(n, isArabic = false)}" else m.value
+                // Pronounce Doha ring roads cleanly ("D-Ring Rd" -> "D Ring Road").
+                out = QATAR_RING_ROAD_REGEX.replace(out) { m ->
+                    "${m.groupValues[1].uppercase(Locale.ROOT)} Ring"
+                }
+                out = ST_ABBREV_REGEX.replace(out, "Street")
+                out = RD_ABBREV_REGEX.replace(out, "Road")
+                out = AVE_ABBREV_REGEX.replace(out, "Avenue")
+                out = BLVD_ABBREV_REGEX.replace(out, "Boulevard")
+                out = EXPY_ABBREV_REGEX.replace(out, "Expressway")
+                out = HWY_ABBREV_REGEX.replace(out, "Highway")
+                out = EN_FWY_ABBREV_REGEX.replace(out, "Freeway")
+                out = PKWY_ABBREV_REGEX.replace(out, "Parkway")
+                out = DR_ABBREV_REGEX.replace(out, "Drive")
+                out = EN_INT_ABBREV_REGEX.replace(out, "Interchange")
+                out = JCT_ABBREV_REGEX.replace(out, "Junction")
+                out = EN_SQ_ABBREV_REGEX.replace(out, "Square")
+                out = EN_LN_ABBREV_REGEX.replace(out, "Lane")
+                out = EN_TRAILING_CARDINAL_REGEX.replace(out) { m ->
+                    val dir = when (m.groupValues[2].uppercase(Locale.ROOT)) {
+                        "N" -> "North"
+                        "S" -> "South"
+                        "E" -> "East"
+                        "W" -> "West"
+                        else -> m.groupValues[2]
+                    }
+                    "${m.groupValues[1]} $dir"
+                }
+            }
+            // Upgrade cardinal roundabout exits strictly for roundabouts (never highway exits!).
+            if (isRoundabout) {
+                out = if (isArabic) {
+                    AR_CARDINAL_EXIT_REGEX.replace(out) { m ->
+                        val n = m.groupValues[1].toIntOrNull()
+                        if (n != null && n > 0) formatRoundaboutExitOrdinal(n, isArabic = true) else m.value
+                    }
+                } else {
+                    EN_CARDINAL_EXIT_REGEX.replace(out) { m ->
+                        val verb = m.groupValues[1]
+                        val n = m.groupValues[2].toIntOrNull()
+                        if (n != null && n > 0) "$verb the ${formatRoundaboutExitOrdinal(n, isArabic = false)}" else m.value
+                    }
                 }
             }
             return out
@@ -2546,7 +2730,18 @@ class NavigationEngine(
                 TIER_INITIAL -> {
                     if (rounded >= 1000) {
                         val km = formatSpokenKilometers(rounded, isArabic)
-                        if (isArabic) "واصل السير لمسافة $km، ثم $step" else "Continue for $km, then $step"
+                        val alreadyContinues = if (isArabic) {
+                            AR_CONTINUE_START_REGEX.containsMatchIn(step)
+                        } else {
+                            EN_CONTINUE_START_REGEX.containsMatchIn(step)
+                        }
+                        if (alreadyContinues) {
+                            step
+                        } else if (isArabic) {
+                            "واصل السير لمسافة $km، ثم $step"
+                        } else {
+                            "Continue for $km, then $step"
+                        }
                     } else if (rounded >= 150) {
                         if (isArabic) "بعد $rounded متر، $step" else "In $rounded meters, $step"
                     } else {
@@ -2673,9 +2868,10 @@ class NavigationEngine(
         }
 
         internal fun formatSpokenStep(step: NavStep, isArabic: Boolean): String {
-            val base = sanitizeForSpeech(step.instruction, isArabic)
+            val isRoundabout = step.maneuver == ManeuverKind.ROUNDABOUT
+            val base = sanitizeForSpeech(step.instruction, isArabic, isRoundabout = isRoundabout)
             val sep = if (isArabic) "، " else ", "
-            if (step.maneuver == ManeuverKind.ROUNDABOUT) {
+            if (isRoundabout) {
                 val exit = step.roundaboutExitNumber
                 if (exit != null && exit > 0) {
                     val hasExitWord = base.contains("exit", ignoreCase = true) ||
@@ -2693,6 +2889,16 @@ class NavigationEngine(
                     }
                 }
             }
+            if (step.maneuver == ManeuverKind.ARRIVE && base.isNotBlank()) {
+                val hasArriveVerb = if (isArabic) {
+                    AR_ARRIVE_VERB_REGEX.containsMatchIn(base)
+                } else {
+                    EN_ARRIVE_VERB_REGEX.containsMatchIn(base)
+                }
+                if (!hasArriveVerb) {
+                    return if (isArabic) "ستصل إلى $base" else "you will arrive at $base"
+                }
+            }
             if (step.maneuver == ManeuverKind.SLIGHT_RIGHT && base.isBlank()) {
                 return if (isArabic) "الزم اليمين" else "Keep right"
             }
@@ -2703,7 +2909,8 @@ class NavigationEngine(
             // the provider instruction omitted the exit number.
             val exitNum = HighwayExitHelper.normalizeExitToken(step.exitNumber)
             if (exitNum.isNotEmpty() &&
-                step.maneuver != ManeuverKind.ROUNDABOUT &&
+                !isRoundabout &&
+                HighwayExitHelper.extractFromInstruction(base, step.maneuver).isEmpty() &&
                 !base.contains(exitNum, ignoreCase = true)
             ) {
                 val exitPhrase = if (isArabic) "مخرج $exitNum" else "Exit $exitNum"
@@ -2802,13 +3009,34 @@ class NavigationEngine(
             hasValidBearing: Boolean,
             incomingBearingDeg: Float?,
             outgoingBearingDeg: Float?,
-            allowProximityAdvance: Boolean = true
+            allowProximityAdvance: Boolean = true,
+            nextStep: NavStep? = null
         ): Boolean {
             val passedDepart = stepIndex == 0 &&
                 (step.maneuver == ManeuverKind.DEPART ||
                     (step.routeOffsetMeters == 0 && step.maneuver == ManeuverKind.STRAIGHT)) &&
                 scaledAlongMeters > 20.0
             if (passedDepart) return true
+
+            // For roundabouts, retain the ROUNDABOUT step through the arc until exiting past exitOffset + 10m
+            // (bounded by nextStep.routeOffsetMeters) or outgoing heading aligns past the arc.
+            if (step.maneuver == ManeuverKind.ROUNDABOUT && step.routeOffsetMeters > 0) {
+                val estExitOffset = if (nextStep != null && nextStep.routeOffsetMeters > step.routeOffsetMeters) {
+                    minOf(nextStep.routeOffsetMeters.toDouble(), step.routeOffsetMeters + 85.0)
+                } else {
+                    step.routeOffsetMeters + 50.0
+                }
+                if (scaledAlongMeters >= estExitOffset + 10.0) return true
+                if (scaledAlongMeters < step.routeOffsetMeters + 10.0) return false
+                if (hasValidBearing && vehicleBearingDeg.isFinite() &&
+                    outgoingBearingDeg != null && outgoingBearingDeg.isFinite() &&
+                    abs(GeoMath.shortestAngleDelta(vehicleBearingDeg, outgoingBearingDeg)) <= POST_TURN_LOCK_BEARING_TOL_DEG &&
+                    scaledAlongMeters >= estExitOffset - 15.0
+                ) {
+                    return true
+                }
+                return false
+            }
 
             val passedByOffset = step.routeOffsetMeters > 0 &&
                 scaledAlongMeters >= (step.routeOffsetMeters + STEP_ADVANCE_AFTER_M)
@@ -2980,8 +3208,14 @@ class NavigationEngine(
             steps: List<NavStep>
         ): Boolean {
             if (activeStep?.maneuver == ManeuverKind.ROUNDABOUT) {
-                if (distanceToNextStepMeters in 0..ROUNDABOUT_GUARD_RADIUS_M.toInt()) return true
-                if (GeoMath.distanceMeters(point, activeStep.point) <= ROUNDABOUT_GUARD_RADIUS_M) return true
+                val activeIdx = steps.indexOf(activeStep)
+                val nextStep = if (activeIdx >= 0) steps.getOrNull(activeIdx + 1) else null
+                val entryOffset = activeStep.routeOffsetMeters
+                val exitSpan = if (nextStep != null && entryOffset > 0 && nextStep.routeOffsetMeters > entryOffset) {
+                    (nextStep.routeOffsetMeters - entryOffset).coerceAtMost(95)
+                } else 55
+                if (distanceToNextStepMeters in -exitSpan - 25..ROUNDABOUT_GUARD_RADIUS_M.toInt()) return true
+                if (GeoMath.distanceMeters(point, activeStep.point) <= ROUNDABOUT_GUARD_RADIUS_M + 25.0) return true
             }
             if (prevStep?.maneuver == ManeuverKind.ROUNDABOUT &&
                 GeoMath.distanceMeters(point, prevStep.point) <= ROUNDABOUT_GUARD_RADIUS_M
@@ -3142,8 +3376,21 @@ class NavigationEngine(
         internal fun computeDestinationSide(
             routePoints: List<GeoPoint>,
             destination: GeoPoint,
-            minLateralOffsetMeters: Double = ARRIVAL_SIDE_MIN_LATERAL_M
+            minLateralOffsetMeters: Double = ARRIVAL_SIDE_MIN_LATERAL_M,
+            finalStep: NavStep? = null
         ): DestinationSide {
+            if (finalStep?.arrivalSideHint != null && finalStep.arrivalSideHint != DestinationSide.AHEAD) {
+                return finalStep.arrivalSideHint
+            }
+            val instr = finalStep?.instruction.orEmpty()
+            if (instr.isNotBlank()) {
+                when {
+                    EN_SIDE_RIGHT_TEXT_REGEX.containsMatchIn(instr) || AR_SIDE_RIGHT_TEXT_REGEX.containsMatchIn(instr) ->
+                        return DestinationSide.RIGHT
+                    EN_SIDE_LEFT_TEXT_REGEX.containsMatchIn(instr) || AR_SIDE_LEFT_TEXT_REGEX.containsMatchIn(instr) ->
+                        return DestinationSide.LEFT
+                }
+            }
             if (routePoints.size < 2) return DestinationSide.AHEAD
             if (!destination.lat.isFinite() || !destination.lon.isFinite()) return DestinationSide.AHEAD
             val endPt = routePoints.last()

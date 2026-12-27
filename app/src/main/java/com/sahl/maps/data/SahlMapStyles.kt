@@ -97,14 +97,14 @@ object SahlMapStyles {
         building = DAY_DESERT_BUILDING,
         buildingMid = DAY_DESERT_BUILDING_MID,
         buildingHigh = DAY_DESERT_BUILDING_HIGH,
-        roadMotorway = "#FFF5D8",
-        roadMotorwayCasing = "#B8913F",
-        roadPrimary = DAY_DESERT_ROAD_FILL,
-        roadSecondary = DAY_DESERT_ROAD_FILL,
-        roadMinor = DAY_DESERT_ROAD_FILL,
+        roadMotorway = "#FFF3CC",
+        roadMotorwayCasing = "#A87E2E",
+        roadPrimary = "#FFFFFF",
+        roadSecondary = "#F7F3EA",
+        roadMinor = "#EDE7D9",
         roadService = DAY_DESERT_ROAD_SERVICE,
-        roadCasing = DAY_DESERT_ROAD_CASING,
-        roadCasingMinor = DAY_DESERT_ROAD_CASING,
+        roadCasing = "#9A8868",
+        roadCasingMinor = "#BDB094",
         textColor = "#10241E",
         textHaloColor = DAY_DESERT_ROAD_FILL,
         textHaloWidth = 2.0f,
@@ -595,7 +595,7 @@ object SahlMapStyles {
         val style = if (isDark) "night" else "main"
         val preferArabic = when (labelLanguage) {
             MapsPrefs.LabelLanguage.ARABIC -> true
-            MapsPrefs.LabelLanguage.ENGLISH -> false
+            MapsPrefs.LabelLanguage.ENGLISH, MapsPrefs.LabelLanguage.BILINGUAL -> false
             MapsPrefs.LabelLanguage.AUTO -> Locale.getDefault().language.equals("ar", ignoreCase = true)
         }
         val lang = if (preferArabic) "ar" else "en-US"
@@ -783,21 +783,45 @@ object SahlMapStyles {
         val preferArabic = when (labelLanguage) {
             MapsPrefs.LabelLanguage.ARABIC -> true
             MapsPrefs.LabelLanguage.ENGLISH -> false
+            MapsPrefs.LabelLanguage.BILINGUAL -> false
             MapsPrefs.LabelLanguage.AUTO -> Locale.getDefault().language.equals("ar", ignoreCase = true)
         }
         val primaryNameField = if (preferArabic) "name:ar" else "name:en"
-        fun labelExpression(): JSONArray = JSONArray()
-            .put("coalesce")
-            .put(JSONArray().put("get").put(primaryNameField))
-            .put(JSONArray().put("get").put("name:latin"))
-            .put(JSONArray().put("get").put("name"))
+        fun labelExpression(): JSONArray = if (labelLanguage == MapsPrefs.LabelLanguage.BILINGUAL) {
+            val arExpr = JSONArray().put("coalesce").put(JSONArray().put("get").put("name:ar")).put("")
+            val enExpr = JSONArray().put("coalesce")
+                .put(JSONArray().put("get").put("name:en"))
+                .put(JSONArray().put("get").put("name:latin"))
+                .put("")
+            val fallback = JSONArray().put("coalesce").put(JSONArray().put("get").put("name")).put("")
+            JSONArray()
+                .put("case")
+                .put(
+                    JSONArray().put("all")
+                        .put(JSONArray().put("!=").put(arExpr).put(""))
+                        .put(JSONArray().put("!=").put(enExpr).put(""))
+                        .put(JSONArray().put("!=").put(arExpr).put(enExpr))
+                )
+                .put(JSONArray().put("concat").put(arExpr).put("\n").put(enExpr))
+                .put(JSONArray().put("!=").put(arExpr).put(""))
+                .put(arExpr)
+                .put(JSONArray().put("!=").put(enExpr).put(""))
+                .put(enExpr)
+                .put(fallback)
+        } else {
+            JSONArray()
+                .put("coalesce")
+                .put(JSONArray().put("get").put(primaryNameField))
+                .put(JSONArray().put("get").put("name:latin"))
+                .put(JSONArray().put("get").put("name"))
+        }
 
         val sources = JSONObject().apply {
             put("openmaptiles", JSONObject().apply {
                 put("type", "vector")
                 put("url", OPENFREEMAP_TILES)
             })
-            if (showTraffic && tomtomApiKey.isNotBlank()) {
+            if (tomtomApiKey.isNotBlank()) {
                 put("tomtom-traffic", JSONObject().apply {
                     put("type", "raster")
                     put("tiles", JSONArray().put(trafficTileUrl(tomtomApiKey)))
@@ -1340,11 +1364,13 @@ object SahlMapStyles {
                 })
             })
             // TomTom live traffic overlay right above roads, below labels
-            if (showTraffic && tomtomApiKey.isNotBlank()) {
+            // Registered once when a TomTom key exists so visibility can be toggled live without reloading the style.
+            if (tomtomApiKey.isNotBlank()) {
                 put(JSONObject().apply {
                     put("id", "tomtom-traffic-layer")
                     put("type", "raster")
                     put("source", "tomtom-traffic")
+                    put("layout", JSONObject().put("visibility", if (showTraffic) "visible" else "none"))
                     put("paint", JSONObject().put("raster-opacity", 0.88))
                 })
             }

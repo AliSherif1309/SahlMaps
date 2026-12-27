@@ -61,7 +61,7 @@ class SahlMapStylesTest {
         )
         val obj = JSONObject(json)
         assertEquals("Sahl Daylight Cream", obj.getString("name"))
-        for (hex in listOf("#D6C4A0", "#CCBA94", "#9EC496", "#8DB685", "#7EBAD9", "#C2B08C", "#F5F1E8", "#B5A382", "#10241E")) {
+        for (hex in listOf("#D6C4A0", "#CCBA94", "#9EC496", "#8DB685", "#7EBAD9", "#C2B08C", "#FFFFFF", "#F7F3EA", "#EDE7D9", "#9A8868", "#BDB094", "#10241E")) {
             assertTrue("Missing Qatar Desert Day color $hex", json.contains(hex))
         }
         val roadLabels = (0 until obj.getJSONArray("layers").length())
@@ -286,9 +286,9 @@ class SahlMapStylesTest {
         assertEquals(0.50, b3dDayOp.getDouble(6), 0.001)
         assertTrue("Day 3D opacity should taper at high zoom", b3dDayOp.getDouble(10) < 0.50)
 
-        // Day motorways: warm champagne-ivory fill (#FFF5D8) + bronze casing (#B8913F)
-        assertEquals("#FFF5D8", layerById(dayObj, "road-highway").getJSONObject("paint").getString("line-color"))
-        assertEquals("#B8913F", layerById(dayObj, "road-motorway-casing").getJSONObject("paint").getString("line-color"))
+        // Day motorways: warm champagne-ivory fill (#FFF3CC) + bronze casing (#A87E2E)
+        assertEquals("#FFF3CC", layerById(dayObj, "road-highway").getJSONObject("paint").getString("line-color"))
+        assertEquals("#A87E2E", layerById(dayObj, "road-motorway-casing").getJSONObject("paint").getString("line-color"))
 
         // Bridge casings scale cleanly by road class instead of flat 27px
         val bridgeCasingWidth = layerById(darkObj, "road-bridge-casing").getJSONObject("paint").getJSONArray("line-width")

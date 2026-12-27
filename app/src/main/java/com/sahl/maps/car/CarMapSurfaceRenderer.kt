@@ -70,6 +70,7 @@ class CarMapSurfaceRenderer(
     private var lastStableArea: Rect? = null
     private var lastVisibleArea: Rect? = null
     private var lastMode: NavMode = NavMode.EXPLORE
+    private var lastCameraRouteId: Long? = null
     private var isOverviewMode: Boolean = false
     private var isPanMode: Boolean = false
     private var hostVisible: Boolean = true
@@ -497,6 +498,13 @@ class CarMapSurfaceRenderer(
             val st = app.navEngine.state.value
 
             if ((st.mode == NavMode.PREVIEW || st.mode == NavMode.NAVIGATING) && st.alternatives.size > 1) {
+                val reengageFollowIfNav = {
+                    if (st.mode == NavMode.NAVIGATING) {
+                        isOverviewMode = false
+                        isPanMode = false
+                        followController.onRecenter()
+                    }
+                }
                 val pillHits = mlMap.queryRenderedFeatures(
                     tapBox,
                     MapRouteRenderer.LYR_ALT_ETA_PILLS,
@@ -505,6 +513,7 @@ class CarMapSurfaceRenderer(
                 val pillIdx = pillHits.firstOrNull()?.getNumberProperty("routeIndex")?.toInt()
                 if (pillIdx != null && pillIdx in st.alternatives.indices && pillIdx != st.selectedRouteIndex) {
                     app.navEngine.selectAlternativeRoute(pillIdx)
+                    reengageFollowIfNav()
                     return@runCatching
                 }
 
@@ -516,6 +525,7 @@ class CarMapSurfaceRenderer(
                 val lineIdx = lineHits.firstOrNull()?.getNumberProperty("routeIndex")?.toInt()
                 if (lineIdx != null && lineIdx in st.alternatives.indices && lineIdx != st.selectedRouteIndex) {
                     app.navEngine.selectAlternativeRoute(lineIdx)
+                    reengageFollowIfNav()
                     return@runCatching
                 }
 
@@ -525,16 +535,18 @@ class CarMapSurfaceRenderer(
                 val maxDistMeters = AlternativeRoutePolicy.screenMetersTolerance(
                     metersPerPixel = metersPerPx,
                     tolerancePx = tolPx.toDouble(),
-                    minMeters = 140.0
+                    minMeters = if (st.mode == NavMode.NAVIGATING) 60.0 else 120.0
                 )
                 val bestIdx = AlternativeRoutePolicy.findTappedAlternativeIndex(
                     tapPoint = tapGeo,
                     alternatives = st.alternatives,
                     selectedIndex = st.selectedRouteIndex,
-                    maxDistanceMeters = maxDistMeters
+                    maxDistanceMeters = maxDistMeters,
+                    activeRoute = st.route
                 )
                 if (bestIdx >= 0) {
                     app.navEngine.selectAlternativeRoute(bestIdx)
+                    reengageFollowIfNav()
                     return@runCatching
                 }
             }
@@ -639,9 +651,11 @@ class CarMapSurfaceRenderer(
 
     private fun effectiveShowTraffic(st: NavState): Boolean =
         st.showTraffic || (
-            st.mode == NavMode.EXPLORE &&
-                st.travelMode == com.sahl.maps.data.TravelMode.CAR &&
-                CameraAlertEngine.isFreeDriveCoPilotSpeed(st.speedKmh)
+            st.travelMode == com.sahl.maps.data.TravelMode.CAR &&
+                (
+                    (st.mode == NavMode.EXPLORE && CameraAlertEngine.isFreeDriveCoPilotSpeed(st.speedKmh)) ||
+                        ((st.mode == NavMode.PREVIEW || st.mode == NavMode.NAVIGATING) && lastEffectiveTraffic == true)
+                    )
             )
 
     private var lastEffectiveTraffic: Boolean? = null
@@ -699,7 +713,8 @@ class CarMapSurfaceRenderer(
                         style = style,
                         isDark = useDark,
                         isCarSurface = true,
-                        darkContrast = app.prefs.darkMapContrast
+                        darkContrast = app.prefs.darkMapContrast,
+                        labelLanguage = app.prefs.labelLanguage
                     )
                 } else {
                     MapRouteRenderer.applyLiveMapPalette(
@@ -772,7 +787,8 @@ class CarMapSurfaceRenderer(
                     selectedIndex = st.selectedRouteIndex,
                     traversedPointIndex = st.traversedPointIndex,
                     snappedPoint = if (st.mode == NavMode.NAVIGATING) st.displayLocation else null,
-                    isDark = useDark
+                    isDark = useDark,
+                    activeRemainingTimeSeconds = if (st.mode == NavMode.NAVIGATING) st.remainingTimeSeconds else null
                 )
                 MapRouteRenderer.updateAlternativeEtaPills(
                     style = style,
@@ -780,7 +796,9 @@ class CarMapSurfaceRenderer(
                     selectedIndex = st.selectedRouteIndex,
                     isDark = useDark,
                     activeTraversedIndex = st.traversedPointIndex,
-                    isNavigating = st.mode == NavMode.NAVIGATING
+                    isNavigating = st.mode == NavMode.NAVIGATING,
+                    snappedPoint = if (st.mode == NavMode.NAVIGATING) st.displayLocation else null,
+                    activeRemainingTimeSeconds = if (st.mode == NavMode.NAVIGATING) st.remainingTimeSeconds else null
                 ) { alt, _, isSelected ->
                     formatCarEtaPill(st.alternatives, st.selectedRouteIndex, alt, isSelected)
                 }
@@ -801,7 +819,7 @@ class CarMapSurfaceRenderer(
         followController.onRecenter()
         navFrameLoop.cancelCameraSwoop()
         val st = app.navEngine.state.value
-        animateCarCamera(st, forceImmediateSnap = true)
+        animateCarCamera(st, forceImmediateSnap = false)
     }
 
     fun zoomBy(delta: Double) {
@@ -833,6 +851,10 @@ class CarMapSurfaceRenderer(
             isNavigating = st.mode == NavMode.NAVIGATING
         )
         val hasBarRouteNow = trafficBarView?.hasActiveRoute == true
+        if (st.routeId != lastCameraRouteId) {
+            lastCameraRouteId = st.routeId
+            maneuverZoom.reset()
+        }
         if (modeChanged || hadBarRoute != hasBarRouteNow) {
             if (modeChanged && st.mode == NavMode.NAVIGATING) maneuverZoom.reset()
             positionSpeedHudInsideSafeArea(rootFrame?.width ?: 0, rootFrame?.height ?: 0)
@@ -859,7 +881,15 @@ class CarMapSurfaceRenderer(
         // Refresh live traffic incidents periodically even when phone screen is locked on AA
         val showTrafficNow = effectiveShowTraffic(st)
         if (lastEffectiveTraffic != null && lastEffectiveTraffic != showTrafficNow) {
-            refreshStyle()
+            mlMap.getStyle { style ->
+                val toggledInPlace = style.isFullyLoaded &&
+                    MapRouteRenderer.setTrafficLayerVisible(style, showTrafficNow)
+                if (toggledInPlace) {
+                    lastEffectiveTraffic = showTrafficNow
+                } else {
+                    refreshStyle()
+                }
+            }
         }
         if (showTrafficNow && st.hasLocationFix) {
             val c = st.displayLocation
@@ -890,6 +920,19 @@ class CarMapSurfaceRenderer(
                 durationMs = if (modeChanged) MapRouteRenderer.DEFAULT_SWOOP_DURATION_MS else 680L,
                 resetLiveCameraTarget = true
             )
+        } else if (modeChanged && st.mode == NavMode.ARRIVED) {
+            val destPoint = st.route?.destination?.point
+            if (destPoint != null && destPoint.lat.isFinite() && destPoint.lon.isFinite()) {
+                navFrameLoop.cancelCameraSwoop()
+                val midLat = (st.displayLocation.lat + destPoint.lat) / 2.0
+                val midLon = (st.displayLocation.lon + destPoint.lon) / 2.0
+                val pos = CameraPosition.Builder()
+                    .target(LatLng(midLat, midLon))
+                    .zoom(18.0)
+                    .tilt(30.0)
+                    .build()
+                runCatching { mlMap.animateCamera(CameraUpdateFactory.newCameraPosition(pos), 800) }
+            }
         }
         mlMap.getStyle { style ->
             if (modeChanged) {
@@ -932,7 +975,8 @@ class CarMapSurfaceRenderer(
                 selectedIndex = st.selectedRouteIndex,
                 traversedPointIndex = st.traversedPointIndex,
                 snappedPoint = if (isNav) st.displayLocation else null,
-                isDark = useDark
+                isDark = useDark,
+                activeRemainingTimeSeconds = if (isNav) st.remainingTimeSeconds else null
             )
             MapRouteRenderer.updateAlternativeEtaPills(
                 style = style,
@@ -940,7 +984,9 @@ class CarMapSurfaceRenderer(
                 selectedIndex = st.selectedRouteIndex,
                 isDark = useDark,
                 activeTraversedIndex = st.traversedPointIndex,
-                isNavigating = isNav
+                isNavigating = isNav,
+                snappedPoint = if (isNav) st.displayLocation else null,
+                activeRemainingTimeSeconds = if (isNav) st.remainingTimeSeconds else null
             ) { alt, _, isSelected ->
                 formatCarEtaPill(st.alternatives, st.selectedRouteIndex, alt, isSelected)
             }
@@ -964,16 +1010,28 @@ class CarMapSurfaceRenderer(
         alt: RoutePlan,
         isSelected: Boolean
     ): String {
+        val st = app.navEngine.state.value
         val dur = Formatters.formatDuration(carContext, alt.travelTimeSeconds)
         if (isSelected) {
             return carContext.getString(R.string.eta_pill_fastest_fmt, dur)
         }
-        val activeSec = alternatives.getOrNull(selectedIndex)?.travelTimeSeconds
-            ?: alternatives.firstOrNull()?.travelTimeSeconds
-            ?: alt.travelTimeSeconds
+        val isNav = st.mode == NavMode.NAVIGATING
+        val activeSec = if (isNav) {
+            st.remainingTimeSeconds
+        } else {
+            alternatives.getOrNull(selectedIndex)?.travelTimeSeconds
+                ?: alternatives.firstOrNull()?.travelTimeSeconds
+                ?: alt.travelTimeSeconds
+        }
+        val deltaSec = AlternativeRoutePolicy.computeAltDeltaSeconds(
+            alt = alt,
+            activeRemainingSeconds = activeSec,
+            snappedLocation = if (isNav) st.displayLocation else null,
+            isNavigating = isNav
+        )
         val isArabic = Locale.getDefault().language.equals("ar", ignoreCase = true)
         return AlternativeRoutePolicy.formatForkGateDeltaLabel(
-            altTravelSeconds = alt.travelTimeSeconds,
+            altTravelSeconds = activeSec + deltaSec,
             activeTravelSeconds = activeSec,
             isArabic = isArabic
         )

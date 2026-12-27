@@ -188,8 +188,7 @@ object MapRouteRenderer {
     internal val ALT_ROUTE_LAYER_IDS: List<String> = listOf(
         LYR_ALT_ROUTES_CASING,
         LYR_ALT_ROUTES,
-        LYR_ALT_FORK_DOT,
-        LYR_ALT_ETA_PILLS
+        LYR_ALT_FORK_DOT
     )
     internal val ROUTE_TRAFFIC_LAYER_IDS: List<String> = listOf(
         LYR_ROUTE_MOD,
@@ -2868,8 +2867,7 @@ object MapRouteRenderer {
                 val freshAltLayers: List<Layer> = listOf(
                     buildAltCasingLayer(isDark),
                     buildAltLineLayer(isDark),
-                    buildAltForkDotLayer(),
-                    buildAltEtaPillsLayer()
+                    buildAltForkDotLayer()
                 )
                 val below = if (style.getLayer(LYR_ROUTE_CASING) != null) {
                     LYR_ROUTE_CASING
@@ -2882,6 +2880,17 @@ object MapRouteRenderer {
                     } else {
                         style.addLayer(layer)
                     }
+                }
+                // Keep LYR_ALT_ETA_PILLS ABOVE ACTIVE_ROUTE_CORE_LAYER_IDS (and below LYR_CAMERAS / PUCK_LAYER_IDS)
+                if (style.getLayer(LYR_ALT_ETA_PILLS) != null) {
+                    style.removeLayer(LYR_ALT_ETA_PILLS)
+                }
+                val pillAnchor = (listOf(LYR_CAMERAS) + PUCK_LAYER_IDS)
+                    .firstOrNull { style.getLayer(it) != null }
+                if (pillAnchor != null) {
+                    style.addLayerBelow(buildAltEtaPillsLayer(), pillAnchor)
+                } else {
+                    style.addLayer(buildAltEtaPillsLayer())
                 }
             }
             ensureRouteTrafficLayersOrdered(style)
@@ -2899,12 +2908,28 @@ object MapRouteRenderer {
      *   water, buildings, road hierarchy, and labels without restarting the app or reloading tiles.
      * - Optionally adds subtle 3D building extrusions on TomTom Vector styles.
      */
+    /**
+     * Toggles the TomTom raster traffic flow layer visibility in-place without reloading the style.
+     * Returns `true` if `tomtom-traffic-layer` was found and updated, `false` otherwise.
+     */
+    fun setTrafficLayerVisible(style: Style, visible: Boolean): Boolean {
+        if (!style.isFullyLoaded) return false
+        val trafficLayer = style.getLayer("tomtom-traffic-layer") ?: return false
+        return runCatching {
+            trafficLayer.setProperties(
+                visibility(if (visible) Property.VISIBLE else Property.NONE)
+            )
+            true
+        }.getOrDefault(false)
+    }
+
     fun applyLiveMapPalette(
         style: Style,
         isDark: Boolean,
         darkContrast: com.sahl.maps.data.MapsPrefs.DarkMapContrast = com.sahl.maps.data.MapsPrefs.DarkMapContrast.BALANCED,
         isCarSurface: Boolean = false,
-        addTomTom3dBuildings: Boolean = false
+        addTomTom3dBuildings: Boolean = false,
+        labelLanguage: com.sahl.maps.data.MapsPrefs.LabelLanguage = com.sahl.maps.data.MapsPrefs.LabelLanguage.AUTO
     ) {
         if (!style.isFullyLoaded) return
         val palette = SahlMapStyles.paletteFor(isDark, darkContrast)
@@ -2934,15 +2959,59 @@ object MapRouteRenderer {
                                 sourceLayer = runCatching { layer.sourceLayer }.getOrNull(),
                                 hasTextField = hasText
                             )
-                            if (isDark && role == SahlMapStyles.TomTomLayerRole.TEXT_SYMBOL) {
+                            if (role == SahlMapStyles.TomTomLayerRole.TEXT_SYMBOL) {
                                 val isPlaceOrLandmark = layer.id == "place-labels" || layer.id == "poi-landmarks"
-                                val haloW = if (isCarSurface) maxOf(palette.textHaloWidth, 2.0f) else palette.textHaloWidth
+                                val haloW = if (isCarSurface) maxOf(palette.textHaloWidth, 2.2f) else maxOf(palette.textHaloWidth, 2.0f)
                                 layer.setProperties(
                                     textColor(if (isPlaceOrLandmark) palette.placeColor else palette.textColor),
                                     textHaloColor(palette.textHaloColor),
                                     textHaloWidth(haloW),
                                     textHaloBlur(0.4f)
                                 )
+                                // Remap TomTom vector label language safely without breaking icons/shields
+                                if (labelLanguage != com.sahl.maps.data.MapsPrefs.LabelLanguage.AUTO) {
+                                    val lowerId = layer.id.lowercase(java.util.Locale.ROOT)
+                                    val isShieldOrIcon = lowerId.contains("shield") || lowerId.contains("exit") || lowerId.contains("num") || lowerId.contains("ref")
+                                    if (!isShieldOrIcon) {
+                                        val langExpr = when (labelLanguage) {
+                                            com.sahl.maps.data.MapsPrefs.LabelLanguage.ARABIC -> Expression.coalesce(
+                                                Expression.get("name_ar"),
+                                                Expression.get("name:ar"),
+                                                Expression.get("name"),
+                                                Expression.get("name_en"),
+                                                Expression.get("name:en")
+                                            )
+                                            com.sahl.maps.data.MapsPrefs.LabelLanguage.ENGLISH -> Expression.coalesce(
+                                                Expression.get("name_en"),
+                                                Expression.get("name:en"),
+                                                Expression.get("name:latin"),
+                                                Expression.get("name")
+                                            )
+                                            com.sahl.maps.data.MapsPrefs.LabelLanguage.BILINGUAL -> Expression.format(
+                                                Expression.formatEntry(
+                                                    Expression.coalesce(
+                                                        Expression.get("name_ar"),
+                                                        Expression.get("name:ar"),
+                                                        Expression.get("name")
+                                                    )
+                                                ),
+                                                Expression.formatEntry(Expression.literal("\n")),
+                                                Expression.formatEntry(
+                                                    Expression.coalesce(
+                                                        Expression.get("name_en"),
+                                                        Expression.get("name:en"),
+                                                        Expression.get("name:latin"),
+                                                        Expression.literal("")
+                                                    )
+                                                )
+                                            )
+                                            else -> null
+                                        }
+                                        if (langExpr != null) {
+                                            layer.setProperties(textField(langExpr))
+                                        }
+                                    }
+                                }
                             }
                         }
                         is FillExtrusionLayer -> {
@@ -3105,14 +3174,16 @@ object MapRouteRenderer {
         style: Style,
         isDark: Boolean,
         isCarSurface: Boolean = false,
-        darkContrast: com.sahl.maps.data.MapsPrefs.DarkMapContrast = com.sahl.maps.data.MapsPrefs.DarkMapContrast.BALANCED
+        darkContrast: com.sahl.maps.data.MapsPrefs.DarkMapContrast = com.sahl.maps.data.MapsPrefs.DarkMapContrast.BALANCED,
+        labelLanguage: com.sahl.maps.data.MapsPrefs.LabelLanguage = com.sahl.maps.data.MapsPrefs.LabelLanguage.AUTO
     ) {
         applyLiveMapPalette(
             style = style,
             isDark = isDark,
             darkContrast = darkContrast,
             isCarSurface = isCarSurface,
-            addTomTom3dBuildings = true
+            addTomTom3dBuildings = true,
+            labelLanguage = labelLanguage
         )
     }
 
@@ -3227,7 +3298,7 @@ object MapRouteRenderer {
             addRouteLayer(
                 LineLayer(LYR_ROUTE_GLOW, SRC_ROUTE_BASE).withProperties(
                     lineColor("#10B981"),
-                    lineOpacity(0.32f),
+                    lineOpacity(if (st.lastRouteThemeIsDark ?: true) 0.18f else 0f),
                     lineWidth(zoomWidthExpr(1.5f, 8 to 11.2f, 13 to 19.8f, 17 to 29.0f)),
                     lineBlur(8.0f),
                     lineCap(Property.LINE_CAP_ROUND),
@@ -3235,18 +3306,20 @@ object MapRouteRenderer {
                 )
             )
 
-            // Sahl Signature Alternative Route: Gold Dashed Track + Glowing Fork Dot + Fork Gate Badge
+            // Sahl Signature Alternative Route: Gold Dashed Track + Glowing Fork Dot
             // Ordered strictly ABOVE all road/building/traffic layers and IMMEDIATELY below LYR_ROUTE_CASING
             val initialDark = st.lastRouteThemeIsDark ?: true
             addRouteLayer(buildAltCasingLayer(initialDark))
             addRouteLayer(buildAltLineLayer(initialDark))
             addRouteLayer(buildAltForkDotLayer())
-            addRouteLayer(buildAltEtaPillsLayer())
 
             // High-contrast Active Route ribbon: wide dark casing (#071A15) -> vivid emerald core -> traffic bands strictly above
             for (layer in buildFreshActiveRouteCoreLayers(initialDark)) {
                 addRouteLayer(layer)
             }
+
+            // Alt ETA Pills sit ABOVE ACTIVE_ROUTE_CORE_LAYER_IDS (and below LYR_CAMERAS / PUCK_LAYER_IDS)
+            addRouteLayer(buildAltEtaPillsLayer())
 
             // Short dotted gold last-meter connector when destination pin sits > 6m off the driving road
             addRouteLayer(
@@ -4355,12 +4428,12 @@ object MapRouteRenderer {
     internal const val ACTIVE_ROUTE_LINE_WIDTH_Z8 = 6.2f
     internal const val ACTIVE_ROUTE_LINE_WIDTH_Z13 = 12.0f
     internal const val ACTIVE_ROUTE_LINE_WIDTH_Z17 = 18.4f
-    internal const val NIGHT_ROUTE_MOD_COLOR = "#FFB300"
-    internal const val NIGHT_ROUTE_SLOW_COLOR = "#FF9100"
-    internal const val NIGHT_ROUTE_HEAVY_COLOR = "#FF3B30"
-    internal const val DAY_ROUTE_MOD_COLOR = "#FFA726"
-    internal const val DAY_ROUTE_SLOW_COLOR = "#FF8F00"
-    internal const val DAY_ROUTE_HEAVY_COLOR = "#E53935"
+    internal const val NIGHT_ROUTE_MOD_COLOR = "#FFD43B"
+    internal const val NIGHT_ROUTE_SLOW_COLOR = "#FF6D00"
+    internal const val NIGHT_ROUTE_HEAVY_COLOR = "#FF2D2D"
+    internal const val DAY_ROUTE_MOD_COLOR = "#F5B700"
+    internal const val DAY_ROUTE_SLOW_COLOR = "#E65100"
+    internal const val DAY_ROUTE_HEAVY_COLOR = "#C62828"
 
     internal const val TURN_ARROW_FADE_FULL_M = 480
     internal const val TURN_ARROW_SCALE_START_M = 450
@@ -4530,7 +4603,7 @@ object MapRouteRenderer {
             if (isDark) {
                 style.getLayerAs<LineLayer>(LYR_ROUTE_TRAVERSED)?.setProperties(lineColor("#1A3A32"), lineOpacity(0.10f))
                 style.getLayerAs<LineLayer>(LYR_ROUTE_SHADOW)?.setProperties(lineColor("#030C09"), lineOpacity(0.58f))
-                style.getLayerAs<LineLayer>(LYR_ROUTE_GLOW)?.setProperties(lineColor("#10B981"), lineOpacity(0.32f))
+                style.getLayerAs<LineLayer>(LYR_ROUTE_GLOW)?.setProperties(lineColor("#10B981"), lineOpacity(0.18f))
                 style.getLayerAs<LineLayer>(LYR_ROUTE_CASING)?.setProperties(lineColor(NIGHT_ROUTE_CASING_COLOR))
                 style.getLayerAs<LineLayer>(LYR_ROUTE_CLEAR)?.setProperties(lineColor(NIGHT_ROUTE_CLEAR_COLOR))
                 style.getLayerAs<LineLayer>(LYR_ROUTE_MOD)?.setProperties(lineColor(modColor))
@@ -4541,7 +4614,7 @@ object MapRouteRenderer {
                 // High-Contrast Daylight: vivid emerald core + same dark #071A15 casing so traffic bands pop unmistakably
                 style.getLayerAs<LineLayer>(LYR_ROUTE_TRAVERSED)?.setProperties(lineColor("#8A9E98"), lineOpacity(0.35f))
                 style.getLayerAs<LineLayer>(LYR_ROUTE_SHADOW)?.setProperties(lineColor("#053328"), lineOpacity(0.28f))
-                style.getLayerAs<LineLayer>(LYR_ROUTE_GLOW)?.setProperties(lineColor(DAY_ROUTE_CLEAR_COLOR), lineOpacity(0.18f))
+                style.getLayerAs<LineLayer>(LYR_ROUTE_GLOW)?.setProperties(lineColor(DAY_ROUTE_CLEAR_COLOR), lineOpacity(0f))
                 style.getLayerAs<LineLayer>(LYR_ROUTE_CASING)?.setProperties(lineColor(DAY_ROUTE_CASING_COLOR))
                 style.getLayerAs<LineLayer>(LYR_ROUTE_CLEAR)?.setProperties(lineColor(DAY_ROUTE_CLEAR_COLOR))
                 style.getLayerAs<LineLayer>(LYR_ROUTE_MOD)?.setProperties(lineColor(modColor))
@@ -4569,7 +4642,8 @@ object MapRouteRenderer {
         selectedIndex: Int = 0,
         traversedPointIndex: Int = 0,
         snappedPoint: GeoPoint? = null,
-        isDark: Boolean = true
+        isDark: Boolean = true,
+        activeRemainingTimeSeconds: Int? = null
     ) {
         if (!style.isFullyLoaded) return
         val st = stateFor(style)
@@ -5192,6 +5266,8 @@ object MapRouteRenderer {
         isDark: Boolean,
         activeTraversedIndex: Int = 0,
         isNavigating: Boolean = false,
+        snappedPoint: GeoPoint? = null,
+        activeRemainingTimeSeconds: Int? = null,
         formatEta: (RoutePlan, Int, Boolean) -> String
     ) {
         if (!style.isFullyLoaded) return
@@ -5209,7 +5285,8 @@ object MapRouteRenderer {
         }
         val labels = alternatives.mapIndexed { idx, alt -> formatEta(alt, idx, idx == selectedIndex) }
         val forkBucket = if (isNavigating) activeTraversedIndex / 2 else 0
-        val sig = "$selectedIndex|$isDark|$isNavigating|$forkBucket|${alternatives.size}|${labels.joinToString("|")}|${alternatives.first().lengthMeters}"
+        val remBucket = activeRemainingTimeSeconds?.let { it / 15 } ?: -1
+        val sig = "$selectedIndex|$isDark|$isNavigating|$forkBucket|$remBucket|${alternatives.size}|${labels.joinToString("|")}|${alternatives.first().lengthMeters}"
         if (sig == st.lastAltPillsSig) return
         st.lastAltPillsSig = sig
 
@@ -5237,11 +5314,23 @@ object MapRouteRenderer {
                     val clipped = AlternativeRoutePolicy.clipAltRouteFromFork(
                         altPoints = alt.points,
                         activePoints = activeRoutePts,
-                        activeTraversedIndex = if (isNavigating) activeTraversedIndex else 0
+                        activeTraversedIndex = if (isNavigating) activeTraversedIndex else 0,
+                        snappedPoint = snappedPoint
                     ) ?: return@forEachIndexed
                     val gate = clipped.gate
+                    val deltaSec = if (isNavigating && activeRemainingTimeSeconds != null) {
+                        AlternativeRoutePolicy.computeAltDeltaSeconds(
+                            alt = alt,
+                            activeRemainingSeconds = activeRemainingTimeSeconds,
+                            snappedLocation = snappedPoint,
+                            isNavigating = true
+                        )
+                    } else {
+                        alt.travelTimeSeconds - (activeTravelSec ?: alt.travelTimeSeconds)
+                    }
+                    val effectiveAltTravel = (activeTravelSec ?: alt.travelTimeSeconds) + deltaSec
                     val emphasis = AlternativeRoutePolicy.classifyAltRouteEmphasis(
-                        altTravelSeconds = alt.travelTimeSeconds,
+                        altTravelSeconds = effectiveAltTravel,
                         activeTravelSeconds = activeTravelSec ?: alt.travelTimeSeconds
                     )
                     entries.add(

@@ -77,7 +77,7 @@ class SahlAltRouteAndCarCameraV225Test {
         )
         assertEquals("poi-landmarks", MapRouteRenderer.resolveRouteStackAnchor(openFreeMap))
 
-        // Optimal stack: all 4 alt-route layers above all base road/building/traffic and immediately below active casing
+        // Optimal stack: alt-route geometry layers above all base road/building/traffic and immediately below active casing
         val optimal = listOf(
             layer("background"),
             layer("buildings-3d"),
@@ -89,10 +89,10 @@ class SahlAltRouteAndCarCameraV225Test {
             layer(MapRouteRenderer.LYR_ALT_ROUTES_CASING),
             layer(MapRouteRenderer.LYR_ALT_ROUTES),
             layer(MapRouteRenderer.LYR_ALT_FORK_DOT, isSymbol = true),
-            layer(MapRouteRenderer.LYR_ALT_ETA_PILLS, isSymbol = true),
             layer(MapRouteRenderer.LYR_ROUTE_CASING),
             layer("sahl-route-clear"),
             layer("poi-landmarks", isSymbol = true),
+            layer(MapRouteRenderer.LYR_ALT_ETA_PILLS, isSymbol = true),
             layer(MapRouteRenderer.LYR_CAMERAS, isSymbol = true),
             layer(MapRouteRenderer.LYR_USER_CHEVRON, isSymbol = true)
         )

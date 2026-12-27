@@ -116,9 +116,8 @@ class PlaceDetailsSheet(
             cardSurface = bgDark,
             hairline = hairline
         )
-        val sheetRoot = createSheetRoot(context, sheetPal, horizontalPaddingDp = 0).apply {
-            setPadding(0, dp(context, 10f), 0, 0)
-        }
+        val sheetRoot = createSheetRoot(context, sheetPal, horizontalPaddingDp = 0)
+        val contentBaseBottomPad = dp(context, 24f)
 
         val scrollView = ScrollView(context).apply {
             isVerticalScrollBarEnabled = false
@@ -127,7 +126,16 @@ class PlaceDetailsSheet(
         val content = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             val hPad = dp(context, 18f)
-            setPadding(hPad, 0, hPad, dp(context, 24f))
+            setPadding(hPad, 0, hPad, contentBaseBottomPad)
+        }
+        androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(scrollView) { _, insets ->
+            val bars = insets.getInsets(
+                androidx.core.view.WindowInsetsCompat.Type.navigationBars() or
+                    androidx.core.view.WindowInsetsCompat.Type.displayCutout()
+            )
+            val hPad = dp(context, 18f)
+            content.setPadding(hPad + bars.left, 0, hPad + bars.right, contentBaseBottomPad + bars.bottom)
+            insets
         }
 
         // 1. Header: Name + Category Pill + Distance + Close Button

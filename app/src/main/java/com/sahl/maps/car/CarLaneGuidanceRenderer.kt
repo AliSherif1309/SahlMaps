@@ -11,6 +11,8 @@ import androidx.car.app.model.CarIcon
 import androidx.core.graphics.drawable.IconCompat
 import com.sahl.maps.data.LaneArrow
 import com.sahl.maps.data.LaneHint
+import com.sahl.maps.data.ManeuverKind
+import com.sahl.maps.nav.LaneGuidancePolicy
 
 /**
  * Renders a crisp LTR lane-guidance strip bitmap for Android Auto's `Step.Builder.setLanesImage`.
@@ -36,8 +38,14 @@ internal object CarLaneGuidanceRenderer {
             size > MAX_CACHE_ENTRIES
     }
 
-    internal fun computeLaneSignature(lanes: List<LaneHint>): String {
-        val sb = StringBuilder(lanes.size * 12)
+    internal fun computeLaneSignature(
+        lanes: List<LaneHint>,
+        maneuver: ManeuverKind? = null
+    ): String {
+        val sb = StringBuilder(lanes.size * 12 + 4)
+        if (maneuver != null) {
+            sb.append('m').append(maneuver.ordinal).append('#')
+        }
         lanes.forEachIndexed { idx, hint ->
             if (idx > 0) sb.append('|')
             sb.append(if (hint.recommended) 'R' else 'M')
@@ -59,16 +67,16 @@ internal object CarLaneGuidanceRenderer {
     @Synchronized
     internal fun cacheSize(): Int = bitmapCache.size
 
-    fun buildLanesIcon(lanes: List<LaneHint>): CarIcon? {
+    fun buildLanesIcon(lanes: List<LaneHint>, maneuver: ManeuverKind? = null): CarIcon? {
         val valid = lanes.filter { it.directions.isNotEmpty() }.take(8)
         if (valid.isEmpty()) return null
-        val bmp = buildLanesBitmap(valid)
+        val bmp = buildLanesBitmap(valid, maneuver)
         return CarIcon.Builder(IconCompat.createWithBitmap(bmp)).build()
     }
 
     @Synchronized
-    internal fun buildLanesBitmap(lanes: List<LaneHint>): Bitmap {
-        val signature = computeLaneSignature(lanes)
+    internal fun buildLanesBitmap(lanes: List<LaneHint>, maneuver: ManeuverKind? = null): Bitmap {
+        val signature = computeLaneSignature(lanes, maneuver)
         val cached = bitmapCache[signature]
         if (cached != null && !cached.isRecycled) {
             return cached
@@ -78,13 +86,13 @@ internal object CarLaneGuidanceRenderer {
         val bmp = Bitmap.createBitmap(width, STRIP_HEIGHT_PX, Bitmap.Config.ARGB_8888)
         bmp.density = DisplayMetrics.DENSITY_XHIGH
         val canvas = Canvas(bmp)
-        drawLanes(canvas, lanes)
+        drawLanes(canvas, lanes, maneuver)
 
         bitmapCache[signature] = bmp
         return bmp
     }
 
-    internal fun drawLanes(canvas: Canvas, lanes: List<LaneHint>) {
+    internal fun drawLanes(canvas: Canvas, lanes: List<LaneHint>, maneuver: ManeuverKind? = null) {
         val pillFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = COLOR_RECOMMENDED_PILL_FILL
             style = Paint.Style.FILL
@@ -136,9 +144,15 @@ internal object CarLaneGuidanceRenderer {
                 canvas.drawRoundRect(pillRect, pillRadius, pillRadius, pillFillPaint)
                 canvas.drawRoundRect(pillRect, pillRadius, pillRadius, pillStrokePaint)
             }
-            val stroke = if (hint.recommended) activePaint else mutedPaint
-            val fill = if (hint.recommended) activeFill else mutedFill
-            for (dir in hint.directions.distinct()) {
+            val distinctDirs = hint.directions.distinct()
+            val anyMatchesManeuver = hint.recommended &&
+                maneuver != null &&
+                distinctDirs.any { LaneGuidancePolicy.matchesManeuverDirection(it, maneuver) }
+            for (dir in distinctDirs) {
+                val emphasize = hint.recommended &&
+                    (!anyMatchesManeuver || LaneGuidancePolicy.matchesManeuverDirection(dir, maneuver!!))
+                val stroke = if (emphasize) activePaint else mutedPaint
+                val fill = if (emphasize) activeFill else mutedFill
                 drawArrow(canvas, cx, STRIP_HEIGHT_PX - 10f, dir, stroke, fill)
             }
         }

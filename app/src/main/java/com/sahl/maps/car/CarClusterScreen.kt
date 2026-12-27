@@ -2,9 +2,10 @@ package com.sahl.maps.car
 
 import androidx.car.app.CarContext
 import androidx.car.app.Screen
+import androidx.car.app.model.Action
+import androidx.car.app.model.ActionStrip
 import androidx.car.app.model.Template
 import androidx.car.app.navigation.model.NavigationTemplate
-import androidx.car.app.navigation.model.RoutingInfo
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import com.sahl.maps.SahlMapsApp
@@ -62,22 +63,26 @@ class CarClusterScreen(
 
     override fun onGetTemplate(): Template {
         val st: NavState = app.navEngine.state.value
-        val builder = NavigationTemplate.Builder()
-            .setBackgroundColor(CarIconCache.EMERALD_BG)
-        if (st.mode == NavMode.NAVIGATING && st.route != null) {
-            val step = CarNavModelMapper.buildCarStep(
-                fallbackInstruction = carContext.getString(com.sahl.maps.R.string.car_navigate_title),
-                step = st.currentStep,
-                context = carContext,
-                distanceToStepMeters = st.distanceToNextStepMeters
-            )
-            builder.setNavigationInfo(
-                RoutingInfo.Builder()
-                    .setCurrentStep(step, CarNavModelMapper.toCarDistance(st.distanceToNextStepMeters))
-                    .setLoading(st.isRerouting)
+        val minimalActionStrip = ActionStrip.Builder()
+            .addAction(
+                Action.Builder()
+                    .setIcon(CarIconCache.get(carContext, com.sahl.maps.R.drawable.ic_recenter))
+                    .setOnClickListener { }
                     .build()
             )
-            builder.setDestinationTravelEstimate(CarNavModelMapper.buildDestinationEstimate(st))
+            .build()
+        val builder = NavigationTemplate.Builder()
+            .setBackgroundColor(CarIconCache.EMERALD_BG)
+            .setActionStrip(minimalActionStrip)
+        if (st.mode == NavMode.NAVIGATING && (st.route != null || st.isRerouting || st.isCalculatingRoute)) {
+            val fallbackTitle = st.currentStep?.street?.takeIf { it.isNotBlank() }
+                ?: carContext.getString(com.sahl.maps.R.string.car_navigate_title)
+            builder.setNavigationInfo(
+                CarNavigationScreen.buildRoutingInfo(st, fallbackTitle, carContext)
+            )
+            if (st.route != null) {
+                builder.setDestinationTravelEstimate(CarNavModelMapper.buildDestinationEstimate(st))
+            }
         }
         return builder.build()
     }

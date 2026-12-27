@@ -147,8 +147,14 @@ class AudioBluetoothVoiceAuditFixTest {
         tts.listener?.onDone(tts.silenceCalls[0].utteranceId)
         assertEquals(0, focus.abandonCount)
 
-        // Finishing the actual speech utterance abandons AudioFocus.
+        // Finishing the actual speech utterance defers AudioFocus abandon by BT_TAIL_RELEASE_MS (350ms).
         tts.listener?.onDone(tts.speakCalls[0].utteranceId)
+        assertEquals(0, focus.abandonCount)
+        assertTrue(
+            "Expected deferred AudioFocus release scheduled for ${VoiceGuidance.BT_TAIL_RELEASE_MS}ms",
+            fw.second.entries.any { !it.cancelled && it.delayMs == VoiceGuidance.BT_TAIL_RELEASE_MS }
+        )
+        fw.second.fireLatestActive()
         assertEquals(1, focus.abandonCount)
     }
 

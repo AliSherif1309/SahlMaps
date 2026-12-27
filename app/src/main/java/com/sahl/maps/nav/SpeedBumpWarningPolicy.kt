@@ -32,6 +32,18 @@ class SpeedBumpWarningPolicy(
         alertedBumps.clear()
     }
 
+    fun recordAnnounced(bumpPoint: GeoPoint, nowMs: Long) {
+        if (!bumpPoint.lat.isFinite() || !bumpPoint.lon.isFinite()) return
+        alertedBumps.removeAll { nowMs - it.alertedAtMs > cooldownMs }
+        val exists = alertedBumps.any { rec ->
+            GeoMath.distanceMeters(rec.point, bumpPoint) <= BUMP_KEY_RADIUS_M &&
+                nowMs - rec.alertedAtMs < cooldownMs
+        }
+        if (!exists) {
+            alertedBumps.add(AlertRecord(bumpPoint, nowMs))
+        }
+    }
+
     fun evaluate(
         userPoint: GeoPoint,
         speedKmh: Double,
@@ -39,14 +51,22 @@ class SpeedBumpWarningPolicy(
         hasValidBearing: Boolean,
         bumps: List<GeoPoint>,
         nowMs: Long,
-        enabled: Boolean
+        enabled: Boolean,
+        routePoints: List<GeoPoint>? = null,
+        traversedPointIndex: Int = 0,
+        recordCooldown: Boolean = true
     ): BumpAlert? {
         if (!enabled || bumps.isEmpty()) return null
         if (!userPoint.lat.isFinite() || !userPoint.lon.isFinite()) return null
-        if (!speedKmh.isFinite() || speedKmh <= minSpeedKmh) return null
+        if (!speedKmh.isFinite() || speedKmh <= minSpeedKmh || speedKmh > MAX_SPEED_KMH) return null
 
         // Prune expired cooldown records
         alertedBumps.removeAll { nowMs - it.alertedAtMs > cooldownMs }
+
+        val upcomingSlice = if (!routePoints.isNullOrEmpty() && routePoints.size >= 2) {
+            val safeStart = traversedPointIndex.coerceIn(0, (routePoints.lastIndex - 1).coerceAtLeast(0))
+            routePoints.subList(safeStart, routePoints.size)
+        } else null
 
         var nearestBump: GeoPoint? = null
         var nearestDist = Double.MAX_VALUE
@@ -55,10 +75,14 @@ class SpeedBumpWarningPolicy(
             if (!bump.lat.isFinite() || !bump.lon.isFinite()) continue
             val dist = GeoMath.distanceMeters(userPoint, bump)
             if (dist < minDistanceMeters || dist > maxDistanceMeters) continue
-            if (hasValidBearing) {
+            if (upcomingSlice != null) {
+                val snap = GeoMath.snapToPolyline(bump, upcomingSlice)
+                if (snap.distanceOffRouteMeters > MAX_CORRIDOR_M || snap.distanceAlongRouteMeters < 1.0) continue
+            } else if (hasValidBearing) {
                 val bearingToBump = GeoMath.bearingDegrees(userPoint, bump)
                 val delta = abs(GeoMath.shortestAngleDelta(bearingDeg, bearingToBump).toDouble())
-                if (delta > maxAheadBearingDeltaDeg) continue
+                val lateralM = abs(dist * kotlin.math.sin(Math.toRadians(delta)))
+                if (delta > FREE_DRIVE_MAX_BEARING_DELTA_DEG || lateralM > MAX_CORRIDOR_M) continue
             }
             if (dist < nearestDist) {
                 nearestDist = dist
@@ -73,7 +97,7 @@ class SpeedBumpWarningPolicy(
         }
 
         val shouldAnnounce = !alreadyAlerted
-        if (shouldAnnounce) {
+        if (shouldAnnounce && recordCooldown) {
             alertedBumps.add(AlertRecord(target, nowMs))
         }
 
@@ -88,8 +112,11 @@ class SpeedBumpWarningPolicy(
         const val WARNING_MIN_DISTANCE_M = 15.0
         const val WARNING_MAX_DISTANCE_M = 150.0
         const val MIN_SPEED_KMH = 25.0
+        const val MAX_SPEED_KMH = 85.0
         const val BUMP_COOLDOWN_MS = 90_000L
         const val BUMP_KEY_RADIUS_M = 25.0
         const val MAX_AHEAD_BEARING_DELTA_DEG = 75.0
+        const val FREE_DRIVE_MAX_BEARING_DELTA_DEG = 35.0
+        const val MAX_CORRIDOR_M = 20.0
     }
 }

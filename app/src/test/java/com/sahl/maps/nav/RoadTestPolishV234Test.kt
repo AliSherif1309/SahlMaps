@@ -161,11 +161,11 @@ class RoadTestPolishV234Test {
         assertEquals("#9EC496", day.park)
         assertEquals("#8DB685", day.parkDeep)
         assertEquals("#7EBAD9", day.water)
-        assertEquals("#F5F1E8", day.roadPrimary)
-        assertEquals("#F5F1E8", day.roadSecondary)
-        assertEquals("#F5F1E8", day.roadMinor)
-        assertEquals("#B5A382", day.roadCasing)
-        assertEquals("#B5A382", day.roadCasingMinor)
+        assertEquals("#FFFFFF", day.roadPrimary)
+        assertEquals("#F7F3EA", day.roadSecondary)
+        assertEquals("#EDE7D9", day.roadMinor)
+        assertEquals("#9A8868", day.roadCasing)
+        assertEquals("#BDB094", day.roadCasingMinor)
 
         // OpenFreeMap Day JSON contains every deepened token and never contains washed-out #E9DFCB
         val dayJson = SahlMapStyles.buildStyleJson(
@@ -176,7 +176,7 @@ class RoadTestPolishV234Test {
             highContrastCar = true
         )
         assertFalse("Old washed-out #E9DFCB must be replaced", dayJson.contains("#E9DFCB", ignoreCase = true))
-        for (hex in listOf("#D6C4A0", "#CCBA94", "#C2B08C", "#9EC496", "#8DB685", "#7EBAD9", "#F5F1E8", "#B5A382")) {
+        for (hex in listOf("#D6C4A0", "#CCBA94", "#C2B08C", "#9EC496", "#8DB685", "#7EBAD9", "#FFFFFF", "#F7F3EA", "#EDE7D9", "#9A8868", "#BDB094")) {
             assertTrue("Expected Qatar Desert hex $hex in Day style JSON", dayJson.contains(hex))
         }
 

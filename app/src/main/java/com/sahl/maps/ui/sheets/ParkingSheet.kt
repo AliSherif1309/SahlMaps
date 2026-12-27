@@ -96,7 +96,8 @@ internal fun MainActivity.showParkingSheet(parked: ParkedCar) {
                         name = getString(R.string.chip_parking),
                         address = parked.address,
                         point = parked.point
-                    )
+                    ),
+                    travelModeOverride = com.sahl.maps.data.TravelMode.WALK
                 )
             }
         }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))

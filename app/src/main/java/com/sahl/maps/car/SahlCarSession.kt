@@ -276,7 +276,9 @@ class SahlCarSession(private val isCluster: Boolean = false) : Session() {
             fallbackInstruction = carContext.getString(com.sahl.maps.R.string.car_navigate_title),
             step = st.currentStep,
             context = carContext,
-            distanceToStepMeters = st.distanceToNextStepMeters
+            distanceToStepMeters = st.distanceToNextStepMeters,
+            speedKmh = st.speedKmh,
+            nextStep = st.nextStep
         )
         val tripBuilder = Trip.Builder()
             .setLoading(st.isRerouting)
@@ -284,7 +286,24 @@ class SahlCarSession(private val isCluster: Boolean = false) : Session() {
             val wpDest = Destination.Builder()
                 .setName(wp.name.ifBlank { carContext.getString(com.sahl.maps.R.string.car_navigate_title) })
                 .build()
-            tripBuilder.addDestination(wpDest, CarNavModelMapper.buildDestinationEstimate(st))
+            val wpDistMeters = com.sahl.maps.nav.GeoMath.distanceMeters(st.displayLocation, wp.point)
+                .takeIf { it.isFinite() && it >= 0.0 }?.toInt() ?: 0
+            val wpSpeedMps = (st.speedKmh / 3.6).coerceIn(8.0, 34.0)
+            val wpEtaSec = (wpDistMeters / wpSpeedMps).toLong().coerceAtLeast(5L)
+            val wpEtaMs = System.currentTimeMillis() + wpEtaSec * 1000L
+            val tz = java.util.TimeZone.getDefault()
+            val wpArrival = androidx.car.app.model.DateTimeWithZone.create(
+                wpEtaMs,
+                tz.getOffset(wpEtaMs) / 1000,
+                tz.getDisplayName(false, java.util.TimeZone.SHORT)
+            )
+            val wpEstimate = androidx.car.app.navigation.model.TravelEstimate.Builder(
+                CarNavModelMapper.toCarDistance(wpDistMeters),
+                wpArrival
+            )
+                .setRemainingTimeSeconds(wpEtaSec)
+                .build()
+            tripBuilder.addDestination(wpDest, wpEstimate)
         }
         tripBuilder.addDestination(dest, CarNavModelMapper.buildDestinationEstimate(st))
 
