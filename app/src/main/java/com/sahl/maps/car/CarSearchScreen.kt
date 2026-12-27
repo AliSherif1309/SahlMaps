@@ -9,6 +9,8 @@ import androidx.lifecycle.LifecycleOwner
 import com.sahl.maps.R
 import com.sahl.maps.SahlMapsApp
 import com.sahl.maps.data.FederatedSearchEngine
+import com.sahl.maps.data.GooglePlacesDiagnosticStatus
+import com.sahl.maps.data.GooglePlacesError
 import com.sahl.maps.data.PlaceResult
 import com.sahl.maps.data.TravelMode
 import com.sahl.maps.data.QatarAddressParser
@@ -44,13 +46,17 @@ class CarSearchScreen(
         FederatedSearchEngine.create(carContext, TomTomClient(), app.savedPlaces)
     }
     private var searchJob: Job? = null
+    private var resolveJob: Job? = null
     private var results: List<ShortcutItem> = if (initialCategory != null) emptyList() else buildInitialShortcuts()
     private var isLoading = false
+    private var lastNotifiedGoogleErrorKey: String? = null
 
     init {
         lifecycle.addObserver(object : DefaultLifecycleObserver {
             override fun onDestroy(owner: LifecycleOwner) {
                 searchJob?.cancel()
+                resolveJob?.cancel()
+                federatedSearch.clearSessionToken()
                 scope.cancel()
             }
         })
@@ -79,7 +85,12 @@ class CarSearchScreen(
     }
 
     private fun distanceTextFor(place: PlaceResult): String {
-        val meters = GeoMath.distanceMeters(app.navEngine.state.value.displayLocation, place.point).toInt()
+        val meters = if (place.needsCoordinatesLookup) {
+            place.distanceMeters?.toInt()?.takeIf { it >= 0 }
+        } else {
+            place.distanceMeters?.toInt()?.takeIf { it >= 0 }
+                ?: GeoMath.distanceMeters(app.navEngine.state.value.displayLocation, place.point).toInt()
+        } ?: return ""
         return Formatters.formatDistance(carContext, meters)
     }
 
@@ -123,6 +134,7 @@ class CarSearchScreen(
                             performSearch(searchText, isTypeahead = true)
                         }
                     } else if (searchText.isBlank()) {
+                        federatedSearch.clearSessionToken()
                         results = buildInitialShortcuts()
                         isLoading = false
                         invalidate()
@@ -138,18 +150,86 @@ class CarSearchScreen(
                 }
             },
             onItemClick = { place ->
-                if (asWaypoint) {
-                    app.navEngine.addWaypointStop(place)
-                    screenManager.popToRoot()
-                } else {
-                    app.navEngine.previewRouteTo(place, autoStart = false, travelModeOverride = TravelMode.CAR)
-                    screenManager.popToRoot()
-                    if (screenManager.top !is CarRoutePreviewScreen) {
-                        screenManager.push(CarRoutePreviewScreen(carContext, app))
-                    }
-                }
+                handlePlaceClick(place)
             }
         )
+    }
+
+    private fun handlePlaceClick(place: PlaceResult) {
+        if (!place.needsCoordinatesLookup) {
+            openResolvedCarPlace(place)
+            return
+        }
+        resolveJob?.cancel()
+        isLoading = true
+        invalidate()
+        val ctx = buildCarSearchContext(isTypeahead = false)
+        resolveJob = scope.launch {
+            val resolved = federatedSearch.resolvePlaceDetails(place, ctx)
+            isLoading = false
+            invalidate()
+            if (resolved != null) {
+                openResolvedCarPlace(resolved)
+            } else {
+                androidx.car.app.CarToast.makeText(
+                    carContext,
+                    R.string.google_place_resolve_failed,
+                    androidx.car.app.CarToast.LENGTH_SHORT
+                ).show()
+            }
+        }
+    }
+
+    private fun openResolvedCarPlace(place: PlaceResult) {
+        if (asWaypoint) {
+            app.navEngine.addWaypointStop(place)
+            screenManager.popToRoot()
+        } else {
+            app.navEngine.previewRouteTo(place, autoStart = false, travelModeOverride = TravelMode.CAR)
+            screenManager.popToRoot()
+            if (screenManager.top !is CarRoutePreviewScreen) {
+                screenManager.push(CarRoutePreviewScreen(carContext, app))
+            }
+        }
+    }
+
+    private fun buildCarSearchContext(isTypeahead: Boolean): SearchContext {
+        val bias = app.navEngine.state.value.displayLocation
+        val cm = carContext.getSystemService(android.net.ConnectivityManager::class.java)
+        val isOnline = runCatching {
+            val net = cm?.activeNetwork ?: return@runCatching false
+            cm.getNetworkCapabilities(net)?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
+        }.getOrDefault(false)
+        return SearchContext(
+            userLocation = bias,
+            mapCenter = null,
+            tomtomApiKey = app.prefs.tomtomApiKey,
+            googlePlacesApiKey = app.prefs.googlePlacesApiKey,
+            exactCoordTitle = carContext.getString(R.string.exact_coords_title),
+            isOnline = isOnline,
+            isArabicUi = Locale.getDefault().language == "ar",
+            countryCode = app.navEngine.currentCountryCode,
+            isTypeahead = isTypeahead,
+            searchProvider = app.prefs.searchProvider
+        )
+    }
+
+    private fun maybeNotifyCarGoogleError(apiKey: String, error: GooglePlacesError?) {
+        if (error == null) return
+        val noticeKey = "${apiKey.hashCode()}:${error.status.name}"
+        if (lastNotifiedGoogleErrorKey == noticeKey) return
+        val msgRes = when (error.status) {
+            GooglePlacesDiagnosticStatus.INVALID_KEY -> R.string.google_places_notice_401
+            GooglePlacesDiagnosticStatus.FORBIDDEN_OR_DISABLED -> R.string.google_places_notice_403
+            GooglePlacesDiagnosticStatus.QUOTA_EXCEEDED -> R.string.google_places_notice_429
+            else -> return
+        }
+        lastNotifiedGoogleErrorKey = noticeKey
+        androidx.car.app.CarToast.makeText(
+            carContext,
+            msgRes,
+            androidx.car.app.CarToast.LENGTH_LONG
+        ).show()
     }
 
     private fun performSearch(query: String, isTypeahead: Boolean = false) {
@@ -166,22 +246,7 @@ class CarSearchScreen(
         invalidate()
         searchJob?.cancel()
         searchJob = scope.launch {
-            val cm = carContext.getSystemService(android.net.ConnectivityManager::class.java)
-            val isOnline = runCatching {
-                val net = cm?.activeNetwork ?: return@runCatching false
-                cm.getNetworkCapabilities(net)?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
-            }.getOrDefault(false)
-            val ctx = SearchContext(
-                userLocation = bias,
-                mapCenter = null,
-                tomtomApiKey = app.prefs.tomtomApiKey,
-                googlePlacesApiKey = app.prefs.googlePlacesApiKey,
-                exactCoordTitle = exactTitle,
-                isOnline = isOnline,
-                isArabicUi = Locale.getDefault().language == "ar",
-                countryCode = app.navEngine.currentCountryCode,
-                isTypeahead = isTypeahead
-            )
+            val ctx = buildCarSearchContext(isTypeahead = isTypeahead)
             val update = federatedSearch.search(query, ctx) { partial ->
                 if (partial.results.isNotEmpty()) {
                     results = partial.results.map { toShortcutItem(it) }
@@ -189,6 +254,7 @@ class CarSearchScreen(
                     invalidate()
                 }
             }
+            maybeNotifyCarGoogleError(ctx.googlePlacesApiKey, update.googleError)
             results = update.results.map { toShortcutItem(it) }
             isLoading = false
             invalidate()

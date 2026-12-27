@@ -60,6 +60,8 @@ import com.sahl.maps.data.CameraType
 import com.sahl.maps.data.CloudSyncManager
 import com.sahl.maps.data.CrashLogStore
 import com.sahl.maps.data.DeviceSetupEvaluator
+import com.sahl.maps.data.FederatedSearchEngine
+import com.sahl.maps.data.GooglePlacesDiagnosticStatus
 import com.sahl.maps.data.GoogleTakeoutImporter
 import com.sahl.maps.data.MapsPrefs
 import com.sahl.maps.data.OfflineRegionManager
@@ -2396,16 +2398,69 @@ class SettingsActivity : AppCompatActivity() {
                 textSize = 12f
                 setPadding(0, dp(this@SettingsActivity, 8f), 0, dp(this@SettingsActivity, 10f))
             })
-            addView(MaterialButton(this@SettingsActivity).apply {
+            val googleStatusText = TextView(this@SettingsActivity).apply {
+                visibility = View.GONE
+                textSize = 12f
+                setPadding(0, dp(this@SettingsActivity, 4f), 0, dp(this@SettingsActivity, 6f))
+            }
+            val googleBtnRow = LinearLayout(this@SettingsActivity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            googleBtnRow.addView(MaterialButton(this@SettingsActivity).apply {
                 text = getString(R.string.settings_key_save)
                 setBackgroundColor(pal.emerald)
                 setTextColor(textDark)
                 cornerRadius = dp(this@SettingsActivity, 14f)
                 setOnClickListener {
                     prefs.googlePlacesApiKey = googleKeyEdit.text.toString().trim()
+                    FederatedSearchEngine.resetGlobalGooglePlacesCooldown()
+                    googleStatusText.visibility = View.GONE
                     Toast.makeText(this@SettingsActivity, R.string.settings_google_key_saved, Toast.LENGTH_SHORT).show()
                 }
             })
+            val testGoogleKeyBtn = MaterialButton(this@SettingsActivity, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply {
+                text = getString(R.string.settings_google_key_test)
+                setTextColor(accentTitle)
+                strokeColor = ColorStateList.valueOf(pal.stroke)
+                cornerRadius = dp(this@SettingsActivity, 14f)
+                setOnClickListener {
+                    val key = googleKeyEdit.text.toString().trim()
+                    FederatedSearchEngine.resetGlobalGooglePlacesCooldown()
+                    isEnabled = false
+                    text = getString(R.string.settings_google_key_testing)
+                    googleStatusText.visibility = View.VISIBLE
+                    googleStatusText.setTextColor(pal.textSecondary)
+                    googleStatusText.text = getString(R.string.settings_google_key_testing)
+                    lifecycleScope.launch {
+                        val res = FederatedSearchEngine.testGooglePlacesKey(this@SettingsActivity, key)
+                        isEnabled = true
+                        text = getString(R.string.settings_google_key_test)
+                        val msgRes = when (res.status) {
+                            GooglePlacesDiagnosticStatus.OK -> R.string.google_places_status_ok
+                            GooglePlacesDiagnosticStatus.INVALID_KEY -> R.string.google_places_status_401
+                            GooglePlacesDiagnosticStatus.FORBIDDEN_OR_DISABLED -> R.string.google_places_status_403
+                            GooglePlacesDiagnosticStatus.QUOTA_EXCEEDED -> R.string.google_places_status_429
+                            GooglePlacesDiagnosticStatus.NETWORK_ERROR -> R.string.google_places_status_network
+                            GooglePlacesDiagnosticStatus.UNKNOWN_ERROR -> R.string.google_places_status_unknown
+                        }
+                        val statusColor = if (res.isOk) pal.emerald else 0xFFD94A4A.toInt()
+                        val displayMsg = if (res.isOk || res.status != GooglePlacesDiagnosticStatus.UNKNOWN_ERROR) {
+                            getString(msgRes)
+                        } else {
+                            "${getString(msgRes)} (${res.httpCode ?: "?"})"
+                        }
+                        googleStatusText.setTextColor(statusColor)
+                        googleStatusText.text = displayMsg
+                        Toast.makeText(this@SettingsActivity, displayMsg, Toast.LENGTH_LONG).show()
+                    }
+                }
+            }
+            googleBtnRow.addView(testGoogleKeyBtn, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { marginStart = dp(this@SettingsActivity, 8f) })
+            addView(googleBtnRow)
+            addView(googleStatusText)
             addView(buildHairlineDivider(this@SettingsActivity, pal).apply {
                 (layoutParams as? LinearLayout.LayoutParams)?.apply {
                     topMargin = dp(this@SettingsActivity, 12f)

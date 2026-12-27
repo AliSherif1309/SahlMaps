@@ -117,6 +117,8 @@ class MainActivity : AppCompatActivity(), LocationListener {
     private var recentsDirty = true
     private var lastPaddingKey: String? = null
     private var searchJob: Job? = null
+    private var resolvePlaceJob: Job? = null
+    private var lastNotifiedGoogleErrorKey: String? = null
     private var autoRecenterJob: Job? = null
     private var searchSkeletonAnimator: ValueAnimator? = null
     private var searchRequestSeq = 0L
@@ -2057,6 +2059,8 @@ class MainActivity : AppCompatActivity(), LocationListener {
         btnSearchBluePlate.setOnClickListener { showBluePlateDialog() }
         btnSearchOverlayClear.setOnClickListener {
             searchJob?.cancel()
+            resolvePlaceJob?.cancel()
+            federatedSearch.clearSessionToken()
             searchRequestSeq++
             currentExactCoordPlace = null
             searchOverlayInput.text.clear()
@@ -2143,6 +2147,8 @@ class MainActivity : AppCompatActivity(), LocationListener {
 
     private fun openSearchOverlay(mode: SearchOverlayMode) {
         searchJob?.cancel()
+        resolvePlaceJob?.cancel()
+        federatedSearch.rotateSessionToken()
         searchRequestSeq++
         currentExactCoordPlace = null
         searchOverlayMode = mode
@@ -2182,6 +2188,8 @@ class MainActivity : AppCompatActivity(), LocationListener {
         searchOverlayProgress.visibility = View.GONE
         hideOverlayLoadingSkeleton()
         searchJob?.cancel()
+        resolvePlaceJob?.cancel()
+        federatedSearch.clearSessionToken()
         searchRequestSeq++
         currentExactCoordPlace = null
         hideKeyboard()
@@ -2275,11 +2283,47 @@ class MainActivity : AppCompatActivity(), LocationListener {
             if (finalUpdate.exactPlace != null) {
                 currentExactCoordPlace = finalUpdate.exactPlace
             }
+            maybeNotifyGooglePlacesError(ctx.googlePlacesApiKey, finalUpdate.googleError)
             if (!ctx.isOnline && finalUpdate.results.isEmpty() && showErrorToast) {
                 Toast.makeText(this@MainActivity, R.string.offline_requires_internet, Toast.LENGTH_LONG).show()
                 return@launch
             }
             showOverlayResults(finalUpdate.results, showEmptyToast = showErrorToast)
+        }
+    }
+
+    private fun maybeNotifyGooglePlacesError(apiKey: String, error: GooglePlacesError?) {
+        if (error == null) return
+        val noticeKey = "${apiKey.hashCode()}:${error.status.name}"
+        if (lastNotifiedGoogleErrorKey == noticeKey) return
+        val msgRes = when (error.status) {
+            GooglePlacesDiagnosticStatus.INVALID_KEY -> R.string.google_places_notice_401
+            GooglePlacesDiagnosticStatus.FORBIDDEN_OR_DISABLED -> R.string.google_places_notice_403
+            GooglePlacesDiagnosticStatus.QUOTA_EXCEEDED -> R.string.google_places_notice_429
+            else -> return
+        }
+        lastNotifiedGoogleErrorKey = noticeKey
+        Toast.makeText(this, msgRes, Toast.LENGTH_LONG).show()
+    }
+
+    private fun resolveAndSelectOverlayPlace(place: PlaceResult, mode: SearchOverlayMode) {
+        if (!place.needsCoordinatesLookup) {
+            closeSearchOverlay()
+            handleOverlayPlaceSelectedWithMode(place, mode)
+            return
+        }
+        resolvePlaceJob?.cancel()
+        searchOverlayProgress.visibility = View.VISIBLE
+        val ctx = buildSearchContext(isTypeahead = false)
+        resolvePlaceJob = lifecycleScope.launch {
+            val resolved = federatedSearch.resolvePlaceDetails(place, ctx)
+            searchOverlayProgress.visibility = View.GONE
+            if (resolved != null) {
+                closeSearchOverlay()
+                handleOverlayPlaceSelectedWithMode(resolved, mode)
+            } else {
+                Toast.makeText(this@MainActivity, R.string.google_place_resolve_failed, Toast.LENGTH_SHORT).show()
+            }
         }
     }
 
@@ -2316,21 +2360,30 @@ class MainActivity : AppCompatActivity(), LocationListener {
         }
         val shown = deduped.take(8)
         shown.forEachIndexed { idx, place ->
+            val rowCategory = place.category?.takeIf { cat ->
+                cat.isNotBlank() &&
+                    !place.address.contains(cat, ignoreCase = true) &&
+                    !place.name.equals(cat, ignoreCase = true)
+            }
+            val selectedMode = searchOverlayMode
             val row = buildPlaceRow(
                 place = place,
                 isFav = app.savedPlaces.isFavorite(place),
+                categoryLabel = rowCategory,
                 onQuickRoute = {
-                    closeSearchOverlay()
-                    handleOverlayPlaceSelected(place)
+                    resolveAndSelectOverlayPlace(place, selectedMode)
                 }
             )
             row.setOnClickListener {
-                closeSearchOverlay()
-                handleOverlayPlaceSelected(place)
+                resolveAndSelectOverlayPlace(place, selectedMode)
             }
             row.setOnLongClickListener {
-                closeSearchOverlay()
-                showPlaceActionSheet(place)
+                if (place.needsCoordinatesLookup) {
+                    resolveAndSelectOverlayPlace(place, selectedMode)
+                } else {
+                    closeSearchOverlay()
+                    showPlaceActionSheet(place)
+                }
                 true
             }
             searchOverlayResultsList.addView(row)
@@ -2497,6 +2550,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
             }
             if (reqSeq != searchRequestSeq) return@launch
             searchProgress.visibility = View.GONE
+            maybeNotifyGooglePlacesError(ctx.googlePlacesApiKey, finalUpdate.googleError)
             if (!ctx.isOnline && finalUpdate.results.isEmpty() && showErrorToast) {
                 Toast.makeText(this@MainActivity, R.string.offline_requires_internet, Toast.LENGTH_LONG).show()
                 return@launch
@@ -2538,9 +2592,35 @@ class MainActivity : AppCompatActivity(), LocationListener {
         searchResultsCard.visibility = View.VISIBLE
         val shown = deduped.take(6)
         shown.forEachIndexed { idx, place ->
-            val row = buildPlaceRow(place, isFav = app.savedPlaces.isFavorite(place))
+            val rowCategory = place.category?.takeIf { cat ->
+                cat.isNotBlank() &&
+                    !place.address.contains(cat, ignoreCase = true) &&
+                    !place.name.equals(cat, ignoreCase = true)
+            }
+            val row = buildPlaceRow(
+                place = place,
+                isFav = app.savedPlaces.isFavorite(place),
+                categoryLabel = rowCategory
+            )
             row.setOnClickListener {
                 hideKeyboard()
+                if (place.needsCoordinatesLookup) {
+                    resolvePlaceJob?.cancel()
+                    searchProgress.visibility = View.VISIBLE
+                    val ctx = buildSearchContext(isTypeahead = false)
+                    resolvePlaceJob = lifecycleScope.launch {
+                        val resolved = federatedSearch.resolvePlaceDetails(place, ctx)
+                        searchProgress.visibility = View.GONE
+                        if (resolved != null) {
+                            searchResultsCard.visibility = View.GONE
+                            recentsDirty = true
+                            app.navEngine.previewRouteTo(resolved)
+                        } else {
+                            Toast.makeText(this@MainActivity, R.string.google_place_resolve_failed, Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                    return@setOnClickListener
+                }
                 searchResultsCard.visibility = View.GONE
                 recentsDirty = true
                 val isPinnedHit = SearchCoordinateHelper.isExactCoordPlace(place) ||
@@ -3478,7 +3558,12 @@ class MainActivity : AppCompatActivity(), LocationListener {
         onSaveToggle: (() -> Unit)? = null,
         onEdit: (() -> Unit)? = null
     ): View {
-        val distMeters = GeoMath.distanceMeters(app.navEngine.state.value.displayLocation, place.point).toInt()
+        val distMeters = if (place.needsCoordinatesLookup) {
+            place.distanceMeters?.toInt()?.takeIf { it >= 0 }
+        } else {
+            place.distanceMeters?.toInt()?.takeIf { it >= 0 }
+                ?: GeoMath.distanceMeters(app.navEngine.state.value.displayLocation, place.point).toInt()
+        }
         return buildPlaceRow(
             context = this,
             palette = palette(),
@@ -3626,7 +3711,12 @@ class MainActivity : AppCompatActivity(), LocationListener {
         val sheet = BottomSheetDialog(this)
         val pal = palette()
         val textDark = ContextCompat.getColor(this, R.color.sahl_text_dark)
-        val distMeters = GeoMath.distanceMeters(app.navEngine.state.value.displayLocation, place.point).toInt()
+        val distMeters = if (place.needsCoordinatesLookup) {
+            place.distanceMeters?.toInt()?.takeIf { it >= 0 }
+        } else {
+            place.distanceMeters?.toInt()?.takeIf { it >= 0 }
+                ?: GeoMath.distanceMeters(app.navEngine.state.value.displayLocation, place.point).toInt()
+        }
         val isFav = app.savedPlaces.isFavorite(place)
 
         var bluePlateBadgeRow: LinearLayout? = null
@@ -3641,10 +3731,14 @@ class MainActivity : AppCompatActivity(), LocationListener {
                 textAlignment = View.TEXT_ALIGNMENT_VIEW_START
             })
             addView(TextView(this@MainActivity).apply {
-                val distStr = Formatters.formatDistance(this@MainActivity, distMeters)
+                val distStr = distMeters?.let { Formatters.formatDistance(this@MainActivity, it) }.orEmpty()
                 val showAddr = place.address.isNotBlank() &&
                     !place.address.trim().equals(place.name.trim(), ignoreCase = true)
-                text = if (showAddr) "$distStr · ${place.address}" else distStr
+                text = when {
+                    distStr.isNotEmpty() && showAddr -> "$distStr · ${place.address}"
+                    showAddr -> place.address
+                    else -> distStr
+                }
                 setTextColor(pal.textSecondary)
                 textSize = 13f
                 textAlignment = View.TEXT_ALIGNMENT_VIEW_START
