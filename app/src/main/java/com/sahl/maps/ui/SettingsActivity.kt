@@ -1287,6 +1287,8 @@ class SettingsActivity : AppCompatActivity() {
                 navToggleRow(R.drawable.ic_voice, getString(R.string.settings_voice_label), null, prefs.voiceEnabled) { navEngine.setVoiceMuted(!it); refreshNavSummary() },
                 navToggleRow(R.drawable.ic_speed_camera, getString(R.string.settings_speed_alerts), null, prefs.speedAlertsEnabled) { prefs.speedAlertsEnabled = it },
                 navToggleRow(R.drawable.ic_sahl_car, getString(R.string.settings_aa_always_dark), getString(R.string.settings_aa_always_dark_sub), prefs.alwaysDarkOnCar) { prefs.alwaysDarkOnCar = it },
+                navToggleRow(R.drawable.ic_nav_arrow, getString(R.string.settings_high_fps_motion), getString(R.string.settings_high_fps_motion_sub), prefs.highFrameRateMotion) { prefs.highFrameRateMotion = it },
+                navToggleRow(R.drawable.ic_sahl_car, getString(R.string.settings_pause_phone_map_on_car), getString(R.string.settings_pause_phone_map_on_car_sub), prefs.pausePhoneMapOnCar) { prefs.pausePhoneMapOnCar = it },
                 navToggleRow(R.drawable.ic_parking, getString(R.string.settings_auto_save_parking), getString(R.string.settings_auto_save_parking_sub), prefs.autoSaveParkingOnCarDisconnect) { prefs.autoSaveParkingOnCarDisconnect = it },
                 navToggleRow(R.drawable.ic_sahl_toll, getString(R.string.settings_avoid_tolls), null, prefs.avoidTolls) {
                     prefs.avoidTolls = it

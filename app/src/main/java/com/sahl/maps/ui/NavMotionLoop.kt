@@ -17,10 +17,20 @@ import com.sahl.maps.nav.GeoMath
  * camera swoops, unified Android Auto free-drive follow, and true 0 FPS stationary sleep.
  */
 class ChoreographerNavLoop(
-    private val minFrameIntervalMs: Long = NavFrameThrottlePolicy.PHONE_MIN_FRAME_INTERVAL_MS,
+    minFrameIntervalMs: Long = NavFrameThrottlePolicy.PHONE_MIN_FRAME_INTERVAL_MS,
     private val cameraTargetProvider: com.sahl.maps.nav.NavCameraTargetProvider? = null,
     private val onFrame: (FrameState) -> Unit
 ) : Choreographer.FrameCallback {
+
+    @Volatile
+    private var baseMinFrameIntervalMs: Long = minFrameIntervalMs.coerceAtLeast(NavFrameThrottlePolicy.PHONE_ACTIVE_MOTION_INTERVAL_MS)
+
+    val currentBaseMinFrameIntervalMs: Long
+        get() = baseMinFrameIntervalMs
+
+    fun setBaseMinFrameIntervalMs(intervalMs: Long) {
+        baseMinFrameIntervalMs = intervalMs.coerceAtLeast(NavFrameThrottlePolicy.PHONE_ACTIVE_MOTION_INTERVAL_MS)
+    }
 
     internal interface FrameScheduler {
         fun postFrameCallback(callback: Choreographer.FrameCallback)
@@ -657,7 +667,7 @@ class ChoreographerNavLoop(
             frameTimeNanos <= activeTurnBoostUntil &&
             (activeTurnBoostUntil - frameTimeNanos) <= NavFrameThrottlePolicy.TURN_BOOST_HOLDOVER_MS * 2_000_000L
         val effectiveIntervalMs = NavFrameThrottlePolicy.effectiveMinFrameIntervalMs(
-            baseMinIntervalMs = minFrameIntervalMs,
+            baseMinIntervalMs = baseMinFrameIntervalMs,
             isSwooping = swoopActive || inTurnBoostWindow,
             bearingDeltaDeg = lastMotionBearingDeltaDeg,
             dtSec = lastMotionDtSec,

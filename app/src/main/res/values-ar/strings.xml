@@ -701,4 +701,15 @@
     <string name="share_my_location_title">مشاركة موقعي</string>
     <string name="share_my_location_fmt">موقعي الحالي: %1$s</string>
     <string name="location_unavailable_toast">الموقع الحالي غير متاح بعد</string>
+    <string name="settings_high_fps_motion">حركة فائقة السلاسة (60 إطارًا)</string>
+    <string name="settings_high_fps_motion_sub">60 إطارًا ثابتًا على الهاتف وأندرويد أوتو. إيقافه يوفر البطارية بسرعة متكيفة 30/60.</string>
+    <string name="settings_pause_phone_map_on_car">إيقاف خريطة الهاتف عند الاتصال بأندرويد أوتو</string>
+    <string name="settings_pause_phone_map_on_car_sub">يوفر البطارية ويمنع إجهاد المعالج عبر عرض شاشة مرافقة خفيفة أثناء الاتصال بالسيارة.</string>
+    <string name="aa_companion_title">متصل بأندرويد أوتو</string>
+    <string name="aa_companion_subtitle">خريطة الهاتف متوقفة مؤقتًا لتوفير البطارية وتقليل الحرارة. يمكنك البحث أو إدارة رحلتك من هنا.</string>
+    <string name="aa_companion_search">ابحث أو الصق وجهة</string>
+    <string name="aa_companion_settings">الإعدادات</string>
+    <string name="aa_companion_show_map">عرض الخريطة على الهاتف</string>
+    <string name="aa_companion_start_on_car">بدء على السيارة</string>
+    <string name="aa_companion_end_nav">إنهاء الملاحة</string>
 </resources>

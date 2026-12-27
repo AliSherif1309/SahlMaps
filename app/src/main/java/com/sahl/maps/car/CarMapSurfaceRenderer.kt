@@ -91,7 +91,7 @@ class CarMapSurfaceRenderer(
     private val maneuverZoom = com.sahl.maps.nav.ManeuverZoomPolicy.Controller()
 
     private val navFrameLoop = ChoreographerNavLoop(
-        minFrameIntervalMs = com.sahl.maps.ui.NavFrameThrottlePolicy.CAR_MIN_FRAME_INTERVAL_MS,
+        minFrameIntervalMs = app.prefs.resolveBaseFrameIntervalMs(isCarSurface = true),
         cameraTargetProvider = maneuverZoom
     ) { frame ->
         val mlMap = map ?: return@ChoreographerNavLoop
@@ -335,6 +335,9 @@ class CarMapSurfaceRenderer(
         hostVisible = visible
         val mv = mapView ?: return
         if (visible) {
+            navFrameLoop.setBaseMinFrameIntervalMs(
+                app.prefs.resolveBaseFrameIntervalMs(isCarSurface = true)
+            )
             navFrameLoop.setHostActive(true)
             mv.onStart()
             mv.onResume()

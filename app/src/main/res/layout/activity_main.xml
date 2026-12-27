@@ -2065,6 +2065,171 @@
         </com.google.android.material.card.MaterialCardView>
     </LinearLayout>
 
+    <!-- Android Auto Phone Companion Overlay (Zero Double-GPU Rendering) -->
+    <LinearLayout
+        android:id="@+id/aaCompanionOverlay"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="@color/sahl_bg_dark"
+        android:clickable="true"
+        android:elevation="20dp"
+        android:focusable="true"
+        android:gravity="center"
+        android:orientation="vertical"
+        android:paddingStart="24dp"
+        android:paddingEnd="24dp"
+        android:visibility="gone">
+
+        <ImageView
+            android:id="@+id/ivAaCompanionIcon"
+            android:layout_width="64dp"
+            android:layout_height="64dp"
+            android:contentDescription="@string/aa_companion_title"
+            android:padding="14dp"
+            android:src="@drawable/ic_sahl_car"
+            app:tint="@color/sahl_warm_gold" />
+
+        <TextView
+            android:id="@+id/tvAaCompanionTitle"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:gravity="center"
+            android:text="@string/aa_companion_title"
+            android:textColor="@color/sahl_text_dark"
+            android:textSize="20sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/tvAaCompanionSubtitle"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:gravity="center"
+            android:lineSpacingExtra="2dp"
+            android:text="@string/aa_companion_subtitle"
+            android:textColor="@color/sahl_muted_dark"
+            android:textSize="13.5sp" />
+
+        <com.google.android.material.card.MaterialCardView
+            android:id="@+id/aaCompanionTripCard"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="20dp"
+            android:visibility="gone"
+            app:cardBackgroundColor="@color/sahl_surface_dark"
+            app:cardCornerRadius="18dp"
+            app:cardElevation="0dp"
+            app:strokeColor="@color/sahl_stroke_gold_dark"
+            app:strokeWidth="1dp">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:padding="16dp">
+
+                <TextView
+                    android:id="@+id/tvAaCompanionDest"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:ellipsize="end"
+                    android:maxLines="2"
+                    android:textColor="@color/sahl_text_dark"
+                    android:textSize="15.5sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/tvAaCompanionEta"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:fontFeatureSettings="tnum"
+                    android:textColor="@color/sahl_muted_dark"
+                    android:textSize="13.5sp" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnAaCompanionTripAction"
+                    android:layout_width="match_parent"
+                    android:layout_height="46dp"
+                    android:layout_marginTop="12dp"
+                    android:insetTop="0dp"
+                    android:insetBottom="0dp"
+                    android:text="@string/aa_companion_end_nav"
+                    android:textAllCaps="false"
+                    android:textColor="@color/sahl_text_dark"
+                    android:textSize="14sp"
+                    android:textStyle="bold"
+                    app:backgroundTint="@color/sahl_deep_emerald"
+                    app:cornerRadius="14dp" />
+            </LinearLayout>
+        </com.google.android.material.card.MaterialCardView>
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnAaCompanionSearch"
+            android:layout_width="match_parent"
+            android:layout_height="48dp"
+            android:layout_marginTop="24dp"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:text="@string/aa_companion_search"
+            android:textAllCaps="false"
+            android:textColor="@color/sahl_text_dark"
+            android:textSize="14.5sp"
+            android:textStyle="bold"
+            app:backgroundTint="@color/sahl_deep_emerald"
+            app:cornerRadius="16dp"
+            app:icon="@drawable/ic_search"
+            app:iconGravity="textStart"
+            app:iconPadding="8dp"
+            app:iconTint="@color/sahl_text_dark" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:orientation="horizontal">
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnAaCompanionSettings"
+                style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+                android:layout_width="0dp"
+                android:layout_height="46dp"
+                android:layout_marginEnd="6dp"
+                android:layout_weight="1"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:text="@string/aa_companion_settings"
+                android:textAllCaps="false"
+                android:textColor="@color/sahl_text_dark"
+                android:textSize="13sp"
+                app:cornerRadius="14dp"
+                app:icon="@drawable/ic_settings"
+                app:iconGravity="textStart"
+                app:iconPadding="6dp"
+                app:iconTint="@color/sahl_warm_gold"
+                app:strokeColor="@color/sahl_stroke_gold_dark"
+                app:strokeWidth="1dp" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnAaCompanionShowMap"
+                style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+                android:layout_width="0dp"
+                android:layout_height="46dp"
+                android:layout_marginStart="6dp"
+                android:layout_weight="1"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:text="@string/aa_companion_show_map"
+                android:textAllCaps="false"
+                android:textColor="@color/sahl_text_dark"
+                android:textSize="13sp"
+                app:cornerRadius="14dp"
+                app:strokeColor="@color/sahl_stroke_gold_dark"
+                app:strokeWidth="1dp" />
+        </LinearLayout>
+    </LinearLayout>
+
     <!-- Full-Screen Search Overlay -->
     <LinearLayout
         android:id="@+id/searchOverlay"
