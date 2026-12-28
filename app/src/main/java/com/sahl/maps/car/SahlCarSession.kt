@@ -10,10 +10,16 @@ import android.location.LocationManager
 import android.os.Looper
 import androidx.car.app.Screen
 import androidx.car.app.Session
+import androidx.car.app.hardware.CarHardwareManager
+import androidx.car.app.hardware.common.CarValue
+import androidx.car.app.hardware.common.OnCarDataAvailableListener
+import androidx.car.app.hardware.info.CarHardwareLocation
+import androidx.car.app.hardware.info.CarSensors
 import androidx.car.app.navigation.NavigationManager
 import androidx.car.app.navigation.NavigationManagerCallback
 import androidx.car.app.navigation.model.Destination
 import androidx.car.app.navigation.model.Trip
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import com.sahl.maps.SahlMapsApp
@@ -39,8 +45,11 @@ class SahlCarSession(private val isCluster: Boolean = false) : Session() {
     private var isCarNavStarted = false
     private var observerRegistered = false
     private var lastTripKey: CarTemplateDeduplicator.Key? = null
+    private var lastObservedNavMode: NavMode = NavMode.EXPLORE
     private var backupLocationManager: LocationManager? = null
     private var backupLocationListener: LocationListener? = null
+    private var backupCarSensors: CarSensors? = null
+    private var backupCarLocationListener: OnCarDataAvailableListener<CarHardwareLocation>? = null
     private var backupGpsTimeoutJob: Job? = null
 
     override fun onCreateScreen(intent: Intent): Screen {
@@ -76,6 +85,14 @@ class SahlCarSession(private val isCluster: Boolean = false) : Session() {
                         maybeRegisterBackupCarGps(app)
                         scope.launch {
                             app.navEngine.state.collectLatest { st ->
+                                val enteredNavigating = st.mode == NavMode.NAVIGATING && lastObservedNavMode != NavMode.NAVIGATING
+                                lastObservedNavMode = st.mode
+                                if (enteredNavigating && !com.sahl.maps.nav.NavigationService.serviceRunning) {
+                                    maybeRegisterBackupCarGps(app)
+                                    runCatching {
+                                        com.sahl.maps.nav.NavigationService.onCarSessionConnected(carContext)
+                                    }
+                                }
                                 if (!shouldKeepBackupCarGpsActive(
                                         serviceRunning = com.sahl.maps.nav.NavigationService.serviceRunning,
                                         hasLocationFix = st.hasLocationFix,
@@ -142,7 +159,7 @@ class SahlCarSession(private val isCluster: Boolean = false) : Session() {
     }
 
     private fun maybeRegisterBackupCarGps(app: SahlMapsApp) {
-        if (backupLocationListener != null) return
+        if (backupLocationListener != null || backupCarLocationListener != null) return
         if (!com.sahl.maps.nav.NavigationService.hasLocationPermission(carContext)) return
         val needBackup = shouldUseBackupCarGps(
             serviceRunning = com.sahl.maps.nav.NavigationService.serviceRunning,
@@ -154,66 +171,100 @@ class SahlCarSession(private val isCluster: Boolean = false) : Session() {
         }
     }
 
+    private fun submitBackupLocation(app: SahlMapsApp, location: Location) {
+        val hasBearing = location.hasBearing() && location.bearing.isFinite()
+        val bearing = if (hasBearing) location.bearing else Float.NaN
+        val speedMps = if (location.hasSpeed() && location.speed.isFinite()) location.speed else -1f
+        val accuracy = if (location.hasAccuracy() && location.accuracy.isFinite()) location.accuracy else 60f
+        app.navEngine.submitLocationUpdate(
+            point = GeoPoint(location.latitude, location.longitude),
+            bearingDeg = bearing,
+            speedMps = speedMps,
+            accuracyMeters = accuracy,
+            hasBearing = hasBearing,
+            fixElapsedNanos = location.elapsedRealtimeNanos
+        )
+        if (!shouldKeepBackupCarGpsActive(
+                serviceRunning = com.sahl.maps.nav.NavigationService.serviceRunning,
+                hasLocationFix = app.navEngine.state.value.hasLocationFix,
+                msSinceLastFix = app.navEngine.msSinceLastFix()
+            )
+        ) {
+            unregisterBackupCarGps()
+        }
+    }
+
+    private fun registerCarHardwareLocationListener(app: SahlMapsApp) {
+        if (backupCarLocationListener != null) return
+        runCatching {
+            val hardwareManager = carContext.getCarService(CarHardwareManager::class.java)
+            val sensors = hardwareManager.carSensors
+            val carListener = OnCarDataAvailableListener<CarHardwareLocation> { carLoc ->
+                val loc = extractCarHardwareLocation(carLoc) ?: return@OnCarDataAvailableListener
+                submitBackupLocation(app, loc)
+            }
+            sensors.addCarHardwareLocationListener(
+                CarSensors.UPDATE_RATE_FASTEST,
+                ContextCompat.getMainExecutor(carContext),
+                carListener
+            )
+            backupCarSensors = sensors
+            backupCarLocationListener = carListener
+        }
+    }
+
     @SuppressLint("MissingPermission")
     private fun registerBackupCarGps(app: SahlMapsApp) {
-        if (backupLocationListener != null) return
-        val lm = carContext.getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return
-        val listener = object : LocationListener {
-            override fun onLocationChanged(location: Location) {
-                val hasBearing = location.hasBearing() && location.bearing.isFinite()
-                val bearing = if (hasBearing) location.bearing else Float.NaN
-                val speedMps = if (location.hasSpeed() && location.speed.isFinite()) location.speed else -1f
-                val accuracy = if (location.hasAccuracy() && location.accuracy.isFinite()) location.accuracy else 60f
-                app.navEngine.submitLocationUpdate(
-                    point = GeoPoint(location.latitude, location.longitude),
-                    bearingDeg = bearing,
-                    speedMps = speedMps,
-                    accuracyMeters = accuracy,
-                    hasBearing = hasBearing,
-                    fixElapsedNanos = location.elapsedRealtimeNanos
-                )
-                if (!shouldKeepBackupCarGpsActive(
-                        serviceRunning = com.sahl.maps.nav.NavigationService.serviceRunning,
-                        hasLocationFix = app.navEngine.state.value.hasLocationFix,
-                        msSinceLastFix = app.navEngine.msSinceLastFix()
-                    )
-                ) {
-                    unregisterBackupCarGps()
+        if (backupLocationListener != null || backupCarLocationListener != null) return
+
+        // 0. Register Android Auto CarHardwareManager / CarSensors live location listener directly
+        //    from the foreground AA host to bypass Android 14/15 background cold-start restrictions.
+        registerCarHardwareLocationListener(app)
+
+        val lm = carContext.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
+        if (lm != null) {
+            val listener = object : LocationListener {
+                override fun onLocationChanged(location: Location) {
+                    submitBackupLocation(app, location)
+                }
+            }
+            backupLocationManager = lm
+            backupLocationListener = listener
+
+            // 1. Immediately seed the freshest valid last-known fix so the car snaps right away on cold start.
+            if (!app.navEngine.state.value.hasLocationFix) {
+                seedFreshestLastKnownLocation(lm, app)
+            }
+
+            // 2. Register BOTH GPS_PROVIDER and FUSED_PROVIDER (API 31+) because FUSED_PROVIDER alone
+            //    can stall on MagicOS / background Android Auto cold starts.
+            val gpsEnabled = runCatching { lm.isProviderEnabled(LocationManager.GPS_PROVIDER) }.getOrDefault(false)
+            val fusedEnabled = android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S &&
+                runCatching { lm.isProviderEnabled(LocationManager.FUSED_PROVIDER) }.getOrDefault(false)
+            if (gpsEnabled) {
+                requestBackupProvider(lm, LocationManager.GPS_PROVIDER, listener)
+            }
+            if (fusedEnabled && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+                requestBackupProvider(lm, LocationManager.FUSED_PROVIDER, listener)
+            }
+            if (!gpsEnabled && !fusedEnabled) {
+                val networkEnabled = runCatching { lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER) }.getOrDefault(false)
+                if (networkEnabled) {
+                    requestBackupProvider(lm, LocationManager.NETWORK_PROVIDER, listener)
                 }
             }
         }
-        backupLocationManager = lm
-        backupLocationListener = listener
 
-        // 1. Immediately seed the freshest valid last-known fix so the car snaps right away on cold start.
-        if (!app.navEngine.state.value.hasLocationFix) {
-            seedFreshestLastKnownLocation(lm, app)
-        }
-
-        // 2. Register BOTH GPS_PROVIDER and FUSED_PROVIDER (API 31+) because FUSED_PROVIDER alone
-        //    can stall on MagicOS / background Android Auto cold starts.
-        val gpsEnabled = runCatching { lm.isProviderEnabled(LocationManager.GPS_PROVIDER) }.getOrDefault(false)
-        val fusedEnabled = android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S &&
-            runCatching { lm.isProviderEnabled(LocationManager.FUSED_PROVIDER) }.getOrDefault(false)
-        if (gpsEnabled) {
-            requestBackupProvider(lm, LocationManager.GPS_PROVIDER, listener)
-        }
-        if (fusedEnabled && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
-            requestBackupProvider(lm, LocationManager.FUSED_PROVIDER, listener)
-        }
-        if (!gpsEnabled && !fusedEnabled) {
-            val networkEnabled = runCatching { lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER) }.getOrDefault(false)
-            if (networkEnabled) {
-                requestBackupProvider(lm, LocationManager.NETWORK_PROVIDER, listener)
-            }
-        }
+        if (backupLocationListener == null && backupCarLocationListener == null) return
 
         // 3. Watchdog: keep backup GPS alive until NavigationService is running with a fresh fix,
-        //    silently retry starting NavigationService, and re-register GPS_PROVIDER if stalled.
+        //    retry starting NavigationService rapidly on cold start (1.5s, 4s, then every 8s),
+        //    and re-register GPS_PROVIDER if stalled.
         backupGpsTimeoutJob?.cancel()
         backupGpsTimeoutJob = scope.launch {
-            while (isActive && backupLocationListener != null) {
-                delay(BACKUP_GPS_WATCHDOG_INTERVAL_MS)
+            var retryAttempt = 0
+            while (isActive && (backupLocationListener != null || backupCarLocationListener != null)) {
+                delay(nextBackupGpsRetryDelayMs(retryAttempt++))
                 val serviceRunning = com.sahl.maps.nav.NavigationService.serviceRunning
                 val hasFix = app.navEngine.state.value.hasLocationFix
                 val staleMs = app.navEngine.msSinceLastFix()
@@ -227,10 +278,13 @@ class SahlCarSession(private val isCluster: Boolean = false) : Session() {
                     }
                 }
                 if (staleMs > BACKUP_GPS_STALE_FIX_MS) {
-                    val activeListener = backupLocationListener ?: break
-                    val canUseGps = runCatching { lm.isProviderEnabled(LocationManager.GPS_PROVIDER) }.getOrDefault(false)
-                    if (canUseGps) {
-                        requestBackupProvider(lm, LocationManager.GPS_PROVIDER, activeListener)
+                    val activeLm = backupLocationManager
+                    val activeListener = backupLocationListener
+                    if (activeLm != null && activeListener != null) {
+                        val canUseGps = runCatching { activeLm.isProviderEnabled(LocationManager.GPS_PROVIDER) }.getOrDefault(false)
+                        if (canUseGps) {
+                            requestBackupProvider(activeLm, LocationManager.GPS_PROVIDER, activeListener)
+                        }
                     }
                 }
             }
@@ -285,6 +339,13 @@ class SahlCarSession(private val isCluster: Boolean = false) : Session() {
     private fun unregisterBackupCarGps() {
         backupGpsTimeoutJob?.cancel()
         backupGpsTimeoutJob = null
+        val sensors = backupCarSensors
+        val carListener = backupCarLocationListener
+        if (sensors != null && carListener != null) {
+            runCatching { sensors.removeCarHardwareLocationListener(carListener) }
+        }
+        backupCarLocationListener = null
+        backupCarSensors = null
         val lm = backupLocationManager
         val listener = backupLocationListener
         if (lm != null && listener != null) {
@@ -435,8 +496,27 @@ class SahlCarSession(private val isCluster: Boolean = false) : Session() {
     companion object {
         internal const val BACKUP_GPS_STALE_FIX_MS = 8_000L
         internal const val BACKUP_GPS_WATCHDOG_INTERVAL_MS = 8_000L
+        internal const val BACKUP_GPS_FAST_RETRY_1_MS = 1_500L
+        internal const val BACKUP_GPS_FAST_RETRY_2_MS = 4_000L
         internal const val BACKUP_GPS_MAX_SEED_AGE_MS = 10 * 60_000L
         internal const val BACKUP_GPS_MAX_DURATION_MS = 15_000L
+
+        /** Fast retry backoff for cold-start [NavigationService] elevation: 1.5s, 4s, then 8s. */
+        internal fun nextBackupGpsRetryDelayMs(attempt: Int): Long = when (attempt) {
+            0 -> BACKUP_GPS_FAST_RETRY_1_MS
+            1 -> BACKUP_GPS_FAST_RETRY_2_MS
+            else -> BACKUP_GPS_WATCHDOG_INTERVAL_MS
+        }
+
+        /**
+         * Safely extracts a [Location] from Android Auto's [CarHardwareLocation] stream,
+         * returning `null` when unavailable, unimplemented, or unknown.
+         */
+        internal fun extractCarHardwareLocation(carLoc: CarHardwareLocation?): Location? {
+            val carValue = carLoc?.location ?: return null
+            if (carValue.status != CarValue.STATUS_SUCCESS) return null
+            return carValue.value
+        }
 
         /**
          * Returns `true` while the Android Auto backup GPS listener should remain active:

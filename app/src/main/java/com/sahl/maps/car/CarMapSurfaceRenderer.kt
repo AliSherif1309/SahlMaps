@@ -90,6 +90,12 @@ class CarMapSurfaceRenderer(
     private var activeStyleChainIsDark: Boolean = true
     private var activeStyleLoadGen: Int = 0
     private var lastCarStyleKey: String = ""
+    private var lastRenderedIncidentsRef: List<com.sahl.maps.data.TrafficIncident>? = null
+    private var lastRenderedReportsRef: List<com.sahl.maps.data.RoadReport>? = null
+    private var lastRenderedSignalsKey: String = ""
+    private var lastRenderedBumpsKey: String = ""
+    private var lastRenderedSavedPinsKey: String = ""
+    private var lastOrderedRouteLayerSig: String = ""
     private var carCameraRefreshJob: Job? = null
     private var hazeIsDark: Boolean = true
     private var lastThemeCheckElapsedMs: Long = 0L
@@ -806,6 +812,7 @@ class CarMapSurfaceRenderer(
                 hazeIsDark = useDark
                 horizonHazeView?.background = HorizonHazePolicy.createDrawable(useDark, isCarSurface = true, darkContrast = app.prefs.darkMapContrast)
                 updateCarHorizonHaze(mlMap.cameraPosition.tilt)
+                resetOverlayDirtyKeys()
                 val st = app.navEngine.state.value
                 val showAlts = st.mode == NavMode.PREVIEW || st.mode == NavMode.NAVIGATING
                 val activeAlts = if (showAlts) st.alternatives else emptyList()
@@ -817,19 +824,27 @@ class CarMapSurfaceRenderer(
                     isNavigating = st.mode == NavMode.NAVIGATING,
                     sizeScale = app.prefs.puckSizeScale
                 )
+                lastRenderedIncidentsRef = st.incidents
                 MapRouteRenderer.updateIncidents(style, st.incidents)
+                lastRenderedReportsRef = st.roadReports
                 MapRouteRenderer.updateRoadReports(style, st.roadReports)
                 refreshCarCamerasAsync(style)
+                val signalsKey = buildSignalsKey(showAlts, st.routeId, st.routeTrafficSignals.size)
+                lastRenderedSignalsKey = signalsKey
                 MapRouteRenderer.updateTrafficSignals(
                     style,
-                    if (st.mode == NavMode.NAVIGATING || st.mode == NavMode.PREVIEW) st.routeTrafficSignals else emptyList()
+                    if (showAlts) st.routeTrafficSignals else emptyList()
                 )
+                val bumpsEnabled = app.prefs.speedBumpsEnabled
+                val savedBumpsList = if (bumpsEnabled) app.savedBumps.getAll() else emptyList()
+                val bumpsKey = buildBumpsKey(bumpsEnabled, st.routeId, st.routeSpeedBumps.size, savedBumpsList.size)
+                lastRenderedBumpsKey = bumpsKey
                 MapRouteRenderer.updateSpeedBumps(
                     style,
-                    if (app.prefs.speedBumpsEnabled) {
+                    if (bumpsEnabled) {
                         com.sahl.maps.nav.RouteTrafficSignalEnricher.mergeBumps(
                             st.routeSpeedBumps,
-                            app.savedBumps.getAll().map { it.point }
+                            savedBumpsList.map { it.point }
                         )
                     } else {
                         emptyList()
@@ -841,11 +856,15 @@ class CarMapSurfaceRenderer(
                     showIncidents = app.prefs.showTrafficIncidents,
                     showCameras = app.prefs.showSpeedCameras
                 )
+                val home = app.savedPlaces.home
+                val work = app.savedPlaces.work
+                val parked = app.savedPlaces.parkedCar
+                lastRenderedSavedPinsKey = buildSavedPinsKey(home, work, parked)
                 MapRouteRenderer.updateSavedPins(
                     style,
-                    app.savedPlaces.home,
-                    app.savedPlaces.work,
-                    app.savedPlaces.parkedCar
+                    home,
+                    work,
+                    parked
                 )
                 val camPos = mlMap.cameraPosition
                 MapRouteRenderer.updateUserLocation(
@@ -885,6 +904,7 @@ class CarMapSurfaceRenderer(
                     st.currentStep?.takeIf { it.maneuver != ManeuverKind.ARRIVE && it.maneuver != ManeuverKind.DEPART }?.point
                 } else null
                 MapRouteRenderer.updateTurnArrow(style, turnPt, st.distanceToNextStepMeters, st.traversedPointIndex, st.currentStep?.maneuver)
+                lastOrderedRouteLayerSig = buildOrderSig(activeStyleLoadGen, st.routeId, activeAlts.size, st.mode)
                 MapRouteRenderer.ensureAltRouteLayersOrdered(style)
                 MapRouteRenderer.ensureRouteTrafficLayersOrdered(style)
                 MapRouteRenderer.ensureCameraLayerOnTop(style)
@@ -1023,29 +1043,47 @@ class CarMapSurfaceRenderer(
                     sizeScale = app.prefs.puckSizeScale
                 )
             }
-            MapRouteRenderer.updateIncidents(style, st.incidents)
-            MapRouteRenderer.updateRoadReports(style, st.roadReports)
-            MapRouteRenderer.updateTrafficSignals(
-                style,
-                if (isNav || st.mode == NavMode.PREVIEW) st.routeTrafficSignals else emptyList()
-            )
-            MapRouteRenderer.updateSpeedBumps(
-                style,
-                if (app.prefs.speedBumpsEnabled) {
-                    com.sahl.maps.nav.RouteTrafficSignalEnricher.mergeBumps(
-                        st.routeSpeedBumps,
-                        app.savedBumps.getAll().map { it.point }
-                    )
-                } else {
-                    emptyList()
-                }
-            )
-            MapRouteRenderer.updateSavedPins(
-                style,
-                app.savedPlaces.home,
-                app.savedPlaces.work,
-                app.savedPlaces.parkedCar
-            )
+            if (st.incidents !== lastRenderedIncidentsRef) {
+                lastRenderedIncidentsRef = st.incidents
+                MapRouteRenderer.updateIncidents(style, st.incidents)
+            }
+            if (st.roadReports !== lastRenderedReportsRef) {
+                lastRenderedReportsRef = st.roadReports
+                MapRouteRenderer.updateRoadReports(style, st.roadReports)
+            }
+            val signalsKey = buildSignalsKey(showAlts, st.routeId, st.routeTrafficSignals.size)
+            if (signalsKey != lastRenderedSignalsKey) {
+                lastRenderedSignalsKey = signalsKey
+                MapRouteRenderer.updateTrafficSignals(
+                    style,
+                    if (showAlts) st.routeTrafficSignals else emptyList()
+                )
+            }
+            val bumpsEnabled = app.prefs.speedBumpsEnabled
+            val savedBumpsCount = if (bumpsEnabled) app.savedBumps.count() else 0
+            val bumpsKey = buildBumpsKey(bumpsEnabled, st.routeId, st.routeSpeedBumps.size, savedBumpsCount)
+            if (bumpsKey != lastRenderedBumpsKey) {
+                lastRenderedBumpsKey = bumpsKey
+                MapRouteRenderer.updateSpeedBumps(
+                    style,
+                    if (bumpsEnabled) {
+                        com.sahl.maps.nav.RouteTrafficSignalEnricher.mergeBumps(
+                            st.routeSpeedBumps,
+                            app.savedBumps.getAll().map { it.point }
+                        )
+                    } else {
+                        emptyList()
+                    }
+                )
+            }
+            val home = app.savedPlaces.home
+            val work = app.savedPlaces.work
+            val parked = app.savedPlaces.parkedCar
+            val savedPinsKey = buildSavedPinsKey(home, work, parked)
+            if (savedPinsKey != lastRenderedSavedPinsKey) {
+                lastRenderedSavedPinsKey = savedPinsKey
+                MapRouteRenderer.updateSavedPins(style, home, work, parked)
+            }
             MapRouteRenderer.updateRoute(
                 style = style,
                 route = st.route,
@@ -1075,6 +1113,13 @@ class CarMapSurfaceRenderer(
                 hintSegmentIndex = st.traversedPointIndex,
                 maneuver = st.currentStep?.maneuver
             )
+            val orderSig = buildOrderSig(activeStyleLoadGen, st.routeId, activeAlts.size, st.mode)
+            if (orderSig != lastOrderedRouteLayerSig) {
+                lastOrderedRouteLayerSig = orderSig
+                MapRouteRenderer.ensureAltRouteLayersOrdered(style)
+                MapRouteRenderer.ensureRouteTrafficLayersOrdered(style)
+                MapRouteRenderer.ensureCameraLayerOnTop(style)
+            }
             val arrivingOrArrived = st.mode == NavMode.ARRIVED ||
                 (isNav && st.remainingDistanceMeters in 1..300)
             updateDestinationPulseState(arrivingOrArrived, style)
@@ -1274,11 +1319,21 @@ class CarMapSurfaceRenderer(
         }
     }
 
+    private fun resetOverlayDirtyKeys() {
+        lastRenderedIncidentsRef = null
+        lastRenderedReportsRef = null
+        lastRenderedSignalsKey = ""
+        lastRenderedBumpsKey = ""
+        lastRenderedSavedPinsKey = ""
+        lastOrderedRouteLayerSig = ""
+    }
+
     private fun releaseSurface() {
         app.prefs.unregisterOnChangeListener(prefsChangeListener)
         carCameraRefreshJob?.cancel()
         carCameraRefreshJob = null
         lastCarStyleKey = ""
+        resetOverlayDirtyKeys()
         destinationPulseAnimator?.cancel()
         destinationPulseAnimator = null
         destinationPulseActive = false
@@ -1490,5 +1545,24 @@ class CarMapSurfaceRenderer(
             lastStyleKey: String,
             styleFullyLoaded: Boolean
         ): Boolean = styleFullyLoaded && nextStyleKey == lastStyleKey
+
+        /** Dirty-tracking key for route traffic signals on Android Auto. */
+        fun buildSignalsKey(showSignals: Boolean, routeId: Long, signalCount: Int): String =
+            if (showSignals) "1:$routeId:$signalCount" else "0"
+
+        /** Dirty-tracking key for merged route + saved speed bumps on Android Auto. */
+        fun buildBumpsKey(enabled: Boolean, routeId: Long, routeBumpCount: Int, savedBumpCount: Int): String =
+            if (enabled) "1:$routeId:$routeBumpCount:$savedBumpCount" else "0"
+
+        /** Dirty-tracking key for home / work / parked-car saved pins on Android Auto. */
+        fun buildSavedPinsKey(
+            home: com.sahl.maps.data.PlaceResult?,
+            work: com.sahl.maps.data.PlaceResult?,
+            parked: com.sahl.maps.data.ParkedCar?
+        ): String = "${home?.point?.lat},${home?.point?.lon}|${work?.point?.lat},${work?.point?.lon}|${parked?.point?.lat},${parked?.point?.lon}"
+
+        /** Dirty-tracking key for style layer z-order scans on Android Auto. */
+        fun buildOrderSig(styleLoadGen: Int, routeId: Long, altCount: Int, mode: NavMode): String =
+            "$styleLoadGen:$routeId:$altCount:${mode.name}"
     }
 }
