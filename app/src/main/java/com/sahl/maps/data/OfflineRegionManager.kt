@@ -48,8 +48,85 @@ object OfflineRegionManager {
     private val _activeDownload = MutableStateFlow<OfflineDownloadProgress?>(null)
     val activeDownload: StateFlow<OfflineDownloadProgress?> = _activeDownload.asStateFlow()
 
+    private val stateLock = Any()
+
     @Volatile
     private var activeHandle: DownloadHandle? = null
+
+    internal fun hasActiveHandle(): Boolean = synchronized(stateLock) { activeHandle != null }
+
+    internal fun isCurrentHandle(handle: DownloadHandle): Boolean =
+        synchronized(stateLock) { activeHandle === handle }
+
+    internal fun registerActiveHandle(
+        regionName: String,
+        deleteOnCancel: Boolean = true
+    ): DownloadHandle {
+        val previous: DownloadHandle?
+        val handle = DownloadHandle(
+            deleteOnCancel = deleteOnCancel,
+            onCancelStateClear = { cancelledHandle ->
+                clearActiveStateIfCurrent(cancelledHandle, clearFlow = true)
+            }
+        )
+        synchronized(stateLock) {
+            previous = activeHandle
+            activeHandle = handle
+            _activeDownload.value = OfflineDownloadProgress(
+                regionName = regionName,
+                completedTiles = 0L,
+                requiredTiles = 0L
+            )
+        }
+        // Cancel any superseded download outside stateLock to avoid re-entrant deadlocks.
+        previous?.cancel()
+        return handle
+    }
+
+    internal fun clearActiveStateIfCurrent(handle: DownloadHandle, clearFlow: Boolean = false) {
+        synchronized(stateLock) {
+            if (activeHandle === handle) {
+                activeHandle = null
+                if (clearFlow) {
+                    _activeDownload.value = null
+                }
+            }
+        }
+    }
+
+    internal fun emitProgressIfCurrent(
+        handle: DownloadHandle,
+        progress: OfflineDownloadProgress
+    ): Boolean {
+        synchronized(stateLock) {
+            if (activeHandle !== handle || handle.isCancelled()) return false
+            _activeDownload.value = progress
+            if (progress.isComplete) {
+                activeHandle = null
+            }
+            return true
+        }
+    }
+
+    internal fun emitErrorIfCurrent(
+        handle: DownloadHandle,
+        regionName: String,
+        errorMessage: String
+    ): Boolean {
+        synchronized(stateLock) {
+            if (activeHandle !== handle || handle.isCancelled()) return false
+            val current = _activeDownload.value
+            activeHandle = null
+            _activeDownload.value = OfflineDownloadProgress(
+                regionName = regionName,
+                completedTiles = current?.completedTiles ?: 0L,
+                requiredTiles = current?.requiredTiles ?: 0L,
+                isComplete = false,
+                errorMessage = errorMessage
+            )
+            return true
+        }
+    }
 
     /**
      * Resolves the offline-compatible vector style URL used for caching and offline map display.
@@ -62,9 +139,12 @@ object OfflineRegionManager {
      * Cancels any currently running offline region download and clears [activeDownload].
      */
     fun cancelActiveDownload(onDone: (() -> Unit)? = null) {
-        val handle = activeHandle
-        activeHandle = null
-        _activeDownload.value = null
+        val handle: DownloadHandle?
+        synchronized(stateLock) {
+            handle = activeHandle
+            activeHandle = null
+            _activeDownload.value = null
+        }
         if (handle != null) {
             handle.cancel(onDone)
         } else {
@@ -84,7 +164,12 @@ object OfflineRegionManager {
      * Handle for an active offline region download allowing safe cancellation at any stage
      * (including before MapLibre finishes creating the region entry).
      */
-    class DownloadHandle(private val deleteOnCancel: Boolean = true) {
+    class DownloadHandle internal constructor(
+        private val deleteOnCancel: Boolean = true,
+        private val onCancelStateClear: ((DownloadHandle) -> Unit)? = null
+    ) {
+        constructor(deleteOnCancel: Boolean = true) : this(deleteOnCancel, null)
+
         private val cancelled = AtomicBoolean(false)
         private val lock = Any()
         private var attachedRegion: OfflineRegion? = null
@@ -112,6 +197,7 @@ object OfflineRegionManager {
                 regionToDelete = attachedRegion
                 attachedRegion = null
             }
+            onCancelStateClear?.invoke(this)
             if (regionToDelete != null) {
                 stopAndDelete(regionToDelete, onDone)
             } else {
@@ -293,13 +379,7 @@ object OfflineRegionManager {
         onProgress: (percent: Int, downloadedBytes: Long) -> Unit,
         onComplete: (Boolean, String) -> Unit
     ): DownloadHandle {
-        val handle = DownloadHandle()
-        activeHandle = handle
-        _activeDownload.value = OfflineDownloadProgress(
-            regionName = name,
-            completedTiles = 0L,
-            requiredTiles = 0L
-        )
+        val handle = registerActiveHandle(regionName = name, deleteOnCancel = true)
         runCatching {
             OfflineManager.getInstance(context).setOfflineMapboxTileCountLimit(OFFLINE_TILE_COUNT_LIMIT)
         }
@@ -326,10 +406,7 @@ object OfflineRegionManager {
             object : OfflineManager.CreateOfflineRegionCallback {
                 override fun onCreate(offlineRegion: OfflineRegion) {
                     if (!handle.attach(offlineRegion)) {
-                        if (activeHandle === handle) {
-                            activeHandle = null
-                            _activeDownload.value = null
-                        }
+                        clearActiveStateIfCurrent(handle, clearFlow = true)
                         onComplete(false, "")
                         return
                     }
@@ -337,17 +414,12 @@ object OfflineRegionManager {
                 }
 
                 override fun onError(error: String) {
-                    if (!handle.isCancelled()) {
-                        if (activeHandle === handle) activeHandle = null
-                        _activeDownload.value = OfflineDownloadProgress(
-                            regionName = name,
-                            completedTiles = 0L,
-                            requiredTiles = 0L,
-                            isComplete = false,
-                            errorMessage = error
-                        )
-                        onComplete(false, error)
+                    if (handle.isCancelled()) {
+                        clearActiveStateIfCurrent(handle, clearFlow = true)
+                        return
                     }
+                    emitErrorIfCurrent(handle, name, error)
+                    onComplete(false, error)
                 }
             }
         )
@@ -387,18 +459,9 @@ object OfflineRegionManager {
         onProgress: (percent: Int, downloadedBytes: Long) -> Unit,
         onComplete: (Boolean, String) -> Unit
     ): DownloadHandle {
-        val handle = DownloadHandle(deleteOnCancel = false)
-        activeHandle = handle
-        _activeDownload.value = OfflineDownloadProgress(
-            regionName = name,
-            completedTiles = 0L,
-            requiredTiles = 0L
-        )
+        val handle = registerActiveHandle(regionName = name, deleteOnCancel = false)
         if (!handle.attach(region)) {
-            if (activeHandle === handle) {
-                activeHandle = null
-                _activeDownload.value = null
-            }
+            clearActiveStateIfCurrent(handle, clearFlow = true)
             onComplete(false, "")
             return handle
         }
@@ -409,17 +472,12 @@ object OfflineRegionManager {
             }
 
             override fun onError(error: String) {
-                if (!handle.isCancelled()) {
-                    if (activeHandle === handle) activeHandle = null
-                    _activeDownload.value = OfflineDownloadProgress(
-                        regionName = name,
-                        completedTiles = 0L,
-                        requiredTiles = 0L,
-                        isComplete = false,
-                        errorMessage = error
-                    )
-                    onComplete(false, error)
+                if (handle.isCancelled()) {
+                    clearActiveStateIfCurrent(handle, clearFlow = true)
+                    return
                 }
+                emitErrorIfCurrent(handle, name, error)
+                onComplete(false, error)
             }
         })
         return handle
@@ -442,17 +500,18 @@ object OfflineRegionManager {
                     ((100.0 * completed) / required)
                         .toInt().coerceIn(0, 100)
                 } else 0
-                if (activeHandle === handle) {
-                    _activeDownload.value = OfflineDownloadProgress(
+                emitProgressIfCurrent(
+                    handle,
+                    OfflineDownloadProgress(
                         regionName = name,
                         completedTiles = completed,
                         requiredTiles = required,
                         isComplete = status.isComplete
                     )
-                }
+                )
                 onProgress(pct, status.completedResourceSize)
                 if (status.isComplete) {
-                    if (activeHandle === handle) activeHandle = null
+                    clearActiveStateIfCurrent(handle, clearFlow = false)
                     offlineRegion.setObserver(null)
                     offlineRegion.setDownloadState(OfflineRegion.STATE_INACTIVE)
                     onComplete(true, name)
@@ -461,14 +520,7 @@ object OfflineRegionManager {
 
             override fun onError(error: OfflineRegionError) {
                 if (handle.isCancelled()) return
-                if (activeHandle === handle) activeHandle = null
-                _activeDownload.value = OfflineDownloadProgress(
-                    regionName = name,
-                    completedTiles = _activeDownload.value?.completedTiles ?: 0L,
-                    requiredTiles = _activeDownload.value?.requiredTiles ?: 0L,
-                    isComplete = false,
-                    errorMessage = error.message
-                )
+                emitErrorIfCurrent(handle, name, error.message)
                 offlineRegion.setObserver(null)
                 offlineRegion.setDownloadState(OfflineRegion.STATE_INACTIVE)
                 onComplete(false, error.message)
@@ -477,14 +529,7 @@ object OfflineRegionManager {
             override fun mapboxTileCountLimitExceeded(limit: Long) {
                 if (handle.isCancelled()) return
                 val msg = "Tile limit exceeded ($limit)"
-                if (activeHandle === handle) activeHandle = null
-                _activeDownload.value = OfflineDownloadProgress(
-                    regionName = name,
-                    completedTiles = _activeDownload.value?.completedTiles ?: 0L,
-                    requiredTiles = _activeDownload.value?.requiredTiles ?: 0L,
-                    isComplete = false,
-                    errorMessage = msg
-                )
+                emitErrorIfCurrent(handle, name, msg)
                 offlineRegion.setObserver(null)
                 offlineRegion.setDownloadState(OfflineRegion.STATE_INACTIVE)
                 onComplete(false, msg)
