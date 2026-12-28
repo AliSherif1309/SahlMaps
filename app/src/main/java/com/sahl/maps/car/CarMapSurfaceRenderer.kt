@@ -4,6 +4,7 @@ import android.app.Presentation
 import android.content.Context
 import android.graphics.PointF
 import android.graphics.Rect
+import android.graphics.drawable.ColorDrawable
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
 import android.view.Gravity
@@ -32,10 +33,12 @@ import com.sahl.maps.ui.HorizonHazePolicy
 import com.sahl.maps.ui.MapRouteRenderer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.maplibre.android.camera.CameraPosition
 import org.maplibre.android.camera.CameraUpdateFactory
 import org.maplibre.android.geometry.LatLng
@@ -86,6 +89,8 @@ class CarMapSurfaceRenderer(
     private var activeStyleChainIndex: Int = 0
     private var activeStyleChainIsDark: Boolean = true
     private var activeStyleLoadGen: Int = 0
+    private var lastCarStyleKey: String = ""
+    private var carCameraRefreshJob: Job? = null
     private var hazeIsDark: Boolean = true
     private var lastThemeCheckElapsedMs: Long = 0L
     private val maneuverZoom = com.sahl.maps.nav.ManeuverZoomPolicy.Controller()
@@ -165,13 +170,7 @@ class CarMapSurfaceRenderer(
             app.cameraStore.camerasRevision.collectLatest { rev ->
                 if (rev <= 0L || !hostVisible) return@collectLatest
                 map?.getStyle { style ->
-                    MapRouteRenderer.updateCameras(style, app.cameraStore.getAllCameras())
-                    MapRouteRenderer.setOverlayVisibility(
-                        style = style,
-                        showIncidents = app.prefs.showTrafficIncidents,
-                        showCameras = app.prefs.showSpeedCameras
-                    )
-                    MapRouteRenderer.ensureCameraLayerOnTop(style)
+                    refreshCarCamerasAsync(style)
                 }
             }
         }
@@ -252,6 +251,11 @@ class CarMapSurfaceRenderer(
                 positionSpeedHudInsideSafeArea(r - l, b - t)
             }
         }
+        val useDark = useDarkEmeraldOnCar()
+        val landColor = resolveSurfaceLandColor(useDark, app.prefs.darkMapContrast)
+        pres.window?.setBackgroundDrawable(ColorDrawable(landColor))
+        container.setBackgroundColor(landColor)
+        mv.setBackgroundColor(landColor)
         pres.setContentView(container)
         pres.show()
         mv.onCreate(null)
@@ -271,7 +275,6 @@ class CarMapSurfaceRenderer(
         trafficBarView = trafficBar
 
         val curState = app.navEngine.state.value
-        val useDark = useDarkEmeraldOnCar()
         hazeIsDark = useDark
         haze.background = HorizonHazePolicy.createDrawable(useDark, isCarSurface = true, darkContrast = app.prefs.darkMapContrast)
         hud?.setDarkTheme(useDark)
@@ -702,7 +705,7 @@ class CarMapSurfaceRenderer(
 
     private var lastEffectiveTraffic: Boolean? = null
 
-    fun refreshStyle() {
+    fun refreshStyle(force: Boolean = false) {
         val mlMap = map ?: return
         val mv = mapView ?: return
         val useDark = useDarkEmeraldOnCar()
@@ -710,6 +713,22 @@ class CarMapSurfaceRenderer(
             else SahlMapStyles.MapTheme.DAYLIGHT_CREAM
         val st = app.navEngine.state.value
         val showTrafficNow = effectiveShowTraffic(st)
+        val styleKey = buildCarStyleKey(
+            useDark = useDark,
+            labelLanguage = app.prefs.labelLanguage.name,
+            showTraffic = st.showTraffic,
+            mapBaseEngine = app.prefs.mapBaseEngine.name,
+            darkContrast = app.prefs.darkMapContrast.name,
+            tomtomApiKeyHash = app.prefs.tomtomApiKey.hashCode()
+        )
+        if (!force && shouldSkipStyleReload(styleKey, lastCarStyleKey, mlMap.style?.isFullyLoaded == true)) {
+            return
+        }
+        lastCarStyleKey = styleKey
+        val landColor = resolveSurfaceLandColor(useDark, app.prefs.darkMapContrast)
+        presentation?.window?.setBackgroundDrawable(ColorDrawable(landColor))
+        rootFrame?.setBackgroundColor(landColor)
+        mv.setBackgroundColor(landColor)
         lastEffectiveTraffic = showTrafficNow
         activeStyleChain = SahlMapStyles.buildStyleFallbackChain(
             theme = theme,
@@ -730,6 +749,24 @@ class CarMapSurfaceRenderer(
         speedHudView?.setDarkTheme(useDark)
         trafficBarView?.setDarkTheme(useDark)
         loadCarStyleCandidate(mlMap, mv, activeStyleLoadGen)
+    }
+
+    private fun refreshCarCamerasAsync(style: Style) {
+        carCameraRefreshJob?.cancel()
+        carCameraRefreshJob = scope.launch {
+            val prepared = withContext(Dispatchers.Default) {
+                val cams = app.cameraStore.getAllCamerasAsync()
+                MapRouteRenderer.prepareCamerasForDisplay(cams)
+            }
+            if (mapView == null || !style.isFullyLoaded || map?.style !== style) return@launch
+            MapRouteRenderer.updateCamerasPrepared(style, prepared)
+            MapRouteRenderer.setOverlayVisibility(
+                style = style,
+                showIncidents = app.prefs.showTrafficIncidents,
+                showCameras = app.prefs.showSpeedCameras
+            )
+            MapRouteRenderer.ensureCameraLayerOnTop(style)
+        }
     }
 
     private fun advanceCarStyleFallback(mv: MapView) {
@@ -782,7 +819,7 @@ class CarMapSurfaceRenderer(
                 )
                 MapRouteRenderer.updateIncidents(style, st.incidents)
                 MapRouteRenderer.updateRoadReports(style, st.roadReports)
-                MapRouteRenderer.updateCameras(style, app.cameraStore.getAllCameras())
+                refreshCarCamerasAsync(style)
                 MapRouteRenderer.updateTrafficSignals(
                     style,
                     if (st.mode == NavMode.NAVIGATING || st.mode == NavMode.PREVIEW) st.routeTrafficSignals else emptyList()
@@ -929,7 +966,7 @@ class CarMapSurfaceRenderer(
                 if (toggledInPlace) {
                     lastEffectiveTraffic = showTrafficNow
                 } else {
-                    refreshStyle()
+                    refreshStyle(force = true)
                 }
             }
         }
@@ -1239,6 +1276,9 @@ class CarMapSurfaceRenderer(
 
     private fun releaseSurface() {
         app.prefs.unregisterOnChangeListener(prefsChangeListener)
+        carCameraRefreshJob?.cancel()
+        carCameraRefreshJob = null
+        lastCarStyleKey = ""
         destinationPulseAnimator?.cancel()
         destinationPulseAnimator = null
         destinationPulseActive = false
@@ -1419,5 +1459,36 @@ class CarMapSurfaceRenderer(
          */
         fun resolveRecenterPoint(st: NavState): com.sahl.maps.data.GeoPoint =
             if (st.mode == NavMode.NAVIGATING) st.displayLocation else st.currentLocation
+
+        /**
+         * Resolves the opaque background land color matching the active car map theme so the
+         * Android Auto VirtualDisplay never flashes white before MapLibre finishes first frame.
+         */
+        fun resolveSurfaceLandColor(
+            useDark: Boolean,
+            darkContrast: MapsPrefs.DarkMapContrast
+        ): Int {
+            val fallback = if (useDark) 0xFF0A1D18.toInt() else 0xFFF2ECE0.toInt()
+            return runCatching {
+                android.graphics.Color.parseColor(SahlMapStyles.paletteFor(useDark, darkContrast).land)
+            }.getOrDefault(fallback)
+        }
+
+        /** Builds a deduplication key for Android Auto MapLibre style reloads. */
+        fun buildCarStyleKey(
+            useDark: Boolean,
+            labelLanguage: String,
+            showTraffic: Boolean,
+            mapBaseEngine: String,
+            darkContrast: String,
+            tomtomApiKeyHash: Int
+        ): String = "$useDark:$labelLanguage:$showTraffic:$mapBaseEngine:$darkContrast:$tomtomApiKeyHash"
+
+        /** Returns true when a style reload can be skipped because the loaded style already matches. */
+        fun shouldSkipStyleReload(
+            nextStyleKey: String,
+            lastStyleKey: String,
+            styleFullyLoaded: Boolean
+        ): Boolean = styleFullyLoaded && nextStyleKey == lastStyleKey
     }
 }
