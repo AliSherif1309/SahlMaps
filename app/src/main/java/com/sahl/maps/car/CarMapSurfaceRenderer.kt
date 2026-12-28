@@ -342,6 +342,11 @@ class CarMapSurfaceRenderer(
     fun setHostVisible(visible: Boolean) {
         if (hostVisible == visible) return
         hostVisible = visible
+        if (!visible) {
+            navFrameLoop.setHostActive(false)
+            speedHudView?.setHostActive(false)
+        }
+        syncDestinationPulseAnimator()
         val mv = mapView ?: return
         if (visible) {
             navFrameLoop.setBaseMinFrameIntervalMs(
@@ -368,8 +373,6 @@ class CarMapSurfaceRenderer(
             positionSpeedHudInsideSafeArea(rootFrame?.width ?: 0, rootFrame?.height ?: 0)
             recenter()
         } else {
-            navFrameLoop.setHostActive(false)
-            speedHudView?.setHostActive(false)
             mv.onPause()
             mv.onStop()
         }
@@ -1276,18 +1279,24 @@ class CarMapSurfaceRenderer(
         }
     }
 
-    private fun updateDestinationPulseState(active: Boolean, style: Style? = null) {
+    internal val isDestinationPulseActive: Boolean
+        get() = destinationPulseActive
+
+    internal val isDestinationPulseRunning: Boolean
+        get() = destinationPulseAnimator?.isRunning == true
+
+    internal fun updateDestinationPulseState(active: Boolean, style: Style? = null) {
         if (active == destinationPulseActive) {
             if (style != null) {
                 MapRouteRenderer.updateDestinationPulse(style, active, destinationPulsePhase)
             }
+            syncDestinationPulseAnimator()
             return
         }
         destinationPulseActive = active
         if (!active) {
-            destinationPulseAnimator?.cancel()
-            destinationPulseAnimator = null
             destinationPulsePhase = 0f
+            syncDestinationPulseAnimator()
             val targetStyle = style
             if (targetStyle != null) {
                 MapRouteRenderer.updateDestinationPulse(targetStyle, active = false, phase01 = 0f)
@@ -1298,6 +1307,19 @@ class CarMapSurfaceRenderer(
             }
             return
         }
+        if (style != null) {
+            MapRouteRenderer.updateDestinationPulse(style, active = true, phase01 = destinationPulsePhase)
+        }
+        syncDestinationPulseAnimator()
+    }
+
+    private fun syncDestinationPulseAnimator() {
+        if (!shouldRunDestinationPulse(destinationPulseActive, hostVisible)) {
+            destinationPulseAnimator?.cancel()
+            destinationPulseAnimator = null
+            return
+        }
+        if (destinationPulseAnimator?.isRunning == true) return
         destinationPulseAnimator?.cancel()
         destinationPulseAnimator = android.animation.ValueAnimator.ofFloat(0f, 1f).apply {
             duration = 1_400L
@@ -1370,6 +1392,11 @@ class CarMapSurfaceRenderer(
         const val HUD_EDGE_MARGIN_DP = 8f
         const val THEME_RECHECK_INTERVAL_MS = 60_000L
         const val MIN_CAMERA_CENTER_BOTTOM_FRACTION = 0.28
+
+        internal fun shouldRunDestinationPulse(
+            active: Boolean,
+            hostVisible: Boolean
+        ): Boolean = active && hostVisible
 
         internal data class CarPaddingPlan(
             val left: Int,
