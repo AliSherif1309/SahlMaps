@@ -1,5 +1,6 @@
 package com.sahl.maps.data
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -70,7 +71,7 @@ class GoogleRoutesClient(
         runCatching {
             val response = httpPost(COMPUTE_ROUTES_URL, body, apiKey)
             parseRoutesResponse(response, destination, maxAlternatives)
-        }
+        }.onFailure { if (it is CancellationException) throw it }
     }
 
     private suspend fun httpPost(

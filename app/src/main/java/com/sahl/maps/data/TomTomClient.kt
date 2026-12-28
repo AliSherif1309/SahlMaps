@@ -1,6 +1,7 @@
 package com.sahl.maps.data
 
 import com.sahl.maps.nav.GeoMath
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -153,6 +154,7 @@ class TomTomClient {
         )
         val isAr = language.startsWith("ar", ignoreCase = true)
         runCatching { parseRoutesResponse(httpGet(url), destination, isArabic = isAr) }
+            .onFailure { if (it is CancellationException) throw it }
     }
 
     suspend fun fetchTrafficIncidents(

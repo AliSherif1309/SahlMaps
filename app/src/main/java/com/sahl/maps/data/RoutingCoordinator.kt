@@ -1,5 +1,9 @@
 package com.sahl.maps.data
 
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+
 /**
  * Coordinates routing between the user's selected routing engine (TomTom Routing default
  * or Google Routes API v2) with automatic safe fallback to TomTom so navigation never
@@ -116,6 +120,7 @@ object RoutingCoordinator {
                 )
             }
             val googleRes = googleCall()
+            googleRes.exceptionOrNull()?.let { if (it is CancellationException) throw it }
             if (googleRes.isSuccess) {
                 googleCooldownUntilMs = 0L
                 return RouteOutcome(
@@ -140,7 +145,9 @@ object RoutingCoordinator {
                 else -> FallbackReason.GOOGLE_UNAVAILABLE
             }
             if (tomtomApiKey.isNotBlank()) {
+                currentCoroutineContext().ensureActive()
                 val fallback = tomtomCall()
+                fallback.exceptionOrNull()?.let { if (it is CancellationException) throw it }
                 return RouteOutcome(
                     result = fallback,
                     usedEngine = MapsPrefs.RoutingEngine.TOMTOM_ROUTING,
@@ -158,7 +165,9 @@ object RoutingCoordinator {
             )
         }
         if (nowMs < tomtomCooldownUntilMs && googleApiKey.isNotBlank() && nowMs >= googleCooldownUntilMs) {
+            currentCoroutineContext().ensureActive()
             val gFallback = googleCall()
+            gFallback.exceptionOrNull()?.let { if (it is CancellationException) throw it }
             if (gFallback.isSuccess) {
                 return RouteOutcome(
                     result = gFallback,
@@ -168,6 +177,7 @@ object RoutingCoordinator {
             }
         }
         val tomtomRes = tomtomCall()
+        tomtomRes.exceptionOrNull()?.let { if (it is CancellationException) throw it }
         if (tomtomRes.isFailure) {
             val err = tomtomRes.exceptionOrNull()
             val msg = err?.message.orEmpty()
@@ -177,7 +187,9 @@ object RoutingCoordinator {
                 tomtomCooldownUntilMs = nowMs + PROVIDER_COOLDOWN_MS
             }
             if (googleApiKey.isNotBlank() && nowMs >= googleCooldownUntilMs) {
+                currentCoroutineContext().ensureActive()
                 val gFallback = googleCall()
+                gFallback.exceptionOrNull()?.let { if (it is CancellationException) throw it }
                 if (gFallback.isSuccess) {
                     return RouteOutcome(
                         result = gFallback,
