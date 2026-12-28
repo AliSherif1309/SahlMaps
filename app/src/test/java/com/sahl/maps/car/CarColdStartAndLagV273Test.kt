@@ -9,6 +9,8 @@ import com.sahl.maps.data.NavMode
 import com.sahl.maps.data.ParkedCar
 import com.sahl.maps.data.PlaceResult
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
