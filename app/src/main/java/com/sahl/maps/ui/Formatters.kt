@@ -139,6 +139,15 @@ object Formatters {
         }
     }
 
+    fun hazardIconRes(kind: com.sahl.maps.data.HazardKind): Int = when (kind) {
+        com.sahl.maps.data.HazardKind.ACCIDENT -> R.drawable.ic_warning
+        com.sahl.maps.data.HazardKind.TRAFFIC_JAM -> R.drawable.ic_traffic
+        com.sahl.maps.data.HazardKind.POLICE -> R.drawable.ic_police
+        com.sahl.maps.data.HazardKind.SPEED_CAMERA -> R.drawable.ic_speed_camera
+        com.sahl.maps.data.HazardKind.HAZARD -> R.drawable.ic_report
+        com.sahl.maps.data.HazardKind.ROADWORK -> R.drawable.ic_roadwork
+    }
+
     fun maneuverIconRes(kind: ManeuverKind?): Int = when (kind) {
         ManeuverKind.TURN_LEFT, ManeuverKind.SHARP_LEFT -> R.drawable.ic_maneuver_left
         ManeuverKind.TURN_RIGHT, ManeuverKind.SHARP_RIGHT -> R.drawable.ic_maneuver_right
