@@ -172,6 +172,9 @@ class SahlCarSession(private val isCluster: Boolean = false) : Session() {
     }
 
     private fun submitBackupLocation(app: SahlMapsApp, location: Location) {
+        // Android Auto's hardware stream is a fallback source, not a trusted source:
+        // reject malformed, stale, or future-dated fixes before they reach NavigationEngine.
+        if (!isUsableBackupCarLocation(location, android.os.SystemClock.elapsedRealtimeNanos())) return
         val hasBearing = location.hasBearing() && location.bearing.isFinite()
         val bearing = if (hasBearing) location.bearing else Float.NaN
         val speedMps = if (location.hasSpeed() && location.speed.isFinite()) location.speed else -1f
@@ -305,8 +308,11 @@ class SahlCarSession(private val isCluster: Boolean = false) : Session() {
         val freshest = candidates.mapNotNull { provider ->
             runCatching { lm.getLastKnownLocation(provider) }.getOrNull()
         }.filter { loc ->
-            val ageNanos = nowElapsedNanos - loc.elapsedRealtimeNanos
-            ageNanos in 0L..maxAgeNanos
+            isUsableBackupCarLocation(
+                location = loc,
+                nowElapsedNanos = nowElapsedNanos,
+                maxAgeMs = BACKUP_GPS_MAX_SEED_AGE_MS
+            ) && (nowElapsedNanos - loc.elapsedRealtimeNanos) <= maxAgeNanos
         }.maxByOrNull { it.elapsedRealtimeNanos } ?: return
 
         val hasBearing = freshest.hasBearing() && freshest.bearing.isFinite()
@@ -506,6 +512,30 @@ class SahlCarSession(private val isCluster: Boolean = false) : Session() {
             0 -> BACKUP_GPS_FAST_RETRY_1_MS
             1 -> BACKUP_GPS_FAST_RETRY_2_MS
             else -> BACKUP_GPS_WATCHDOG_INTERVAL_MS
+        }
+
+        /**
+         * Validates an Android Auto backup fix before it is submitted to the navigation engine.
+         *
+         * Location timestamps use elapsed-realtime, not wall-clock time. A zero timestamp is
+         * tolerated for platform implementations that omit it; non-zero timestamps must not be
+         * from the future or older than [maxAgeMs]. Coordinates and supplied accuracy must be valid.
+         */
+        internal fun isUsableBackupCarLocation(
+            location: Location?,
+            nowElapsedNanos: Long,
+            maxAgeMs: Long = BACKUP_GPS_STALE_FIX_MS * 2
+        ): Boolean {
+            location ?: return false
+            if (!location.latitude.isFinite() || !location.longitude.isFinite()) return false
+            if (location.latitude !in -90.0..90.0 || location.longitude !in -180.0..180.0) return false
+            if (location.hasAccuracy() && (!location.accuracy.isFinite() || location.accuracy < 0f)) return false
+            val fixElapsedNanos = location.elapsedRealtimeNanos
+            if (fixElapsedNanos > 0L) {
+                val ageNanos = nowElapsedNanos - fixElapsedNanos
+                if (ageNanos < 0L || ageNanos > maxAgeMs.coerceAtLeast(0L) * 1_000_000L) return false
+            }
+            return true
         }
 
         /**

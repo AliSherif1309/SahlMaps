@@ -54,6 +54,51 @@ class CarColdStartAndLagV273Test {
     }
 
     @Test
+    fun isUsableBackupCarLocation_rejectsInvalidCoordinates() {
+        val now = 50_000_000_000L
+        assertFalse(SahlCarSession.isUsableBackupCarLocation(null, now))
+        assertFalse(SahlCarSession.isUsableBackupCarLocation(
+            Location("car_gps").apply { latitude = Double.NaN; longitude = 51.5 }, now
+        ))
+        assertFalse(SahlCarSession.isUsableBackupCarLocation(
+            Location("car_gps").apply { latitude = 91.0; longitude = 51.5 }, now
+        ))
+        assertFalse(SahlCarSession.isUsableBackupCarLocation(
+            Location("car_gps").apply { latitude = 25.2; longitude = 181.0 }, now
+        ))
+    }
+
+    @Test
+    fun isUsableBackupCarLocation_rejectsStaleFutureAndInvalidAccuracy() {
+        val now = 50_000_000_000L
+        val fresh = Location("car_gps").apply {
+            latitude = 25.2854
+            longitude = 51.5310
+            elapsedRealtimeNanos = now - 2_000_000_000L
+            accuracy = 5f
+        }
+        assertTrue(SahlCarSession.isUsableBackupCarLocation(fresh, now))
+        assertFalse(SahlCarSession.isUsableBackupCarLocation(
+            Location(fresh).apply { elapsedRealtimeNanos = now - 20_000_000_000L }, now
+        ))
+        assertFalse(SahlCarSession.isUsableBackupCarLocation(
+            Location(fresh).apply { elapsedRealtimeNanos = now + 1_000_000L }, now
+        ))
+        assertFalse(SahlCarSession.isUsableBackupCarLocation(
+            Location(fresh).apply { accuracy = -1f }, now
+        ))
+    }
+
+    @Test
+    fun isUsableBackupCarLocation_allowsMissingTimestampAndMissingAccuracy() {
+        val loc = Location("car_gps").apply {
+            latitude = 25.2854
+            longitude = 51.5310
+        }
+        assertTrue(SahlCarSession.isUsableBackupCarLocation(loc, 50_000_000_000L))
+    }
+
+    @Test
     fun nextBackupGpsRetryDelayMs_retriesFastThenSettles() {
         assertEquals(1_500L, SahlCarSession.nextBackupGpsRetryDelayMs(0))
         assertEquals(4_000L, SahlCarSession.nextBackupGpsRetryDelayMs(1))
