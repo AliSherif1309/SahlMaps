@@ -28,6 +28,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 class SahlCarSession(private val isCluster: Boolean = false) : Session() {
@@ -75,7 +76,12 @@ class SahlCarSession(private val isCluster: Boolean = false) : Session() {
                         maybeRegisterBackupCarGps(app)
                         scope.launch {
                             app.navEngine.state.collectLatest { st ->
-                                if (st.hasLocationFix && com.sahl.maps.nav.NavigationService.serviceRunning) {
+                                if (!shouldKeepBackupCarGpsActive(
+                                        serviceRunning = com.sahl.maps.nav.NavigationService.serviceRunning,
+                                        hasLocationFix = st.hasLocationFix,
+                                        msSinceLastFix = app.navEngine.msSinceLastFix()
+                                    )
+                                ) {
                                     unregisterBackupCarGps()
                                 }
                                 syncNavigationManager(st)
@@ -166,35 +172,113 @@ class SahlCarSession(private val isCluster: Boolean = false) : Session() {
                     hasBearing = hasBearing,
                     fixElapsedNanos = location.elapsedRealtimeNanos
                 )
-                if (com.sahl.maps.nav.NavigationService.serviceRunning) {
+                if (!shouldKeepBackupCarGpsActive(
+                        serviceRunning = com.sahl.maps.nav.NavigationService.serviceRunning,
+                        hasLocationFix = app.navEngine.state.value.hasLocationFix,
+                        msSinceLastFix = app.navEngine.msSinceLastFix()
+                    )
+                ) {
                     unregisterBackupCarGps()
                 }
             }
         }
         backupLocationManager = lm
         backupLocationListener = listener
+
+        // 1. Immediately seed the freshest valid last-known fix so the car snaps right away on cold start.
+        if (!app.navEngine.state.value.hasLocationFix) {
+            seedFreshestLastKnownLocation(lm, app)
+        }
+
+        // 2. Register BOTH GPS_PROVIDER and FUSED_PROVIDER (API 31+) because FUSED_PROVIDER alone
+        //    can stall on MagicOS / background Android Auto cold starts.
+        val gpsEnabled = runCatching { lm.isProviderEnabled(LocationManager.GPS_PROVIDER) }.getOrDefault(false)
         val fusedEnabled = android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S &&
             runCatching { lm.isProviderEnabled(LocationManager.FUSED_PROVIDER) }.getOrDefault(false)
-        val primaryProvider = if (fusedEnabled && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
-            LocationManager.FUSED_PROVIDER
-        } else {
-            LocationManager.GPS_PROVIDER
+        if (gpsEnabled) {
+            requestBackupProvider(lm, LocationManager.GPS_PROVIDER, listener)
         }
+        if (fusedEnabled && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+            requestBackupProvider(lm, LocationManager.FUSED_PROVIDER, listener)
+        }
+        if (!gpsEnabled && !fusedEnabled) {
+            val networkEnabled = runCatching { lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER) }.getOrDefault(false)
+            if (networkEnabled) {
+                requestBackupProvider(lm, LocationManager.NETWORK_PROVIDER, listener)
+            }
+        }
+
+        // 3. Watchdog: keep backup GPS alive until NavigationService is running with a fresh fix,
+        //    silently retry starting NavigationService, and re-register GPS_PROVIDER if stalled.
+        backupGpsTimeoutJob?.cancel()
+        backupGpsTimeoutJob = scope.launch {
+            while (isActive && backupLocationListener != null) {
+                delay(BACKUP_GPS_WATCHDOG_INTERVAL_MS)
+                val serviceRunning = com.sahl.maps.nav.NavigationService.serviceRunning
+                val hasFix = app.navEngine.state.value.hasLocationFix
+                val staleMs = app.navEngine.msSinceLastFix()
+                if (!shouldKeepBackupCarGpsActive(serviceRunning, hasFix, staleMs)) {
+                    unregisterBackupCarGps()
+                    break
+                }
+                if (!serviceRunning) {
+                    runCatching {
+                        com.sahl.maps.nav.NavigationService.onCarSessionConnected(carContext)
+                    }
+                }
+                if (staleMs > BACKUP_GPS_STALE_FIX_MS) {
+                    val activeListener = backupLocationListener ?: break
+                    val canUseGps = runCatching { lm.isProviderEnabled(LocationManager.GPS_PROVIDER) }.getOrDefault(false)
+                    if (canUseGps) {
+                        requestBackupProvider(lm, LocationManager.GPS_PROVIDER, activeListener)
+                    }
+                }
+            }
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun seedFreshestLastKnownLocation(lm: LocationManager, app: SahlMapsApp) {
+        val candidates = buildList {
+            add(LocationManager.GPS_PROVIDER)
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+                add(LocationManager.FUSED_PROVIDER)
+            }
+            add(LocationManager.NETWORK_PROVIDER)
+        }
+        val nowElapsedNanos = android.os.SystemClock.elapsedRealtimeNanos()
+        val maxAgeNanos = BACKUP_GPS_MAX_SEED_AGE_MS * 1_000_000L
+        val freshest = candidates.mapNotNull { provider ->
+            runCatching { lm.getLastKnownLocation(provider) }.getOrNull()
+        }.filter { loc ->
+            val ageNanos = nowElapsedNanos - loc.elapsedRealtimeNanos
+            ageNanos in 0L..maxAgeNanos
+        }.maxByOrNull { it.elapsedRealtimeNanos } ?: return
+
+        val hasBearing = freshest.hasBearing() && freshest.bearing.isFinite()
+        val bearing = if (hasBearing) freshest.bearing else Float.NaN
+        val speedMps = if (freshest.hasSpeed() && freshest.speed.isFinite()) freshest.speed else -1f
+        val accuracy = if (freshest.hasAccuracy() && freshest.accuracy.isFinite()) freshest.accuracy else 60f
+        app.navEngine.submitLocationUpdate(
+            point = GeoPoint(freshest.latitude, freshest.longitude),
+            bearingDeg = bearing,
+            speedMps = speedMps,
+            accuracyMeters = accuracy,
+            hasBearing = hasBearing,
+            fixElapsedNanos = freshest.elapsedRealtimeNanos
+        )
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun requestBackupProvider(lm: LocationManager, provider: String, listener: LocationListener) {
         runCatching {
             lm.requestLocationUpdates(
-                primaryProvider,
+                provider,
                 1000L,
                 0f,
                 listener,
                 Looper.getMainLooper()
             )
-        }
-        backupGpsTimeoutJob?.cancel()
-        backupGpsTimeoutJob = scope.launch {
-            delay(BACKUP_GPS_MAX_DURATION_MS)
-            if (com.sahl.maps.nav.NavigationService.serviceRunning) {
-                unregisterBackupCarGps()
-            }
         }
     }
 
@@ -350,14 +434,15 @@ class SahlCarSession(private val isCluster: Boolean = false) : Session() {
 
     companion object {
         internal const val BACKUP_GPS_STALE_FIX_MS = 8_000L
+        internal const val BACKUP_GPS_WATCHDOG_INTERVAL_MS = 8_000L
+        internal const val BACKUP_GPS_MAX_SEED_AGE_MS = 10 * 60_000L
         internal const val BACKUP_GPS_MAX_DURATION_MS = 15_000L
 
         /**
-         * Backup AA GPS listener is strictly a short bootstrap fallback when [NavigationService]
-         * is not running yet or has not delivered a recent fix. Once [NavigationService] is running
-         * with a fresh fix, avoid holding duplicate 1Hz GPS+FUSED listeners.
+         * Returns `true` while the Android Auto backup GPS listener should remain active:
+         * whenever [NavigationService] is not running, no fix exists yet, or the last fix is stale.
          */
-        internal fun shouldUseBackupCarGps(
+        internal fun shouldKeepBackupCarGpsActive(
             serviceRunning: Boolean,
             hasLocationFix: Boolean,
             msSinceLastFix: Long
@@ -366,5 +451,16 @@ class SahlCarSession(private val isCluster: Boolean = false) : Session() {
             if (!hasLocationFix) return true
             return msSinceLastFix > BACKUP_GPS_STALE_FIX_MS
         }
+
+        /**
+         * Backup AA GPS listener is strictly a fallback when [NavigationService] is not running
+         * yet or has not delivered a recent fix. Once [NavigationService] is running with a fresh
+         * fix, avoid holding duplicate 1Hz GPS+FUSED listeners.
+         */
+        internal fun shouldUseBackupCarGps(
+            serviceRunning: Boolean,
+            hasLocationFix: Boolean,
+            msSinceLastFix: Long
+        ): Boolean = shouldKeepBackupCarGpsActive(serviceRunning, hasLocationFix, msSinceLastFix)
     }
 }
