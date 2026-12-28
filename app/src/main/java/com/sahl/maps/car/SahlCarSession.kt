@@ -7,7 +7,9 @@ import android.content.res.Configuration
 import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
+import android.os.Handler
 import android.os.Looper
+import androidx.car.app.CarContext
 import androidx.car.app.Screen
 import androidx.car.app.Session
 import androidx.car.app.hardware.CarHardwareManager
@@ -40,11 +42,16 @@ import kotlinx.coroutines.launch
 class SahlCarSession(private val isCluster: Boolean = false) : Session() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val mainHandler = Handler(Looper.getMainLooper())
     private var mapRenderer: CarMapSurfaceRenderer? = null
     private var navManager: NavigationManager? = null
     private var isCarNavStarted = false
     private var observerRegistered = false
     private var lastTripKey: CarTemplateDeduplicator.Key? = null
+    private var lastTripUpdateElapsedMs: Long = 0L
+    private var pendingTripState: NavState? = null
+    private var pendingTripKey: CarTemplateDeduplicator.Key? = null
+    private var deferredTripUpdateRunnable: Runnable? = null
     private var lastObservedNavMode: NavMode = NavMode.EXPLORE
     private var backupLocationManager: LocationManager? = null
     private var backupLocationListener: LocationListener? = null
@@ -126,6 +133,7 @@ class SahlCarSession(private val isCluster: Boolean = false) : Session() {
                 }
 
                 override fun onDestroy(owner: LifecycleOwner) {
+                    cancelDeferredTripUpdate()
                     if (isCarNavStarted) {
                         runCatching { navManager?.navigationEnded() }
                         isCarNavStarted = false
@@ -379,38 +387,105 @@ class SahlCarSession(private val isCluster: Boolean = false) : Session() {
         }
     }
 
-    private var lastTripUpdateElapsedMs: Long = 0L
+    internal interface TripDispatcher {
+        fun navigationStarted()
+        fun updateTrip(trip: Trip)
+        fun navigationEnded()
+    }
 
-    private fun syncNavigationManager(st: NavState) {
-        if (isCluster) return
-        val nm = navManager ?: return
-        if (st.mode == NavMode.NAVIGATING) {
-            if (!isCarNavStarted) {
+    internal var tripClockMs: () -> Long = { android.os.SystemClock.elapsedRealtime() }
+    internal var tripDispatcherForTest: TripDispatcher? = null
+
+    private fun activeTripDispatcher(): TripDispatcher? {
+        tripDispatcherForTest?.let { return it }
+        val nm = navManager ?: return null
+        return object : TripDispatcher {
+            override fun navigationStarted() {
                 runCatching { nm.navigationStarted() }
                     .onFailure { android.util.Log.w("SahlCarSession", "navigationStarted failed", it) }
+            }
+
+            override fun updateTrip(trip: Trip) {
+                runCatching { nm.updateTrip(trip) }
+                    .onFailure { android.util.Log.w("SahlCarSession", "updateTrip failed", it) }
+            }
+
+            override fun navigationEnded() {
+                runCatching { nm.navigationEnded() }
+                    .onFailure { android.util.Log.w("SahlCarSession", "navigationEnded failed", it) }
+            }
+        }
+    }
+
+    private fun cancelDeferredTripUpdate() {
+        deferredTripUpdateRunnable?.let { mainHandler.removeCallbacks(it) }
+        deferredTripUpdateRunnable = null
+        pendingTripState = null
+        pendingTripKey = null
+    }
+
+    internal fun attachCarContextForTest(ctx: CarContext) {
+        val field = Session::class.java.getDeclaredField("mCarContext")
+        field.isAccessible = true
+        field.set(this, ctx)
+    }
+
+    internal fun syncNavigationManager(st: NavState) {
+        if (isCluster) return
+        val dispatcher = activeTripDispatcher() ?: return
+        if (st.mode == NavMode.NAVIGATING) {
+            if (!isCarNavStarted) {
+                dispatcher.navigationStarted()
                 isCarNavStarted = true
                 lastTripKey = null
                 lastTripUpdateElapsedMs = 0L
+                cancelDeferredTripUpdate()
             }
             if (st.route != null) {
                 val key = CarTemplateDeduplicator.keyFor(st)
-                val nowElapsed = android.os.SystemClock.elapsedRealtime()
-                val isStepOrRerouteChange = lastTripKey == null ||
-                    key.stepIndex != lastTripKey?.stepIndex ||
-                    key.isRerouting != lastTripKey?.isRerouting
-                if (key != lastTripKey && (isStepOrRerouteChange || nowElapsed - lastTripUpdateElapsedMs >= 1_000L)) {
+                if (key == lastTripKey) {
+                    cancelDeferredTripUpdate()
+                    return
+                }
+                val nowElapsed = tripClockMs()
+                val elapsed = nowElapsed - lastTripUpdateElapsedMs
+                if (shouldDispatchTripImmediately(lastTripKey, key) || elapsed >= TRIP_UPDATE_THROTTLE_MS) {
+                    cancelDeferredTripUpdate()
                     lastTripKey = key
                     lastTripUpdateElapsedMs = nowElapsed
-                    runCatching { nm.updateTrip(buildCarTrip(st)) }
-                        .onFailure { android.util.Log.w("SahlCarSession", "updateTrip failed", it) }
+                    dispatcher.updateTrip(buildCarTrip(st))
+                } else {
+                    pendingTripState = st
+                    pendingTripKey = key
+                    if (deferredTripUpdateRunnable == null) {
+                        val delayMs = (TRIP_UPDATE_THROTTLE_MS - elapsed).coerceIn(50L, TRIP_UPDATE_THROTTLE_MS)
+                        val r = Runnable {
+                            deferredTripUpdateRunnable = null
+                            val pState = pendingTripState
+                            val pKey = pendingTripKey
+                            pendingTripState = null
+                            pendingTripKey = null
+                            if (pState != null && pKey != null && isCarNavStarted && pState.mode == NavMode.NAVIGATING && pState.route != null) {
+                                lastTripKey = pKey
+                                lastTripUpdateElapsedMs = tripClockMs()
+                                activeTripDispatcher()?.updateTrip(buildCarTrip(pState))
+                            }
+                        }
+                        deferredTripUpdateRunnable = r
+                        mainHandler.postDelayed(r, delayMs)
+                    }
                 }
+            } else {
+                cancelDeferredTripUpdate()
             }
-        } else if (isCarNavStarted) {
-            runCatching { nm.navigationEnded() }
-                .onFailure { android.util.Log.w("SahlCarSession", "navigationEnded failed", it) }
-            isCarNavStarted = false
-            lastTripKey = null
-            lastTripUpdateElapsedMs = 0L
+        } else {
+            cancelDeferredTripUpdate()
+            if (isCarNavStarted) {
+                dispatcher.navigationEnded()
+                isCarNavStarted = false
+                lastTripKey = null
+                lastTripUpdateElapsedMs = 0L
+            }
         }
     }
 
@@ -500,12 +575,26 @@ class SahlCarSession(private val isCluster: Boolean = false) : Session() {
     }
 
     companion object {
+        internal const val TRIP_UPDATE_THROTTLE_MS = 1_000L
         internal const val BACKUP_GPS_STALE_FIX_MS = 8_000L
         internal const val BACKUP_GPS_WATCHDOG_INTERVAL_MS = 8_000L
         internal const val BACKUP_GPS_FAST_RETRY_1_MS = 1_500L
         internal const val BACKUP_GPS_FAST_RETRY_2_MS = 4_000L
         internal const val BACKUP_GPS_MAX_SEED_AGE_MS = 10 * 60_000L
         internal const val BACKUP_GPS_MAX_DURATION_MS = 15_000L
+
+        /**
+         * Returns `true` when a trip update must be dispatched to Android Auto's
+         * [NavigationManager] immediately without waiting for the 1 s throttle window
+         * (first update, route replacement, step transition, or rerouting state flip).
+         */
+        internal fun shouldDispatchTripImmediately(
+            prevKey: CarTemplateDeduplicator.Key?,
+            nextKey: CarTemplateDeduplicator.Key
+        ): Boolean = prevKey == null ||
+            nextKey.routeId != prevKey.routeId ||
+            nextKey.stepIndex != prevKey.stepIndex ||
+            nextKey.isRerouting != prevKey.isRerouting
 
         /** Fast retry backoff for cold-start [NavigationService] elevation: 1.5s, 4s, then 8s. */
         internal fun nextBackupGpsRetryDelayMs(attempt: Int): Long = when (attempt) {
