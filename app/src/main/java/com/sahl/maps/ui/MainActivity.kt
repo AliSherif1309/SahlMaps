@@ -130,14 +130,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
         FederatedSearchEngine.create(this, TomTomClient(), app.savedPlaces)
     }
 
-    private var lastAppliedTheme: SahlMapStyles.MapTheme? = null
-    private var lastAppliedThemeMode: MapsPrefs.MapThemeMode? = null
-    private var lastAppliedDarkContrast: MapsPrefs.DarkMapContrast? = null
-    private var lastAppliedResolvedDark: Boolean? = null
-    private var lastAppliedLabelLang: MapsPrefs.LabelLanguage? = null
-    private var lastAppliedTraffic: Boolean? = null
-    private var lastAppliedKey: String? = null
-    private var lastAppliedMapBaseEngine: MapsPrefs.MapBaseEngine? = null
+    private val mapStyleApplyPolicy = MapStyleApplyPolicy()
     private var lastAppliedAvatarStyle: NavAvatarStyle? = null
     private var lastAppliedAvatarColor: NavAvatarColor? = null
     private var lastResumedPuckKey: String = ""
@@ -183,7 +176,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
             MapsPrefs.KEY_DARK_MAP_CONTRAST -> runOnUiThread {
                 if (!isFinishing && !isDestroyed) {
                     val contrast = app.prefs.darkMapContrast
-                    lastAppliedDarkContrast = contrast
+                    mapStyleApplyPolicy.updateDarkContrast(contrast.name)
                     val resolvedDark = SahlMapStyles.resolveIsDarkSolar(
                         app.prefs.mapThemeMode,
                         isSystemDarkMode(),
@@ -6156,19 +6149,18 @@ class MainActivity : AppCompatActivity(), LocationListener {
         val key = app.prefs.tomtomApiKey
         val mapBaseEngine = app.prefs.mapBaseEngine
         val darkContrast = app.prefs.darkMapContrast
-        if (!force && themeMode == lastAppliedThemeMode && theme == lastAppliedTheme &&
-            resolvedDark == lastAppliedResolvedDark && labelLang == lastAppliedLabelLang &&
-            showTraffic == lastAppliedTraffic && key == lastAppliedKey &&
-            mapBaseEngine == lastAppliedMapBaseEngine && darkContrast == lastAppliedDarkContrast
-        ) return
-        lastAppliedThemeMode = themeMode
-        lastAppliedTheme = theme
-        lastAppliedResolvedDark = resolvedDark
-        lastAppliedLabelLang = labelLang
-        lastAppliedTraffic = showTraffic
-        lastAppliedKey = key
-        lastAppliedMapBaseEngine = mapBaseEngine
-        lastAppliedDarkContrast = darkContrast
+        val applyKey = MapStyleApplyKey(
+            themeMode = themeMode.name,
+            theme = theme.name,
+            resolvedDark = resolvedDark,
+            labelLanguage = labelLang.name,
+            showTraffic = showTraffic,
+            tomtomApiKey = key,
+            mapBaseEngine = mapBaseEngine.name,
+            darkContrast = darkContrast.name
+        )
+        if (!mapStyleApplyPolicy.shouldApply(applyKey, force)) return
+        mapStyleApplyPolicy.markApplied(applyKey)
 
         applyUiPalette(resolvedDark)
 
