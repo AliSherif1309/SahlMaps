@@ -41,6 +41,27 @@ object GpsFilter {
         if (!hasRecentGps && accuracyMeters > maxAllowed) return false
         return true
     }
+
+    /**
+     * True only when a callback is both monotonic-time fresh and passes the same quality
+     * filter used before submitting it to navigation. The service watchdog uses this so
+     * repeated stale or unusable callbacks cannot masquerade as a healthy GPS stream.
+     */
+    fun shouldAcceptServiceFix(
+        fixElapsedNanos: Long,
+        nowElapsedNanos: Long,
+        isGpsProvider: Boolean,
+        accuracyMeters: Float,
+        timestampMs: Long,
+        lastGpsFixMs: Long,
+        hasPriorFix: Boolean = true
+    ): Boolean {
+        if (fixElapsedNanos > 0L) {
+            val ageNanos = nowElapsedNanos - fixElapsedNanos
+            if (ageNanos !in 0L..15_000_000_000L) return false
+        }
+        return shouldAccept(isGpsProvider, accuracyMeters, timestampMs, lastGpsFixMs, hasPriorFix)
+    }
 }
 
 /**

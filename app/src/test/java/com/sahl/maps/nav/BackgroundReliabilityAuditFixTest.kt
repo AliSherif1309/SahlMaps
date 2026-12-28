@@ -246,4 +246,53 @@ class BackgroundReliabilityAuditFixTest {
         // Passing cam_1 clears lastShownSig; encountering it later can trigger again
         assertTrue(CarNavigationScreen.shouldShowCameraAlert("cam_1", lastShownSig = null))
     }
+    @Test
+    fun gpsWatchdogHeartbeat_requiresFreshQualityAcceptedFix() {
+        val nowElapsedNanos = 100_000_000_000L
+        val nowMs = 100_000L
+
+        assertTrue(
+            GpsFilter.shouldAcceptServiceFix(
+                fixElapsedNanos = nowElapsedNanos - 1_000_000_000L,
+                nowElapsedNanos = nowElapsedNanos,
+                isGpsProvider = true,
+                accuracyMeters = 8f,
+                timestampMs = nowMs,
+                lastGpsFixMs = 0L
+            )
+        )
+        assertFalse(
+            GpsFilter.shouldAcceptServiceFix(
+                fixElapsedNanos = nowElapsedNanos - 15_000_000_001L,
+                nowElapsedNanos = nowElapsedNanos,
+                isGpsProvider = true,
+                accuracyMeters = 8f,
+                timestampMs = nowMs,
+                lastGpsFixMs = 0L
+            )
+        )
+        assertFalse(
+            GpsFilter.shouldAcceptServiceFix(
+                fixElapsedNanos = nowElapsedNanos + 1L,
+                nowElapsedNanos = nowElapsedNanos,
+                isGpsProvider = true,
+                accuracyMeters = 8f,
+                timestampMs = nowMs,
+                lastGpsFixMs = 0L
+            )
+        )
+        // A fresh timestamp with rejected accuracy must not refresh the watchdog either.
+        assertFalse(
+            GpsFilter.shouldAcceptServiceFix(
+                fixElapsedNanos = nowElapsedNanos,
+                nowElapsedNanos = nowElapsedNanos,
+                isGpsProvider = true,
+                accuracyMeters = 121f,
+                timestampMs = nowMs,
+                lastGpsFixMs = 0L,
+                hasPriorFix = false
+            )
+        )
+    }
+
 }

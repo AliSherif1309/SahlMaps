@@ -502,18 +502,26 @@ class NavigationService : Service(), LocationListener {
 
     override fun onLocationChanged(location: Location) {
         if (!location.latitude.isFinite() || !location.longitude.isFinite()) return
-        lastCallbackElapsedMs = SystemClock.elapsedRealtime()
-        val ageNs = SystemClock.elapsedRealtimeNanos() - location.elapsedRealtimeNanos
-        if (location.elapsedRealtimeNanos > 0L && ageNs > 15_000_000_000L) return
-
+        val nowElapsedNanos = SystemClock.elapsedRealtimeNanos()
         val now = System.currentTimeMillis()
         val isGps = LocationManager.GPS_PROVIDER == location.provider ||
             (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && LocationManager.FUSED_PROVIDER == location.provider)
         val accuracy = if (location.hasAccuracy() && location.accuracy.isFinite()) location.accuracy else 60f
 
-        if (!GpsFilter.shouldAccept(isGps, accuracy, now, lastGpsFixMs, hasPriorValidFix)) {
+        if (!GpsFilter.shouldAcceptServiceFix(
+                fixElapsedNanos = location.elapsedRealtimeNanos,
+                nowElapsedNanos = nowElapsedNanos,
+                isGpsProvider = isGps,
+                accuracyMeters = accuracy,
+                timestampMs = now,
+                lastGpsFixMs = lastGpsFixMs,
+                hasPriorFix = hasPriorValidFix
+            )
+        ) {
             return
         }
+        // Only accepted, fresh fixes prove that the active provider is healthy.
+        lastCallbackElapsedMs = SystemClock.elapsedRealtime()
         if (isGps && accuracy <= GpsFilter.MAX_ACCURACY_WHEN_RECENT_GPS_M) {
             lastGpsFixMs = now
             hasPriorValidFix = true
