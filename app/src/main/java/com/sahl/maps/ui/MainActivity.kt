@@ -14,10 +14,6 @@ import android.graphics.drawable.GradientDrawable
 import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
-import android.net.ConnectivityManager
-import android.net.Network
-import android.net.NetworkCapabilities
-import android.net.NetworkRequest
 import com.google.android.material.snackbar.Snackbar
 import android.net.Uri
 import android.os.Bundle
@@ -232,10 +228,8 @@ class MainActivity : AppCompatActivity(), LocationListener {
     private enum class SearchOverlayMode { NAVIGATE, PICK_HOME, PICK_WORK }
     private var searchOverlayMode = SearchOverlayMode.NAVIGATE
 
-    private var connectivityManager: ConnectivityManager? = null
-    private var isNetworkCallbackRegistered = false
+    private var connectivityMonitor: NetworkConnectivityMonitor? = null
     internal var isNetworkOnline = true
-    private var networkCallback: ConnectivityManager.NetworkCallback? = null
 
     private lateinit var compassProvider: CompassHeadingProvider
     private val bearingSelector = BearingSourceSelector()
@@ -6698,53 +6692,23 @@ class MainActivity : AppCompatActivity(), LocationListener {
     }
 
     private fun registerNetworkCallback() {
-        val cm = getSystemService(ConnectivityManager::class.java) ?: return
-        connectivityManager = cm
-        updateConnectivityState(cm)
-        if (isNetworkCallbackRegistered) return
-        val cb = object : ConnectivityManager.NetworkCallback() {
-            override fun onAvailable(network: Network) {
-                updateConnectivityState(cm)
-            }
-
-            override fun onLost(network: Network) {
-                updateConnectivityState(cm)
-            }
-
-            override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
-                updateConnectivityState(cm)
+        if (connectivityMonitor != null) return
+        val monitor = NetworkConnectivityMonitor(this) { online ->
+            isNetworkOnline = online
+            isOfflineBannerActive = !online
+            runOnUiThread {
+                if (!isFinishing && !isDestroyed) {
+                    offlineBannerCard.visibility = if (online) View.GONE else View.VISIBLE
+                }
             }
         }
-        networkCallback = cb
-        val req = NetworkRequest.Builder()
-            .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-            .build()
-        isNetworkCallbackRegistered = runCatching {
-            cm.registerNetworkCallback(req, cb)
-            true
-        }.getOrDefault(false)
+        connectivityMonitor = monitor
+        monitor.start()
     }
 
     private fun unregisterNetworkCallback() {
-        if (!isNetworkCallbackRegistered) return
-        val cb = networkCallback
-        if (cb != null) {
-            runCatching { connectivityManager?.unregisterNetworkCallback(cb) }
-        }
-        isNetworkCallbackRegistered = false
-        networkCallback = null
-    }
-
-    private fun updateConnectivityState(cm: ConnectivityManager) {
-        val caps = runCatching { cm.getNetworkCapabilities(cm.activeNetwork) }.getOrNull()
-        val online = caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
-        isNetworkOnline = online
-        isOfflineBannerActive = !online
-        runOnUiThread {
-            if (!isFinishing && !isDestroyed) {
-                offlineBannerCard.visibility = if (online) View.GONE else View.VISIBLE
-            }
-        }
+        connectivityMonitor?.stop()
+        connectivityMonitor = null
     }
 
     internal fun syncPreviewAvoidChips() {
