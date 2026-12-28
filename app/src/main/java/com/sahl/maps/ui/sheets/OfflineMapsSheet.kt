@@ -166,10 +166,12 @@ internal fun MainActivity.showOfflineMapsSheet() {
         progressBar.visibility = View.VISIBLE
         cancelBtn.visibility = View.VISIBLE
 
-        activeOfflineDownload = startHandle(
+        var trackedHandle: OfflineRegionManager.DownloadHandle? = null
+        val handle = startHandle(
             { pct, bytes ->
                 runOnUiThread {
                     if (isFinishing || isDestroyed) return@runOnUiThread
+                    if (trackedHandle != null && activeOfflineDownload !== trackedHandle) return@runOnUiThread
                     progressBar.progress = pct
                     statusView.text = getString(
                         R.string.offline_downloading_mb_fmt,
@@ -180,6 +182,7 @@ internal fun MainActivity.showOfflineMapsSheet() {
             },
             { ok, msg ->
                 runOnUiThread {
+                    if (trackedHandle != null && activeOfflineDownload !== trackedHandle) return@runOnUiThread
                     activeOfflineDownload = null
                     if (isFinishing || isDestroyed) return@runOnUiThread
                     progressBar.visibility = View.GONE
@@ -194,6 +197,8 @@ internal fun MainActivity.showOfflineMapsSheet() {
                 }
             }
         )
+        trackedHandle = handle
+        activeOfflineDownload = handle
     }
 
     refreshRegions = {

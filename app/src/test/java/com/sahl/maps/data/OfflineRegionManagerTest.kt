@@ -1,11 +1,18 @@
 package com.sahl.maps.data
 
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class OfflineRegionManagerTest {
+
+    @After
+    fun tearDown() {
+        OfflineRegionManager.cancelActiveDownload()
+    }
 
     @Test
     fun cityAreaIsWithinTileLimit() {
@@ -79,5 +86,152 @@ class OfflineRegionManagerTest {
         assertTrue(bounds.longitudeEast > center.lon)
         assertTrue(bounds.longitudeWest < center.lon)
         assertTrue(OfflineRegionManager.estimateTileCount(bounds) <= OfflineRegionManager.MAX_TILES_PER_REGION)
+    }
+
+    @Test
+    fun directHandleCancelClearsActiveHandleAndDownloadState() {
+        val handle = OfflineRegionManager.registerActiveHandle("Doha")
+        assertTrue(OfflineRegionManager.hasActiveHandle())
+        assertEquals("Doha", OfflineRegionManager.activeDownload.value?.regionName)
+
+        assertTrue(
+            OfflineRegionManager.emitProgressIfCurrent(
+                handle,
+                OfflineRegionManager.OfflineDownloadProgress(
+                    regionName = "Doha",
+                    completedTiles = 50L,
+                    requiredTiles = 200L
+                )
+            )
+        )
+        assertEquals(50L, OfflineRegionManager.activeDownload.value?.completedTiles)
+
+        var doneCalled = false
+        handle.cancel { doneCalled = true }
+
+        assertTrue(doneCalled)
+        assertTrue(handle.isCancelled())
+        assertFalse(OfflineRegionManager.hasActiveHandle())
+        assertNull(OfflineRegionManager.activeDownload.value)
+    }
+
+    @Test
+    fun startingNewDownloadCancelsPreviousHandleAndKeepsNewState() {
+        val first = OfflineRegionManager.registerActiveHandle("First Region")
+        val second = OfflineRegionManager.registerActiveHandle("Second Region")
+
+        assertTrue(first.isCancelled())
+        assertFalse(second.isCancelled())
+        assertFalse(OfflineRegionManager.isCurrentHandle(first))
+        assertTrue(OfflineRegionManager.isCurrentHandle(second))
+        assertEquals("Second Region", OfflineRegionManager.activeDownload.value?.regionName)
+    }
+
+    @Test
+    fun staleProgressAndErrorCallbacksCannotOverwriteCurrentDownload() {
+        val first = OfflineRegionManager.registerActiveHandle("Old Region")
+        val second = OfflineRegionManager.registerActiveHandle("New Region")
+
+        assertTrue(
+            OfflineRegionManager.emitProgressIfCurrent(
+                second,
+                OfflineRegionManager.OfflineDownloadProgress(
+                    regionName = "New Region",
+                    completedTiles = 40L,
+                    requiredTiles = 100L
+                )
+            )
+        )
+
+        // Late callbacks from superseded first handle must be ignored.
+        assertFalse(
+            OfflineRegionManager.emitProgressIfCurrent(
+                first,
+                OfflineRegionManager.OfflineDownloadProgress(
+                    regionName = "Old Region",
+                    completedTiles = 99L,
+                    requiredTiles = 100L
+                )
+            )
+        )
+        assertFalse(OfflineRegionManager.emitErrorIfCurrent(first, "Old Region", "stale network error"))
+
+        val current = OfflineRegionManager.activeDownload.value
+        assertTrue(OfflineRegionManager.isCurrentHandle(second))
+        assertEquals("New Region", current?.regionName)
+        assertEquals(40L, current?.completedTiles)
+        assertEquals(100L, current?.requiredTiles)
+        assertNull(current?.errorMessage)
+    }
+
+    @Test
+    fun doubleCancelAndLateCancelOfSupersededHandleDoNotClearNewDownload() {
+        val first = OfflineRegionManager.registerActiveHandle("First")
+        val second = OfflineRegionManager.registerActiveHandle("Second")
+
+        var doneCount = 0
+        first.cancel { doneCount++ }
+        first.cancel { doneCount++ }
+
+        assertEquals(2, doneCount)
+        assertTrue(OfflineRegionManager.isCurrentHandle(second))
+        assertEquals("Second", OfflineRegionManager.activeDownload.value?.regionName)
+    }
+
+    @Test
+    fun errorOnCurrentHandleClearsActiveHandleAndPreservesTileCounts() {
+        val handle = OfflineRegionManager.registerActiveHandle("Lusail")
+        assertTrue(
+            OfflineRegionManager.emitProgressIfCurrent(
+                handle,
+                OfflineRegionManager.OfflineDownloadProgress(
+                    regionName = "Lusail",
+                    completedTiles = 12L,
+                    requiredTiles = 80L
+                )
+            )
+        )
+
+        assertTrue(OfflineRegionManager.emitErrorIfCurrent(handle, "Lusail", "Connection lost"))
+
+        assertFalse(OfflineRegionManager.hasActiveHandle())
+        val state = OfflineRegionManager.activeDownload.value
+        assertEquals("Lusail", state?.regionName)
+        assertEquals(12L, state?.completedTiles)
+        assertEquals(80L, state?.requiredTiles)
+        assertFalse(state?.isComplete ?: true)
+        assertEquals("Connection lost", state?.errorMessage)
+    }
+
+    @Test
+    fun completionClearsActiveHandleAndIgnoresSubsequentStaleCallbacks() {
+        val handle = OfflineRegionManager.registerActiveHandle("Al Wakrah")
+        assertTrue(
+            OfflineRegionManager.emitProgressIfCurrent(
+                handle,
+                OfflineRegionManager.OfflineDownloadProgress(
+                    regionName = "Al Wakrah",
+                    completedTiles = 100L,
+                    requiredTiles = 100L,
+                    isComplete = true
+                )
+            )
+        )
+
+        assertFalse(OfflineRegionManager.hasActiveHandle())
+        assertTrue(OfflineRegionManager.activeDownload.value?.isComplete == true)
+
+        assertFalse(OfflineRegionManager.emitErrorIfCurrent(handle, "Al Wakrah", "late error"))
+        assertTrue(OfflineRegionManager.activeDownload.value?.isComplete == true)
+        assertNull(OfflineRegionManager.activeDownload.value?.errorMessage)
+    }
+
+    @Test
+    fun cancelActiveDownloadWhenIdleIsSafeNoOp() {
+        var doneCalled = false
+        OfflineRegionManager.cancelActiveDownload { doneCalled = true }
+        assertTrue(doneCalled)
+        assertFalse(OfflineRegionManager.hasActiveHandle())
+        assertNull(OfflineRegionManager.activeDownload.value)
     }
 }
