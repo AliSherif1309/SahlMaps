@@ -8,6 +8,7 @@ import com.sahl.maps.data.NavStep
 import com.sahl.maps.nav.PrayerEtaHelper
 import java.text.DateFormat
 import java.util.Date
+import java.util.Locale
 
 object Formatters {
 
@@ -18,6 +19,12 @@ object Formatters {
     @Volatile private var cachedPrayerHint: PrayerEtaHelper.PrayerArrivalHint? = null
     @Volatile private var cachedMosquePromptMinuteKey: Long = -1L
     @Volatile private var cachedMosquePrompt: PrayerEtaHelper.PrayerUrgency? = null
+
+    internal fun appLocale(context: Context): Locale =
+        context.resources.configuration.locales.get(0) ?: Locale.getDefault()
+
+    internal fun isArabic(context: Context): Boolean =
+        appLocale(context).language.equals("ar", ignoreCase = true)
 
     fun formatDistance(context: Context, meters: Int): String {
         val m = meters.coerceAtLeast(0)
@@ -39,8 +46,7 @@ object Formatters {
         val mins = totalMin % 60
         return if (hours > 0) {
             if (mins == 0) {
-                val isAr = context.resources.configuration.locales.get(0)?.language?.equals("ar", true) == true
-                if (isAr) "$hours س" else "$hours hr"
+                context.getString(R.string.eta_hr_fmt, hours)
             } else {
                 context.getString(R.string.eta_hr_min_fmt, hours, mins)
             }
@@ -110,13 +116,18 @@ object Formatters {
         "(?<=[^·.,;:!\\s])\\s+(?=(?:Go through|Pass by|Destination will be)\\b)",
         RegexOption.IGNORE_CASE
     )
+    private val SECONDARY_CLAUSE_AR_REGEX = Regex(
+        "(?<=[^·.,;:!،؟\\s])\\s+(?=(?:المرور بـ|ستكون وجهتك))"
+    )
     private val REPEATED_SEPARATOR_REGEX = Regex("(?:\\s*·\\s*){2,}")
 
     internal fun normalizeInstructionText(raw: String): String {
         val trimmed = raw.trim()
         if (trimmed.isEmpty()) return ""
         val singleLine = trimmed.replace(MULTI_CLAUSE_NEWLINE_REGEX, " · ")
-        val separated = singleLine.replace(SECONDARY_CLAUSE_REGEX, " · ")
+        val separated = singleLine
+            .replace(SECONDARY_CLAUSE_REGEX, " · ")
+            .replace(SECONDARY_CLAUSE_AR_REGEX, " · ")
         return separated.replace(REPEATED_SEPARATOR_REGEX, " · ").trim()
     }
 
@@ -124,7 +135,7 @@ object Formatters {
         if (step == null) return ""
         val exitNum = step.roundaboutExitNumber
         val raw = normalizeInstructionText(step.instruction)
-        val isArabic = context.resources.configuration.locales.get(0)?.language?.equals("ar", ignoreCase = true) == true
+        val isArabic = isArabic(context)
         return if (step.maneuver == ManeuverKind.ROUNDABOUT && exitNum != null && exitNum > 0) {
             val badge = com.sahl.maps.nav.RoundaboutExitHelper.formatExitBadge(exitNum, isArabic)
             if (raw.isBlank()) {

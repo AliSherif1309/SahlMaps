@@ -207,7 +207,7 @@ class CarSearchScreen(
             googlePlacesApiKey = app.prefs.googlePlacesApiKey,
             exactCoordTitle = carContext.getString(R.string.exact_coords_title),
             isOnline = isOnline,
-            isArabicUi = Locale.getDefault().language == "ar",
+            isArabicUi = Formatters.isArabic(carContext),
             countryCode = app.navEngine.currentCountryCode,
             isTypeahead = isTypeahead,
             searchProvider = app.prefs.searchProvider
