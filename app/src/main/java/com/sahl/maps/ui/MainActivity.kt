@@ -5797,7 +5797,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
 
             val rep = st.upcomingReport
             if (rep != null && st.mode == NavMode.NAVIGATING) {
-                ivReportAlertIcon.setImageResource(hazardIconRes(rep.kind))
+                ivReportAlertIcon.setImageResource(Formatters.hazardIconRes(rep.kind))
                 tvReportAlertTitle.text = getString(
                     R.string.report_banner_fmt,
                     app.navEngine.hazardLabel(rep.kind),
@@ -6087,15 +6087,6 @@ class MainActivity : AppCompatActivity(), LocationListener {
                 marginEnd = if (idx == valid.lastIndex) 0 else marginPx
             })
         }
-    }
-
-    internal fun hazardIconRes(kind: HazardKind): Int = when (kind) {
-        HazardKind.ACCIDENT -> R.drawable.ic_warning
-        HazardKind.TRAFFIC_JAM -> R.drawable.ic_traffic
-        HazardKind.POLICE -> R.drawable.ic_police
-        HazardKind.SPEED_CAMERA -> R.drawable.ic_speed_camera
-        HazardKind.HAZARD -> R.drawable.ic_report
-        HazardKind.ROADWORK -> R.drawable.ic_roadwork
     }
 
     private fun updateMapPadding(isNav: Boolean) {

@@ -17,6 +17,7 @@ import com.sahl.maps.R
 import com.sahl.maps.data.CameraType
 import com.sahl.maps.data.HazardKind
 import com.sahl.maps.data.TrafficIncident
+import com.sahl.maps.ui.Formatters
 import com.sahl.maps.ui.MainActivity
 import com.sahl.maps.ui.SahlDesignComponents
 import com.sahl.maps.ui.attachSahlPressSpring
@@ -187,7 +188,7 @@ internal fun MainActivity.showReportHazardSheet() {
             gravity = Gravity.CENTER_HORIZONTAL
             setPadding(dp(this@showReportHazardSheet, 10f), dp(this@showReportHazardSheet, 14f), dp(this@showReportHazardSheet, 10f), dp(this@showReportHazardSheet, 14f))
             addView(ImageView(this@showReportHazardSheet).apply {
-                setImageResource(hazardIconRes(kind))
+                setImageResource(Formatters.hazardIconRes(kind))
                 background = roundedDrawable(haloColor, 22f, this@showReportHazardSheet)
                 val p = dp(this@showReportHazardSheet, 10f)
                 setPadding(p, p, p, p)
