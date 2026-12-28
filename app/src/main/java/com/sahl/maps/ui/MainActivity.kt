@@ -1568,7 +1568,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
                         tapScreen.y + hitHalfPx
                     )
                     val features = runCatching { mlMap.queryRenderedFeatures(hitBox) }.getOrDefault(emptyList())
-                    val preferArabic = Locale.getDefault().language.lowercase(Locale.ROOT).startsWith("ar")
+                    val preferArabic = Formatters.isArabic(this)
                     val tappedPoi = extractTappedPoi(features, tapPt, preferArabic)
                     rootContainer.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
                     if (tappedPoi != null) {
@@ -1965,7 +1965,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
             it.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
             val st = app.navEngine.state.value
             val route = st.route ?: return@setOnClickListener
-            val isArabic = Locale.getDefault().language.equals("ar", ignoreCase = true)
+            val isArabic = Formatters.isArabic(this)
             val origin = st.displayLocation.takeIf { st.hasLocationFix }
             val text = com.sahl.maps.nav.ShareRouteFormatter.formatRouteLink(
                 route = route,
@@ -2611,7 +2611,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
             googlePlacesApiKey = app.prefs.googlePlacesApiKey,
             exactCoordTitle = getString(R.string.exact_coords_title),
             isOnline = isNetworkOnline,
-            isArabicUi = Locale.getDefault().language == "ar",
+            isArabicUi = Formatters.isArabic(this),
             countryCode = app.navEngine.currentCountryCode,
             isTypeahead = isTypeahead,
             searchProvider = app.prefs.searchProvider
@@ -2857,7 +2857,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
             dialog.dismiss()
             hideKeyboard()
             val query = QatarBluePlateQuery(zone = z, street = s, building = b)
-            val isArabic = Locale.getDefault().language == "ar"
+            val isArabic = Formatters.isArabic(this)
             searchOverlayProgress.visibility = View.VISIBLE
             lifecycleScope.launch {
                 val record = QatarInwaniClient.lookup(query)
@@ -3642,7 +3642,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
         return when {
             sameYear && dayDiff == 0 -> getString(R.string.time_today)
             sameYear && dayDiff == 1 -> getString(R.string.time_yesterday)
-            else -> SimpleDateFormat("MMM d", Locale.getDefault()).format(Date(millis))
+            else -> SimpleDateFormat("MMM d", Formatters.appLocale(this)).format(Date(millis))
         }
     }
 
@@ -4357,7 +4357,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
             lifecycleScope.launch {
                 val record = QatarInwaniClient.reverseLookup(place.point.lat, place.point.lon) ?: return@launch
                 if (!sheet.isShowing) return@launch
-                val isArabic = Locale.getDefault().language == "ar"
+                val isArabic = Formatters.isArabic(this@MainActivity)
                 bluePlateBadgeText?.text = QatarInwaniClient.formatCompactLabel(record, isArabic)
                 bluePlateBadgeRow?.visibility = View.VISIBLE
             }
@@ -4858,7 +4858,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
         val dest = st.route?.destination ?: return
         val destName = dest.displayTitle.ifBlank { return }
         val arrivalClock = Formatters.formatArrivalClock(st.remainingTimeSeconds)
-        val isArabic = Locale.getDefault().language.equals("ar", ignoreCase = true)
+        val isArabic = Formatters.isArabic(this)
         val text = com.sahl.maps.nav.ShareEtaFormatter.format(
             isArabic = isArabic,
             destName = destName,
@@ -4896,7 +4896,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
         if (!commutePeekLimiter.shouldFetch(now)) return
         commutePeekLimiter.markFetched(now)
         val origin = st.displayLocation
-        val lang = if (Locale.getDefault().language.equals("ar", ignoreCase = true)) "ar" else "en-US"
+        val lang = if (Formatters.isArabic(this)) "ar" else "en-US"
         lifecycleScope.launch {
             val client = TomTomClient()
             val googleClient = GoogleRoutesClient()
@@ -6325,7 +6325,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
         val activeSec = alternatives.getOrNull(app.navEngine.state.value.selectedRouteIndex)?.travelTimeSeconds
             ?: alternatives.firstOrNull()?.travelTimeSeconds
             ?: alt.travelTimeSeconds
-        val isArabic = java.util.Locale.getDefault().language.equals("ar", ignoreCase = true)
+        val isArabic = Formatters.isArabic(this)
         return com.sahl.maps.nav.AlternativeRoutePolicy.formatForkGateDeltaLabel(
             altTravelSeconds = alt.travelTimeSeconds,
             activeTravelSeconds = activeSec,

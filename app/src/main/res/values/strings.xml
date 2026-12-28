@@ -21,6 +21,7 @@
     <string name="arrived">You have arrived</string>
     <string name="speed_unit">km/h</string>
     <string name="eta_min_fmt">%1$d min</string>
+    <string name="eta_hr_fmt">%1$d hr</string>
     <string name="eta_hr_min_fmt">%1$d hr %2$d min</string>
     <string name="dist_m_fmt">%1$d m</string>
     <string name="dist_km_fmt">%1$.1f km</string>
@@ -330,6 +331,8 @@
     <string name="settings_cameras_reloaded_fmt">Reloaded %1$s cameras (Built-in: %2$s · Imported: %3$s) — layer visible on map</string>
     <string name="settings_cameras_import_report_fmt">%1$s: +%2$d added (%3$d parsed, %4$d duplicates skipped)</string>
     <string name="settings_cameras_import_failed_fmt">Import failed: %1$s</string>
+    <string name="settings_cameras_import_unsupported">Unsupported format</string>
+    <string name="settings_cameras_import_read_error">Read error</string>
     <string name="settings_cameras_formats_hint">Supports CSV, GPX, KML, GeoJSON, JSON &amp; iGO .txt</string>
     <string name="settings_licenses_title">About &amp; Data Licenses</string>
     <string name="settings_licenses_body">Speed Camera Data:\n• MapAtlas Camera Index (MCI) — CC BY 4.0 (mapatlas.eu/tools/speed-camera-map)\n• SpeedCams.world — © OpenStreetMap contributors, ODbL 1.0 (speedcams.world/download)\n• OpenStreetMap Overpass API — © OpenStreetMap contributors (ODbL 1.0)\n\nMap &amp; Routing Data:\n• OpenFreeMap / OpenMapTiles — © OpenStreetMap contributors (ODbL 1.0)\n• TomTom Map Display, Traffic &amp; Routing APIs</string>

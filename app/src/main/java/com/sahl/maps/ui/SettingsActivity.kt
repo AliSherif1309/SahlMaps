@@ -184,7 +184,8 @@ class SettingsActivity : AppCompatActivity() {
                             Toast.LENGTH_LONG
                         ).show()
                     }.onFailure { err ->
-                        val reason = err.message?.take(140).orEmpty().ifBlank { "Unsupported format" }
+                        val reason = err.message?.take(140).orEmpty()
+                            .ifBlank { getString(R.string.settings_cameras_import_unsupported) }
                         Toast.makeText(
                             this@SettingsActivity,
                             getString(R.string.settings_cameras_import_failed_fmt, reason),
@@ -195,7 +196,14 @@ class SettingsActivity : AppCompatActivity() {
             }
         }
         lines.onFailure {
-            Toast.makeText(this, getString(R.string.settings_cameras_import_failed_fmt, "Read error"), Toast.LENGTH_LONG).show()
+            Toast.makeText(
+                this,
+                getString(
+                    R.string.settings_cameras_import_failed_fmt,
+                    getString(R.string.settings_cameras_import_read_error)
+                ),
+                Toast.LENGTH_LONG
+            ).show()
         }
         }
 
@@ -1447,7 +1455,7 @@ class SettingsActivity : AppCompatActivity() {
 
             btnDownloadOffline.setOnClickListener {
                 val center = app.navEngine.state.value.displayLocation
-                val stamp = SimpleDateFormat("dd MMM HH:mm", Locale.getDefault()).format(Date())
+                val stamp = SimpleDateFormat("dd MMM HH:mm", Formatters.appLocale(this@SettingsActivity)).format(Date())
                 val defaultName = getString(R.string.offline_default_area_fmt, stamp)
                 promptOfflineName(defaultName, pal) { regionName ->
                     activeDownloadHandle?.cancel()
@@ -2596,13 +2604,13 @@ class SettingsActivity : AppCompatActivity() {
     private fun refreshCameraStatus(app: SahlMapsApp) {
         if (!::tvCameraStatus.isInitialized || !::tvCameraTotal.isInitialized) return
         val stats = app.cameraStore.getStats()
-        val nf = java.text.NumberFormat.getIntegerInstance(Locale.getDefault())
+        val nf = java.text.NumberFormat.getIntegerInstance(Formatters.appLocale(this))
         sectionEntries[SettingsAccordionPolicy.Section.OFFLINE_AND_CAMERAS]?.summaryView?.text =
             getString(R.string.settings_offline_summary_fmt, nf.format(stats.totalActive))
         val importedTotal = stats.importedCount + stats.personalCount
         val lastMs = app.cameraStore.lastOsmRefreshMs()
         val updatedLabel = if (lastMs > 0L) {
-            SimpleDateFormat("dd MMM yyyy", Locale.getDefault()).format(Date(lastMs))
+            SimpleDateFormat("dd MMM yyyy", Formatters.appLocale(this)).format(Date(lastMs))
         } else {
             getString(R.string.settings_cameras_never)
         }

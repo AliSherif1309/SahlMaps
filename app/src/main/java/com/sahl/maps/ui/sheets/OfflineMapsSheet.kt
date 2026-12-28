@@ -24,6 +24,7 @@ import com.google.android.material.button.MaterialButton
 import com.sahl.maps.R
 import com.sahl.maps.data.GeoPoint
 import com.sahl.maps.data.OfflineRegionManager
+import com.sahl.maps.ui.Formatters
 import com.sahl.maps.ui.MainActivity
 import com.sahl.maps.ui.SahlDesignComponents
 import com.sahl.maps.ui.SahlUiPalette
@@ -326,7 +327,7 @@ internal fun MainActivity.showOfflineMapsSheet() {
             return@setOnClickListener
         }
 
-        val stamp = SimpleDateFormat("dd MMM HH:mm", Locale.getDefault()).format(Date())
+        val stamp = SimpleDateFormat("dd MMM HH:mm", Formatters.appLocale(this)).format(Date())
         val defaultName = getString(R.string.offline_default_area_fmt, stamp)
         val centerPt = GeoPoint(targetBounds.center.latitude, targetBounds.center.longitude)
 

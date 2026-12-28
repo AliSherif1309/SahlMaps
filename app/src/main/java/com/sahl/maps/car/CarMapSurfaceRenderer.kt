@@ -1158,7 +1158,7 @@ class CarMapSurfaceRenderer(
             snappedLocation = if (isNav) st.displayLocation else null,
             isNavigating = isNav
         )
-        val isArabic = Locale.getDefault().language.equals("ar", ignoreCase = true)
+        val isArabic = Formatters.isArabic(carContext)
         return AlternativeRoutePolicy.formatForkGateDeltaLabel(
             altTravelSeconds = activeSec + deltaSec,
             activeTravelSeconds = activeSec,
