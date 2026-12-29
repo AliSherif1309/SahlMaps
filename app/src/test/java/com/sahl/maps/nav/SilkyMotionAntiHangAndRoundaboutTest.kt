@@ -23,9 +23,9 @@ import kotlin.math.abs
 class SilkyMotionAntiHangAndRoundaboutTest {
 
     @Test
-    fun structuralRouteTrim_throttlesGeoJsonRebuildUntil50mOr2s() {
-        assertEquals(50.0, MapRouteRenderer.STRUCTURAL_TRIM_MIN_MOVE_M, 1e-6)
-        assertEquals(2_000L, MapRouteRenderer.STRUCTURAL_TRIM_MIN_INTERVAL_MS)
+    fun structuralRouteTrim_neverDefersTo256TexelGradientAndMatchesTightTailGate() {
+        assertEquals(MapRouteRenderer.ACTIVE_TRIM_MIN_MOVE_M, MapRouteRenderer.STRUCTURAL_TRIM_MIN_MOVE_M, 1e-6)
+        assertEquals(MapRouteRenderer.ACTIVE_TRIM_MIN_INTERVAL_MS, MapRouteRenderer.STRUCTURAL_TRIM_MIN_INTERVAL_MS)
 
         // First trim always runs structurally.
         assertTrue(
@@ -36,17 +36,19 @@ class SilkyMotionAntiHangAndRoundaboutTest {
             )
         )
 
-        // Between 0..49.9m and < 2000ms: GPU line-gradient handles hiding (no GeoJSON re-slice).
+        // Tiny sub-meter jitter or invalid values are skipped.
         assertFalse(MapRouteRenderer.shouldRunStructuralRouteTrim(0.0, 0L))
-        assertFalse(MapRouteRenderer.shouldRunStructuralRouteTrim(12.5, 500L))
-        assertFalse(MapRouteRenderer.shouldRunStructuralRouteTrim(49.9, 1_999L))
+        assertFalse(MapRouteRenderer.shouldRunStructuralRouteTrim(0.99, 500L))
+        assertFalse(MapRouteRenderer.shouldRunStructuralRouteTrim(1.5, 59L))
         assertFalse(MapRouteRenderer.shouldRunStructuralRouteTrim(Double.NaN, 1_000L))
         assertFalse(MapRouteRenderer.shouldRunStructuralRouteTrim(-5.0, 1_000L))
 
-        // At >= 50m OR >= 2000ms: structural GeoJSON re-slice runs.
-        assertTrue(MapRouteRenderer.shouldRunStructuralRouteTrim(50.0, 100L))
-        assertTrue(MapRouteRenderer.shouldRunStructuralRouteTrim(10.0, 2_000L))
-        assertTrue(MapRouteRenderer.shouldRunStructuralRouteTrim(75.0, 2_500L))
+        // At >= 1.0m after 60ms OR >= 2.5m immediately, structural slicing fires directly
+        // so MapLibre's 256-texel line-gradient never creates a growing-then-snapping route tail
+        // on 3.5–20 km routes and chevrons/traffic bands trim cleanly with the car.
+        assertTrue(MapRouteRenderer.shouldRunStructuralRouteTrim(1.0, 60L))
+        assertTrue(MapRouteRenderer.shouldRunStructuralRouteTrim(2.5, 0L))
+        assertTrue(MapRouteRenderer.shouldRunStructuralRouteTrim(12.5, 500L))
     }
 
     @Test
