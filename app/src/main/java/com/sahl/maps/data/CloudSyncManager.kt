@@ -59,7 +59,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  *   `users/{uid}/places`, `users/{uid}/recents`, `users/{uid}/cameras`, and
  *   `users/{uid}/preferences/map`, and pushes debounced local mutations immediately.
  */
-class CloudSyncManager private constructor(private val app: Context) {
+class CloudSyncManager private constructor(private val app: Application) {
 
     companion object {
         private const val TAG = "SahlMapsCloudSync"
@@ -72,7 +72,7 @@ class CloudSyncManager private constructor(private val app: Context) {
         @Volatile private var instance: CloudSyncManager? = null
 
         fun get(context: Context): CloudSyncManager {
-            val appCtx = context.applicationContext
+            val appCtx = (context.applicationContext ?: context) as Application
             instance?.let { if (it.app === appCtx) return it }
             return synchronized(this) {
                 instance?.takeIf { it.app === appCtx } ?: CloudSyncManager(appCtx).also { instance = it }
@@ -188,6 +188,9 @@ class CloudSyncManager private constructor(private val app: Context) {
             val name = user.displayName?.takeIf { it.isNotBlank() } ?: email.substringBefore('@')
             return AccountInfo(user.uid, name, email)
         }
+
+    internal val retainedContext: Context
+        get() = app
 
     val isSignedIn: Boolean
         get() = currentAccount != null
@@ -335,7 +338,7 @@ class CloudSyncManager private constructor(private val app: Context) {
             val firebaseCredential = GoogleAuthProvider.getCredential(idToken, null)
             auth.signInWithCredential(firebaseCredential)
                 .addOnSuccessListener {
-                    (app as? Application)?.let { ensureLifecycleRegistered(it) }
+                    ensureLifecycleRegistered(app)
                     resetSyncTracking()
                     updateState(if (isOnline()) SyncState.SYNCING else SyncState.OFFLINE)
                     startRealtimeSync()
