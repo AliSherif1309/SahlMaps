@@ -1887,6 +1887,14 @@ class NavigationEngine(
         } else null
         val canSpeakTurns = cur.voiceMode == MapsPrefs.VoiceMode.ALL
         val canSpeakAlerts = cur.voiceMode != MapsPrefs.VoiceMode.MUTED
+        val prevStepForCue = if (stepIdx > 0) route.steps.getOrNull(stepIdx - 1) else null
+        val curStepForCue = route.steps.getOrNull(stepIdx)
+        val intermediateRoundabout = curStepForCue?.maneuver != ManeuverKind.ROUNDABOUT &&
+            RoundaboutExitHelper.hasIntermediateRoundaboutCue(
+                prevStepInstruction = prevStepForCue?.instruction,
+                currentStepInstruction = curStepForCue?.instruction,
+                distanceToNextStepMeters = distToStep
+            )
         _state.update {
             // Guard against overwriting stopNavigation() or a newer route switch!
             if (it.mode != NavMode.NAVIGATING || it.routeId != curRouteId) return@update it
@@ -1922,7 +1930,8 @@ class NavigationEngine(
                 isOffRoute = isOffRouteNow || shouldReroute,
                 isInTunnelDeadReckoning = false,
                 destinationSide = destSide,
-                arrivalSideCue = arrivalSideCue
+                arrivalSideCue = arrivalSideCue,
+                intermediateRoundaboutAhead = intermediateRoundabout
             )
         }
 

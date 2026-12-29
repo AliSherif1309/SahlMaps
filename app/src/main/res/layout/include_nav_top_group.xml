@@ -106,13 +106,25 @@
                         android:lineSpacingMultiplier="1.12"
                         android:maxLines="2"
                         android:textColor="#FFFFFFFF"
-                        android:textSize="16sp" />
+                        android:textSize="20sp" />
                 </LinearLayout>
+
+                <ImageButton
+                    android:id="@+id/btnRepeatManeuverVoice"
+                    android:layout_width="44dp"
+                    android:layout_height="44dp"
+                    android:layout_marginStart="4dp"
+                    android:background="?attr/selectableItemBackgroundBorderless"
+                    android:contentDescription="@string/repeat_voice_desc"
+                    android:padding="10dp"
+                    android:scaleType="centerInside"
+                    android:src="@drawable/ic_voice"
+                    app:tint="@color/sahl_warm_gold" />
 
                 <ImageView
                     android:layout_width="18dp"
                     android:layout_height="18dp"
-                    android:layout_marginStart="6dp"
+                    android:layout_marginStart="4dp"
                     android:contentDescription="@string/nav_turns_hint"
                     android:src="@drawable/ic_chevron_down"
                     app:tint="#80EDEBE4" />
@@ -161,8 +173,8 @@
 
                 <ImageView
                     android:id="@+id/ivThenManeuverIcon"
-                    android:layout_width="16dp"
-                    android:layout_height="16dp"
+                    android:layout_width="18dp"
+                    android:layout_height="18dp"
                     android:layout_marginEnd="8dp"
                     android:contentDescription="@string/then_prefix"
                     android:src="@drawable/ic_maneuver_straight"
@@ -176,7 +188,7 @@
                     android:ellipsize="end"
                     android:maxLines="2"
                     android:textColor="#CFE3DC"
-                    android:textSize="13sp" />
+                    android:textSize="15sp" />
             </LinearLayout>
 
             <FrameLayout
@@ -195,6 +207,45 @@
             </FrameLayout>
         </LinearLayout>
     </com.google.android.material.card.MaterialCardView>
+
+    <!-- Intermediate roundabout straight-through awareness pill -->
+    <TextView
+        android:id="@+id/tvIntermediateRoundaboutPill"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="center_horizontal"
+        android:layout_marginTop="6dp"
+        android:background="@drawable/bg_maneuver_icon_box"
+        android:ellipsize="end"
+        android:maxLines="1"
+        android:paddingStart="14dp"
+        android:paddingTop="6dp"
+        android:paddingEnd="14dp"
+        android:paddingBottom="6dp"
+        android:text="@string/roundabout_straight_ahead"
+        android:textColor="@color/sahl_warm_gold"
+        android:textSize="14sp"
+        android:textStyle="bold"
+        android:visibility="gone" />
+
+    <!-- Final 100 m destination side cue banner pill -->
+    <TextView
+        android:id="@+id/tvArrivalSideBannerPill"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="center_horizontal"
+        android:layout_marginTop="6dp"
+        android:background="@drawable/bg_highway_exit_badge"
+        android:ellipsize="end"
+        android:maxLines="1"
+        android:paddingStart="16dp"
+        android:paddingTop="6dp"
+        android:paddingEnd="16dp"
+        android:paddingBottom="6dp"
+        android:textColor="#FF091E18"
+        android:textSize="15sp"
+        android:textStyle="bold"
+        android:visibility="gone" />
 
     <!-- Upcoming Enforcement Camera Alert Banner (Priority #1 below maneuver banner) -->
     <com.google.android.material.card.MaterialCardView
@@ -521,7 +572,7 @@
                 android:id="@+id/btnReportNotThere"
                 style="@style/Widget.Material3.Button.TextButton"
                 android:layout_width="wrap_content"
-                android:layout_height="36dp"
+                android:layout_height="48dp"
                 android:minWidth="0dp"
                 android:paddingStart="8dp"
                 android:paddingEnd="8dp"
@@ -532,7 +583,7 @@
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/btnReportStillThere"
                 android:layout_width="wrap_content"
-                android:layout_height="36dp"
+                android:layout_height="48dp"
                 android:minWidth="0dp"
                 android:paddingStart="10dp"
                 android:paddingEnd="10dp"
@@ -585,7 +636,7 @@
                 android:id="@+id/btnFasterRouteKeep"
                 style="@style/Widget.Material3.Button.TextButton"
                 android:layout_width="wrap_content"
-                android:layout_height="36dp"
+                android:layout_height="48dp"
                 android:minWidth="0dp"
                 android:paddingStart="8dp"
                 android:paddingEnd="8dp"
@@ -596,7 +647,7 @@
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/btnFasterRouteSwitch"
                 android:layout_width="wrap_content"
-                android:layout_height="36dp"
+                android:layout_height="48dp"
                 android:minWidth="0dp"
                 android:paddingStart="10dp"
                 android:paddingEnd="10dp"

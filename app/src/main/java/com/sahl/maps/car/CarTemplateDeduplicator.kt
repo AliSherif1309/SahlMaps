@@ -36,7 +36,8 @@ object CarTemplateDeduplicator {
         val alternativesCount: Int = 0,
         val currentStepExitKey: String = "",
         val voiceMode: MapsPrefs.VoiceMode = MapsPrefs.VoiceMode.ALL,
-        val isCalculatingRoute: Boolean = false
+        val isCalculatingRoute: Boolean = false,
+        val intermediateRoundaboutAhead: Boolean = false
     )
 
     fun keyFor(st: NavState): Key {
@@ -88,7 +89,8 @@ object CarTemplateDeduplicator {
             alternativesCount = st.alternatives.size,
             currentStepExitKey = stepExitKey,
             voiceMode = st.voiceMode,
-            isCalculatingRoute = st.isCalculatingRoute
+            isCalculatingRoute = st.isCalculatingRoute,
+            intermediateRoundaboutAhead = st.intermediateRoundaboutAhead
         )
     }
 

@@ -18,6 +18,12 @@
     <string name="traffic_on">Live Traffic: ON</string>
     <string name="traffic_off">Live Traffic: OFF</string>
     <string name="rerouting">Rerouting…</string>
+    <string name="rerouting_calm_title">Finding new route</string>
+    <string name="rerouting_calm_sub">Stay safe — recalculating your route…</string>
+    <string name="repeat_voice_desc">Repeat voice instruction</string>
+    <string name="roundabout_straight_ahead">Straight through roundabout ahead</string>
+    <string name="car_roundabout_straight_cue">Straight through roundabout</string>
+    <string name="destination_side_banner_fmt">Destination %1$s</string>
     <string name="arrived">You have arrived</string>
     <string name="speed_unit">km/h</string>
     <string name="eta_min_fmt">%1$d min</string>

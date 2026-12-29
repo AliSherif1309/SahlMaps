@@ -265,6 +265,7 @@ data class NavState(
     val travelMode: TravelMode = TravelMode.CAR,
     val destinationSide: DestinationSide = DestinationSide.AHEAD,
     val arrivalSideCue: String? = null,
+    val intermediateRoundaboutAhead: Boolean = false,
     val routeTrafficSignals: List<GeoPoint> = emptyList(),
     val routeSpeedBumps: List<GeoPoint> = emptyList(),
     val upcomingSpeedBump: GeoPoint? = null,

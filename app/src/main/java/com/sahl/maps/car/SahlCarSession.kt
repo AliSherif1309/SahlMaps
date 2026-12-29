@@ -513,7 +513,8 @@ class SahlCarSession(private val isCluster: Boolean = false) : Session() {
             context = carContext,
             distanceToStepMeters = st.distanceToNextStepMeters,
             speedKmh = st.speedKmh,
-            nextStep = st.nextStep
+            nextStep = st.nextStep,
+            intermediateRoundaboutAhead = st.intermediateRoundaboutAhead
         )
         val tripBuilder = Trip.Builder()
             .setLoading(st.isRerouting)

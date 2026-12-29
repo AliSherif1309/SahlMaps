@@ -54,7 +54,8 @@ internal object CarNavModelMapper {
         context: Context? = null,
         distanceToStepMeters: Int = -1,
         speedKmh: Int = 0,
-        nextStep: NavStep? = null
+        nextStep: NavStep? = null,
+        intermediateRoundaboutAhead: Boolean = false
     ): Step {
         val maneuver = buildManeuver(step?.maneuver, step?.roundaboutExitNumber, context)
         val instruction = step?.instruction?.takeIf { it.isNotBlank() } ?: fallbackInstruction
@@ -97,6 +98,10 @@ internal object CarNavModelMapper {
                 val plainFallback = if (!roadName.isNullOrBlank()) "$roundaboutBadge · $roadName" else roundaboutBadge
                 runCatching { builder.setCue(plainFallback) }
             }
+        } else if (intermediateRoundaboutAhead) {
+            val cueText = context?.getString(R.string.car_roundabout_straight_cue)
+                ?: if (isArabic) "واصل مستقيمًا عبر الدوار" else "Straight through roundabout"
+            runCatching { builder.setCue(cueText) }
         }
 
         // STRICT Car App Library Invariant: build both Lane list and LanesImage icon atomically
@@ -149,10 +154,10 @@ internal object CarNavModelMapper {
         if (kind == ManeuverKind.ROUNDABOUT && hasExit) {
             mb.setRoundaboutExitNumber(exitNum!!)
         }
-        // Omit unnumbered roundabout icon override so AA renders its native numbered roundabout graphic.
+        // Omit numbered roundabout icon override so AA renders its native numbered roundabout graphic.
         if (context != null && !(kind == ManeuverKind.ROUNDABOUT && hasExit)) {
             runCatching {
-                mb.setIcon(CarIconCache.get(context, Formatters.maneuverIconRes(kind)))
+                mb.setIcon(CarIconCache.get(context, Formatters.maneuverIconRes(kind, exitNum)))
             }
         }
         return mb.build()
@@ -199,6 +204,9 @@ internal object CarNavModelMapper {
         context: Context?,
         severity: Formatters.TrafficEtaSeverity
     ): CarText? {
+        if (st.isRerouting && context != null) {
+            return CarText.create(context.getString(R.string.rerouting_calm_title))
+        }
         val delayToken = if (context != null) {
             Formatters.formatShortTrafficDelay(context, st.trafficDelaySeconds)
         } else null

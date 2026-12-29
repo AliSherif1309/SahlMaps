@@ -1100,7 +1100,8 @@ class CarNavigationScreen(
                 context,
                 distanceToStepMeters = st.distanceToNextStepMeters,
                 speedKmh = st.speedKmh,
-                nextStep = st.nextStep
+                nextStep = st.nextStep,
+                intermediateRoundaboutAhead = st.intermediateRoundaboutAhead
             )
             val dist = CarNavModelMapper.toCarDistance(st.distanceToNextStepMeters)
             val infoBuilder = RoutingInfo.Builder()
