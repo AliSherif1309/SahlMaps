@@ -214,6 +214,7 @@ internal fun MainActivity.openSearchOverlay(mode: MainActivity.SearchOverlayMode
         .translationY(0f)
         .setDuration(210L)
         .setInterpolator(android.view.animation.DecelerateInterpolator(1.8f))
+        .withLayer()
         .start()
 
     searchOverlayInput.requestFocus()
@@ -237,6 +238,7 @@ internal fun MainActivity.closeSearchOverlay() {
         .translationY(dp(this, 16f).toFloat())
         .setDuration(150L)
         .setInterpolator(android.view.animation.DecelerateInterpolator(1.4f))
+        .withLayer()
         .withEndAction {
             searchOverlay.visibility = View.GONE
             searchOverlay.translationY = 0f

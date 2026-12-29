@@ -288,6 +288,88 @@ internal object MapRouteGeometryMath {
         return if (walked >= 6.0) GeoMath.bearingDegrees(proj.projected, aheadPos) else fallbackBearing
     }
 
+    /**
+     * Walks backward or forward from [proj] along [routePoints] by [distanceMeters] and returns
+     * the interpolated point and actual walked distance.
+     */
+    private fun walkPolylineFromProjection(
+        routePoints: List<GeoPoint>,
+        proj: SegmentProjection,
+        distanceMeters: Double,
+        forward: Boolean
+    ): Pair<GeoPoint, Double> {
+        var walked = 0.0
+        var prev = proj.projected
+        var idx = if (forward) proj.segmentIndex + 1 else proj.segmentIndex
+        while (idx in routePoints.indices) {
+            val next = routePoints[idx]
+            val segLen = GeoMath.distanceMeters(prev, next)
+            if (walked + segLen >= distanceMeters && segLen > 1e-4) {
+                val rem = (distanceMeters - walked) / segLen
+                return GeoPoint(
+                    lat = prev.lat + (next.lat - prev.lat) * rem,
+                    lon = prev.lon + (next.lon - prev.lon) * rem
+                ) to distanceMeters
+            }
+            walked += segLen
+            prev = next
+            idx = if (forward) idx + 1 else idx - 1
+        }
+        return prev to walked
+    }
+
+    /**
+     * Damps transient camera whiplash inside small roundabouts (~15–35 m diameter) where the
+     * instantaneous spline tangent swings ~35° sideways while the 50–65 m lookahead chord
+     * continues straight along the approach road. Genuine 90° turns (where the approach and
+     * 55 m lookahead chord diverge sharply) rotate crisply with zero damping.
+     */
+    fun computeStabilizedCameraBearing(
+        currentPos: GeoPoint,
+        puckBearing: Float,
+        routePoints: List<GeoPoint>?,
+        hintSegmentIndex: Int,
+        lookAheadChordMeters: Double = 58.0,
+        lookBackChordMeters: Double = 25.0
+    ): Float {
+        if (!puckBearing.isFinite()) return 0f
+        val normPuck = ((puckBearing % 360f) + 360f) % 360f
+        if (routePoints == null || routePoints.size < 2) return normPuck
+        val proj = projectOntoPolyline(routePoints, currentPos, hintSegmentIndex) ?: return normPuck
+
+        val (aheadPt, aheadWalked) = walkPolylineFromProjection(routePoints, proj, lookAheadChordMeters.coerceIn(45.0, 75.0), forward = true)
+        if (aheadWalked < 30.0) return normPuck
+
+        val (backPt, backWalked) = walkPolylineFromProjection(routePoints, proj, lookBackChordMeters.coerceIn(15.0, 40.0), forward = false)
+        val chordAhead = GeoMath.bearingDegrees(proj.projected, aheadPt)
+        if (!chordAhead.isFinite()) return normPuck
+
+        // Use the through-chord (backPt -> aheadPt) vs forward chord (proj -> aheadPt) to tell
+        // a straight-through small roundabout apart from a genuine 90° turn:
+        // - Small roundabout straight-through: puck swings ±35° sideways on the inner arc, while
+        //   the through-chord and forward chord stay aligned within <= 20°.
+        // - Genuine 90° corner: through-chord and forward chord diverge sharply (> 20°), so we
+        //   never damp the camera rotation.
+        val deflectionFromChord = kotlin.math.abs(GeoMath.shortestAngleDelta(normPuck, chordAhead))
+        if (deflectionFromChord < 14f) return normPuck
+
+        val throughAlignmentDeg = if (backWalked >= 10.0) {
+            val throughChord = GeoMath.bearingDegrees(backPt, aheadPt)
+            if (throughChord.isFinite()) kotlin.math.abs(GeoMath.shortestAngleDelta(throughChord, chordAhead)) else 90f
+        } else {
+            // Near route start with no lookback: only treat as transient roundabout swing if modest.
+            if (deflectionFromChord <= 48f) 0f else 90f
+        }
+
+        if (throughAlignmentDeg > 20f) return normPuck
+
+        // Smooth ramp: 14° -> weight 0.65, >= 28° -> weight 0.85 toward the stable exit chord.
+        val t = ((deflectionFromChord - 14f) / 14f).coerceIn(0f, 1f)
+        val chordWeight = 0.65f + t * 0.20f
+        val delta = GeoMath.shortestAngleDelta(normPuck, chordAhead)
+        return ((normPuck + delta * chordWeight) % 360f + 360f) % 360f
+    }
+
     fun smoothScalar(current: Double, target: Double, dtSec: Float, tauSec: Float): Double {
         if (!current.isFinite() || !target.isFinite()) return target
         val alpha = 1.0 - kotlin.math.exp((-dtSec.coerceAtLeast(0.001f) / tauSec.coerceAtLeast(0.01f)).toDouble())

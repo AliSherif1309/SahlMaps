@@ -115,6 +115,7 @@ class ChoreographerNavLoop(
 
     private var speedKmh = 0f
     private var smoothedSpeedMps = 0f
+    private var isStationarySleep = true
     private var lastFixSpeedMps = 0f
     private var prevFixSpeedMps: Float? = null
     private var routePoints: List<GeoPoint> = emptyList()
@@ -288,10 +289,11 @@ class ChoreographerNavLoop(
         prevFixSpeedMps = if (currentPuckPoint != null) lastFixSpeedMps else null
         lastFixSpeedMps = incomingSpeedMps
         smoothedSpeedMps = when {
-            incomingSpeedMps < NavFrameThrottlePolicy.STATIONARY_SPEED_MPS -> incomingSpeedMps
-            currentPuckPoint == null || smoothedSpeedMps < NavFrameThrottlePolicy.STATIONARY_SPEED_MPS -> incomingSpeedMps
+            incomingSpeedMps < NavFrameThrottlePolicy.STATIONARY_ENTER_SPEED_MPS -> incomingSpeedMps
+            currentPuckPoint == null || isStationarySleep -> incomingSpeedMps
             else -> smoothedSpeedMps * 0.45f + incomingSpeedMps * 0.55f
         }
+        isStationarySleep = NavFrameThrottlePolicy.isStationaryWithHysteresis(smoothedSpeedMps, isStationarySleep)
 
         val prev = currentPuckPoint
         if (prev == null) {
@@ -386,7 +388,7 @@ class ChoreographerNavLoop(
                     relativeYawDeg = VehicleTurntableCatalog.computeRelativeYawDeg(resolvedCamBearing, initBearing)
                 )
             )
-            val movingNow = smoothedSpeedMps >= NavFrameThrottlePolicy.STATIONARY_SPEED_MPS
+            val movingNow = !isStationarySleep
             if (movingNow || swoopFromPose != null) startLoopIfNeeded()
             return
         }
@@ -700,7 +702,8 @@ class ChoreographerNavLoop(
             return
         }
 
-        val isMoving = smoothedSpeedMps >= NavFrameThrottlePolicy.STATIONARY_SPEED_MPS
+        isStationarySleep = NavFrameThrottlePolicy.isStationaryWithHysteresis(smoothedSpeedMps, isStationarySleep)
+        val isMoving = !isStationarySleep
         val elapsedSinceFixSec = if (activeAnchorFixNanos != UNINITIALIZED_NANOS && frameTimeNanos >= activeAnchorFixNanos) {
             ((frameTimeNanos - activeAnchorFixNanos) / 1_000_000_000.0).coerceIn(0.0, MAX_PREDICTION_HORIZON_SEC)
         } else 0.0
@@ -753,9 +756,8 @@ class ChoreographerNavLoop(
                 kotlin.math.abs(posErrorM) > HARD_TELEPORT_SNAP_M -> predictedTargetAlongM
                 posErrorM < 0.0 && posErrorM > -BACKWARD_CRAWL_HOLD_M -> {
                     // Slightly ahead of the arriving 1 Hz fix: ease forward proportionally
-                    // (0.55..0.95) so GPS catch-up feels silky with zero abrupt brake-pulse.
-                    val overshootFrac = (-posErrorM / BACKWARD_CRAWL_HOLD_M).coerceIn(0.0, 1.0)
-                    val easeFactor = (0.95 - overshootFrac * 0.40).coerceIn(0.55, 0.95)
+                    // (0.72..0.96) so GPS catch-up feels linear with zero accordion brake-pulse.
+                    val easeFactor = computeOvershootEaseFactor(posErrorM)
                     (currentAlongM + effectiveVelMps * dtSec * easeFactor).coerceAtMost(maxCeilingAlongM)
                 }
                 else -> {
@@ -892,7 +894,8 @@ class ChoreographerNavLoop(
                 hintSegmentIndex = mappedSmoothedHint(hintSegmentIndex),
                 speedKmh = speedKmh,
                 distanceToNextStepMeters = distanceToNextStepMeters,
-                hasSplineTangent = splineTangentBearing != null
+                hasSplineTangent = splineTangentBearing != null,
+                upcomingManeuver = upcomingManeuver
             )
             val prevCamBearing = cameraBearing
             cameraBearing = MapRouteRenderer.smoothBearingCircular(
@@ -1167,6 +1170,13 @@ class ChoreographerNavLoop(
         internal const val CAMERA_TARGET_TELEPORT_M = 40.0
         internal const val LOW_SPEED_CRAWL_MPS = 0.4f
 
+        internal fun computeOvershootEaseFactor(posErrorM: Double): Double {
+            if (!posErrorM.isFinite() || posErrorM >= 0.0) return 1.0
+            val overshootFrac = (-posErrorM / BACKWARD_CRAWL_HOLD_M).coerceIn(0.0, 1.0)
+            // Floor 0.72 (up from 0.55) keeps 1 Hz GPS catch-up linear without brake-pulsing.
+            return (0.96 - overshootFrac * 0.24).coerceIn(0.72, 0.96)
+        }
+
         internal fun computeBrakingFactor(currentSpeedMps: Float, prevSpeedMps: Float?): Double {
             if (prevSpeedMps == null || !prevSpeedMps.isFinite() || !currentSpeedMps.isFinite()) return 1.0
             val deltaV = currentSpeedMps - prevSpeedMps
@@ -1218,10 +1228,14 @@ class ChoreographerNavLoop(
                 distanceToNextStepMeters = distanceToNextStepMeters
             )
             if (!isActiveNav || !hasArcGlide) return minOf(baseLeadM, ceilingM)
-            val inTightSpecialManeuver =
-                (upcomingManeuver == ManeuverKind.ROUNDABOUT && distanceToNextStepMeters in 0..65) ||
-                    (upcomingManeuver == ManeuverKind.UTURN && distanceToNextStepMeters in 0..70)
-            if (inTightSpecialManeuver) return minOf(baseLeadM, ceilingM)
+            if (upcomingManeuver == ManeuverKind.ROUNDABOUT && distanceToNextStepMeters in 0..65) {
+                // Keep a smooth >= 4.0m bounded arc-glide floor along the curved roundabout spline
+                // so the vehicle never stalls at 0m when entering the circle.
+                return minOf(baseLeadM, maxOf(ceilingM, 4.0))
+            }
+            if (upcomingManeuver == ManeuverKind.UTURN && distanceToNextStepMeters in 0..70) {
+                return minOf(baseLeadM, ceilingM)
+            }
             val isNormalTurn = upcomingManeuver != null &&
                 upcomingManeuver != ManeuverKind.STRAIGHT &&
                 upcomingManeuver != ManeuverKind.DEPART
@@ -1247,6 +1261,22 @@ class ChoreographerNavLoop(
             return sb.toString()
         }
 
+        internal fun computeStabilizedCameraBearing(
+            currentPos: GeoPoint,
+            puckBearing: Float,
+            routePoints: List<GeoPoint>?,
+            hintSegmentIndex: Int,
+            lookAheadChordMeters: Double = 58.0,
+            lookBackChordMeters: Double = 25.0
+        ): Float = com.sahl.maps.ui.map.MapRouteGeometryMath.computeStabilizedCameraBearing(
+            currentPos = currentPos,
+            puckBearing = puckBearing,
+            routePoints = routePoints,
+            hintSegmentIndex = hintSegmentIndex,
+            lookAheadChordMeters = lookAheadChordMeters,
+            lookBackChordMeters = lookBackChordMeters
+        )
+
         internal fun resolveTargetCameraBearing(
             useRoutePredictiveBearing: Boolean,
             puckBearing: Float,
@@ -1255,9 +1285,21 @@ class ChoreographerNavLoop(
             hintSegmentIndex: Int,
             speedKmh: Float,
             distanceToNextStepMeters: Int,
-            hasSplineTangent: Boolean
+            hasSplineTangent: Boolean,
+            upcomingManeuver: ManeuverKind? = null
         ): Float {
-            if (!useRoutePredictiveBearing || distanceToNextStepMeters in 1..80 || routePoints == null || routePoints.size < 2) {
+            if (!useRoutePredictiveBearing || routePoints == null || routePoints.size < 2) {
+                return puckBearing
+            }
+            if (upcomingManeuver == ManeuverKind.ROUNDABOUT && distanceToNextStepMeters in 0..80) {
+                return computeStabilizedCameraBearing(
+                    currentPos = puckPoint,
+                    puckBearing = puckBearing,
+                    routePoints = routePoints,
+                    hintSegmentIndex = hintSegmentIndex
+                )
+            }
+            if (distanceToNextStepMeters in 1..80) {
                 return puckBearing
             }
             val predLookAhead = (14.0 + speedKmh * 0.12).coerceIn(14.0, 26.0)
@@ -1270,11 +1312,19 @@ class ChoreographerNavLoop(
                 distanceToNextStepMeters = distanceToNextStepMeters
             )
             return if (hasSplineTangent) {
-                MapRouteRenderer.blendCurveCameraBearing(
+                val blended = MapRouteRenderer.blendCurveCameraBearing(
                     puckBearing = puckBearing,
                     predictiveBearing = predBearing,
                     distanceToNextStepMeters = distanceToNextStepMeters,
                     blendWeight = MapRouteRenderer.CAMERA_CHASE_CURVE_BLEND_WEIGHT
+                )
+                // Also damp transient small-roundabout whiplash on intermediate straight-through
+                // roundabouts along the smoothed spline when upcomingManeuver is > 80 m away.
+                computeStabilizedCameraBearing(
+                    currentPos = puckPoint,
+                    puckBearing = blended,
+                    routePoints = routePoints,
+                    hintSegmentIndex = hintSegmentIndex
                 )
             } else {
                 // Smoothstep-taper fallback predictive bearing blend weight to 0 over 140m -> 80m

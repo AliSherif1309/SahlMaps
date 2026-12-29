@@ -374,6 +374,7 @@ object MapRouteRenderer {
         var activeTrafficSpans: List<TrafficGradientSpan> = emptyList()
         var lastGradientAlongM: Double = -1.0
         var lastGradientProgressFrac: Double = 0.0
+        var lastStructuralTrimAlongM: Double = -1.0
         var lastStructuralTrimTimeMs: Long = 0L
         var lastTrafficSig: String = ""
         var lastTrafficBandStructSig: String = ""
@@ -2919,6 +2920,21 @@ object MapRouteRenderer {
     internal const val GRADIENT_TRIM_MIN_MOVE_M = 0.75
     internal const val STRUCTURAL_TRIM_MIN_MOVE_M = 50.0
     internal const val STRUCTURAL_TRIM_MIN_INTERVAL_MS = 2_000L
+
+    /**
+     * Gate for heavy main-thread GeoJSON re-slicing of the active route.
+     * Per-frame passed-route hiding runs exclusively on the GPU via [applyRouteTrimGradients].
+     */
+    internal fun shouldRunStructuralRouteTrim(
+        movedSinceStructuralM: Double,
+        elapsedSinceStructuralMs: Long,
+        isInitialTrim: Boolean = false
+    ): Boolean {
+        if (isInitialTrim) return true
+        if (!movedSinceStructuralM.isFinite() || movedSinceStructuralM < 0.0) return false
+        return movedSinceStructuralM >= STRUCTURAL_TRIM_MIN_MOVE_M ||
+            elapsedSinceStructuralMs >= STRUCTURAL_TRIM_MIN_INTERVAL_MS
+    }
     internal const val TURN_ARROW_HIDE_HYSTERESIS_M = 20
     internal const val TURN_ARROW_LARGE_ENTER_M = 120
     internal const val TURN_ARROW_LARGE_EXIT_M = 135
@@ -3188,6 +3204,7 @@ object MapRouteRenderer {
             st.activeTrafficSpans = emptyList()
             st.lastGradientAlongM = -1.0
             st.lastGradientProgressFrac = 0.0
+            st.lastStructuralTrimAlongM = -1.0
             st.lastStructuralTrimTimeMs = 0L
             st.lastTrafficSig = ""
             st.lastTrafficBandStructSig = ""
@@ -3395,6 +3412,7 @@ object MapRouteRenderer {
             st.activeTrafficSpans = emptyList()
             st.lastGradientAlongM = -1.0
             st.lastGradientProgressFrac = 0.0
+            st.lastStructuralTrimAlongM = -1.0
             st.lastStructuralTrimTimeMs = 0L
             st.lastTrafficSig = ""
         }
@@ -3491,6 +3509,7 @@ object MapRouteRenderer {
                 st.activeTrafficSpans = initialTrafficSpans
                 st.lastGradientAlongM = initialAlongM
                 st.lastGradientProgressFrac = 0.0
+                st.lastStructuralTrimAlongM = initialAlongM
                 st.lastStructuralTrimTimeMs = SystemClock.uptimeMillis()
                 applyRouteTrimGradients(
                     style = style,
@@ -3574,6 +3593,100 @@ object MapRouteRenderer {
             if (st.lastTrimmedAlongM >= 0.0 && clampedAnchor < st.lastTrimmedAlongM) {
                 return@runOnMainIfLoaded
             }
+
+            val isInitialStructural = st.lastStructuralTrimAlongM < 0.0 || st.baseRouteLengthM <= 1.0
+            val movedSinceStructuralM = if (st.lastStructuralTrimAlongM >= 0.0) {
+                clampedAnchor - st.lastStructuralTrimAlongM
+            } else {
+                Double.MAX_VALUE
+            }
+            val elapsedSinceStructuralMs = nowMs - st.lastStructuralTrimTimeMs
+            val runStructural = shouldRunStructuralRouteTrim(
+                movedSinceStructuralM = movedSinceStructuralM,
+                elapsedSinceStructuralMs = elapsedSinceStructuralMs,
+                isInitialTrim = isInitialStructural
+            )
+
+            if (!runStructural) {
+                val movedSinceGradM = if (st.lastGradientAlongM >= 0.0) {
+                    kotlin.math.abs(nextAlongM - st.lastGradientAlongM)
+                } else {
+                    Double.MAX_VALUE
+                }
+                if (movedSinceGradM < GRADIENT_TRIM_MIN_MOVE_M) {
+                    return@runOnMainIfLoaded
+                }
+                val stops = computePassedRouteGradientStops(
+                    puckAlongM = clampedAnchor,
+                    trimmedBaseAlongM = st.baseRouteStartAlongM,
+                    currentLineLengthM = st.baseRouteLengthM
+                )
+                val isDark = st.lastRouteThemeIsDark ?: true
+                applyRouteTrimGradients(
+                    style = style,
+                    progressFrac = stops.solidStartFrac,
+                    trafficSpans = st.activeTrafficSpans,
+                    isDark = isDark,
+                    includeTrafficInCore = false,
+                    routeLengthMeters = st.baseRouteLengthM
+                )
+                st.lastTrimmedAlongM = clampedAnchor
+                st.lastTrimTimeMs = nowMs
+                st.lastGradientAlongM = nextAlongM
+                st.lastGradientProgressFrac = stops.solidStartFrac
+
+                // Only re-slice the lightweight vector traffic overlay when actively inside a jam span.
+                if (cache.trafficSections.isNotEmpty()) {
+                    var approxSegIdx = st.lastTrimmedSegIdx.coerceIn(0, (cum.size - 2).coerceAtLeast(0))
+                    while (approxSegIdx + 1 < cum.size - 1 && cum[approxSegIdx + 1] <= clampedAnchor) {
+                        approxSegIdx++
+                    }
+                    if (cache.trafficSections.any { approxSegIdx in it.startIdx..it.endIdx }) {
+                        val slice = sliceRemainingRouteAtAlongMeters(
+                            smoothedPoints = cache.smoothedPoints,
+                            smoothedMapLibrePts = cache.smoothedMapLibrePts,
+                            cumulativeDistances = cum,
+                            targetAlongMeters = clampedAnchor
+                        )
+                        if (slice != null) {
+                            st.lastTrimmedLat = slice.splitPoint.lat
+                            st.lastTrimmedLon = slice.splitPoint.lon
+                            st.lastTrimmedSegIdx = slice.segIdx
+                            val bands = buildTrimmedTrafficBands(
+                                smoothedPoints = cache.smoothedPoints,
+                                trafficSections = cache.trafficSections,
+                                splitSegmentIndex = slice.segIdx,
+                                splitPoint = slice.splitPoint
+                            )
+                            val nextBandSig = "${bands.signature}@${slice.segIdx}:${kotlin.math.round(slice.splitPoint.lat * 100_000.0).toLong()}:${kotlin.math.round(slice.splitPoint.lon * 100_000.0).toLong()}"
+                            if (nextBandSig != st.lastTrafficSig) {
+                                st.lastTrafficSig = nextBandSig
+                                if (bands.signature != st.lastTrafficBandStructSig) {
+                                    st.lastTrafficBandStructSig = bands.signature
+                                    ensureRouteTrafficLayersOrdered(style)
+                                }
+                                fun toFeatureCollection(segments: List<List<GeoPoint>>): FeatureCollection {
+                                    if (segments.isEmpty()) return emptyFeatureCollection
+                                    val feats = ArrayList<Feature>(segments.size)
+                                    for (pts in segments) {
+                                        val mlPts = ArrayList<Point>(pts.size)
+                                        for (p in pts) {
+                                            mlPts.add(Point.fromLngLat(p.lon, p.lat))
+                                        }
+                                        feats.add(Feature.fromGeometry(LineString.fromLngLats(mlPts)))
+                                    }
+                                    return FeatureCollection.fromFeatures(feats)
+                                }
+                                style.getSourceAs<GeoJsonSource>(SRC_ROUTE_TRAFFIC_MOD)?.setGeoJson(toFeatureCollection(bands.moderate))
+                                style.getSourceAs<GeoJsonSource>(SRC_ROUTE_TRAFFIC_SLOW)?.setGeoJson(toFeatureCollection(bands.slow))
+                                style.getSourceAs<GeoJsonSource>(SRC_ROUTE_TRAFFIC_HEAVY)?.setGeoJson(toFeatureCollection(bands.heavy))
+                            }
+                        }
+                    }
+                }
+                return@runOnMainIfLoaded
+            }
+
             val slice = sliceRemainingRouteAtAlongMeters(
                 smoothedPoints = cache.smoothedPoints,
                 smoothedMapLibrePts = cache.smoothedMapLibrePts,
@@ -3589,6 +3702,7 @@ object MapRouteRenderer {
             st.lastTrimmedSegIdx = slice.segIdx
             st.lastTrimmedAlongM = clampedAnchor
             st.lastTrimTimeMs = applyNow
+            st.lastStructuralTrimAlongM = clampedAnchor
             st.lastStructuralTrimTimeMs = applyNow
             st.baseRouteStartAlongM = clampedAnchor
             st.baseRouteLengthM = slice.newBaseLengthMeters
