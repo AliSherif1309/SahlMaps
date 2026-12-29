@@ -1,10 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <androidx.coordinatorlayout.widget.CoordinatorLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
+    xmlns:tools="http://schemas.android.com/tools"
     android:id="@+id/rootContainer"
     android:layout_width="match_parent"
-    android:layout_height="match_parent"
-    android:background="@color/sahl_bg_dark">
+    android:layout_height="match_parent">
 
     <org.maplibre.android.maps.MapView
         android:id="@+id/mapView"
@@ -1327,7 +1327,7 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:fontFeatureSettings="tnum"
-                    android:text="0"
+                    tools:text="0"
                     android:textColor="@color/sahl_text_dark"
                     android:textSize="26sp"
                     android:textStyle="bold" />
@@ -1338,7 +1338,7 @@
                     android:layout_height="wrap_content"
                     android:text="@string/speed_unit"
                     android:textColor="@color/sahl_muted_dark"
-                    android:textSize="10sp" />
+                    android:textSize="11sp" />
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
     </LinearLayout>
@@ -1362,13 +1362,7 @@
         app:layout_behavior="com.google.android.material.bottomsheet.BottomSheetBehavior">
 
         <LinearLayout
-            android:id="@+id/exploreBottomGroup"
-            android:layout_width="match_parent"
-            android:layout_height="match_parent"
-            android:orientation="vertical">
-
-            <LinearLayout
-                android:id="@+id/exploreHandleHeader"
+            android:id="@+id/exploreHandleHeader"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:gravity="center_horizontal"
@@ -1424,7 +1418,6 @@
                     android:layout_marginTop="4dp"
                     android:orientation="vertical" />
             </androidx.core.widget.NestedScrollView>
-        </LinearLayout>
     </LinearLayout>
 
     <!-- Bottom Overlay Container (Preview / Active Nav / Arrived Bottom Card) -->

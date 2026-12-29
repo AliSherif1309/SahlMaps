@@ -110,7 +110,7 @@ internal fun MainActivity.showStopsManagerSheet() {
 
                 // Numbered stop badge
                 val badge = TextView(this).apply {
-                    text = (idx + 1).toString()
+                    text = getString(R.string.stop_number_fmt, idx + 1)
                     gravity = Gravity.CENTER
                     setTextColor(if (pal.isDark) 0xFF091E18.toInt() else textDark)
                     textSize = 12.5f

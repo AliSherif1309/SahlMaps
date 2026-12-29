@@ -306,6 +306,9 @@ class SahlMiniMapPreviewView(
         canvas.drawCircle(w * 0.42f, h * 0.56f, dp(context, 2.8f).toFloat(), fillPaint)
     }
 
+    private val clipRect = RectF()
+    private val borderRect = RectF()
+
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         val w = width.toFloat()
@@ -313,8 +316,9 @@ class SahlMiniMapPreviewView(
         if (w <= 0f || h <= 0f) return
 
         val r = dp(context, 9f).toFloat()
+        clipRect.set(0f, 0f, w, h)
         clipPath.reset()
-        clipPath.addRoundRect(RectF(0f, 0f, w, h), r, r, Path.Direction.CW)
+        clipPath.addRoundRect(clipRect, r, r, Path.Direction.CW)
         canvas.save()
         canvas.clipPath(clipPath)
 
@@ -340,7 +344,8 @@ class SahlMiniMapPreviewView(
         }
 
         canvas.restore()
-        canvas.drawRoundRect(RectF(0.5f, 0.5f, w - 0.5f, h - 0.5f), r, r, borderPaint)
+        borderRect.set(0.5f, 0.5f, w - 0.5f, h - 0.5f)
+        canvas.drawRoundRect(borderRect, r, r, borderPaint)
     }
 }
 
@@ -353,6 +358,8 @@ class SahlDarkContrastPreviewView(
     private val strokeCol: Int
 ) : View(context) {
     private val clipPath = Path()
+    private val clipRect = RectF()
+    private val borderRect = RectF()
     private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val roadPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
@@ -371,8 +378,9 @@ class SahlDarkContrastPreviewView(
         if (w <= 0f || h <= 0f) return
 
         val r = dp(context, 9f).toFloat()
+        clipRect.set(0f, 0f, w, h)
         clipPath.reset()
-        clipPath.addRoundRect(RectF(0f, 0f, w, h), r, r, Path.Direction.CW)
+        clipPath.addRoundRect(clipRect, r, r, Path.Direction.CW)
         canvas.save()
         canvas.clipPath(clipPath)
 
@@ -397,6 +405,7 @@ class SahlDarkContrastPreviewView(
         canvas.drawLine(w * 0.24f, h * 0.06f, w * 0.56f, h * 0.94f, roadPaint)
 
         canvas.restore()
-        canvas.drawRoundRect(RectF(0.5f, 0.5f, w - 0.5f, h - 0.5f), r, r, borderPaint)
+        borderRect.set(0.5f, 0.5f, w - 0.5f, h - 0.5f)
+        canvas.drawRoundRect(borderRect, r, r, borderPaint)
     }
 }
