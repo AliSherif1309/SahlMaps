@@ -53,6 +53,12 @@ internal fun MainActivity.populatePlacesPanel(
     onQuickRoute: (PlaceResult) -> Unit
 ) {
     val pal = palette()
+    fun syncCollapsedVisibility() {
+        if (!inOverlay) {
+            val isCollapsed = exploreSheetBehavior?.state == com.google.android.material.bottomsheet.BottomSheetBehavior.STATE_COLLAPSED
+            NavHudTransitionHelper.setExploreSheetListVisible(container, !isCollapsed)
+        }
+    }
     container.addView(buildSegmentedTabBar(pal, inOverlay))
 
     when (activePlacesTab) {
@@ -69,6 +75,7 @@ internal fun MainActivity.populatePlacesPanel(
             }
             if (recents.isEmpty()) {
                 container.addView(buildPlacesEmptyCard(pal, R.drawable.ic_pin, R.string.no_recent_places))
+                syncCollapsedVisibility()
                 return
             }
             if (!inOverlay) {
@@ -183,6 +190,7 @@ internal fun MainActivity.populatePlacesPanel(
                     R.string.no_favorites_yet
                 }
                 container.addView(buildPlacesEmptyCard(pal, R.drawable.ic_star, emptyMsg))
+                syncCollapsedVisibility()
                 return
             }
             favorites.forEachIndexed { idx, place ->
@@ -225,6 +233,7 @@ internal fun MainActivity.populatePlacesPanel(
             }
             if (filtered.isEmpty()) {
                 container.addView(buildPlacesEmptyCard(pal, R.drawable.ic_pin, R.string.no_category_places))
+                syncCollapsedVisibility()
                 return
             }
             filtered.forEachIndexed { idx, place ->
@@ -253,6 +262,7 @@ internal fun MainActivity.populatePlacesPanel(
             }
         }
     }
+    syncCollapsedVisibility()
 }
 
 internal fun MainActivity.buildSegmentedTabBar(pal: SahlUiPalette, inOverlay: Boolean): View {

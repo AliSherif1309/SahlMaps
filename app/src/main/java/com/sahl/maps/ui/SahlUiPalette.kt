@@ -65,12 +65,80 @@ data class SahlUiPalette(
         const val COLOR_SPEED_RED_TEXT_NIGHT = 0xFFFEE2E2.toInt()
         const val COLOR_SPEED_RED_BORDER = 0xFFEF4444.toInt()
         const val COLOR_SPEED_UNIT_DAY = 0xFF007A5E.toInt()
+        const val COLOR_GLASS_DARK = 0xF20B1B16.toInt()
+
+        data class TrafficBadgeStyle(
+            val textColor: Int,
+            val fillColor: Int,
+            val strokeColor: Int
+        )
+
+        /**
+         * High-contrast pill colors for CLEAR, MODERATE, and HEAVY traffic badges
+         * over both dark obsidian (`#F20B1B16`) and light cream (`#F2FFFFFF`) bottom cards.
+         */
+        fun resolveTrafficBadgeStyle(
+            severity: Formatters.TrafficEtaSeverity,
+            isDark: Boolean
+        ): TrafficBadgeStyle = when (severity) {
+            Formatters.TrafficEtaSeverity.HEAVY -> if (isDark) {
+                TrafficBadgeStyle(
+                    textColor = 0xFFFCA5A5.toInt(),
+                    fillColor = 0x38EF4444,
+                    strokeColor = 0x80F87171.toInt()
+                )
+            } else {
+                TrafficBadgeStyle(
+                    textColor = 0xFF991B1B.toInt(),
+                    fillColor = 0x22DC2626,
+                    strokeColor = 0x55DC2626
+                )
+            }
+            Formatters.TrafficEtaSeverity.MODERATE -> if (isDark) {
+                TrafficBadgeStyle(
+                    textColor = 0xFFFCD34D.toInt(),
+                    fillColor = 0x33F59E0B,
+                    strokeColor = 0x80FBBF24.toInt()
+                )
+            } else {
+                TrafficBadgeStyle(
+                    textColor = 0xFF92400E.toInt(),
+                    fillColor = 0x22D97706,
+                    strokeColor = 0x55B45309
+                )
+            }
+            Formatters.TrafficEtaSeverity.CLEAR -> if (isDark) {
+                TrafficBadgeStyle(
+                    textColor = 0xFF6EE7B7.toInt(),
+                    fillColor = 0x3310B981,
+                    strokeColor = 0x8034D399.toInt()
+                )
+            } else {
+                TrafficBadgeStyle(
+                    textColor = 0xFF065F46.toInt(),
+                    fillColor = 0x20059669,
+                    strokeColor = 0x55059669
+                )
+            }
+        }
+
+        /**
+         * Configures map-theme preview swatch labels to wrap cleanly up to 2 centered lines
+         * without awkward single-line ellipsis clipping ("Qatar Desert ...").
+         */
+        fun configureThemePreviewLabel(labelView: TextView) {
+            labelView.gravity = Gravity.CENTER_HORIZONTAL
+            labelView.textAlignment = View.TEXT_ALIGNMENT_CENTER
+            labelView.setSingleLine(false)
+            labelView.maxLines = 2
+            labelView.ellipsize = TextUtils.TruncateAt.END
+        }
 
         fun of(context: Context, isDark: Boolean): SahlUiPalette {
             return if (isDark) {
                 SahlUiPalette(
                     isDark = true,
-                    glassSurface = 0xF218221F.toInt(),
+                    glassSurface = COLOR_GLASS_DARK,
                     cardSurface = 0xFF18221F.toInt(),
                     innerBg = 0xFF0F1715.toInt(),
                     chipBg = 0xFF1E2925.toInt(),

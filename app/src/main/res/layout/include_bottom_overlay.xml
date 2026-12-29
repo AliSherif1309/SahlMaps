@@ -531,6 +531,7 @@
                     android:textStyle="bold" />
 
                 <LinearLayout
+                    android:id="@+id/navEtaRow"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="6dp"
@@ -553,7 +554,10 @@
                                 android:id="@+id/tvEtaMain"
                                 android:layout_width="wrap_content"
                                 android:layout_height="wrap_content"
+                                android:ellipsize="none"
                                 android:fontFeatureSettings="tnum"
+                                android:maxLines="1"
+                                android:singleLine="true"
                                 android:textColor="@color/sahl_emerald"
                                 android:textSize="26sp"
                                 android:textStyle="bold" />
@@ -565,11 +569,14 @@
                                 android:layout_marginStart="8dp"
                                 android:ellipsize="end"
                                 android:fontFeatureSettings="tnum"
+                                android:gravity="center"
                                 android:maxLines="1"
-                                android:paddingStart="8dp"
+                                android:minWidth="0dp"
+                                android:paddingStart="10dp"
                                 android:paddingTop="3dp"
-                                android:paddingEnd="8dp"
+                                android:paddingEnd="10dp"
                                 android:paddingBottom="3dp"
+                                android:singleLine="true"
                                 android:textColor="@color/sahl_traffic_amber"
                                 android:textSize="11.5sp"
                                 android:textStyle="bold" />
@@ -577,30 +584,23 @@
 
                         <TextView
                             android:id="@+id/tvEtaSub"
-                            android:layout_width="wrap_content"
+                            android:layout_width="match_parent"
                             android:layout_height="wrap_content"
                             android:layout_marginTop="2dp"
+                            android:ellipsize="end"
                             android:fontFeatureSettings="tnum"
+                            android:maxLines="1"
+                            android:singleLine="true"
+                            android:textAlignment="viewStart"
                             android:textColor="@color/sahl_muted_dark"
                             android:textSize="13sp" />
                     </LinearLayout>
 
                     <ImageButton
-                        android:id="@+id/btnSimulateRoute"
-                        android:layout_width="42dp"
-                        android:layout_height="42dp"
-                        android:layout_marginEnd="6dp"
-                        android:background="@drawable/bg_tonal_circle"
-                        android:contentDescription="@string/simulate_drive"
-                        android:padding="10dp"
-                        android:src="@drawable/ic_play"
-                        android:visibility="gone"
-                        app:tint="@color/sahl_warm_gold" />
-
-                    <ImageButton
                         android:id="@+id/btnShareEta"
                         android:layout_width="42dp"
                         android:layout_height="42dp"
+                        android:layout_marginStart="8dp"
                         android:layout_marginEnd="8dp"
                         android:background="@drawable/bg_tonal_circle"
                         android:contentDescription="@string/share_eta_btn"
@@ -610,24 +610,74 @@
                         app:tint="@color/sahl_warm_gold" />
 
                     <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btnEndNav"
+                        android:layout_width="wrap_content"
+                        android:layout_height="48dp"
+                        android:insetTop="0dp"
+                        android:insetBottom="0dp"
+                        android:minWidth="0dp"
+                        android:paddingStart="16dp"
+                        android:paddingEnd="16dp"
+                        android:text="@string/end_navigation"
+                        android:textColor="@color/sahl_text_dark"
+                        android:textStyle="bold"
+                        android:visibility="gone"
+                        app:backgroundTint="@color/sahl_traffic_red"
+                        app:cornerRadius="24dp"
+                        app:strokeColor="@color/sahl_warm_gold"
+                        app:strokeWidth="1dp" />
+                </LinearLayout>
+
+                <!-- Dedicated full-width 52dp lower-thumb action row for Route Preview -->
+                <LinearLayout
+                    android:id="@+id/previewActionsRow"
+                    android:layout_width="match_parent"
+                    android:layout_height="52dp"
+                    android:layout_marginTop="10dp"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal"
+                    android:visibility="gone">
+
+                    <ImageButton
+                        android:id="@+id/btnSimulateRoute"
+                        android:layout_width="52dp"
+                        android:layout_height="52dp"
+                        android:layout_marginEnd="8dp"
+                        android:background="@drawable/bg_tonal_circle"
+                        android:contentDescription="@string/simulate_drive"
+                        android:padding="13dp"
+                        android:src="@drawable/ic_play"
+                        android:visibility="gone"
+                        app:tint="@color/sahl_warm_gold" />
+
+                    <com.google.android.material.button.MaterialButton
                         android:id="@+id/btnCancelPreview"
                         style="@style/Widget.Material3.Button.TextButton"
                         android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
+                        android:layout_height="52dp"
+                        android:layout_marginEnd="8dp"
+                        android:insetTop="0dp"
+                        android:insetBottom="0dp"
+                        android:minHeight="52dp"
                         android:text="@string/cancel"
                         android:textColor="@color/sahl_muted_dark"
                         android:visibility="gone" />
 
                     <com.google.android.material.button.MaterialButton
                         android:id="@+id/btnStartOrEnd"
-                        android:layout_width="wrap_content"
-                        android:layout_height="48dp"
+                        android:layout_width="0dp"
+                        android:layout_height="52dp"
+                        android:layout_weight="1"
+                        android:insetTop="0dp"
+                        android:insetBottom="0dp"
+                        android:minHeight="52dp"
                         android:text="@string/start_navigation"
                         android:textColor="@color/sahl_text_dark"
                         android:textStyle="bold"
                         app:backgroundTint="@color/sahl_deep_emerald"
-                        app:cornerRadius="24dp"
+                        app:cornerRadius="26dp"
                         app:icon="@drawable/ic_nav_arrow"
+                        app:iconGravity="textStart"
                         app:iconSize="18dp"
                         app:iconTint="@color/sahl_warm_gold"
                         app:strokeColor="@color/sahl_warm_gold"

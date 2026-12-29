@@ -204,7 +204,7 @@
             android:layout_width="46dp"
             android:layout_height="46dp"
             android:layout_gravity="start"
-            android:layout_marginBottom="8dp"
+            android:layout_marginBottom="12dp"
             android:background="@drawable/bg_sim_stop_btn"
             android:contentDescription="@string/sim_stop_desc"
             android:elevation="6dp"

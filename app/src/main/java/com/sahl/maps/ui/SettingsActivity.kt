@@ -323,7 +323,7 @@ class SettingsActivity : AppCompatActivity() {
             )
             val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
             topBar.setPadding(bars.left, bars.top, bars.right, 0)
-            scroll.setPadding(bars.left, 0, bars.right, maxOf(bars.bottom, ime.bottom))
+            scroll.setPadding(bars.left, 0, bars.right, maxOf(bars.bottom, ime.bottom) + dp(this@SettingsActivity, 24f))
             insets
         }
 
@@ -615,22 +615,12 @@ class SettingsActivity : AppCompatActivity() {
             headerRow.addView(titleCol, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
             addView(headerRow)
 
-            // Live Hero Status Pills Row (Setup / Active Theme / Cloud Sync)
+            // Live Hero Status Pills Row (Active Theme / Cloud Sync — setup status lives in sticky top-right badge)
             val heroPillsRow = LinearLayout(this@SettingsActivity).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
             }
-            val setupHeroPill = SahlDesignComponents.createStatusPill(
-                context = this@SettingsActivity,
-                label = getString(R.string.settings_setup_status_ready),
-                fgColor = accentTitle,
-                bgColor = SahlDesignComponents.badgeFillOf(pal),
-                strokeColor = SahlDesignComponents.badgeStrokeOf(pal)
-            ).apply {
-                attachSahlPressSpring()
-                setOnClickListener { jumpToSection(SettingsAccordionPolicy.Section.SETUP) }
-            }
-            tvHeroSetupPill = setupHeroPill
+            tvHeroSetupPill = null
 
             val themeHeroPill = SahlDesignComponents.createStatusPill(
                 context = this@SettingsActivity,
@@ -658,9 +648,6 @@ class SettingsActivity : AppCompatActivity() {
             }
             tvHeroCloudPill = cloudHeroPill
 
-            heroPillsRow.addView(setupHeroPill, LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { marginEnd = dp(this@SettingsActivity, 7f) })
             heroPillsRow.addView(themeHeroPill, LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply { marginEnd = dp(this@SettingsActivity, 7f) })
@@ -1019,9 +1006,7 @@ class SettingsActivity : AppCompatActivity() {
                 val labelView = TextView(this@SettingsActivity).apply {
                     text = label
                     textSize = 11.5f
-                    gravity = Gravity.CENTER
-                    maxLines = 1
-                    ellipsize = android.text.TextUtils.TruncateAt.END
+                    SahlUiPalette.configureThemePreviewLabel(this)
                     setPadding(0, dp(this@SettingsActivity, 7f), 0, 0)
                 }
                 val swatchCard = MaterialCardView(this@SettingsActivity).apply {
@@ -1052,7 +1037,7 @@ class SettingsActivity : AppCompatActivity() {
                     addView(labelView)
                 })
                 cards.add(Triple(mode, swatchCard, labelView))
-                swatchRow.addView(swatchCard, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                swatchRow.addView(swatchCard, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f).apply {
                     if (idx < themes.lastIndex) marginEnd = dp(this@SettingsActivity, 8f)
                 })
             }
@@ -1247,6 +1232,7 @@ class SettingsActivity : AppCompatActivity() {
             )
             val segTrack = LinearLayout(this@SettingsActivity).apply {
                 orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
                 background = roundedDrawable(pal.innerBg, 14f, this@SettingsActivity, pal.hairline, 1f)
                 val p = dp(this@SettingsActivity, 4f)
                 setPadding(p, p, p, p)
@@ -1276,7 +1262,7 @@ class SettingsActivity : AppCompatActivity() {
                     }
                 }
                 pillTexts.add(lang to tv)
-                segTrack.addView(tv, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+                segTrack.addView(tv, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f))
             }
             refreshLangPills(prefs.labelLanguage)
             addView(segTrack)
