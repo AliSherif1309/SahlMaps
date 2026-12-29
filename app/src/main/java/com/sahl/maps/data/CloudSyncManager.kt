@@ -1,5 +1,6 @@
 package com.sahl.maps.data
 
+import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.Application
 import android.content.Context
@@ -317,6 +318,8 @@ class CloudSyncManager private constructor(private val app: Application) {
             main.post { onComplete(false, activity.getString(R.string.cloud_sync_unavailable)) }
             return
         }
+        // default_web_client_id is generated only when optional google-services.json is present.
+        @SuppressLint("DiscouragedApi")
         val webClientIdRes = activity.resources.getIdentifier("default_web_client_id", "string", activity.packageName)
         val webClientId = if (webClientIdRes != 0) activity.getString(webClientIdRes) else ""
         if (webClientId.isBlank()) {
