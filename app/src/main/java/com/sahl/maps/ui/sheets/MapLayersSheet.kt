@@ -45,7 +45,7 @@ internal fun MainActivity.showMapLayersSheet() {
             basePadLeft + bars.left,
             basePadTop,
             basePadRight + bars.right,
-            basePadBottom + bars.bottom
+            basePadBottom + bars.bottom + dp(this@showMapLayersSheet, 24f)
         )
         insets
     }
@@ -108,14 +108,12 @@ internal fun MainActivity.showMapLayersSheet() {
                 setTextColor(if (selected) textDark else pal.textPrimary)
                 textSize = 11.5f
                 setTypeface(typeface, if (selected) Typeface.BOLD else Typeface.NORMAL)
-                gravity = Gravity.CENTER
-                maxLines = 1
-                ellipsize = android.text.TextUtils.TruncateAt.END
+                com.sahl.maps.ui.SahlUiPalette.configureThemePreviewLabel(this)
                 setPadding(0, dp(this@showMapLayersSheet, 7f), 0, 0)
             })
         }
         swatchCard.addView(inner)
-        themeRow.addView(swatchCard, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+        themeRow.addView(swatchCard, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f).apply {
             if (idx < themes.lastIndex) marginEnd = dp(this@showMapLayersSheet, 8f)
         })
     }

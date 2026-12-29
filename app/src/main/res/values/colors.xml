@@ -17,8 +17,8 @@
     <color name="sahl_traffic_red">#EF4444</color>
 
     <!-- Adaptive Glass & Surface Tokens (SahlOS Design System) -->
-    <color name="sahl_glass_dark">#F218221F</color>
-    <color name="sahl_glass_elevated_dark">#F21E2925</color>
+    <color name="sahl_glass_dark">#F20B1B16</color>
+    <color name="sahl_glass_elevated_dark">#F2122620</color>
     <color name="sahl_stroke_gold_dark">#33E2C25B</color>
     <color name="sahl_stroke_gold_strong">#B4E2C25B</color>
     <color name="sahl_divider_dark">#2A3531</color>

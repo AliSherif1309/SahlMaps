@@ -31,6 +31,24 @@ object NavHudTransitionHelper {
         }.getOrNull()
     }
 
+    fun computeExploreSheetExpandedOffsetPx(
+        statusBarTopInset: Int,
+        topMarginPx: Int
+    ): Int = statusBarTopInset.coerceAtLeast(0) + topMarginPx.coerceAtLeast(0)
+
+    fun setExploreSheetListVisible(
+        container: ViewGroup,
+        visible: Boolean
+    ) {
+        val targetVis = if (visible) View.VISIBLE else View.GONE
+        for (i in 1 until container.childCount) {
+            val child = container.getChildAt(i)
+            if (child.visibility != targetVis) {
+                child.visibility = targetVis
+            }
+        }
+    }
+
     fun setExploreSheetVisible(
         sheet: View,
         behavior: BottomSheetBehavior<*>?,

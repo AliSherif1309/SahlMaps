@@ -443,9 +443,11 @@ class MainActivity : AppCompatActivity(), LocationListener {
     private lateinit var tvEtaMain: TextView
     private lateinit var tvTrafficBadge: TextView
     private lateinit var tvEtaSub: TextView
+    private lateinit var previewActionsRow: View
     private lateinit var btnSimulateRoute: ImageButton
     private lateinit var btnShareEta: ImageButton
     private lateinit var btnStartOrEnd: MaterialButton
+    private lateinit var btnEndNav: MaterialButton
     private lateinit var btnCancelPreview: MaterialButton
     private lateinit var bottomStartHudGroup: LinearLayout
     private lateinit var btnSimPill: ImageButton
@@ -815,9 +817,11 @@ class MainActivity : AppCompatActivity(), LocationListener {
         tvEtaMain = findViewById(R.id.tvEtaMain)
         tvTrafficBadge = findViewById(R.id.tvTrafficBadge)
         tvEtaSub = findViewById(R.id.tvEtaSub)
+        previewActionsRow = findViewById(R.id.previewActionsRow)
         btnSimulateRoute = findViewById(R.id.btnSimulateRoute)
         btnShareEta = findViewById(R.id.btnShareEta)
         btnStartOrEnd = findViewById(R.id.btnStartOrEnd)
+        btnEndNav = findViewById(R.id.btnEndNav)
         btnCancelPreview = findViewById(R.id.btnCancelPreview)
         bottomStartHudGroup = findViewById(R.id.bottomStartHudGroup)
         btnSimPill = findViewById(R.id.btnSimPill)
@@ -986,6 +990,10 @@ class MainActivity : AppCompatActivity(), LocationListener {
                 bars.left + dp18, dp(this, 12f), bars.right + dp18, bars.bottom + dp16
             )
             exploreSheetBehavior?.peekHeight = dp(this, 96f) + bars.bottom
+            exploreSheetBehavior?.expandedOffset = NavHudTransitionHelper.computeExploreSheetExpandedOffsetPx(
+                statusBarTopInset = bars.top,
+                topMarginPx = dp(this, 12f)
+            )
             searchOverlay.setPadding(
                 bars.left + dp14, bars.top + dp14, bars.right + dp14, maxOf(bars.bottom, ime.bottom)
             )
@@ -1100,6 +1108,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
             override fun onStateChanged(bottomSheet: View, newState: Int) {
                 if (app.navEngine.state.value.mode != NavMode.EXPLORE) return
                 val collapsed = newState == BottomSheetBehavior.STATE_COLLAPSED
+                NavHudTransitionHelper.setExploreSheetListVisible(recentsContainer, !collapsed)
                 ivExploreChevron.animate().rotation(if (collapsed) 180f else 0f).setDuration(180L).start()
                 if (newState == BottomSheetBehavior.STATE_COLLAPSED ||
                     newState == BottomSheetBehavior.STATE_HALF_EXPANDED ||
@@ -1111,6 +1120,9 @@ class MainActivity : AppCompatActivity(), LocationListener {
 
             override fun onSlide(bottomSheet: View, slideOffset: Float) {
                 if (app.navEngine.state.value.mode != NavMode.EXPLORE) return
+                if (slideOffset > 0.01f) {
+                    NavHudTransitionHelper.setExploreSheetListVisible(recentsContainer, true)
+                }
                 updateRightRailTranslation()
             }
         })
@@ -1317,23 +1329,14 @@ class MainActivity : AppCompatActivity(), LocationListener {
             Formatters.TrafficEtaSeverity.MODERATE -> pal.trafficModText
             Formatters.TrafficEtaSeverity.CLEAR -> pal.etaPrimary
         }
-        val badgeFill = when (severity) {
-            Formatters.TrafficEtaSeverity.HEAVY -> if (pal.isDark) 0x26FF3B30 else 0x22DC2626
-            Formatters.TrafficEtaSeverity.MODERATE -> if (pal.isDark) 0x22F59E0B else 0x22B45309
-            Formatters.TrafficEtaSeverity.CLEAR -> if (pal.isDark) 0x221FD199 else 0x1F05664D
-        }
-        val badgeStroke = when (severity) {
-            Formatters.TrafficEtaSeverity.HEAVY -> if (pal.isDark) 0x55FF3B30 else 0x44DC2626
-            Formatters.TrafficEtaSeverity.MODERATE -> if (pal.isDark) 0x55F59E0B else 0x44B45309
-            Formatters.TrafficEtaSeverity.CLEAR -> if (pal.isDark) 0x551FD199 else 0x3305664D
-        }
+        val badgeStyle = SahlUiPalette.resolveTrafficBadgeStyle(severity, pal.isDark)
         tvEtaMain.setTextColor(etaColor)
-        tvTrafficBadge.setTextColor(etaColor)
+        tvTrafficBadge.setTextColor(badgeStyle.textColor)
         tvTrafficBadge.background = roundedDrawable(
-            fillColor = badgeFill,
+            fillColor = badgeStyle.fillColor,
             radiusDp = 10f,
             context = this,
-            strokeColor = badgeStroke,
+            strokeColor = badgeStyle.strokeColor,
             strokeDp = 0.9f
         )
     }
@@ -1731,7 +1734,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
             btnVoiceSearch, btnClearSearch, btnSettings,
             btnMapLayers, btnTraffic, btnVoice, btnAddStop, btnOverview, btnReportHazard, btnMarkSpeedBump,
             fabCompass, fabRecenter, btnSimPill, btnRecenterPill,
-            btnSimulateRoute, btnShareEta, btnStartOrEnd,
+            btnSimulateRoute, btnShareEta, btnStartOrEnd, btnEndNav,
             btnArrivedParkingNote, btnArrivedFindParking, btnArrivedSave, btnArrivedWalk, btnArrivedDone,
             btnSearchOverlayBack, btnSearchOverlayVoice
         ).forEach { it.attachSahlPressSpring() }
@@ -2206,6 +2209,15 @@ class MainActivity : AppCompatActivity(), LocationListener {
             isOverviewMode = false
             map?.getStyle { MapRouteRenderer.updateDroppedPin(it, null) }
             app.navEngine.stopNavigation()
+        }
+
+        btnEndNav.setOnClickListener {
+            it.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+            hideKeyboard()
+            autoRecenterJob?.cancel()
+            lastFittedRouteId = -1L
+            isOverviewMode = false
+            runCatching { app.navEngine.stopNavigation() }
         }
 
         btnStartOrEnd.setOnClickListener {
@@ -2877,8 +2889,10 @@ class MainActivity : AppCompatActivity(), LocationListener {
 
         tripTrafficBar.visibility = if (st.mode == NavMode.NAVIGATING) View.VISIBLE else View.GONE
         updateJamAheadPill(st)
+        previewActionsRow.visibility = if (isPreview) View.VISIBLE else View.GONE
         btnSimulateRoute.visibility = if (isPreview) View.VISIBLE else View.GONE
         btnShareEta.visibility = if (st.mode == NavMode.NAVIGATING) View.VISIBLE else View.GONE
+        btnEndNav.visibility = if (isNav) View.VISIBLE else View.GONE
         val showSpeedHud = isNav || (st.travelMode == TravelMode.CAR && (st.speedKmh >= 5 || st.currentSpeedLimitKmh != null))
         speedCard.visibility = if (showSpeedHud) View.VISIBLE else View.GONE
         btnCancelPreview.visibility = if (isPreview) View.VISIBLE else View.GONE
@@ -2964,7 +2978,9 @@ class MainActivity : AppCompatActivity(), LocationListener {
             val route = st.route
             tvDestinationTitle.setTextIfChanged(route?.destination?.name.orEmpty())
             tvEtaMain.setTextIfChanged(Formatters.formatDuration(this, st.remainingTimeSeconds))
-            tvTrafficBadge.setTextIfChanged(Formatters.formatTrafficBadge(this, st.trafficDelaySeconds))
+            val badgeText = Formatters.formatTrafficBadge(this, st.trafficDelaySeconds)
+            tvTrafficBadge.setTextIfChanged(badgeText)
+            tvTrafficBadge.visibility = if (badgeText.isBlank()) View.GONE else View.VISIBLE
             applyEtaTrafficColors(st, pal)
             tvEtaSub.setTextIfChanged(
                 getString(
