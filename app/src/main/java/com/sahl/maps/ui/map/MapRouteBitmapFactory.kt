@@ -6,6 +6,8 @@ import android.graphics.Color
 import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffXfermode
 import android.graphics.RadialGradient
 import android.graphics.RectF
 import android.graphics.Shader
@@ -298,20 +300,56 @@ internal object MapRouteBitmapFactory {
             lineTo(44f, 32f)
             lineTo(20f, 49f)
         }
-        canvas.drawPath(chevron, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = 0x4D05241C
+        val dropShadow = Path(chevron).apply { offset(0f, 1.5f) }
+        canvas.drawPath(dropShadow, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0x3D031510
             style = Paint.Style.STROKE
-            strokeWidth = 8.4f
+            strokeWidth = 10.2f
             strokeCap = Paint.Cap.ROUND
             strokeJoin = Paint.Join.ROUND
         })
         canvas.drawPath(chevron, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = 0xE6E8FFF6.toInt()
+            color = 0x7305241C
             style = Paint.Style.STROKE
-            strokeWidth = 5.2f
+            strokeWidth = 9.4f
             strokeCap = Paint.Cap.ROUND
             strokeJoin = Paint.Join.ROUND
         })
+        canvas.drawPath(chevron, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xA6FFFFFF.toInt()
+            style = Paint.Style.STROKE
+            strokeWidth = 6.0f
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+            xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC)
+        })
+        return bmp
+    }
+
+    /**
+     * Soft radial dark-emerald contact shadow beneath the 3D car puck so white vehicles
+     * separate cleanly with tactile depth over the bright emerald route ribbon.
+     */
+    fun createPuckGroundingShadowBitmap(): Bitmap {
+        val size = 144
+        val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+        val cx = size / 2f
+        val cy = size / 2f + 4f
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = RadialGradient(
+                cx,
+                cy,
+                size * 0.44f,
+                intArrayOf(0xB3031510.toInt(), 0x66041F18, 0x22041F18, 0x00041F18),
+                floatArrayOf(0f, 0.46f, 0.78f, 1f),
+                Shader.TileMode.CLAMP
+            )
+        }
+        canvas.save()
+        canvas.scale(0.84f, 1.0f, cx, cy)
+        canvas.drawCircle(cx, cy, size * 0.44f, paint)
+        canvas.restore()
         return bmp
     }
 

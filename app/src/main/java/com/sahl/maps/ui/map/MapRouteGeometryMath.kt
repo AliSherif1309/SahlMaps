@@ -684,13 +684,27 @@ internal object MapRouteGeometryMath {
         return MapRouteRenderer.TurnArrowGeometry(stem, tip, exitBearing)
     }
 
+    internal const val ROUTE_CALLOUT_MIN_FRACTION = 0.22
+    internal const val ROUTE_CALLOUT_MAX_FRACTION = 0.78
+
+    /**
+     * Clamps route preview callout anchor fractions away from the origin vehicle puck
+     * and the destination pin so pills never sit on top of either endpoint.
+     */
+    fun clampRouteCalloutFraction(rawFraction: Double): Double {
+        if (!rawFraction.isFinite()) return 0.5
+        return rawFraction.coerceIn(ROUTE_CALLOUT_MIN_FRACTION, ROUTE_CALLOUT_MAX_FRACTION)
+    }
+
     fun pickEtaPillAnchor(
         routePoints: List<GeoPoint>,
         otherRoutes: List<List<GeoPoint>>
     ): GeoPoint? {
         if (routePoints.size < 2) return routePoints.firstOrNull()
-        val startIdx = (routePoints.size * 0.25).toInt().coerceIn(0, routePoints.lastIndex)
-        val endIdx = (routePoints.size * 0.75).toInt().coerceIn(startIdx, routePoints.lastIndex)
+        val startFrac = clampRouteCalloutFraction(0.25)
+        val endFrac = clampRouteCalloutFraction(0.75)
+        val startIdx = (routePoints.lastIndex * startFrac).toInt().coerceIn(0, routePoints.lastIndex)
+        val endIdx = (routePoints.lastIndex * endFrac).toInt().coerceIn(startIdx, routePoints.lastIndex)
         if (otherRoutes.isEmpty()) {
             return routePoints[(startIdx + endIdx) / 2]
         }
