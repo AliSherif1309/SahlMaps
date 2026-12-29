@@ -625,6 +625,7 @@ fun buildSearchEmptyStateView(
  * - OFF track: `#2B3A35` (dark) / `#D5DCD9` (light), no border
  * - Thumb: `#FFFFFF` circle (`21dp`), `170ms` DecelerateInterpolator, RTL-mirrored automatically.
  */
+@android.annotation.SuppressLint("ViewConstructor")
 class SahlPillToggle(
     context: Context,
     private val isDark: Boolean,

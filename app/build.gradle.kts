@@ -28,6 +28,7 @@ android {
         targetSdk = 35
         versionCode = 173
         versionName = "2.73"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
         buildConfigField("String", "DEFAULT_TOMTOM_API_KEY", "\"${tomtomApiKey.replace("\"", "")}\"")
     }
@@ -62,7 +63,21 @@ android {
 
     lint {
         checkReleaseBuilds = false
-        abortOnError = false
+        abortOnError = true
+        error += setOf(
+            "StaticFieldLeak",
+            "DrawAllocation",
+            "RtlHardcoded",
+            "DataExtractionRules",
+            "SetTextI18n",
+            "HardcodedText",
+            "SmallSp",
+            "Overdraw",
+            "UselessParent",
+            "TypographyEllipsis",
+            "ObsoleteSdkInt",
+            "IntentFilterUniqueDataAttributes"
+        )
     }
 
     compileOptions {
@@ -106,6 +121,9 @@ dependencies {
     testImplementation("org.robolectric:robolectric:4.14.1")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.8.1")
     testImplementation("org.json:json:20240303")
+
+    androidTestImplementation("androidx.test:runner:1.6.2")
+    androidTestImplementation("androidx.test.ext:junit:1.2.1")
 }
 
 // Stage SahlTV packaged Thmanyah Sans fonts at build time; installed app stays offline.

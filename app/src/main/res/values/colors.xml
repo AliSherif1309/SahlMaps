@@ -26,8 +26,6 @@
     <color name="sahl_glass_elevated_light">#F2F9F7F2</color>
     <color name="sahl_stroke_light">#DDD8CC</color>
     <color name="sahl_divider_light">#DDD8CC</color>
-    <color name="sahl_gold_bright">#F5C84C</color>
-    <color name="sahl_emerald_bright">#1E8A70</color>
     <color name="sahl_hairline_dark">#2A3531</color>
     <color name="sahl_hairline_light">#DDD8CC</color>
 </resources>
