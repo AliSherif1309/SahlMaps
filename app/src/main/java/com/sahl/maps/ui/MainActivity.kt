@@ -5173,7 +5173,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
             }
         }
 
-        val inPip = android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.N && isInPictureInPictureMode
+        val inPip = isInPictureInPictureMode
         val isActivelyNavigating = st.mode == NavMode.NAVIGATING
         val isNav = st.mode == NavMode.NAVIGATING || st.mode == NavMode.ARRIVED
         val isPreview = st.mode == NavMode.PREVIEW
@@ -6977,7 +6977,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
 
     override fun onPause() {
         super.onPause()
-        val inPip = android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.N && isInPictureInPictureMode
+        val inPip = isInPictureInPictureMode
         if (inPip) {
             // Keep live map rendering & HUD active inside Picture-in-Picture window
             return
@@ -7156,7 +7156,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
     }
 
     private fun applyResponsiveOverlayLayout() {
-        val inPip = android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.N && isInPictureInPictureMode
+        val inPip = isInPictureInPictureMode
         val isLandscape = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE && !inPip
         val screenW = resources.displayMetrics.widthPixels
         val panelW = if (isLandscape) {
@@ -7214,8 +7214,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
 
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
-        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O &&
-            app.navEngine.state.value.mode == NavMode.NAVIGATING &&
+        if (app.navEngine.state.value.mode == NavMode.NAVIGATING &&
             !isFinishing && !isDestroyed
         ) {
             runCatching {

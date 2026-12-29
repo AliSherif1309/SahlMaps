@@ -254,6 +254,7 @@ object SahlDesignComponents {
  * Stylized live mini-map theme preview shared across SettingsActivity and MapLayersSheet.
  * Renders land, parks, Gulf coastal water, arterial roads, active emerald route, and gold puck dot.
  */
+@android.annotation.SuppressLint("ViewConstructor")
 class SahlMiniMapPreviewView(
     context: Context,
     private val theme: SahlMapStyles.MapTheme,
@@ -352,6 +353,7 @@ class SahlMiniMapPreviewView(
 /**
  * Live dark-mode road contrast preview card shared across SettingsActivity and MapLayersSheet.
  */
+@android.annotation.SuppressLint("ViewConstructor")
 class SahlDarkContrastPreviewView(
     context: Context,
     private val palette: SahlMapStyles.MapPalette,

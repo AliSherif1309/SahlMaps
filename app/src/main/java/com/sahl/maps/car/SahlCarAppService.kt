@@ -6,6 +6,8 @@ import androidx.car.app.Session
 import androidx.car.app.SessionInfo
 import androidx.car.app.validation.HostValidator
 
+import com.sahl.maps.R
+
 class SahlCarAppService : CarAppService() {
 
     override fun createHostValidator(): HostValidator {
@@ -14,7 +16,7 @@ class SahlCarAppService : CarAppService() {
             HostValidator.ALLOW_ALL_HOSTS_VALIDATOR
         } else {
             HostValidator.Builder(applicationContext)
-                .addAllowedHosts(androidx.car.app.R.array.hosts_allowlist_sample)
+                .addAllowedHosts(R.array.sahl_car_hosts_allowlist)
                 .build()
         }
     }

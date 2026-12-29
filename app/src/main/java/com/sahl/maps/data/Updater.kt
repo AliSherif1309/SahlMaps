@@ -255,19 +255,13 @@ object Updater {
         p.edit().putInt("notifiedCode", r.code).apply()
 
         val nm = ctx.getSystemService(NotificationManager::class.java)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            nm.createNotificationChannel(
-                NotificationChannel("updates", ctx.getString(R.string.update_check_btn), NotificationManager.IMPORTANCE_DEFAULT)
-            )
-        }
+        nm.createNotificationChannel(
+            NotificationChannel("updates", ctx.getString(R.string.update_check_btn), NotificationManager.IMPORTANCE_DEFAULT)
+        )
         val launch = ctx.packageManager.getLaunchIntentForPackage(ctx.packageName) ?: return
         val open = PendingIntent.getActivity(ctx, 5, launch, PendingIntent.FLAG_IMMUTABLE)
         try {
-            val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                Notification.Builder(ctx, "updates")
-            } else {
-                @Suppress("DEPRECATION") Notification.Builder(ctx)
-            }
+            val builder = Notification.Builder(ctx, "updates")
             nm.notify(
                 555,
                 builder

@@ -894,23 +894,31 @@ class NavigationService : Service(), LocationListener {
             if (!hasLocationPermission(context)) return false
             val lm = context.getSystemService(LocationManager::class.java) ?: return false
             return runCatching {
-                (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && lm.isLocationEnabled) ||
-                    (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && lm.isProviderEnabled(LocationManager.FUSED_PROVIDER)) ||
+                val locationEnabled = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    lm.isLocationEnabled
+                } else {
+                    false
+                }
+                val fusedEnabled = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    lm.isProviderEnabled(LocationManager.FUSED_PROVIDER)
+                } else {
+                    false
+                }
+                locationEnabled ||
+                    fusedEnabled ||
                     lm.isProviderEnabled(LocationManager.GPS_PROVIDER) ||
                     lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)
             }.getOrDefault(false)
         }
 
         private fun ensureChannel(context: Context) {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                runCatching {
-                    val ch = NotificationChannel(
-                        CHANNEL_ID,
-                        context.getString(R.string.notif_channel_nav),
-                        NotificationManager.IMPORTANCE_LOW
-                    )
-                    context.getSystemService(NotificationManager::class.java)?.createNotificationChannel(ch)
-                }
+            runCatching {
+                val ch = NotificationChannel(
+                    CHANNEL_ID,
+                    context.getString(R.string.notif_channel_nav),
+                    NotificationManager.IMPORTANCE_LOW
+                )
+                context.getSystemService(NotificationManager::class.java)?.createNotificationChannel(ch)
             }
         }
 
