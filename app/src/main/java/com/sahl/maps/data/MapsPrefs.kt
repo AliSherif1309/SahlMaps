@@ -2,6 +2,7 @@ package com.sahl.maps.data
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.util.Log
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
 import com.sahl.maps.BuildConfig
@@ -9,6 +10,8 @@ import com.sahl.maps.ui.NavFrameThrottlePolicy
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CopyOnWriteArraySet
 
 class MapsPrefs(context: Context) {
 
@@ -48,12 +51,20 @@ class MapsPrefs(context: Context) {
         appContext.getSharedPreferences("sahl_maps_prefs", Context.MODE_PRIVATE)
 
     /**
-     * Encrypted storage for BYO API keys with safe fallback migration from plaintext prefs
-     * (so existing users keep their keys and Robolectric / broken-keystore devices never crash).
+     * Encrypted storage for BYO API keys with one-shot recovery on corrupted Keystore state.
+     * If encryption still fails, falls back strictly to process-lifetime in-memory storage
+     * (never writes BYO API keys to plaintext disk prefs).
      */
-    private val securePrefs: SharedPreferences by lazy {
+    private val securePrefsResult: SecurePrefsResult by lazy {
         createSecurePrefs(appContext, prefs)
     }
+
+    private val securePrefs: SharedPreferences
+        get() = securePrefsResult.prefs
+
+    /** True when BYO API keys are backed by hardware/keystore-encrypted SharedPreferences. */
+    val isSecureStorageAvailable: Boolean
+        get() = securePrefsResult.isEncrypted
 
     fun warmUpSecurePrefsAsync(scope: CoroutineScope) {
         scope.launch(Dispatchers.IO) {
@@ -482,6 +493,122 @@ class MapsPrefs(context: Context) {
             markSyncablePrefChanged()
         }
 
+    /**
+     * Process-lifetime in-memory SharedPreferences used only when Keystore-backed
+     * EncryptedSharedPreferences cannot be initialized. Prevents writing BYO API keys
+     * to plaintext SharedPreferences on disk.
+     */
+    internal class InMemorySharedPreferences : SharedPreferences {
+        private val values = ConcurrentHashMap<String, Any>()
+        private val listeners = CopyOnWriteArraySet<SharedPreferences.OnSharedPreferenceChangeListener>()
+
+        override fun getAll(): MutableMap<String, *> = HashMap(values)
+
+        override fun getString(key: String?, defValue: String?): String? =
+            if (key == null) defValue else (values[key] as? String) ?: defValue
+
+        @Suppress("UNCHECKED_CAST")
+        override fun getStringSet(key: String?, defValues: MutableSet<String>?): MutableSet<String>? {
+            if (key == null) return defValues
+            val set = values[key] as? Set<String> ?: return defValues
+            return HashSet(set)
+        }
+
+        override fun getInt(key: String?, defValue: Int): Int =
+            if (key == null) defValue else (values[key] as? Int) ?: defValue
+
+        override fun getLong(key: String?, defValue: Long): Long =
+            if (key == null) defValue else (values[key] as? Long) ?: defValue
+
+        override fun getFloat(key: String?, defValue: Float): Float =
+            if (key == null) defValue else (values[key] as? Float) ?: defValue
+
+        override fun getBoolean(key: String?, defValue: Boolean): Boolean =
+            if (key == null) defValue else (values[key] as? Boolean) ?: defValue
+
+        override fun contains(key: String?): Boolean = key != null && values.containsKey(key)
+
+        override fun edit(): SharedPreferences.Editor = InMemoryEditor()
+
+        override fun registerOnSharedPreferenceChangeListener(
+            listener: SharedPreferences.OnSharedPreferenceChangeListener?
+        ) {
+            if (listener != null) listeners.add(listener)
+        }
+
+        override fun unregisterOnSharedPreferenceChangeListener(
+            listener: SharedPreferences.OnSharedPreferenceChangeListener?
+        ) {
+            if (listener != null) listeners.remove(listener)
+        }
+
+        private inner class InMemoryEditor : SharedPreferences.Editor {
+            private val pending = HashMap<String, Any?>()
+            private var clearAll = false
+
+            override fun putString(key: String?, value: String?): SharedPreferences.Editor = apply {
+                if (key != null) pending[key] = value
+            }
+
+            override fun putStringSet(key: String?, values: MutableSet<String>?): SharedPreferences.Editor = apply {
+                if (key != null) pending[key] = values?.let { HashSet(it) }
+            }
+
+            override fun putInt(key: String?, value: Int): SharedPreferences.Editor = apply {
+                if (key != null) pending[key] = value
+            }
+
+            override fun putLong(key: String?, value: Long): SharedPreferences.Editor = apply {
+                if (key != null) pending[key] = value
+            }
+
+            override fun putFloat(key: String?, value: Float): SharedPreferences.Editor = apply {
+                if (key != null) pending[key] = value
+            }
+
+            override fun putBoolean(key: String?, value: Boolean): SharedPreferences.Editor = apply {
+                if (key != null) pending[key] = value
+            }
+
+            override fun remove(key: String?): SharedPreferences.Editor = apply {
+                if (key != null) pending[key] = null
+            }
+
+            override fun clear(): SharedPreferences.Editor = apply {
+                clearAll = true
+                pending.clear()
+            }
+
+            override fun commit(): Boolean {
+                val changedKeys = LinkedHashSet<String>()
+                synchronized(values) {
+                    if (clearAll) {
+                        changedKeys.addAll(values.keys)
+                        values.clear()
+                    }
+                    for ((k, v) in pending) {
+                        if (v == null) {
+                            if (values.remove(k) != null) changedKeys.add(k)
+                        } else {
+                            values[k] = v
+                            changedKeys.add(k)
+                        }
+                    }
+                    clearAll = false
+                    pending.clear()
+                }
+                for (k in changedKeys) {
+                    listeners.forEach { it.onSharedPreferenceChanged(this@InMemorySharedPreferences, k) }
+                }
+                return true
+            }
+
+            override fun apply() {
+                commit()
+            }
+        }
+    }
+
     companion object {
         const val KEY_MAP_BASE_ENGINE = "map_base_engine"
         const val KEY_ROUTING_ENGINE = "routing_engine"
@@ -491,31 +618,66 @@ class MapsPrefs(context: Context) {
         const val KEY_THEME = "map_theme"
         const val KEY_LABEL_LANG = "label_language"
         const val KEY_ALWAYS_DARK_ON_CAR = "always_dark_on_car"
+        private const val TAG = "MapsPrefs"
         private const val SECURE_PREFS_NAME = "sahl_maps_secure_prefs"
         private const val KEY_TOMTOM_API = "tomtom_api_key"
         private const val KEY_GOOGLE_PLACES_API = "google_places_api_key"
 
         private val SENSITIVE_API_KEYS = listOf(KEY_TOMTOM_API, KEY_GOOGLE_PLACES_API)
+        private val processFallbackPrefs: SharedPreferences = InMemorySharedPreferences()
 
-        private fun createSecurePrefs(
+        internal data class SecurePrefsResult(
+            val prefs: SharedPreferences,
+            val isEncrypted: Boolean
+        )
+
+        private fun defaultEncryptedPrefs(context: Context): SharedPreferences {
+            val masterKey = MasterKey.Builder(context)
+                .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
+                .build()
+            return EncryptedSharedPreferences.create(
+                context,
+                SECURE_PREFS_NAME,
+                masterKey,
+                EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
+                EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
+            )
+        }
+
+        private fun clearCorruptedSecurePrefs(context: Context) {
+            runCatching {
+                context.deleteSharedPreferences(SECURE_PREFS_NAME)
+            }.onFailure {
+                runCatching {
+                    context.getSharedPreferences(SECURE_PREFS_NAME, Context.MODE_PRIVATE)
+                        .edit().clear().commit()
+                }
+            }
+        }
+
+        internal fun createSecurePrefs(
             context: Context,
-            legacyPrefs: SharedPreferences
-        ): SharedPreferences {
-            val encrypted = runCatching {
-                val masterKey = MasterKey.Builder(context)
-                    .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
-                    .build()
-                EncryptedSharedPreferences.create(
-                    context,
-                    SECURE_PREFS_NAME,
-                    masterKey,
-                    EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
-                    EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
-                )
-            }.getOrNull() ?: return legacyPrefs
+            legacyPrefs: SharedPreferences,
+            encryptedFactory: (Context) -> SharedPreferences = ::defaultEncryptedPrefs,
+            fallbackPrefs: SharedPreferences = processFallbackPrefs
+        ): SecurePrefsResult {
+            val encrypted = runCatching { encryptedFactory(context) }
+                .recoverCatching { firstErr ->
+                    Log.w(TAG, "EncryptedSharedPreferences init failed; clearing corrupted file and retrying once", firstErr)
+                    clearCorruptedSecurePrefs(context)
+                    encryptedFactory(context)
+                }
+                .onFailure { retryErr ->
+                    Log.w(TAG, "EncryptedSharedPreferences unavailable after retry; using in-memory fallback (no plaintext disk writes)", retryErr)
+                }
+                .getOrNull()
 
-            migrateLegacyKeys(legacyPrefs, encrypted)
-            return encrypted
+            if (encrypted != null) {
+                migrateLegacyKeys(legacyPrefs, encrypted)
+                return SecurePrefsResult(encrypted, isEncrypted = true)
+            }
+
+            return SecurePrefsResult(fallbackPrefs, isEncrypted = false)
         }
 
         internal fun migrateLegacyKeys(
