@@ -109,6 +109,16 @@
                 <data android:host="google.eg" />
                 <data android:host="goo.gl" />
             </intent-filter>
+            <!-- Handle Google g.co/kgs share links opened via VIEW -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" />
+                <data android:scheme="http" />
+                <data android:host="g.co" />
+                <data android:pathPrefix="/kgs" />
+            </intent-filter>
             <!-- Handle waze: scheme links opened via VIEW -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />

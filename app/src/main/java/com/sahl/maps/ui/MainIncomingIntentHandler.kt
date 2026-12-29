@@ -2,6 +2,7 @@ package com.sahl.maps.ui
 
 import android.content.Intent
 import android.net.Uri
+import android.view.View
 import android.widget.Toast
 import androidx.lifecycle.lifecycleScope
 import com.sahl.maps.R
@@ -62,11 +63,13 @@ internal fun MainActivity.handleIncomingIntent(intent: Intent?) {
     val data: Uri? = intent.data
     if (action == Intent.ACTION_VIEW && data != null) {
         if (data.scheme.equals("geo", ignoreCase = true)) {
+            closeSearchOverlayIfOpen()
             app.navEngine.navigateToGeoUri(data, autoStart = false)
             return
         }
         val urlText = data.toString()
         if (data.scheme.equals("waze", ignoreCase = true) || SearchLinkResolver.looksLikeMapLink(urlText)) {
+            closeSearchOverlayIfOpen()
             resolveAndOpenSharedLocation(urlText)
             return
         }
@@ -83,7 +86,14 @@ internal fun MainActivity.handleIncomingIntent(intent: Intent?) {
         }
         intent.removeExtra(Intent.EXTRA_TEXT)
         intent.removeExtra(Intent.EXTRA_SUBJECT)
+        closeSearchOverlayIfOpen()
         resolveAndOpenSharedLocation(sharedText)
+    }
+}
+
+private fun MainActivity.closeSearchOverlayIfOpen() {
+    if (searchOverlay.visibility == View.VISIBLE) {
+        closeSearchOverlay()
     }
 }
 

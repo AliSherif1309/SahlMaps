@@ -33,13 +33,17 @@ object SearchLinkResolver {
     private const val MAX_HOPS = 8
     internal const val MAX_HTML_SCAN_CHARS = 262_144
     const val AUTO_ROUTE_FALLBACK_MAX_DIST_M = 50_000.0
-    private const val USER_AGENT = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
+    private const val USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
 
     private val URL_IN_TEXT_REGEX = Regex("""https?://[^\s<>"{}|\\^`\[\]]+""", RegexOption.IGNORE_CASE)
     private val GEO_IN_TEXT_REGEX = Regex("""geo:[^\s<>"{}|\\^`\[\]]+""", RegexOption.IGNORE_CASE)
     private val WAZE_URI_REGEX = Regex("""waze://[^\s<>"{}|\\^`\[\]]+""", RegexOption.IGNORE_CASE)
 
     private val BANG_3D4D_REGEX = Regex("""!3d([+-]?\d+(?:\.\d+)?)!4d([+-]?\d+(?:\.\d+)?)""")
+    private val BANG_2D3D_REGEX = Regex("""(?:!|%21)2d([+-]?\d{1,3}\.\d{3,})(?:!|%21)3d([+-]?\d{1,2}\.\d{3,})""", RegexOption.IGNORE_CASE)
+    private val APP_INIT_STATE_COORDS_REGEX = Regex("""APP_INITIALIZATION_STATE\s*=\s*\[\s*\[\s*\[\s*[\d.eE+-]+\s*,\s*([+-]?\d{1,3}\.\d{3,})\s*,\s*([+-]?\d{1,2}\.\d{3,})\s*\]""")
+    private val FTID_HEX_REGEX = Regex("""(?:!1s|[?&]ftid=)(0x[0-9a-fA-F]+):(0x[0-9a-fA-F]+)""", RegexOption.IGNORE_CASE)
+    private val CID_PARAM_REGEX = Regex("""[?&]cid=(\d{1,20})(?:[&#]|$)""", RegexOption.IGNORE_CASE)
     private val AT_COORDS_REGEX = Regex("""@([+-]?\d+(?:\.\d+)?),([+-]?\d+(?:\.\d+)?)""")
     private val QUERY_COORD_REGEX = Regex("""^([+-]?\d+(?:\.\d+)?)\s*,\s*([+-]?\d+(?:\.\d+)?)(?:\s*\((.+)\))?$""")
     private val EMBEDDED_LAT_LON_REGEX = Regex("""(?<![\d.])([+-]?\d{1,2}\.\d{3,})\s*[,;]\s*([+-]?\d{1,3}\.\d{3,})(?![\d.])""")
@@ -60,6 +64,7 @@ object SearchLinkResolver {
         Regex("""^(?:www\.)?maps\.app\.goo\.gl$""", RegexOption.IGNORE_CASE),
         Regex("""^(?:www\.)?app\.goo\.gl$""", RegexOption.IGNORE_CASE),
         Regex("""^(?:www\.)?share\.google$""", RegexOption.IGNORE_CASE),
+        Regex("""^(?:www\.)?g\.co$""", RegexOption.IGNORE_CASE),
         Regex("""^(?:www\.)?goo\.gl$""", RegexOption.IGNORE_CASE),
         Regex("""^(?:www\.)?maps\.google\.$ALLOWED_GOOGLE_TLDS$""", RegexOption.IGNORE_CASE),
         Regex("""^(?:www\.)?google\.$ALLOWED_GOOGLE_TLDS$""", RegexOption.IGNORE_CASE),
@@ -96,9 +101,16 @@ object SearchLinkResolver {
         if (host == "goo.gl" || host == "www.goo.gl") {
             return url.path.startsWith("/maps", ignoreCase = true)
         }
+        if (host == "g.co" || host == "www.g.co") {
+            val path = url.path.lowercase(Locale.ROOT)
+            return path.startsWith("/kgs") || path.startsWith("/maps")
+        }
         if (host.startsWith("google.") || host.startsWith("www.google.")) {
             val path = url.path.lowercase(Locale.ROOT)
-            return path.startsWith("/maps") || path == "/" && (url.query?.contains("q=") == true || url.query?.contains("ll=") == true)
+            val q = url.query?.lowercase(Locale.ROOT).orEmpty()
+            return path.startsWith("/maps") ||
+                ((path == "/" || path.isEmpty()) &&
+                    (q.contains("q=") || q.contains("ll=") || q.contains("cid=") || q.contains("ftid=")))
         }
         return true
     }
@@ -278,34 +290,26 @@ object SearchLinkResolver {
             }
 
             // Short links or URLs without direct coords: follow redirects on IO
-            val outcome = if (redirectFollower != null) {
-                redirectFollower(mapUrl)
-            } else {
-                withContext(Dispatchers.IO) { followRedirects(mapUrl) }
+            val follow: suspend (String) -> RedirectOutcome? = redirectFollower ?: { target ->
+                withContext(Dispatchers.IO) { followRedirects(target) }
             }
+            val outcome = follow(mapUrl)
 
             if (outcome != null) {
-                extractFromUrl(outcome.finalUrl)?.let { res ->
-                    if (res is LinkResolution.ExactCoordinate) {
-                        return if (res.label.isNullOrBlank() && sharedTitleHint != null) {
-                            res.copy(label = sharedTitleHint)
-                        } else res
-                    }
-                    if (outcome.htmlSnippet != null) {
-                        extractFromHtmlSnippet(outcome.htmlSnippet, outcome.finalUrl)?.let { htmlRes ->
-                            return if (htmlRes is LinkResolution.ExactCoordinate && htmlRes.label.isNullOrBlank() && sharedTitleHint != null) {
-                                htmlRes.copy(label = sharedTitleHint)
-                            } else htmlRes
-                        }
-                    }
-                    return res
+                extractResolutionFromOutcome(outcome, sharedTitleHint)?.let { res ->
+                    if (res is LinkResolution.ExactCoordinate) return res
+                    // If we only got a FallbackQuery or nothing, try CID fallback below if FTID exists
+                    val cidUrl = buildCidFallbackUrl(mapUrl, outcome.finalUrl)
+                    if (cidUrl == null) return res
                 }
-                if (outcome.htmlSnippet != null) {
-                    extractFromHtmlSnippet(outcome.htmlSnippet, outcome.finalUrl)?.let { htmlRes ->
-                        return if (htmlRes is LinkResolution.ExactCoordinate && htmlRes.label.isNullOrBlank() && sharedTitleHint != null) {
-                            htmlRes.copy(label = sharedTitleHint)
-                        } else htmlRes
-                    }
+            }
+
+            // If original FTID link yielded no exact coordinates (e.g. consent/empty shell), retry via canonical ?cid=<unsigned64>
+            val cidFallbackUrl = buildCidFallbackUrl(mapUrl, outcome?.finalUrl)
+            if (cidFallbackUrl != null) {
+                val cidOutcome = follow(cidFallbackUrl)
+                if (cidOutcome != null) {
+                    extractResolutionFromOutcome(cidOutcome, sharedTitleHint)?.let { return it }
                 }
             }
 
@@ -448,6 +452,12 @@ object SearchLinkResolver {
                 return LinkResolution.ExactCoordinate(point = pt, label = metaTitle, sourceUrl = sourceUrl)
             }
         }
+        // 2b. Google Maps pb= !2d<lon>!3d<lat> (longitude before latitude, raw or %21-encoded)
+        BANG_2D3D_REGEX.find(unescaped)?.let { match ->
+            validPoint(match.groupValues[2], match.groupValues[1])?.let { pt ->
+                return LinkResolution.ExactCoordinate(point = pt, label = metaTitle, sourceUrl = sourceUrl)
+            }
+        }
         // 3. Waze embedded JSON latLng or ll=/latlng= param
         WAZE_JSON_LATLNG_REGEX.find(unescaped)?.let { match ->
             validPoint(match.groupValues[1], match.groupValues[2])?.let { pt ->
@@ -462,6 +472,12 @@ object SearchLinkResolver {
         // 4. Static map center= param
         HTML_CENTER_PARAM_REGEX.find(unescaped)?.let { match ->
             validPoint(match.groupValues[1], match.groupValues[2])?.let { pt ->
+                return LinkResolution.ExactCoordinate(point = pt, label = metaTitle, sourceUrl = sourceUrl)
+            }
+        }
+        // 4b. Google Maps desktop SSR window.APP_INITIALIZATION_STATE=[[[scale, lon, lat],...
+        APP_INIT_STATE_COORDS_REGEX.find(unescaped)?.let { match ->
+            validPoint(match.groupValues[2], match.groupValues[1])?.let { pt ->
                 return LinkResolution.ExactCoordinate(point = pt, label = metaTitle, sourceUrl = sourceUrl)
             }
         }
@@ -533,17 +549,86 @@ object SearchLinkResolver {
         return trimmed
     }
 
+    internal fun extractFtid(urlString: String): String? {
+        val decoded = urlDecode(urlString)
+        val match = FTID_HEX_REGEX.find(decoded) ?: return null
+        return "${match.groupValues[1]}:${match.groupValues[2]}"
+    }
+
+    internal fun ftidToUnsignedCid(ftid: String): String? {
+        val hexPart = ftid.substringAfter(':', "").trim()
+            .removePrefix("0x").removePrefix("0X")
+            .takeIf { it.isNotEmpty() && it.length <= 16 }
+            ?: return null
+        return runCatching {
+            java.lang.Long.toUnsignedString(java.lang.Long.parseUnsignedLong(hexPart, 16))
+        }.getOrNull()
+    }
+
+    internal fun extractCid(urlString: String): String? {
+        val decoded = urlDecode(urlString)
+        CID_PARAM_REGEX.find(decoded)?.groupValues?.getOrNull(1)?.let { return it }
+        return extractFtid(decoded)?.let { ftidToUnsignedCid(it) }
+    }
+
+    internal fun needsNetworkResolution(urlString: String): Boolean {
+        if (urlString.startsWith("waze://", ignoreCase = true)) return false
+        if (!isSupportedMapUrl(urlString)) return false
+        return extractFromUrl(urlString) !is LinkResolution.ExactCoordinate
+    }
+
+    private fun buildCidFallbackUrl(originalUrl: String, finalUrl: String?): String? {
+        val originalHasCid = CID_PARAM_REGEX.containsMatchIn(urlDecode(originalUrl))
+        val finalHasCid = finalUrl != null && CID_PARAM_REGEX.containsMatchIn(urlDecode(finalUrl))
+        if (originalHasCid || finalHasCid) return null
+        val ftid = extractFtid(finalUrl ?: originalUrl) ?: extractFtid(originalUrl) ?: return null
+        val cid = ftidToUnsignedCid(ftid) ?: return null
+        return "https://maps.google.com/?cid=$cid"
+    }
+
+    private fun extractResolutionFromOutcome(
+        outcome: RedirectOutcome,
+        sharedTitleHint: String?
+    ): LinkResolution? {
+        extractFromUrl(outcome.finalUrl)?.let { res ->
+            if (res is LinkResolution.ExactCoordinate) {
+                return if (res.label.isNullOrBlank() && sharedTitleHint != null) {
+                    res.copy(label = sharedTitleHint)
+                } else res
+            }
+            if (outcome.htmlSnippet != null) {
+                extractFromHtmlSnippet(outcome.htmlSnippet, outcome.finalUrl)?.let { htmlRes ->
+                    return if (htmlRes is LinkResolution.ExactCoordinate && htmlRes.label.isNullOrBlank() && sharedTitleHint != null) {
+                        htmlRes.copy(label = sharedTitleHint)
+                    } else htmlRes
+                }
+            }
+            return res
+        }
+        if (outcome.htmlSnippet != null) {
+            extractFromHtmlSnippet(outcome.htmlSnippet, outcome.finalUrl)?.let { htmlRes ->
+                return if (htmlRes is LinkResolution.ExactCoordinate && htmlRes.label.isNullOrBlank() && sharedTitleHint != null) {
+                    htmlRes.copy(label = sharedTitleHint)
+                } else htmlRes
+            }
+        }
+        return null
+    }
+
     private fun extractGeoLabel(geoUri: String): String? {
         val qIdx = geoUri.indexOf('?')
         if (qIdx < 0) return null
         val params = parseQueryParams(geoUri.substring(qIdx + 1))
-        val q = params["q"] ?: return null
+        val q = params["q"]?.trim() ?: return null
         val parenStart = q.indexOf('(')
         val parenEnd = q.lastIndexOf(')')
         if (parenStart >= 0 && parenEnd > parenStart) {
             return q.substring(parenStart + 1, parenEnd).trim().takeIf { it.isNotEmpty() }
         }
-        return null
+        if (q.isEmpty() || QUERY_COORD_REGEX.matches(q) || SearchCoordinateHelper.parseCoordinates(q) != null) {
+            return null
+        }
+        return q
     }
 
     private fun extractGeoQueryText(geoUri: String): String? {

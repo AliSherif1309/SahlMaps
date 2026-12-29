@@ -58,7 +58,7 @@ internal object NavRoutePolicy {
             if (lat.isFinite() && lon.isFinite() && lat in -90.0..90.0 && lon in -180.0..180.0 &&
                 (lat != 0.0 || lon != 0.0)
             ) {
-                val label = qVal.substringAfter("(", "").substringBefore(")").trim().ifBlank { null }
+                val label = extractGeoQueryLabel(qVal)
                 return NavigationEngine.ParsedGeoTarget.Coordinates(GeoPoint(lat, lon), label)
             }
         }
@@ -73,6 +73,17 @@ internal object NavRoutePolicy {
             return NavigationEngine.ParsedGeoTarget.Query(qVal)
         }
         return null
+    }
+
+    private fun extractGeoQueryLabel(qVal: String): String? {
+        if (qVal.isBlank()) return null
+        val parenStart = qVal.indexOf('(')
+        val parenEnd = qVal.lastIndexOf(')')
+        if (parenStart >= 0 && parenEnd > parenStart) {
+            return qVal.substring(parenStart + 1, parenEnd).trim().ifBlank { null }
+        }
+        if (SearchCoordinateHelper.parseCoordinates(qVal) != null) return null
+        return qVal.trim().ifBlank { null }
     }
 
     fun routeDivergesFrom(
