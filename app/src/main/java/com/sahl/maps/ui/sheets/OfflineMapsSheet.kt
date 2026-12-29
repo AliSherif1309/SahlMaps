@@ -157,6 +157,7 @@ internal fun MainActivity.showOfflineMapsSheet() {
     }
 
     lateinit var refreshRegions: () -> Unit
+    var loadedRegionNames: List<String> = emptyList()
 
     fun beginTrackedDownload(startHandle: (onProgress: (Int, Long) -> Unit, onComplete: (Boolean, String) -> Unit) -> OfflineRegionManager.DownloadHandle) {
         activeOfflineDownload?.cancel()
@@ -207,6 +208,7 @@ internal fun MainActivity.showOfflineMapsSheet() {
             runOnUiThread {
                 if (isFinishing || isDestroyed) return@runOnUiThread
                 listContainer.removeAllViews()
+                loadedRegionNames = regions.map { it.name }
                 if (regions.isEmpty()) {
                     storageSummaryView.visibility = View.GONE
                     listContainer.addView(TextView(this).apply {
@@ -244,10 +246,15 @@ internal fun MainActivity.showOfflineMapsSheet() {
                             textAlignment = View.TEXT_ALIGNMENT_VIEW_START
                         })
                         val mb = OfflineRegionManager.bytesToMb(info.sizeBytes)
-                        val sub = "${getString(R.string.offline_size_mb_fmt, mb)} · ${getString(R.string.offline_jump_hint)}"
+                        val incompleteSuffix = if (!info.isComplete) {
+                            " · ${getString(R.string.offline_region_incomplete)}"
+                        } else {
+                            ""
+                        }
+                        val sub = "${getString(R.string.offline_size_mb_fmt, mb)}$incompleteSuffix · ${getString(R.string.offline_jump_hint)}"
                         addView(TextView(this@showOfflineMapsSheet).apply {
                             text = sub
-                            setTextColor(pal.textSecondary)
+                            setTextColor(if (!info.isComplete) ContextCompat.getColor(this@showOfflineMapsSheet, R.color.sahl_traffic_amber) else pal.textSecondary)
                             textSize = 12f
                             textAlignment = View.TEXT_ALIGNMENT_VIEW_START
                         })
@@ -332,10 +339,11 @@ internal fun MainActivity.showOfflineMapsSheet() {
         val centerPt = GeoPoint(targetBounds.center.latitude, targetBounds.center.longitude)
 
         promptOfflineRegionName(defaultName, centerPt, pal) { regionName ->
+            val uniqueName = OfflineRegionManager.resolveUniqueRegionName(regionName, loadedRegionNames)
             beginTrackedDownload { onProgress, onComplete ->
                 OfflineRegionManager.downloadBounds(
                     context = this,
-                    name = regionName,
+                    name = uniqueName,
                     bounds = targetBounds,
                     onProgress = onProgress,
                     onComplete = onComplete
@@ -358,7 +366,10 @@ internal fun MainActivity.showOfflineMapsSheet() {
             ).show()
             return@setOnClickListener
         }
-        val homeName = home.name.ifBlank { getString(R.string.chip_home) }
+        val homeName = OfflineRegionManager.resolveUniqueRegionName(
+            home.name.ifBlank { getString(R.string.chip_home) },
+            loadedRegionNames
+        )
         beginTrackedDownload { onProgress, onComplete ->
             OfflineRegionManager.downloadBounds(
                 context = this,
@@ -372,7 +383,10 @@ internal fun MainActivity.showOfflineMapsSheet() {
 
     downloadQatarBtn.setOnClickListener {
         val qatarBounds = OfflineRegionManager.FULL_QATAR_BOUNDS
-        val qatarName = getString(R.string.offline_region_qatar)
+        val qatarName = OfflineRegionManager.resolveUniqueRegionName(
+            getString(R.string.offline_region_qatar),
+            loadedRegionNames
+        )
         beginTrackedDownload { onProgress, onComplete ->
             OfflineRegionManager.downloadBounds(
                 context = this,
@@ -399,7 +413,10 @@ internal fun MainActivity.showOfflineMapsSheet() {
             ).show()
             return@setOnClickListener
         }
-        val corridorName = getString(R.string.offline_region_corridor)
+        val corridorName = OfflineRegionManager.resolveUniqueRegionName(
+            getString(R.string.offline_region_corridor),
+            loadedRegionNames
+        )
         beginTrackedDownload { onProgress, onComplete ->
             OfflineRegionManager.downloadBounds(
                 context = this,
@@ -568,7 +585,20 @@ internal fun MainActivity.showDeleteOfflineConfirm(
         .setTitle(R.string.offline_delete_title)
         .setMessage(getString(R.string.offline_delete_confirm_fmt, info.name))
         .setPositiveButton(R.string.offline_delete) { _, _ ->
-            OfflineRegionManager.deleteRegion(info.region) {
+            OfflineRegionManager.deleteRegion(
+                region = info.region,
+                onError = { err ->
+                    runOnUiThread {
+                        if (!isFinishing && !isDestroyed) {
+                            Toast.makeText(
+                                this,
+                                getString(R.string.offline_delete_failed_fmt, err),
+                                Toast.LENGTH_LONG
+                            ).show()
+                        }
+                    }
+                }
+            ) {
                 onDeleted()
             }
         }

@@ -158,4 +158,36 @@ class NavigationEngineTest {
         assertEquals(9_000, st.tripSummary!!.distanceMeters)
         assertFalse(st.isSimulating)
     }
+
+    @Test
+    fun shouldEmitFasterRouteFallbackNotice_onlyWhenNavigatingSameRoute() {
+        assertTrue(
+            NavigationEngine.shouldEmitFasterRouteFallbackNotice(
+                liveMode = NavMode.NAVIGATING,
+                liveRouteId = 7L,
+                checkRouteId = 7L
+            )
+        )
+        assertFalse(
+            NavigationEngine.shouldEmitFasterRouteFallbackNotice(
+                liveMode = NavMode.EXPLORE,
+                liveRouteId = 7L,
+                checkRouteId = 7L
+            )
+        )
+        assertFalse(
+            NavigationEngine.shouldEmitFasterRouteFallbackNotice(
+                liveMode = NavMode.ARRIVED,
+                liveRouteId = 7L,
+                checkRouteId = 7L
+            )
+        )
+        assertFalse(
+            NavigationEngine.shouldEmitFasterRouteFallbackNotice(
+                liveMode = NavMode.NAVIGATING,
+                liveRouteId = 8L,
+                checkRouteId = 7L
+            )
+        )
+    }
 }

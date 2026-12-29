@@ -202,7 +202,11 @@ class CarMapSurfaceRenderer(
 
         val pres = Presentation(carContext, vd.display)
         val pCtx = pres.context
-        val container = FrameLayout(pCtx)
+        val container = FrameLayout(pCtx).apply {
+            // AA visibleArea/stableArea rects use physical screen coordinates; keep
+            // container LTR so Gravity.START/END align with computed left/right margins.
+            layoutDirection = View.LAYOUT_DIRECTION_LTR
+        }
         // textureMode(true) prevents SurfaceView Z-order / black-frame flicker inside VirtualDisplay Presentation
         val mvOptions = MapLibreMapOptions.createFromAttributes(pCtx).textureMode(true)
         val mv = MapView(pCtx, mvOptions)
@@ -237,7 +241,7 @@ class CarMapSurfaceRenderer(
             val hudLp = FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT,
-                Gravity.BOTTOM or Gravity.RIGHT
+                Gravity.BOTTOM or Gravity.END
             )
             container.addView(hView, hudLp)
             hud = hView
@@ -246,7 +250,7 @@ class CarMapSurfaceRenderer(
             val trafficBarLp = FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT,
-                Gravity.BOTTOM or Gravity.LEFT
+                Gravity.BOTTOM or Gravity.START
             )
             container.addView(tView, trafficBarLp)
             trafficBar = tView
@@ -455,13 +459,13 @@ class CarMapSurfaceRenderer(
             hud.visibility = if (shouldShow) View.VISIBLE else View.GONE
             if (shouldShow) {
                 val (nextRight, nextBottom) = computeSpeedHudMargins(safe, w, h, marginPx)
-                if (lp.gravity != (Gravity.BOTTOM or Gravity.RIGHT) ||
+                if (lp.gravity != (Gravity.BOTTOM or Gravity.END) ||
                     lp.leftMargin != 0 ||
                     lp.topMargin != 0 ||
                     lp.rightMargin != nextRight ||
                     lp.bottomMargin != nextBottom
                 ) {
-                    lp.gravity = Gravity.BOTTOM or Gravity.RIGHT
+                    lp.gravity = Gravity.BOTTOM or Gravity.END
                     lp.leftMargin = 0
                     lp.topMargin = 0
                     lp.rightMargin = nextRight
@@ -480,13 +484,13 @@ class CarMapSurfaceRenderer(
             bar.visibility = if (showBar) View.VISIBLE else View.GONE
             if (showBar) {
                 val (nextLeft, nextBottom) = computeTrafficBarMargins(safe, w, h, marginPx)
-                if (barLp.gravity != (Gravity.BOTTOM or Gravity.LEFT) ||
+                if (barLp.gravity != (Gravity.BOTTOM or Gravity.START) ||
                     barLp.leftMargin != nextLeft ||
                     barLp.topMargin != 0 ||
                     barLp.rightMargin != 0 ||
                     barLp.bottomMargin != nextBottom
                 ) {
-                    barLp.gravity = Gravity.BOTTOM or Gravity.LEFT
+                    barLp.gravity = Gravity.BOTTOM or Gravity.START
                     barLp.leftMargin = nextLeft
                     barLp.topMargin = 0
                     barLp.rightMargin = 0

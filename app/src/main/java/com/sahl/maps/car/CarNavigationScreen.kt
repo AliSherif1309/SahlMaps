@@ -63,10 +63,10 @@ class CarNavigationScreen(
     private var lastInvalidatedCameraDistBucket: Int? = null
     private var lastCameraInvalidateMs: Long = 0L
     private var lastPushedPreviewRouteId: Long = -1L
-    private var lastShownAlertSig: String? = null
-    private var lastShownAlertId: Int? = null
-    private var lastShownCameraId: String? = null
-    private var lastCameraAlertUpdateMs: Long = 0L
+    internal var lastShownAlertSig: String? = null
+    internal var lastShownAlertId: Int? = null
+    internal var lastShownCameraId: String? = null
+    internal var lastCameraAlertUpdateMs: Long = 0L
     private var deferredInvalidateRunnable: Runnable? = null
     private var pendingTemplateKey: CarTemplateDeduplicator.Key? = null
     private var pendingCameraDistBucket: Int? = null
@@ -145,22 +145,7 @@ class CarNavigationScreen(
                         val nonCamChanged = nonCamKey != lastTemplateKey ||
                             (st.mode == NavMode.NAVIGATING && lastTemplateKey == null)
                         val prevKey = lastTemplateKey
-                        val urgentChange = prevKey == null ||
-                            nonCamKey.mode != prevKey.mode ||
-                            nonCamKey.stepIndex != prevKey.stepIndex ||
-                            nonCamKey.isRerouting != prevKey.isRerouting ||
-                            nonCamKey.isCalculatingRoute != prevKey.isCalculatingRoute ||
-                            nonCamKey.voiceMode != prevKey.voiceMode ||
-                            nonCamKey.showTraffic != prevKey.showTraffic ||
-                            nonCamKey.alternativesCount != prevKey.alternativesCount ||
-                            nonCamKey.fasterRouteSavedSec != prevKey.fasterRouteSavedSec ||
-                            nonCamKey.upcomingCameraId != prevKey.upcomingCameraId ||
-                            nonCamKey.upcomingReportId != prevKey.upcomingReportId ||
-                            nonCamKey.upcomingIncidentId != prevKey.upcomingIncidentId ||
-                            nonCamKey.junctionSignVisible != prevKey.junctionSignVisible ||
-                            nonCamKey.lanesSignature != prevKey.lanesSignature ||
-                            nonCamKey.currentStepExitKey != prevKey.currentStepExitKey ||
-                            nonCamKey.arrivalSideCue != prevKey.arrivalSideCue
+                        val urgentChange = isUrgentTemplateChange(prevKey, nonCamKey)
                         val camStepDue = shouldInvalidateForCameraCountdown(
                             prevBucket = lastInvalidatedCameraDistBucket,
                             nextBucket = fullKey.upcomingCameraDistBucket,
@@ -767,16 +752,16 @@ class CarNavigationScreen(
                     .setIcon(alertIcon)
                     .setCallback(object : AlertCallback {
                         override fun onCancel(reason: Int) {
-                            lastShownAlertId = null
-                            lastShownAlertSig = null
-                            lastShownCameraId = null
-                            lastCameraAlertUpdateMs = 0L
+                            clearAlertIfCurrent(ALERT_ID_CAMERA) {
+                                lastShownCameraId = null
+                                lastCameraAlertUpdateMs = 0L
+                            }
                         }
                         override fun onDismiss() {
-                            lastShownAlertId = null
-                            lastShownAlertSig = null
-                            lastShownCameraId = null
-                            lastCameraAlertUpdateMs = 0L
+                            clearAlertIfCurrent(ALERT_ID_CAMERA) {
+                                lastShownCameraId = null
+                                lastCameraAlertUpdateMs = 0L
+                            }
                         }
                     })
                     .build()
@@ -805,12 +790,10 @@ class CarNavigationScreen(
                     )
                     .setCallback(object : AlertCallback {
                         override fun onCancel(reason: Int) {
-                            lastShownAlertId = null
-                            lastShownAlertSig = null
+                            clearAlertIfCurrent(ALERT_ID_REPORT)
                         }
                         override fun onDismiss() {
-                            lastShownAlertId = null
-                            lastShownAlertSig = null
+                            clearAlertIfCurrent(ALERT_ID_REPORT)
                         }
                     })
                     .build()
@@ -825,12 +808,10 @@ class CarNavigationScreen(
                     .setIcon(CarIconCache.get(carContext, R.drawable.ic_warning))
                     .setCallback(object : AlertCallback {
                         override fun onCancel(reason: Int) {
-                            lastShownAlertId = null
-                            lastShownAlertSig = null
+                            clearAlertIfCurrent(ALERT_ID_INCIDENT)
                         }
                         override fun onDismiss() {
-                            lastShownAlertId = null
-                            lastShownAlertSig = null
+                            clearAlertIfCurrent(ALERT_ID_INCIDENT)
                         }
                     })
                     .build()
@@ -860,14 +841,14 @@ class CarNavigationScreen(
                     )
                     .setCallback(object : AlertCallback {
                         override fun onCancel(reason: Int) {
-                            lastShownAlertId = null
-                            lastShownAlertSig = null
-                            app.navEngine.dismissFasterRoute()
+                            clearAlertIfCurrent(ALERT_ID_FASTER_ROUTE) {
+                                app.navEngine.dismissFasterRoute()
+                            }
                         }
                         override fun onDismiss() {
-                            lastShownAlertId = null
-                            lastShownAlertSig = null
-                            app.navEngine.dismissFasterRoute()
+                            clearAlertIfCurrent(ALERT_ID_FASTER_ROUTE) {
+                                app.navEngine.dismissFasterRoute()
+                            }
                         }
                     })
                     .build()
@@ -888,12 +869,10 @@ class CarNavigationScreen(
             .setIcon(CarIconCache.get(carContext, R.drawable.ic_traffic))
             .setCallback(object : AlertCallback {
                 override fun onCancel(reason: Int) {
-                    lastShownAlertId = null
-                    lastShownAlertSig = null
+                    clearAlertIfCurrent(ALERT_ID_JAM)
                 }
                 override fun onDismiss() {
-                    lastShownAlertId = null
-                    lastShownAlertSig = null
+                    clearAlertIfCurrent(ALERT_ID_JAM)
                 }
             })
             .build()
@@ -911,18 +890,44 @@ class CarNavigationScreen(
             .setIcon(CarIconCache.get(carContext, R.drawable.ic_speed_bump))
             .setCallback(object : AlertCallback {
                 override fun onCancel(reason: Int) {
-                    lastShownAlertId = null
-                    lastShownAlertSig = null
+                    clearAlertIfCurrent(ALERT_ID_SPEED_BUMP)
                 }
                 override fun onDismiss() {
-                    lastShownAlertId = null
-                    lastShownAlertSig = null
+                    clearAlertIfCurrent(ALERT_ID_SPEED_BUMP)
                 }
             })
             .build()
     }
 
+    private fun clearAlertIfCurrent(alertId: Int, onCleared: (() -> Unit)? = null) {
+        if (lastShownAlertId == alertId) {
+            lastShownAlertId = null
+            lastShownAlertSig = null
+            onCleared?.invoke()
+        }
+    }
+
     internal companion object {
+        internal fun isUrgentTemplateChange(
+            prevKey: CarTemplateDeduplicator.Key?,
+            nextKey: CarTemplateDeduplicator.Key
+        ): Boolean = prevKey == null ||
+            nextKey.mode != prevKey.mode ||
+            nextKey.routeId != prevKey.routeId ||
+            nextKey.stepIndex != prevKey.stepIndex ||
+            nextKey.isRerouting != prevKey.isRerouting ||
+            nextKey.isCalculatingRoute != prevKey.isCalculatingRoute ||
+            nextKey.voiceMode != prevKey.voiceMode ||
+            nextKey.showTraffic != prevKey.showTraffic ||
+            nextKey.alternativesCount != prevKey.alternativesCount ||
+            nextKey.fasterRouteSavedSec != prevKey.fasterRouteSavedSec ||
+            nextKey.upcomingCameraId != prevKey.upcomingCameraId ||
+            nextKey.upcomingReportId != prevKey.upcomingReportId ||
+            nextKey.upcomingIncidentId != prevKey.upcomingIncidentId ||
+            nextKey.junctionSignVisible != prevKey.junctionSignVisible ||
+            nextKey.lanesSignature != prevKey.lanesSignature ||
+            nextKey.currentStepExitKey != prevKey.currentStepExitKey ||
+            nextKey.arrivalSideCue != prevKey.arrivalSideCue
         internal fun shouldShowAltRouteActionInNav(st: NavState): Boolean =
             st.mode == NavMode.NAVIGATING && st.alternatives.size > 1
 

@@ -2228,7 +2228,10 @@ class NavigationEngine(
                 tomtomClient = client,
                 googleClient = googleClient
             )
-            emitFallbackNoticeIfNeeded(outcome)
+            val liveBeforeNotice = _state.value
+            if (shouldEmitFasterRouteFallbackNotice(liveBeforeNotice.mode, liveBeforeNotice.routeId, checkRouteId)) {
+                emitFallbackNoticeIfNeeded(outcome)
+            }
             outcome.result.onSuccess { plans ->
                 val doneAt = System.currentTimeMillis()
                 lastFasterRouteCheckMs = doneAt
@@ -3436,6 +3439,12 @@ class NavigationEngine(
          * Strictly blocks all live routing, traffic, speed-limit, and alternative-route network
          * calls while route simulation is active.
          */
+        internal fun shouldEmitFasterRouteFallbackNotice(
+            liveMode: NavMode,
+            liveRouteId: Long,
+            checkRouteId: Long
+        ): Boolean = liveMode == NavMode.NAVIGATING && liveRouteId == checkRouteId
+
         internal fun shouldAllowNetworkCallDuringNav(
             isSimulating: Boolean,
             fromSimulation: Boolean = false

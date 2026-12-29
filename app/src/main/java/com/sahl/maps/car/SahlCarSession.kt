@@ -63,6 +63,7 @@ class SahlCarSession(private val isCluster: Boolean = false) : Session() {
         val app = carContext.applicationContext as SahlMapsApp
         // Guard against Session.onCreateScreen re-entry leaking previous renderer/observers
         mapRenderer?.release()
+        resetSessionTrackingForReentry()
         val renderer = CarMapSurfaceRenderer(carContext, app, isCluster = isCluster)
         mapRenderer = renderer
 
@@ -164,6 +165,14 @@ class SahlCarSession(private val isCluster: Boolean = false) : Session() {
         } else {
             CarNavigationScreen(carContext, app, renderer)
         }
+    }
+
+    internal fun resetSessionTrackingForReentry() {
+        cancelDeferredTripUpdate()
+        isCarNavStarted = false
+        lastTripKey = null
+        lastTripUpdateElapsedMs = 0L
+        lastObservedNavMode = NavMode.EXPLORE
     }
 
     private fun maybeRegisterBackupCarGps(app: SahlMapsApp) {

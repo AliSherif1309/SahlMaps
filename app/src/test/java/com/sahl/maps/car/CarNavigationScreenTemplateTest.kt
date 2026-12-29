@@ -435,4 +435,63 @@ class CarNavigationScreenTemplateTest {
         val api1Template = screenApi1.onGetTemplate() as NavigationTemplate
         assertValidNavigationTemplate(api1Template, expectMapActionStrip = false)
     }
+
+    @Test
+    fun staleAlertCallback_doesNotClobberReplacementAlert() {
+        val screen = createScreen(apiLevel = 7)
+        val jamAlert = screen.buildJamAlert(
+            TrafficAheadPolicy.JamAheadAlert(
+                distanceMeters = 500,
+                delaySeconds = 300,
+                severity = CongestionLevel.HEAVY,
+                startPointIndex = 1
+            )
+        )
+        val bumpAlert = screen.buildSpeedBumpAlert(120)
+        val noOpDone = object : androidx.car.app.OnDoneCallback {
+            override fun onSuccess(response: androidx.car.app.serialization.Bundleable?) = Unit
+            override fun onFailure(response: androidx.car.app.serialization.Bundleable) = Unit
+        }
+
+        // Simulate jamAlert replaced by bumpAlert as the currently shown alert
+        screen.lastShownAlertId = bumpAlert.id
+        screen.lastShownAlertSig = "bump:120"
+
+        // Late onCancel / onDismiss from the stale jamAlert must NOT clear bumpAlert tracking
+        jamAlert.callbackDelegate?.sendCancel(androidx.car.app.model.AlertCallback.REASON_TIMEOUT, noOpDone)
+        assertEquals(bumpAlert.id, screen.lastShownAlertId)
+        assertEquals("bump:120", screen.lastShownAlertSig)
+
+        jamAlert.callbackDelegate?.sendDismiss(noOpDone)
+        assertEquals(bumpAlert.id, screen.lastShownAlertId)
+        assertEquals("bump:120", screen.lastShownAlertSig)
+
+        // Matching dismiss for the active bumpAlert DOES clear tracking
+        bumpAlert.callbackDelegate?.sendDismiss(noOpDone)
+        assertEquals(null, screen.lastShownAlertId)
+        assertEquals(null, screen.lastShownAlertSig)
+    }
+
+    @Test
+    fun urgentInvalidation_triggersImmediatelyOnRouteIdChange() {
+        val r1 = sampleRoute("r1", 5_400, 420)
+        val k1 = CarTemplateDeduplicator.keyFor(
+            NavState(
+                mode = NavMode.NAVIGATING,
+                routeId = 1L,
+                route = r1,
+                currentStepIndex = 0,
+                distanceToNextStepMeters = 600,
+                remainingDistanceMeters = 5_400,
+                remainingTimeSeconds = 420
+            )
+        )
+        val kRouteSwapped = k1.copy(routeId = 2L)
+        val kDistOnly = k1.copy(stepDistBucket = 550)
+
+        assertTrue(CarNavigationScreen.isUrgentTemplateChange(k1, kRouteSwapped))
+        assertTrue(!CarNavigationScreen.isUrgentTemplateChange(k1, kDistOnly))
+        assertTrue(CarClusterScreen.isUrgentClusterChange(k1, kRouteSwapped))
+        assertTrue(!CarClusterScreen.isUrgentClusterChange(k1, kDistOnly))
+    }
 }

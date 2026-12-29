@@ -10,6 +10,7 @@ import android.graphics.Typeface
 import android.util.DisplayMetrics
 import androidx.car.app.model.CarIcon
 import androidx.core.graphics.drawable.IconCompat
+import com.aly.typography.ArabicFonts
 import com.sahl.maps.R
 import com.sahl.maps.data.ManeuverKind
 import com.sahl.maps.data.NavMode
@@ -215,6 +216,9 @@ internal object CarJunctionSignRenderer {
         drawUpArrow(canvas, rect.centerX(), rect.bottom - 36f, size = 24f, color = COLOR_WHITE)
     }
 
+    private fun boldTypeface(): Typeface =
+        runCatching { ArabicFonts.boldTypeface() }.getOrNull() ?: Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+
     private fun drawExitPanel(canvas: Canvas, rect: RectF, spec: JunctionSignSpec) {
         val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = COLOR_EXIT_PANEL
@@ -233,7 +237,7 @@ internal object CarJunctionSignRenderer {
             val badgePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = COLOR_DARK_TEXT
                 textSize = 20f
-                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                typeface = boldTypeface()
                 textAlign = Paint.Align.CENTER
             }
             val badgeTextW = badgePaint.measureText(spec.exitBadge)
@@ -359,7 +363,7 @@ internal object CarJunctionSignRenderer {
         if (clean.isEmpty()) return
         val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = textColor
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            typeface = boldTypeface()
             textAlign = Paint.Align.CENTER
         }
 
