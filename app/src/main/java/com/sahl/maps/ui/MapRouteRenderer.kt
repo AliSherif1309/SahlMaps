@@ -243,87 +243,14 @@ object MapRouteRenderer {
         val activeRouteNeedsRelift: Boolean
     )
 
-    internal fun isBaseGeometryOrTrafficLayer(layer: StyleLayerDescriptor): Boolean {
-        val id = layer.id.lowercase(java.util.Locale.ROOT)
-        if (id == SahlMapStyles.TOMTOM_BUILDING_3D_LAYER_ID) return true
-        if (id.startsWith("sahl-")) return false
-        if (!layer.isSymbol) return true
-        val looksLikeLabel = id.contains("label") ||
-            id.contains("shield") ||
-            id.contains("poi") ||
-            id.contains("place") ||
-            id.contains("name") ||
-            id.contains("text")
-        if (looksLikeLabel) return false
-        return id.contains("oneway") ||
-            id.contains("arrow") ||
-            id.contains("traffic") ||
-            id.contains("flow") ||
-            id.contains("road") ||
-            id.contains("building") ||
-            id.contains("bridge") ||
-            id.contains("tunnel")
-    }
+    internal fun isBaseGeometryOrTrafficLayer(layer: StyleLayerDescriptor): Boolean =
+        com.sahl.maps.ui.map.MapRouteLayerPolicy.isBaseGeometryOrTrafficLayer(layer)
 
-    /**
-     * Resolves the first top-of-stack non-Sahl label layer strictly ABOVE all TomTom Vector &
-     * OpenFreeMap road, building (2D/3D), and traffic layers. Returns `null` if no base label
-     * layer exists above the last road/building/traffic layer (e.g. TomTom traffic sits at top).
-     */
-    internal fun resolveRouteStackAnchor(layers: List<StyleLayerDescriptor>): String? {
-        val lastBaseGeomIdx = layers.indexOfLast { isBaseGeometryOrTrafficLayer(it) }
-        val candidatesAfter = layers
-            .drop(lastBaseGeomIdx + 1)
-            .filter { layer ->
-                layer.isSymbol &&
-                    !layer.id.startsWith("sahl-") &&
-                    !isBaseGeometryOrTrafficLayer(layer)
-            }
-        if (candidatesAfter.isEmpty()) return null
-        val preferred = listOf("poi-landmarks", "highway-shields", "road-labels")
-        for (pref in preferred) {
-            if (candidatesAfter.any { it.id == pref }) return pref
-        }
-        return candidatesAfter.first().id
-    }
+    internal fun resolveRouteStackAnchor(layers: List<StyleLayerDescriptor>): String? =
+        com.sahl.maps.ui.map.MapRouteLayerPolicy.resolveRouteStackAnchor(layers)
 
-    /**
-     * Pure z-order planner ensuring the Sahl alternative-route group
-     * ([LYR_ALT_ROUTES_CASING], [LYR_ALT_ROUTES], [LYR_ALT_FORK_DOT], [LYR_ALT_ETA_PILLS])
-     * is ALWAYS ordered strictly ABOVE all TomTom Vector & OpenFreeMap road/building/traffic
-     * layers and IMMEDIATELY below [LYR_ROUTE_CASING].
-     */
-    internal fun resolveAltRouteLayerPlacement(layers: List<StyleLayerDescriptor>): AltRouteLayerPlacement {
-        val lastBaseGeomIdx = layers.indexOfLast { isBaseGeometryOrTrafficLayer(it) }
-        val activeCasingIdx = layers.indexOfFirst { it.id == LYR_ROUTE_CASING }
-        val activeBuried = activeCasingIdx in 0..lastBaseGeomIdx
-        val altIndices = ALT_ROUTE_LAYER_IDS.map { targetId -> layers.indexOfFirst { it.id == targetId } }
-        val allPresent = altIndices.all { it >= 0 }
-        val consecutiveOrder = allPresent &&
-            (0 until altIndices.lastIndex).all { i -> altIndices[i] + 1 == altIndices[i + 1] }
-        val aboveAllBaseGeom = allPresent && altIndices.first() > lastBaseGeomIdx
-
-        val anchor = resolveRouteStackAnchor(layers)
-        if (activeBuried) {
-            return AltRouteLayerPlacement(
-                alreadyOptimal = false,
-                belowLayerId = anchor,
-                activeRouteNeedsRelift = true
-            )
-        }
-        val immediatelyBelowActiveCasing = if (activeCasingIdx >= 0) {
-            allPresent && altIndices.last() + 1 == activeCasingIdx
-        } else {
-            true
-        }
-        val optimal = consecutiveOrder && aboveAllBaseGeom && immediatelyBelowActiveCasing
-        val targetBelow = if (activeCasingIdx >= 0) LYR_ROUTE_CASING else anchor
-        return AltRouteLayerPlacement(
-            alreadyOptimal = optimal,
-            belowLayerId = targetBelow,
-            activeRouteNeedsRelift = false
-        )
-    }
+    internal fun resolveAltRouteLayerPlacement(layers: List<StyleLayerDescriptor>): AltRouteLayerPlacement =
+        com.sahl.maps.ui.map.MapRouteLayerPolicy.resolveAltRouteLayerPlacement(layers, ALT_ROUTE_LAYER_IDS, LYR_ROUTE_CASING)
 
     internal data class RouteTrafficLayerPlacement(
         val alreadyOptimal: Boolean,
@@ -332,84 +259,19 @@ object MapRouteRenderer {
         val activeRouteNeedsReorder: Boolean
     )
 
-    /**
-     * Pure z-order planner ensuring active route traffic bands ([LYR_ROUTE_MOD],
-     * [LYR_ROUTE_SLOW], [LYR_ROUTE_HEAVY]) are ALWAYS ordered strictly ABOVE
-     * [LYR_ROUTE_CLEAR] (emerald active route line) in ascending severity order
-     * (`MOD < SLOW < HEAVY`) and strictly BELOW turn arrows & the navigation puck.
-     */
-    internal fun resolveRouteTrafficLayerPlacement(layerIds: List<String>): RouteTrafficLayerPlacement {
-        val clearIdx = layerIds.indexOf(LYR_ROUTE_CLEAR)
-        val modIdx = layerIds.indexOf(LYR_ROUTE_MOD)
-        val slowIdx = layerIds.indexOf(LYR_ROUTE_SLOW)
-        val heavyIdx = layerIds.indexOf(LYR_ROUTE_HEAVY)
-        val firstTurnOrPuckIdx = TURN_AND_PUCK_LAYER_IDS
-            .map { layerIds.indexOf(it) }
-            .filter { it >= 0 }
-            .minOrNull() ?: Int.MAX_VALUE
-        val firstTurnOrPuckId = if (firstTurnOrPuckIdx < layerIds.size) layerIds[firstTurnOrPuckIdx] else null
-
-        if (clearIdx >= 0 && clearIdx > firstTurnOrPuckIdx) {
-            return RouteTrafficLayerPlacement(
-                alreadyOptimal = false,
-                belowLayerId = firstTurnOrPuckId,
-                aboveLayerId = null,
-                activeRouteNeedsReorder = true
-            )
-        }
-
-        val allPresent = modIdx >= 0 && slowIdx >= 0 && heavyIdx >= 0
-        val strictlyAboveClear = clearIdx >= 0 && modIdx > clearIdx
-        val ascendingSeverity = allPresent && modIdx < slowIdx && slowIdx < heavyIdx
-        val strictlyBelowTurnAndPuck = allPresent && heavyIdx < firstTurnOrPuckIdx
-
-        val anchorAboveClear = if (clearIdx >= 0) {
-            ROUTE_ABOVE_TRAFFIC_ANCHOR_IDS
-                .map { id -> id to layerIds.indexOf(id) }
-                .filter { (_, idx) -> idx > clearIdx }
-                .minByOrNull { (_, idx) -> idx }
-                ?.first
-        } else {
-            firstTurnOrPuckId
-        }
-        val anchorIdx = anchorAboveClear?.let { layerIds.indexOf(it) } ?: Int.MAX_VALUE
-        val belowAnchor = allPresent && heavyIdx < anchorIdx
-
-        val optimal = allPresent && strictlyAboveClear && ascendingSeverity && strictlyBelowTurnAndPuck && belowAnchor
-        return RouteTrafficLayerPlacement(
-            alreadyOptimal = optimal,
-            belowLayerId = anchorAboveClear,
-            aboveLayerId = if (clearIdx >= 0) LYR_ROUTE_CLEAR else null,
-            activeRouteNeedsReorder = false
+    internal fun resolveRouteTrafficLayerPlacement(layerIds: List<String>): RouteTrafficLayerPlacement =
+        com.sahl.maps.ui.map.MapRouteLayerPolicy.resolveRouteTrafficLayerPlacement(
+            layerIds, LYR_ROUTE_CLEAR, LYR_ROUTE_MOD, LYR_ROUTE_SLOW, LYR_ROUTE_HEAVY,
+            TURN_AND_PUCK_LAYER_IDS, ROUTE_ABOVE_TRAFFIC_ANCHOR_IDS
         )
-    }
 
     internal data class CameraLayerPlacement(
         val alreadyOptimal: Boolean,
         val belowLayerId: String?
     )
 
-    /**
-     * Pure z-order planner ensuring [LYR_CAMERAS] always sits above all base map, road, label,
-     * 3D building, traffic, route, incident, report, and pin layers — strictly just below the
-     * navigation puck layers ([PUCK_LAYER_IDS]) or at the very top if no puck layer exists yet.
-     */
-    internal fun resolveCameraLayerPlacement(layerIds: List<String>): CameraLayerPlacement {
-        val puckAnchor = layerIds.firstOrNull { it in PUCK_LAYER_IDS }
-        val camIdx = layerIds.indexOf(LYR_CAMERAS)
-        if (camIdx < 0) {
-            return CameraLayerPlacement(alreadyOptimal = false, belowLayerId = puckAnchor)
-        }
-        if (puckAnchor == null) {
-            return CameraLayerPlacement(alreadyOptimal = (camIdx == layerIds.lastIndex), belowLayerId = null)
-        }
-        val puckIdx = layerIds.indexOf(puckAnchor)
-        val hasNonPuckAbove = ((camIdx + 1) until layerIds.size).any { idx ->
-            layerIds[idx] !in PUCK_LAYER_IDS
-        }
-        val optimal = !hasNonPuckAbove && camIdx < puckIdx
-        return CameraLayerPlacement(alreadyOptimal = optimal, belowLayerId = puckAnchor)
-    }
+    internal fun resolveCameraLayerPlacement(layerIds: List<String>): CameraLayerPlacement =
+        com.sahl.maps.ui.map.MapRouteLayerPolicy.resolveCameraLayerPlacement(layerIds, LYR_CAMERAS, PUCK_LAYER_IDS)
 
     private val mainHandler: Handler by lazy { Handler(Looper.getMainLooper()) }
     private val badgeCache = ConcurrentHashMap<String, Bitmap>()
@@ -429,12 +291,8 @@ object MapRouteRenderer {
     private var currentAvatarStyle: NavAvatarStyle = NavAvatarStyle.FLOATING_ARROW_3D
     private var currentAvatarColor: NavAvatarColor = NavAvatarColor.PEARL_WHITE
 
-    internal fun cameraIconZoomStops(scale: Float): List<Pair<Int, Float>> {
-        val clamped = com.sahl.maps.data.MapsPrefs.clampCameraIconScale(scale)
-        return CAMERA_BASE_ZOOM_STOPS.map { (zoom, baseSize) ->
-            zoom to (baseSize * clamped)
-        }
-    }
+    internal fun cameraIconZoomStops(scale: Float): List<Pair<Int, Float>> =
+        com.sahl.maps.ui.map.MapRouteLayerPolicy.cameraIconZoomStops(CAMERA_BASE_ZOOM_STOPS, scale)
 
     private fun buildCameraIconSizeExpression(scale: Float): Expression {
         val stops = cameraIconZoomStops(scale)
@@ -472,62 +330,18 @@ object MapRouteRenderer {
         rawSections: List<TrafficSection>,
         origToSmoothed: IntArray,
         smoothedSize: Int
-    ): List<RouteTrafficSpan> {
-        if (rawSections.isEmpty() || origToSmoothed.isEmpty() || smoothedSize < 2) return emptyList()
-        val maxOrigIdx = origToSmoothed.lastIndex
-        val maxSmoothIdx = smoothedSize - 1
-        return rawSections.mapNotNull { sec ->
-            if (sec.level == CongestionLevel.CLEAR) return@mapNotNull null
-            val sRaw = sec.startPointIndex.coerceIn(0, maxOrigIdx)
-            val eRaw = sec.endPointIndex.coerceIn(sRaw, maxOrigIdx)
-            val sSmooth = origToSmoothed[sRaw].coerceIn(0, maxSmoothIdx)
-            val eSmooth = origToSmoothed[eRaw].coerceIn(sSmooth, maxSmoothIdx)
-            if (eSmooth - sSmooth < 1) null else RouteTrafficSpan(sSmooth, eSmooth, sec.level)
-        }
-    }
+    ): List<RouteTrafficSpan> =
+        com.sahl.maps.ui.map.MapRouteLayerPolicy.mapTrafficSectionsToSmoothed(rawSections, origToSmoothed, smoothedSize)
 
     internal fun buildTrimmedTrafficBands(
         smoothedPoints: List<GeoPoint>,
         trafficSections: List<RouteTrafficSpan>,
         splitSegmentIndex: Int,
         splitPoint: GeoPoint?
-    ): TrimmedTrafficBands {
-        if (smoothedPoints.size < 2 || trafficSections.isEmpty()) {
-            return TrimmedTrafficBands(emptyList(), emptyList(), emptyList(), "")
-        }
-        val maxIdx = smoothedPoints.lastIndex
-        val clampedSplit = splitSegmentIndex.coerceIn(0, maxIdx)
-        val modList = ArrayList<List<GeoPoint>>(trafficSections.size)
-        val slowList = ArrayList<List<GeoPoint>>(trafficSections.size)
-        val heavyList = ArrayList<List<GeoPoint>>(trafficSections.size)
-        val sigBuilder = StringBuilder()
-
-        for (sec in trafficSections) {
-            val segGeo = if (splitPoint != null) {
-                sliceTrafficSegment(smoothedPoints, sec.startIdx, sec.endIdx, clampedSplit, splitPoint)
-            } else {
-                val start = sec.startIdx.coerceIn(clampedSplit, maxIdx)
-                val end = sec.endIdx.coerceIn(start, maxIdx)
-                if (end - start >= 1) smoothedPoints.subList(start, end + 1) else null
-            }
-            if (segGeo != null && segGeo.size >= 2) {
-                val activeStart = if (sec.startIdx <= clampedSplit) clampedSplit else sec.startIdx
-                sigBuilder.append(sec.level.ordinal).append(':').append(activeStart).append('-').append(sec.endIdx).append(';')
-                when (sec.level) {
-                    CongestionLevel.MODERATE -> modList.add(segGeo)
-                    CongestionLevel.SLOW -> slowList.add(segGeo)
-                    CongestionLevel.HEAVY -> heavyList.add(segGeo)
-                    CongestionLevel.CLEAR -> Unit
-                }
-            }
-        }
-        return TrimmedTrafficBands(
-            moderate = modList,
-            slow = slowList,
-            heavy = heavyList,
-            signature = sigBuilder.toString()
+    ): TrimmedTrafficBands =
+        com.sahl.maps.ui.map.MapRouteLayerPolicy.buildTrimmedTrafficBands(
+            smoothedPoints, trafficSections, splitSegmentIndex, splitPoint
         )
-    }
 
     private data class RouteGeometryCache(
         val key: String,
@@ -711,25 +525,10 @@ object MapRouteRenderer {
         cumulativeDistances: DoubleArray,
         trafficSections: List<RouteTrafficSpan>,
         baseStartAlongM: Double
-    ): List<TrafficGradientSpan> {
-        if (cumulativeDistances.size < 2 || trafficSections.isEmpty()) return emptyList()
-        val totalLen = cumulativeDistances.last()
-        val remainingLen = (totalLen - baseStartAlongM).coerceAtLeast(1.0)
-        val maxIdx = cumulativeDistances.lastIndex
-        val out = ArrayList<TrafficGradientSpan>(trafficSections.size)
-        for (sec in trafficSections) {
-            if (sec.level == CongestionLevel.CLEAR) continue
-            val sDist = cumulativeDistances[sec.startIdx.coerceIn(0, maxIdx)]
-            val eDist = cumulativeDistances[sec.endIdx.coerceIn(0, maxIdx)]
-            if (eDist <= baseStartAlongM) continue
-            val sFrac = ((sDist - baseStartAlongM) / remainingLen).coerceIn(0.0, 1.0)
-            val eFrac = ((eDist - baseStartAlongM) / remainingLen).coerceIn(sFrac, 1.0)
-            if (eFrac - sFrac >= 0.0002) {
-                out.add(TrafficGradientSpan(sFrac, eFrac, sec.level))
-            }
-        }
-        return out
-    }
+    ): List<TrafficGradientSpan> =
+        com.sahl.maps.ui.map.MapRouteLayerPolicy.buildTrafficGradientSpans(
+            cumulativeDistances, trafficSections, baseStartAlongM
+        )
 
     internal const val ROUTE_BEHIND_PUCK_ANCHOR_M = 1.5
 
@@ -739,154 +538,36 @@ object MapRouteRenderer {
         val solidStartFrac: Double
     )
 
-    /**
-     * Computes `line-progress` transition stops strictly relative to the currently uploaded
-     * `LineString` length ([currentLineLengthM]), guaranteeing the transparent->solid transition
-     * ALWAYS finishes AT OR BEHIND [puckFrac] (`transparentEndFrac < solidStartFrac <= puckFrac`)
-     * so the route never erases ahead of the puck on long 20+ km routes.
-     */
     internal fun computePassedRouteGradientStops(
         puckAlongM: Double,
         trimmedBaseAlongM: Double,
         currentLineLengthM: Double,
         behindFeatherMeters: Double = ROUTE_BEHIND_PUCK_ANCHOR_M
-    ): PassedRouteGradientStops {
-        val safeLen = currentLineLengthM.coerceAtLeast(1.0)
-        val puckFrac = ((puckAlongM - trimmedBaseAlongM) / safeLen).coerceIn(0.0, 0.9998)
-        val featherFrac = (behindFeatherMeters.coerceAtLeast(0.0) / safeLen).coerceIn(1e-6, 0.0005)
-        if (puckFrac <= featherFrac) {
-            return PassedRouteGradientStops(
-                puckFrac = puckFrac,
-                transparentEndFrac = 0.0,
-                solidStartFrac = 0.0
-            )
-        }
-        return PassedRouteGradientStops(
-            puckFrac = puckFrac,
-            transparentEndFrac = (puckFrac - featherFrac).coerceAtLeast(0.0),
-            solidStartFrac = puckFrac
+    ): PassedRouteGradientStops =
+        com.sahl.maps.ui.map.MapRouteLayerPolicy.computePassedRouteGradientStops(
+            puckAlongM, trimmedBaseAlongM, currentLineLengthM, behindFeatherMeters
         )
-    }
 
-    /**
-     * Builds a MapLibre `line-gradient` expression with strictly ascending stops in 0.0..1.0
-     * rendering traversed route 0..progressFrac transparent (strictly ending AT OR BEHIND
-     * [progressFrac] using [routeLengthMeters] when provided) and remaining route colored
-     * by 4-band traffic severity (preserving clear emerald + moderate/slow/heavy traffic bands).
-     */
     internal fun buildRouteGradientExpression(
         progressFrac: Double,
         trafficSpans: List<TrafficGradientSpan>,
         clearColorHex: String = NIGHT_ROUTE_CLEAR_COLOR,
         isDark: Boolean = true,
         routeLengthMeters: Double = Double.NaN
-    ): Expression {
-        val p = progressFrac.coerceIn(0.0, 0.9998)
-        val featherFrac = if (routeLengthMeters.isFinite() && routeLengthMeters > 1.0) {
-            (ROUTE_BEHIND_PUCK_ANCHOR_M / routeLengthMeters).coerceIn(1e-6, 0.0005)
-        } else {
-            0.00005
-        }
-        val (modHex, slowHex, heavyHex) = routeTrafficColors(isDark)
-        val stops = ArrayList<Pair<Double, Expression>>()
-        val transparent = Expression.rgba(0, 0, 0, 0.0)
-        fun colorExpr(hex: String): Expression {
-            val c = Color.parseColor(hex)
-            return Expression.rgba(Color.red(c), Color.green(c), Color.blue(c), 1.0)
-        }
-        fun colorForLevel(level: CongestionLevel): Expression = when (level) {
-            CongestionLevel.MODERATE -> colorExpr(modHex)
-            CongestionLevel.SLOW -> colorExpr(slowHex)
-            CongestionLevel.HEAVY -> colorExpr(heavyHex)
-            CongestionLevel.CLEAR -> colorExpr(clearColorHex)
-        }
-        fun addStop(pos: Double, expr: Expression) {
-            val clamped = pos.coerceIn(0.0, 1.0)
-            val last = stops.lastOrNull()?.first ?: -1.0
-            val safe = if (clamped <= last) (last + 0.000001).coerceAtMost(1.0) else clamped
-            if (safe > last) stops.add(safe to expr)
-        }
+    ): Expression =
+        com.sahl.maps.ui.map.MapRouteLayerPolicy.buildRouteGradientExpression(
+            progressFrac, trafficSpans, clearColorHex, isDark, routeLengthMeters
+        )
 
-        val clearExpr = colorExpr(clearColorHex)
-        val sortedSpans = trafficSpans
-            .filter { it.level != CongestionLevel.CLEAR && it.endFrac > p + 0.0001 }
-            .sortedBy { it.startFrac }
-
-        // If the current progress sits directly inside a traffic span, transition straight from
-        // transparent to that traffic band color with zero emerald flash at the vehicle bumper.
-        val activeAtP = sortedSpans.firstOrNull { it.startFrac <= p + 0.0001 && it.endFrac > p + 0.0001 }
-        val startExpr = activeAtP?.let { colorForLevel(it.level) } ?: clearExpr
-
-        val hasTransparentPrefix = p > maxOf(0.0001, featherFrac)
-        if (hasTransparentPrefix) {
-            addStop(0.0, transparent)
-            addStop((p - featherFrac).coerceAtLeast(0.000001), transparent)
-            addStop(p, startExpr)
-        } else {
-            addStop(0.0, startExpr)
-        }
-
-        var cursor = if (hasTransparentPrefix) p else 0.0
-        for (span in sortedSpans) {
-            val s = maxOf(span.startFrac, cursor)
-            val e = span.endFrac.coerceIn(s, 1.0)
-            if (e - s < 0.0002) continue
-            val cExpr = colorForLevel(span.level)
-            if (s > cursor + 0.00015) {
-                addStop((s - 0.00005).coerceAtLeast(cursor + 0.00001), clearExpr)
-            }
-            addStop(s, cExpr)
-            addStop(e, cExpr)
-            cursor = e
-            if (e < 0.9997) {
-                addStop((e + 0.0001).coerceAtMost(1.0), clearExpr)
-            }
-        }
-        if (stops.size < 2 || stops.last().first < 1.0) {
-            addStop(1.0, clearExpr)
-        }
-        val exprStops = stops.map { (pos, col) -> Expression.stop(pos, col) }.toTypedArray()
-        return Expression.interpolate(Expression.linear(), Expression.lineProgress(), *exprStops)
-    }
-
-    /**
-     * Builds a single-color GPU trim `line-gradient` expression (0..progressFrac transparent,
-     * progressFrac..1.0 solid [colorHex] at [alpha]) for route casing, shadow, glow, and sheen.
-     */
     internal fun buildSolidTrimGradientExpression(
         progressFrac: Double,
         colorHex: String,
         alpha: Double = 1.0,
         routeLengthMeters: Double = Double.NaN
-    ): Expression {
-        val p = progressFrac.coerceIn(0.0, 0.9998)
-        val featherFrac = if (routeLengthMeters.isFinite() && routeLengthMeters > 1.0) {
-            (ROUTE_BEHIND_PUCK_ANCHOR_M / routeLengthMeters).coerceIn(1e-6, 0.0005)
-        } else {
-            0.00005
-        }
-        val c = Color.parseColor(colorHex)
-        val solid = Expression.rgba(Color.red(c), Color.green(c), Color.blue(c), alpha.coerceIn(0.0, 1.0))
-        val transparent = Expression.rgba(0, 0, 0, 0.0)
-        return if (p > maxOf(0.0001, featherFrac)) {
-            val pre = (p - featherFrac).coerceAtLeast(0.000001)
-            Expression.interpolate(
-                Expression.linear(),
-                Expression.lineProgress(),
-                Expression.stop(0.0, transparent),
-                Expression.stop(pre, transparent),
-                Expression.stop(p, solid),
-                Expression.stop(1.0, solid)
-            )
-        } else {
-            Expression.interpolate(
-                Expression.linear(),
-                Expression.lineProgress(),
-                Expression.stop(0.0, solid),
-                Expression.stop(1.0, solid)
-            )
-        }
-    }
+    ): Expression =
+        com.sahl.maps.ui.map.MapRouteLayerPolicy.buildSolidTrimGradientExpression(
+            progressFrac, colorHex, alpha, routeLengthMeters
+        )
 
     private fun applyRouteTrimGradients(
         style: Style,
@@ -931,208 +612,24 @@ object MapRouteRenderer {
         val ahead: List<GeoPoint>
     )
 
-    private data class SegmentProjection(
-        val segmentIndex: Int,
-        val t: Double,
-        val projected: GeoPoint,
-        val distSqMeters: Double
-    )
+    internal const val MAX_SMOOTH_DEVIATION_M = 1.5
 
     private fun projectOntoPolyline(
         points: List<GeoPoint>,
         point: GeoPoint,
         hintSegmentIndex: Int
-    ): SegmentProjection? {
-        if (points.size < 2 || !point.lat.isFinite() || !point.lon.isFinite()) return null
-        val lastSeg = points.lastIndex - 1
-        val safeHint = hintSegmentIndex.coerceIn(0, lastSeg)
-        val winStart = maxOf(0, safeHint - 3)
-        val winEnd = minOf(lastSeg, safeHint + 10)
-        val bestLocal = scanSegmentWindow(points, point, winStart, winEnd)
-        if (bestLocal != null && bestLocal.distSqMeters <= 40.0 * 40.0) {
-            return bestLocal
-        }
-        return scanSegmentWindow(points, point, 0, lastSeg) ?: bestLocal
-    }
+    ): com.sahl.maps.ui.map.MapRouteGeometryMath.SegmentProjection? =
+        com.sahl.maps.ui.map.MapRouteGeometryMath.projectOntoPolyline(points, point, hintSegmentIndex)
 
-    private fun scanSegmentWindow(
-        points: List<GeoPoint>,
-        point: GeoPoint,
-        fromSeg: Int,
-        toSeg: Int
-    ): SegmentProjection? {
-        val cosLat = kotlin.math.cos(Math.toRadians(point.lat)).coerceAtLeast(0.1)
-        val mPerDegLat = 111_320.0
-        val mPerDegLon = 111_320.0 * cosLat
-        var best: SegmentProjection? = null
-        var bestDistSq = Double.POSITIVE_INFINITY
-        for (i in fromSeg..toSeg) {
-            val a = points[i]
-            val b = points[i + 1]
-            val ax = (a.lon - point.lon) * mPerDegLon
-            val ay = (a.lat - point.lat) * mPerDegLat
-            val bx = (b.lon - point.lon) * mPerDegLon
-            val by = (b.lat - point.lat) * mPerDegLat
-            val dx = bx - ax
-            val dy = by - ay
-            val lenSq = dx * dx + dy * dy
-            val t = if (lenSq > 1e-9) {
-                ((-ax * dx - ay * dy) / lenSq).coerceIn(0.0, 1.0)
-            } else {
-                0.0
-            }
-            val px = ax + dx * t
-            val py = ay + dy * t
-            val dSq = px * px + py * py
-            if (dSq < bestDistSq) {
-                bestDistSq = dSq
-                val proj = GeoPoint(
-                    lat = a.lat + (b.lat - a.lat) * t,
-                    lon = a.lon + (b.lon - a.lon) * t
-                )
-                best = SegmentProjection(i, t, proj, dSq)
-            }
-        }
-        return best
-    }
-
-    internal const val MAX_SMOOTH_DEVIATION_M = 1.5
-    private const val SMOOTH_PASS1_MAX_DEV_M = 1.15
-    private const val SMOOTH_PASS2_MAX_DEV_M = 0.35
-
-    private fun runClampedCornerRoundPass(
-        points: List<GeoPoint>,
-        maxDeviationM: Double
-    ): SmoothedRoute {
-        if (points.size < 3) {
-            return SmoothedRoute(points, IntArray(points.size) { it })
-        }
-        val out = ArrayList<GeoPoint>(points.size * 2)
-        val mapping = IntArray(points.size)
-        out.add(points[0])
-        mapping[0] = 0
-        for (i in 1 until points.lastIndex) {
-            val prev = points[i - 1]
-            val cur = points[i]
-            val next = points[i + 1]
-            val d1 = GeoMath.distanceMeters(prev, cur)
-            val d2 = GeoMath.distanceMeters(cur, next)
-            val b1 = GeoMath.bearingDegrees(prev, cur)
-            val b2 = GeoMath.bearingDegrees(cur, next)
-            val turnAbs = kotlin.math.abs(GeoMath.shortestAngleDelta(b1, b2))
-            if (d1 >= 4.0 && d2 >= 4.0 && turnAbs in 10f..160f) {
-                // Preserve tight roundabout radii AND sharp turns/ramps/slip roads without cutting off-road
-                val isTightCurve = minOf(d1, d2) < 12.0 && turnAbs > 22f
-                val isSharpTurnOrRamp = turnAbs >= 45f
-                val effectiveMaxDev = when {
-                    isTightCurve -> minOf(maxDeviationM, 0.45)
-                    isSharpTurnOrRamp -> minOf(maxDeviationM, 0.65)
-                    else -> maxDeviationM
-                }
-                val maxCutCap = if (isSharpTurnOrRamp) 2.5 else 4.5
-                val sinHalf = kotlin.math.sin(Math.toRadians(turnAbs / 2.0)).coerceAtLeast(0.05)
-                val maxCutForDev = effectiveMaxDev / sinHalf
-                val cutM = minOf(maxCutCap, maxCutForDev, d1 * 0.25, d2 * 0.25)
-                val t1 = cutM / d1
-                val t2 = cutM / d2
-                val pIn = GeoPoint(
-                    lat = prev.lat + (cur.lat - prev.lat) * (1.0 - t1),
-                    lon = prev.lon + (cur.lon - prev.lon) * (1.0 - t1)
-                )
-                val pOut = GeoPoint(
-                    lat = cur.lat + (next.lat - cur.lat) * t2,
-                    lon = cur.lon + (next.lon - cur.lon) * t2
-                )
-                mapping[i] = out.size
-                out.add(pIn)
-                out.add(pOut)
-            } else {
-                mapping[i] = out.size
-                out.add(cur)
-            }
-        }
-        mapping[points.lastIndex] = out.size
-        out.add(points.last())
-        return SmoothedRoute(out, mapping)
-    }
-
-    /**
-     * Display-only 2-pass clamped corner-rounding (Chaikin-style bevel smoothing) applied to sharp
-     * interior vertices so the rendered route ribbon glides cleanly around curves and exits
-     * while strictly guaranteeing every smoothed vertex stays within [MAX_SMOOTH_DEVIATION_M] (1.5m)
-     * of the raw route polyline.
-     */
-    internal fun smoothRouteCorners(points: List<GeoPoint>): SmoothedRoute {
-        if (points.size < 3) {
-            return SmoothedRoute(points, IntArray(points.size) { it })
-        }
-        val pass1 = runClampedCornerRoundPass(points, SMOOTH_PASS1_MAX_DEV_M)
-        val pass2 = runClampedCornerRoundPass(pass1.points, SMOOTH_PASS2_MAX_DEV_M)
-        val combinedMapping = IntArray(points.size) { i ->
-            pass2.originalToSmoothedIndex[pass1.originalToSmoothedIndex[i]]
-        }
-        val guarded = ArrayList<GeoPoint>(pass2.points.size)
-        var hintSeg = 0
-        for (i in pass2.points.indices) {
-            val pt = pass2.points[i]
-            if (i == 0 || i == pass2.points.lastIndex) {
-                guarded.add(pt)
-                continue
-            }
-            val proj = projectOntoPolyline(points, pt, hintSeg)
-            if (proj != null) {
-                hintSeg = proj.segmentIndex
-                val distM = kotlin.math.sqrt(proj.distSqMeters)
-                if (distM > MAX_SMOOTH_DEVIATION_M && distM > 0.001) {
-                    val ratio = MAX_SMOOTH_DEVIATION_M / distM
-                    guarded.add(
-                        GeoPoint(
-                            lat = proj.projected.lat + (pt.lat - proj.projected.lat) * ratio,
-                            lon = proj.projected.lon + (pt.lon - proj.projected.lon) * ratio
-                        )
-                    )
-                } else {
-                    guarded.add(pt)
-                }
-            } else {
-                guarded.add(pt)
-            }
-        }
-        return SmoothedRoute(guarded, combinedMapping)
-    }
+    internal fun smoothRouteCorners(points: List<GeoPoint>): SmoothedRoute =
+        com.sahl.maps.ui.map.MapRouteGeometryMath.smoothRouteCorners(points)
 
     internal fun sliceRouteAtPoint(
         points: List<GeoPoint>,
         point: GeoPoint,
         hintSegmentIndex: Int = 0
-    ): FractionalRouteSlice? {
-        val proj = projectOntoPolyline(points, point, hintSegmentIndex) ?: return null
-        val segIdx = proj.segmentIndex
-        val splitPt = proj.projected
-
-        val traversed = ArrayList<GeoPoint>(segIdx + 2)
-        for (i in 0..segIdx) {
-            traversed.add(points[i])
-        }
-        if (proj.t >= 1e-4) {
-            traversed.add(splitPt)
-        }
-
-        val ahead = ArrayList<GeoPoint>(points.size - segIdx + 1)
-        val skipNext = proj.t > 1.0 - 1e-4 && segIdx + 1 < points.lastIndex
-        ahead.add(splitPt)
-        val startNext = if (skipNext) segIdx + 2 else segIdx + 1
-        for (i in startNext..points.lastIndex) {
-            ahead.add(points[i])
-        }
-
-        return FractionalRouteSlice(
-            segmentIndex = segIdx,
-            splitPoint = splitPt,
-            traversed = traversed,
-            ahead = ahead
-        )
-    }
+    ): FractionalRouteSlice? =
+        com.sahl.maps.ui.map.MapRouteGeometryMath.sliceRouteAtPoint(points, point, hintSegmentIndex)
 
     internal fun sliceTrafficSegment(
         points: List<GeoPoint>,
@@ -1140,46 +637,15 @@ object MapRouteRenderer {
         secEnd: Int,
         splitSegmentIndex: Int,
         splitPoint: GeoPoint
-    ): List<GeoPoint>? {
-        if (points.size < 2) return null
-        val s = secStart.coerceIn(0, points.lastIndex)
-        val e = secEnd.coerceIn(s, points.lastIndex)
-        if (e <= splitSegmentIndex || e - s < 1) return null
-        return if (s <= splitSegmentIndex) {
-            val res = ArrayList<GeoPoint>(e - splitSegmentIndex + 1)
-            res.add(splitPoint)
-            for (i in (splitSegmentIndex + 1)..e) {
-                res.add(points[i])
-            }
-            if (res.size >= 2) res else null
-        } else {
-            points.subList(s, e + 1)
-        }
-    }
+    ): List<GeoPoint>? =
+        com.sahl.maps.ui.map.MapRouteGeometryMath.sliceTrafficSegment(points, secStart, secEnd, splitSegmentIndex, splitPoint)
 
-    /**
-     * Samples a continuous C1-smooth tangent bearing along [geom] at [distanceMeters] by taking
-     * a sliding symmetric chord (`±lookWindowM/2`) on the 2-pass Chaikin-smoothed polyline.
-     * Eliminates discrete `segmentBearings[segIdx]` heading kicks at polyline vertices.
-     */
     internal fun sampleSplineTangentBearing(
         geom: com.sahl.maps.nav.PrecomputedRouteGeometry,
         distanceMeters: Double,
         lookWindowM: Double = 6.0
-    ): Float? {
-        if (geom.points.size < 2 || geom.totalLengthMeters < 0.5 || !distanceMeters.isFinite()) return null
-        val d = distanceMeters.coerceIn(0.0, geom.totalLengthMeters)
-        val half = (lookWindowM * 0.5).coerceAtLeast(1.0)
-        val dBack = (d - half).coerceAtLeast(0.0)
-        val dFwd = (d + half).coerceAtMost(geom.totalLengthMeters)
-        val pBack = GeoMath.pointAtDistanceAlongRoute(geom, dBack)?.first ?: return null
-        val pFwd = GeoMath.pointAtDistanceAlongRoute(geom, dFwd)?.first ?: return null
-        if (GeoMath.distanceMeters(pBack, pFwd) < 0.25) {
-            val seg = GeoMath.pointAtDistanceAlongRoute(geom, d)?.second ?: 0
-            return geom.segmentBearings.getOrNull(seg)?.takeIf { it.isFinite() }
-        }
-        return GeoMath.bearingDegrees(pBack, pFwd)
-    }
+    ): Float? =
+        com.sahl.maps.ui.map.MapRouteGeometryMath.sampleSplineTangentBearing(geom, distanceMeters, lookWindowM)
 
     internal fun computePredictiveBearing(
         currentPos: GeoPoint,
@@ -1188,65 +654,26 @@ object MapRouteRenderer {
         hintSegmentIndex: Int,
         lookAheadMeters: Double = 32.0,
         distanceToNextStepMeters: Int = Int.MAX_VALUE
-    ): Float {
-        // Never pre-rotate toward an upcoming turn segment within 80m of a maneuver.
-        if (distanceToNextStepMeters in 1..80) return fallbackBearing
-        if (routePoints.size < 2) return fallbackBearing
-        val proj = projectOntoPolyline(routePoints, currentPos, hintSegmentIndex) ?: return fallbackBearing
-        val targetDist = lookAheadMeters.coerceIn(8.0, 40.0)
-        var walked = 0.0
-        var prev = proj.projected
-        var idx = proj.segmentIndex + 1
-        var aheadPos = routePoints.last()
-        while (idx <= routePoints.lastIndex) {
-            val next = routePoints[idx]
-            val segLen = GeoMath.distanceMeters(prev, next)
-            if (walked + segLen >= targetDist && segLen > 1e-4) {
-                val rem = (targetDist - walked) / segLen
-                aheadPos = GeoPoint(
-                    lat = prev.lat + (next.lat - prev.lat) * rem,
-                    lon = prev.lon + (next.lon - prev.lon) * rem
-                )
-                walked = targetDist
-                break
-            }
-            walked += segLen
-            prev = next
-            aheadPos = next
-            idx++
-        }
-        return if (walked >= 6.0) {
-            GeoMath.bearingDegrees(proj.projected, aheadPos)
-        } else {
-            fallbackBearing
-        }
-    }
+    ): Float =
+        com.sahl.maps.ui.map.MapRouteGeometryMath.computePredictiveBearing(
+            currentPos, fallbackBearing, routePoints, hintSegmentIndex, lookAheadMeters, distanceToNextStepMeters
+        )
 
     internal fun smoothScalar(
         current: Double,
         target: Double,
         dtSec: Float,
         tauSec: Float
-    ): Double {
-        if (!current.isFinite() || !target.isFinite()) return target
-        val alpha = 1.0 - kotlin.math.exp((-dtSec.coerceAtLeast(0.001f) / tauSec.coerceAtLeast(0.01f)).toDouble())
-        return current + (target - current) * alpha
-    }
+    ): Double =
+        com.sahl.maps.ui.map.MapRouteGeometryMath.smoothScalar(current, target, dtSec, tauSec)
 
     internal fun smoothBearingCircular(
         currentDeg: Float,
         targetDeg: Float,
         dtSec: Float,
         tauSec: Float = 0.28f
-    ): Float {
-        if (!currentDeg.isFinite()) return if (targetDeg.isFinite()) ((targetDeg % 360f) + 360f) % 360f else 0f
-        if (!targetDeg.isFinite()) return ((currentDeg % 360f) + 360f) % 360f
-        val safeDt = dtSec.coerceIn(0.001f, 0.1f).toDouble()
-        val safeTau = tauSec.coerceAtLeast(0.01f).toDouble()
-        val alpha = (1.0 - kotlin.math.exp(-safeDt / safeTau)).toFloat()
-        val delta = GeoMath.shortestAngleDelta(currentDeg, targetDeg)
-        return ((currentDeg + delta * alpha) % 360f + 360f) % 360f
-    }
+    ): Float =
+        com.sahl.maps.ui.map.MapRouteGeometryMath.smoothBearingCircular(currentDeg, targetDeg, dtSec, tauSec)
 
     internal const val PUCK_BEARING_SMOOTH_TAU_SEC = 0.14f
     internal const val VEHICLE_3D_BEARING_SMOOTH_TAU_SEC = 0.08f
@@ -1262,42 +689,16 @@ object MapRouteRenderer {
         val pitch: Double
     )
 
-    internal fun cubicEaseOut(t: Double): Double {
-        if (!t.isFinite()) return 1.0
-        val u = t.coerceIn(0.0, 1.0)
-        val inv = 1.0 - u
-        return 1.0 - inv * inv * inv
-    }
+    internal fun cubicEaseOut(t: Double): Double =
+        com.sahl.maps.ui.map.MapRouteGeometryMath.cubicEaseOut(t)
 
     internal fun interpolateCameraSwoop(
         from: CameraPose,
         to: CameraPose,
         progress: Double
-    ): CameraPose {
-        if (!from.target.lat.isFinite() || !from.target.lon.isFinite() ||
-            !from.bearing.isFinite() || !from.zoom.isFinite() || !from.pitch.isFinite()
-        ) {
-            return to
-        }
-        val e = cubicEaseOut(progress)
-        val lat = from.target.lat + (to.target.lat - from.target.lat) * e
-        val lon = from.target.lon + (to.target.lon - from.target.lon) * e
-        val bDelta = GeoMath.shortestAngleDelta(from.bearing, to.bearing)
-        val bearing = ((from.bearing + bDelta * e.toFloat()) % 360f + 360f) % 360f
-        val zoom = from.zoom + (to.zoom - from.zoom) * e
-        val pitch = from.pitch + (to.pitch - from.pitch) * e
-        return CameraPose(
-            target = GeoPoint(lat, lon),
-            bearing = bearing,
-            zoom = zoom,
-            pitch = pitch
-        )
-    }
+    ): CameraPose =
+        com.sahl.maps.ui.map.MapRouteGeometryMath.interpolateCameraSwoop(from, to, progress)
 
-    /**
-     * Fast circular damping for the navigation puck heading so vertex crossings on curves
-     * and roundabouts glide cleanly instead of snapping discontinuously in one frame.
-     */
     internal fun smoothPuckBearing(
         currentDeg: Float,
         targetDeg: Float,
@@ -1305,43 +706,22 @@ object MapRouteRenderer {
         tauSec: Float = PUCK_BEARING_SMOOTH_TAU_SEC
     ): Float = smoothBearingCircular(currentDeg, targetDeg, dtSec, tauSec)
 
-    /**
-     * Blends the active puck bearing with a clamped fraction of the predictive ahead tangent
-     * so the 3D camera sweeps smoothly into highway curves while respecting the 80m turn hold.
-     */
     internal fun blendCurveCameraBearing(
         puckBearing: Float,
         predictiveBearing: Float,
         distanceToNextStepMeters: Int,
         blendWeight: Float = CURVE_LOOKAHEAD_BLEND_WEIGHT
-    ): Float {
-        if (!puckBearing.isFinite()) {
-            return if (predictiveBearing.isFinite()) ((predictiveBearing % 360f) + 360f) % 360f else 0f
-        }
-        val normPuck = ((puckBearing % 360f) + 360f) % 360f
-        if (!predictiveBearing.isFinite() || distanceToNextStepMeters in 1..80) {
-            return normPuck
-        }
-        val delta = GeoMath.shortestAngleDelta(normPuck, predictiveBearing).coerceIn(-25f, 25f)
-        val w = blendWeight.coerceIn(0f, 1f)
-        return ((normPuck + delta * w) % 360f + 360f) % 360f
-    }
+    ): Float =
+        com.sahl.maps.ui.map.MapRouteGeometryMath.blendCurveCameraBearing(
+            puckBearing, predictiveBearing, distanceToNextStepMeters, blendWeight
+        )
 
-    /**
-     * Returns the heading for the navigation car puck. When actively navigating and snapped
-     * onto the route polyline, locks the puck heading tightly to the active route segment
-     * bearing so it never drifts or tilts relative to the route line.
-     */
     internal fun resolveNavigationPuckBearing(
         rawBearing: Float,
         snappedSegmentBearing: Float?,
         isActiveNav: Boolean
-    ): Float {
-        if (isActiveNav && snappedSegmentBearing != null && snappedSegmentBearing.isFinite()) {
-            return ((snappedSegmentBearing % 360f) + 360f) % 360f
-        }
-        return if (rawBearing.isFinite()) ((rawBearing % 360f) + 360f) % 360f else 0f
-    }
+    ): Float =
+        com.sahl.maps.ui.map.MapRouteGeometryMath.resolveNavigationPuckBearing(rawBearing, snappedSegmentBearing, isActiveNav)
 
     internal const val HIGHWAY_SPEED_THRESHOLD_KMH = 85f
     internal const val URBAN_SPEED_THRESHOLD_KMH = 35f
@@ -1349,88 +729,24 @@ object MapRouteRenderer {
     internal const val AUTO_ZOOM_DEADBAND = 0.08
     internal const val TURN_ARROW_VISIBILITY_M = 600
 
-    internal fun navAdaptiveCamera(speedKmh: Float): Pair<Double, Double> {
-        val s = (speedKmh.takeIf { it.isFinite() } ?: 0f).coerceIn(0f, 140f).toDouble()
-        val zoom: Double
-        val pitch: Double
-        when {
-            s < URBAN_SPEED_THRESHOLD_KMH -> {
-                val t = s / URBAN_SPEED_THRESHOLD_KMH.toDouble()
-                zoom = 17.6 - 0.5 * t
-                pitch = 52.0 + 1.5 * t
-            }
-            s < HIGHWAY_SPEED_THRESHOLD_KMH -> {
-                val t = (s - URBAN_SPEED_THRESHOLD_KMH) / (HIGHWAY_SPEED_THRESHOLD_KMH - URBAN_SPEED_THRESHOLD_KMH).toDouble()
-                zoom = 17.1 - 0.9 * t
-                pitch = 53.5 + 3.7 * t
-            }
-            else -> {
-                val t = ((s - HIGHWAY_SPEED_THRESHOLD_KMH) / 45.0).coerceIn(0.0, 1.0)
-                zoom = 16.2 - 0.6 * t
-                pitch = 57.2 + 2.8 * t
-            }
-        }
-        return zoom to pitch
-    }
+    internal fun navAdaptiveCamera(speedKmh: Float): Pair<Double, Double> =
+        com.sahl.maps.ui.map.MapRouteGeometryMath.navAdaptiveCamera(speedKmh)
 
     internal fun navAdaptiveCamera(
         speedKmh: Float,
         distanceToNextStepMeters: Int,
         upcomingManeuver: ManeuverKind?
-    ): Pair<Double, Double> {
-        val (baseZoom, basePitch) = navAdaptiveCamera(speedKmh)
-        val isTurn = com.sahl.maps.nav.ManeuverZoomPolicy.isJunctionManeuver(upcomingManeuver)
-        if (!isTurn || distanceToNextStepMeters !in 0..com.sahl.maps.nav.ManeuverZoomPolicy.APPROACH_BIRDSEYE_START_M) {
-            return baseZoom to basePitch
-        }
-        val birdsEye = com.sahl.maps.nav.ManeuverZoomPolicy.birdseyeFocus(distanceToNextStepMeters)
-        val isRoundabout = upcomingManeuver == ManeuverKind.ROUNDABOUT
-        val zoomIn = if (isRoundabout) {
-            com.sahl.maps.nav.ManeuverZoomPolicy.ROUNDABOUT_NEAR_ZOOM_IN
-        } else {
-            com.sahl.maps.nav.ManeuverZoomPolicy.NEAR_ZOOM_IN
-        }
-        val targetZoom = (baseZoom + zoomIn).coerceIn(
-            com.sahl.maps.nav.ManeuverZoomPolicy.APPROACH_BIRDSEYE_MIN_ZOOM,
-            com.sahl.maps.nav.ManeuverZoomPolicy.APPROACH_BIRDSEYE_MAX_ZOOM
-        )
-        val targetPitch = if (isRoundabout) {
-            com.sahl.maps.nav.ManeuverZoomPolicy.ROUNDABOUT_NEAR_TARGET_PITCH
-        } else {
-            com.sahl.maps.nav.ManeuverZoomPolicy.NEAR_TARGET_PITCH
-        }
-        val zoom = (baseZoom + (targetZoom - baseZoom) * birdsEye).coerceIn(
-            com.sahl.maps.nav.ManeuverZoomPolicy.MIN_ZOOM,
-            com.sahl.maps.nav.ManeuverZoomPolicy.MAX_ZOOM
-        )
-        val pitch = if (basePitch > targetPitch) {
-            basePitch + (targetPitch - basePitch) * birdsEye
-        } else {
-            basePitch
-        }
-        return zoom to pitch
-    }
+    ): Pair<Double, Double> =
+        com.sahl.maps.ui.map.MapRouteGeometryMath.navAdaptiveCamera(speedKmh, distanceToNextStepMeters, upcomingManeuver)
 
-    /**
-     * Smoothly damps auto-zoom toward [targetZoom] while ignoring tiny fluctuations inside
-     * [deadband] so camera zoom never hunts or jitters at speed/distance thresholds.
-     */
     internal fun smoothZoomWithHysteresis(
         currentZoom: Double,
         targetZoom: Double,
         dtSec: Float,
         deadband: Double = AUTO_ZOOM_DEADBAND,
         tauSec: Double = 0.65
-    ): Double {
-        if (!targetZoom.isFinite()) return currentZoom
-        if (!currentZoom.isFinite()) return targetZoom
-        val delta = targetZoom - currentZoom
-        if (kotlin.math.abs(delta) <= deadband) return currentZoom
-        val safeDt = dtSec.takeIf { it.isFinite() && it > 0f }?.toDouble() ?: (1.0 / 30.0)
-        val safeTau = tauSec.coerceAtLeast(0.05)
-        val alpha = 1.0 - kotlin.math.exp(-safeDt / safeTau)
-        return currentZoom + delta * alpha
-    }
+    ): Double =
+        com.sahl.maps.ui.map.MapRouteGeometryMath.smoothZoomWithHysteresis(currentZoom, targetZoom, dtSec, deadband, tauSec)
 
     internal data class TurnArrowGeometry(
         val stemPoints: List<GeoPoint>,
@@ -1443,32 +759,8 @@ object MapRouteRenderer {
         startPoint: GeoPoint,
         distanceMeters: Double,
         hintSegmentIndex: Int = 0
-    ): Pair<GeoPoint, Int>? {
-        if (points.size < 2 || !startPoint.lat.isFinite() || !startPoint.lon.isFinite()) return null
-        val proj = projectOntoPolyline(points, startPoint, hintSegmentIndex) ?: return null
-        if (!distanceMeters.isFinite() || distanceMeters <= 0.0) {
-            return proj.projected to proj.segmentIndex
-        }
-        var walked = 0.0
-        var prev = proj.projected
-        var idx = proj.segmentIndex + 1
-        while (idx <= points.lastIndex) {
-            val next = points[idx]
-            val segLen = GeoMath.distanceMeters(prev, next)
-            if (walked + segLen >= distanceMeters && segLen > 1e-4) {
-                val frac = (distanceMeters - walked) / segLen
-                val pt = GeoPoint(
-                    lat = prev.lat + (next.lat - prev.lat) * frac,
-                    lon = prev.lon + (next.lon - prev.lon) * frac
-                )
-                return pt to (idx - 1)
-            }
-            walked += segLen
-            prev = next
-            idx++
-        }
-        return points.last() to (points.lastIndex - 1)
-    }
+    ): Pair<GeoPoint, Int>? =
+        com.sahl.maps.ui.map.MapRouteGeometryMath.advanceAlongPolyline(points, startPoint, distanceMeters, hintSegmentIndex)
 
     internal const val TURN_ARROW_PRE_METERS = 28.0
     internal const val TURN_ARROW_POST_METERS = 32.0
@@ -1488,57 +780,15 @@ object MapRouteRenderer {
     internal fun shouldDisplayTurnArrowForGeometry(
         maneuver: ManeuverKind?,
         stemPoints: List<GeoPoint>
-    ): Boolean {
-        if (!ManeuverZoomPolicy.isJunctionManeuver(maneuver)) return false
-        if (maneuver == ManeuverKind.SLIGHT_LEFT || maneuver == ManeuverKind.SLIGHT_RIGHT) {
-            if (stemPoints.size < 3) return false
-            val mid = stemPoints.size / 2
-            val inBearing = GeoMath.bearingDegrees(stemPoints.first(), stemPoints[mid])
-            val outBearing = GeoMath.bearingDegrees(stemPoints[mid], stemPoints.last())
-            if (kotlin.math.abs(GeoMath.shortestAngleDelta(inBearing, outBearing)) < 18f) {
-                return false
-            }
-        }
-        return true
-    }
+    ): Boolean =
+        com.sahl.maps.ui.map.MapRouteGeometryMath.shouldDisplayTurnArrowForGeometry(maneuver, stemPoints)
 
-    /**
-     * Computes the exit tangent bearing over the final [tangentMeters] (default 9m, inside the
-     * 8–10m sweet spot) of a turn-arrow stem so the arrowhead matches the exact exit trajectory
-     * even when the final rounded polyline segment is very short.
-     */
     internal fun computeExitTangentBearing(
         stem: List<GeoPoint>,
         fallbackBearing: Float,
         tangentMeters: Double = TURN_ARROW_EXIT_TANGENT_M
-    ): Float {
-        if (stem.size < 2) return fallbackBearing
-        val tip = stem.last()
-        var walked = 0.0
-        var curr = tip
-        var tailPoint = stem[stem.lastIndex - 1]
-        for (i in (stem.lastIndex - 1) downTo 0) {
-            val prev = stem[i]
-            val segLen = GeoMath.distanceMeters(curr, prev)
-            if (walked + segLen >= tangentMeters && segLen > 1e-4) {
-                val frac = (tangentMeters - walked) / segLen
-                tailPoint = GeoPoint(
-                    lat = curr.lat + (prev.lat - curr.lat) * frac,
-                    lon = curr.lon + (prev.lon - curr.lon) * frac
-                )
-                walked = tangentMeters
-                break
-            }
-            walked += segLen
-            curr = prev
-            tailPoint = prev
-        }
-        return if (walked >= 0.1) {
-            GeoMath.bearingDegrees(tailPoint, tip)
-        } else {
-            fallbackBearing
-        }
-    }
+    ): Float =
+        com.sahl.maps.ui.map.MapRouteGeometryMath.computeExitTangentBearing(stem, fallbackBearing, tangentMeters)
 
     internal fun computeTurnArrowGeometry(
         routePoints: List<GeoPoint>,
@@ -1546,188 +796,30 @@ object MapRouteRenderer {
         hintSegmentIndex: Int,
         preMeters: Double = TURN_ARROW_PRE_METERS,
         postMeters: Double = TURN_ARROW_POST_METERS
-    ): TurnArrowGeometry? {
-        if (routePoints.size < 2 || !maneuverPoint.lat.isFinite() || !maneuverPoint.lon.isFinite()) return null
-        val proj = projectOntoPolyline(routePoints, maneuverPoint, hintSegmentIndex) ?: return null
-        val anchor = proj.projected
-        val segIdx = proj.segmentIndex
-
-        // Walk backward along the polyline for the approach stem
-        val backward = ArrayList<GeoPoint>(6)
-        var backWalked = 0.0
-        var bCurr = anchor
-        var bIdx = segIdx
-        while (bIdx >= 0 && backWalked < preMeters) {
-            val prevPt = routePoints[bIdx]
-            val segLen = GeoMath.distanceMeters(bCurr, prevPt)
-            if (backWalked + segLen >= preMeters && segLen > 1e-4) {
-                val frac = (preMeters - backWalked) / segLen
-                backward.add(
-                    GeoPoint(
-                        lat = bCurr.lat + (prevPt.lat - bCurr.lat) * frac,
-                        lon = bCurr.lon + (prevPt.lon - bCurr.lon) * frac
-                    )
-                )
-                backWalked = preMeters
-                break
-            }
-            backward.add(prevPt)
-            backWalked += segLen
-            bCurr = prevPt
-            bIdx--
-        }
-        backward.reverse()
-
-        // Walk forward along the polyline for the exit stem
-        val forward = ArrayList<GeoPoint>(6)
-        var fwdWalked = 0.0
-        var fCurr = anchor
-        var fIdx = segIdx + 1
-        while (fIdx <= routePoints.lastIndex && fwdWalked < postMeters) {
-            val nextPt = routePoints[fIdx]
-            val segLen = GeoMath.distanceMeters(fCurr, nextPt)
-            if (fwdWalked + segLen >= postMeters && segLen > 1e-4) {
-                val frac = (postMeters - fwdWalked) / segLen
-                forward.add(
-                    GeoPoint(
-                        lat = fCurr.lat + (nextPt.lat - fCurr.lat) * frac,
-                        lon = fCurr.lon + (nextPt.lon - fCurr.lon) * frac
-                    )
-                )
-                fwdWalked = postMeters
-                break
-            }
-            forward.add(nextPt)
-            fwdWalked += segLen
-            fCurr = nextPt
-            fIdx++
-        }
-
-        val stem = ArrayList<GeoPoint>(backward.size + 1 + forward.size)
-        fun appendUnique(pt: GeoPoint) {
-            val last = stem.lastOrNull()
-            if (last == null || GeoMath.distanceMeters(last, pt) >= 0.1) {
-                stem.add(pt)
-            }
-        }
-        backward.forEach(::appendUnique)
-        appendUnique(anchor)
-        forward.forEach(::appendUnique)
-        if (stem.size < 2) return null
-
-        val tip = stem.last()
-        val fallbackBearing = GeoMath.bearingDegrees(routePoints[segIdx], routePoints[segIdx + 1])
-        val exitBearing = computeExitTangentBearing(stem, fallbackBearing, TURN_ARROW_EXIT_TANGENT_M)
-        return TurnArrowGeometry(stem, tip, exitBearing)
-    }
+    ): TurnArrowGeometry? =
+        com.sahl.maps.ui.map.MapRouteGeometryMath.computeTurnArrowGeometry(
+            routePoints, maneuverPoint, hintSegmentIndex, preMeters, postMeters
+        )
 
     internal fun pickEtaPillAnchor(
         routePoints: List<GeoPoint>,
         otherRoutes: List<List<GeoPoint>>
-    ): GeoPoint? {
-        if (routePoints.size < 2) return routePoints.firstOrNull()
-        val startIdx = (routePoints.size * 0.25).toInt().coerceIn(0, routePoints.lastIndex)
-        val endIdx = (routePoints.size * 0.75).toInt().coerceIn(startIdx, routePoints.lastIndex)
-        if (otherRoutes.isEmpty()) {
-            return routePoints[(startIdx + endIdx) / 2]
-        }
-        val step = ((endIdx - startIdx) / 10).coerceAtLeast(1)
-        var bestPt = routePoints[(startIdx + endIdx) / 2]
-        var bestMinDist = -1.0
-        var i = startIdx
-        while (i <= endIdx) {
-            val cand = routePoints[i]
-            var minDist = Double.POSITIVE_INFINITY
-            for (other in otherRoutes) {
-                if (other.size < 2) continue
-                val d = GeoMath.distanceToPolylineMeters(cand, other)
-                if (d < minDist) minDist = d
-            }
-            if (minDist > bestMinDist) {
-                bestMinDist = minDist
-                bestPt = cand
-            }
-            i += step
-        }
-        return bestPt
-    }
+    ): GeoPoint? =
+        com.sahl.maps.ui.map.MapRouteGeometryMath.pickEtaPillAnchor(routePoints, otherRoutes)
 
     internal fun computeTurnArrowPlacement(
         routePoints: List<GeoPoint>,
         maneuverPoint: GeoPoint,
         hintSegmentIndex: Int
-    ): Pair<GeoPoint, Float>? {
-        if (routePoints.size < 2 || !maneuverPoint.lat.isFinite() || !maneuverPoint.lon.isFinite()) return null
-        val proj = projectOntoPolyline(routePoints, maneuverPoint, hintSegmentIndex) ?: return null
-        var walked = 0.0
-        var prev = proj.projected
-        var idx = proj.segmentIndex + 1
-        var ahead = routePoints.last()
-        while (idx <= routePoints.lastIndex) {
-            val next = routePoints[idx]
-            val segLen = GeoMath.distanceMeters(prev, next)
-            if (walked + segLen >= 14.0 && segLen > 1e-4) {
-                val frac = (14.0 - walked) / segLen
-                ahead = GeoPoint(
-                    lat = prev.lat + (next.lat - prev.lat) * frac,
-                    lon = prev.lon + (next.lon - prev.lon) * frac
-                )
-                walked = 14.0
-                break
-            }
-            walked += segLen
-            prev = next
-            ahead = next
-            idx++
-        }
-        val bearing = if (walked >= 2.0) {
-            GeoMath.bearingDegrees(proj.projected, ahead)
-        } else {
-            val i0 = proj.segmentIndex
-            GeoMath.bearingDegrees(routePoints[i0], routePoints[i0 + 1])
-        }
-        return proj.projected to bearing
-    }
+    ): Pair<GeoPoint, Float>? =
+        com.sahl.maps.ui.map.MapRouteGeometryMath.computeTurnArrowPlacement(routePoints, maneuverPoint, hintSegmentIndex)
 
     private fun turnArrowHeadBitmap(): Bitmap {
         val cached = badgeCache[IMG_TURN_ARROW_HEAD]
         if (cached != null && !cached.isRecycled) return cached
-        val fresh = createTurnArrowHeadBitmap()
+        val fresh = com.sahl.maps.ui.map.MapRouteBitmapFactory.createTurnArrowHeadBitmap()
         badgeCache[IMG_TURN_ARROW_HEAD] = fresh
         return fresh
-    }
-
-    private fun createTurnArrowHeadBitmap(): Bitmap {
-        val size = 96
-        val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(bmp)
-        val head = Path().apply {
-            moveTo(48f, 10f)
-            lineTo(84f, 76f)
-            lineTo(48f, 61f)
-            lineTo(12f, 76f)
-            close()
-        }
-        // Subtle drop shadow for crisp lift above the route ribbon
-        val shadow = Path(head).apply { offset(0f, 3.5f) }
-        canvas.drawPath(shadow, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = 0x55000000
-            style = Paint.Style.FILL
-        })
-        // Dark emerald-black outer casing matching the turn-arrow shaft casing seamlessly
-        canvas.drawPath(head, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#05241C")
-            style = Paint.Style.STROKE
-            strokeWidth = 10f
-            strokeJoin = Paint.Join.ROUND
-            strokeCap = Paint.Cap.ROUND
-        })
-        // Sharp pure-white inner arrowhead matching the white turn-arrow stem
-        canvas.drawPath(head, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#FFFFFF")
-            style = Paint.Style.FILL
-        })
-        return bmp
     }
 
     internal data class ForkGatePalette(
@@ -1737,70 +829,28 @@ object MapRouteRenderer {
         val arrowHex: String
     )
 
-    internal const val FORK_GATE_DAY_BG = "#F1F5F9"
-    internal const val FORK_GATE_DAY_TEXT = "#334155"
-    internal const val FORK_GATE_DAY_BORDER = "#687E96"
-    internal const val FORK_GATE_NIGHT_BG = "#141E29"
-    internal const val FORK_GATE_NIGHT_TEXT = "#D8E4F0"
-    internal const val FORK_GATE_NIGHT_BORDER = "#647C96"
-    internal const val FORK_GATE_FASTER_ACCENT = "#38BDF8"
-    internal const val FORK_GATE_FASTER_DAY_ACCENT = "#0284C7"
-    internal const val FORK_GATE_FASTER_NIGHT_BG = "#0B2233"
-    internal const val FORK_GATE_FASTER_DAY_BG = "#E6F6FE"
-    internal const val FORK_GATE_SAME_ACCENT = "#7DA2CE"
-    internal const val FORK_GATE_SAME_DAY_ACCENT = "#5A82B0"
-    internal const val FORK_GATE_SAME_NIGHT_BG = "#132132"
-    internal const val FORK_GATE_SAME_DAY_BG = "#EDF4FB"
+    internal const val FORK_GATE_DAY_BG = com.sahl.maps.ui.map.MapRouteBitmapFactory.FORK_GATE_DAY_BG
+    internal const val FORK_GATE_DAY_TEXT = com.sahl.maps.ui.map.MapRouteBitmapFactory.FORK_GATE_DAY_TEXT
+    internal const val FORK_GATE_DAY_BORDER = com.sahl.maps.ui.map.MapRouteBitmapFactory.FORK_GATE_DAY_BORDER
+    internal const val FORK_GATE_NIGHT_BG = com.sahl.maps.ui.map.MapRouteBitmapFactory.FORK_GATE_NIGHT_BG
+    internal const val FORK_GATE_NIGHT_TEXT = com.sahl.maps.ui.map.MapRouteBitmapFactory.FORK_GATE_NIGHT_TEXT
+    internal const val FORK_GATE_NIGHT_BORDER = com.sahl.maps.ui.map.MapRouteBitmapFactory.FORK_GATE_NIGHT_BORDER
+    internal const val FORK_GATE_FASTER_ACCENT = com.sahl.maps.ui.map.MapRouteBitmapFactory.FORK_GATE_FASTER_ACCENT
+    internal const val FORK_GATE_FASTER_DAY_ACCENT = com.sahl.maps.ui.map.MapRouteBitmapFactory.FORK_GATE_FASTER_DAY_ACCENT
+    internal const val FORK_GATE_FASTER_NIGHT_BG = com.sahl.maps.ui.map.MapRouteBitmapFactory.FORK_GATE_FASTER_NIGHT_BG
+    internal const val FORK_GATE_FASTER_DAY_BG = com.sahl.maps.ui.map.MapRouteBitmapFactory.FORK_GATE_FASTER_DAY_BG
+    internal const val FORK_GATE_SAME_ACCENT = com.sahl.maps.ui.map.MapRouteBitmapFactory.FORK_GATE_SAME_ACCENT
+    internal const val FORK_GATE_SAME_DAY_ACCENT = com.sahl.maps.ui.map.MapRouteBitmapFactory.FORK_GATE_SAME_DAY_ACCENT
+    internal const val FORK_GATE_SAME_NIGHT_BG = com.sahl.maps.ui.map.MapRouteBitmapFactory.FORK_GATE_SAME_NIGHT_BG
+    internal const val FORK_GATE_SAME_DAY_BG = com.sahl.maps.ui.map.MapRouteBitmapFactory.FORK_GATE_SAME_DAY_BG
 
     internal fun resolveForkGatePalette(
         isSelected: Boolean,
         isDark: Boolean,
         isFaster: Boolean,
         deltaTone: AlternativeRoutePolicy.AltRouteDeltaTone = if (isFaster) AlternativeRoutePolicy.AltRouteDeltaTone.FASTER else AlternativeRoutePolicy.AltRouteDeltaTone.SLOWER
-    ): ForkGatePalette = when {
-        isSelected -> ForkGatePalette(
-            bgHex = "#0E2A22",
-            textHex = "#F8F5EE",
-            borderHex = NIGHT_ROUTE_CLEAR_COLOR,
-            arrowHex = NIGHT_ROUTE_CLEAR_COLOR
-        )
-        deltaTone == AlternativeRoutePolicy.AltRouteDeltaTone.FASTER && isDark -> ForkGatePalette(
-            bgHex = FORK_GATE_FASTER_NIGHT_BG,
-            textHex = "#E0F7FF",
-            borderHex = FORK_GATE_FASTER_ACCENT,
-            arrowHex = FORK_GATE_FASTER_ACCENT
-        )
-        deltaTone == AlternativeRoutePolicy.AltRouteDeltaTone.FASTER -> ForkGatePalette(
-            bgHex = FORK_GATE_FASTER_DAY_BG,
-            textHex = "#073552",
-            borderHex = FORK_GATE_FASTER_DAY_ACCENT,
-            arrowHex = FORK_GATE_FASTER_DAY_ACCENT
-        )
-        deltaTone == AlternativeRoutePolicy.AltRouteDeltaTone.SAME_ETA && isDark -> ForkGatePalette(
-            bgHex = FORK_GATE_SAME_NIGHT_BG,
-            textHex = "#E2EEF9",
-            borderHex = FORK_GATE_SAME_ACCENT,
-            arrowHex = FORK_GATE_SAME_ACCENT
-        )
-        deltaTone == AlternativeRoutePolicy.AltRouteDeltaTone.SAME_ETA -> ForkGatePalette(
-            bgHex = FORK_GATE_SAME_DAY_BG,
-            textHex = "#1E3A5F",
-            borderHex = FORK_GATE_SAME_DAY_ACCENT,
-            arrowHex = FORK_GATE_SAME_DAY_ACCENT
-        )
-        isDark -> ForkGatePalette(
-            bgHex = FORK_GATE_NIGHT_BG,
-            textHex = FORK_GATE_NIGHT_TEXT,
-            borderHex = FORK_GATE_NIGHT_BORDER,
-            arrowHex = FORK_GATE_NIGHT_BORDER
-        )
-        else -> ForkGatePalette(
-            bgHex = FORK_GATE_DAY_BG,
-            textHex = FORK_GATE_DAY_TEXT,
-            borderHex = FORK_GATE_DAY_BORDER,
-            arrowHex = FORK_GATE_DAY_BORDER
-        )
-    }
+    ): ForkGatePalette =
+        com.sahl.maps.ui.map.MapRouteBitmapFactory.resolveForkGatePalette(isSelected, isDark, isFaster, deltaTone)
 
     private fun forkDotImageId(deltaTone: AlternativeRoutePolicy.AltRouteDeltaTone, isDark: Boolean): String = when (deltaTone) {
         AlternativeRoutePolicy.AltRouteDeltaTone.FASTER -> if (isDark) IMG_FORK_DOT_FASTER_DARK else IMG_FORK_DOT_FASTER_DAY
@@ -1817,68 +867,13 @@ object MapRouteRenderer {
         return fresh
     }
 
-    /**
-     * Renders a crisp glowing divergence-node dot via Android Canvas (zero emojis):
-     * soft Emerald for faster alternatives, Sky Blue for same-ETA alternatives, warm Gold/Amber for slower alternatives.
-     */
     internal fun createForkDotBitmap(
         isFaster: Boolean,
         isDark: Boolean,
         deltaTone: AlternativeRoutePolicy.AltRouteDeltaTone = if (isFaster) AlternativeRoutePolicy.AltRouteDeltaTone.FASTER else AlternativeRoutePolicy.AltRouteDeltaTone.SLOWER
-    ): Bitmap {
-        val size = 56
-        val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(bmp)
-        val cx = size / 2f
-        val cy = size / 2f
+    ): Bitmap =
+        com.sahl.maps.ui.map.MapRouteBitmapFactory.createForkDotBitmap(isFaster, isDark, deltaTone)
 
-        val coreHex = resolveAltRouteLineColor(deltaTone, isDark)
-        val glowRgb = Color.parseColor(coreHex) and 0x00FFFFFF
-        val casingHex = when (deltaTone) {
-            AlternativeRoutePolicy.AltRouteDeltaTone.FASTER -> "#082940"
-            AlternativeRoutePolicy.AltRouteDeltaTone.SAME_ETA -> "#162A42"
-            AlternativeRoutePolicy.AltRouteDeltaTone.SLOWER -> if (isDark) NIGHT_ALT_ROUTE_CASING_COLOR else DAY_ALT_ROUTE_CASING_COLOR
-        }
-
-        // Outer soft radial glow
-        val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.FILL
-            shader = RadialGradient(
-                cx,
-                cy,
-                25f,
-                intArrayOf((0xB8 shl 24) or glowRgb, (0x44 shl 24) or glowRgb, 0x00000000),
-                floatArrayOf(0f, 0.55f, 1f),
-                Shader.TileMode.CLAMP
-            )
-        }
-        canvas.drawCircle(cx, cy, 25f, glowPaint)
-
-        // Dark bronze-espresso (or deep emerald) crisp border ring
-        canvas.drawCircle(cx, cy, 12.5f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor(casingHex)
-            style = Paint.Style.FILL
-        })
-
-        // Bright glowing gold / emerald core
-        canvas.drawCircle(cx, cy, 8.8f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor(coreHex)
-            style = Paint.Style.FILL
-        })
-
-        // Tiny ivory center specular glint
-        canvas.drawCircle(cx - 2.0f, cy - 2.0f, 2.8f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#FFFDF7")
-            alpha = 215
-            style = Paint.Style.FILL
-        })
-        return bmp
-    }
-
-    /**
-     * Renders Sahl's sharp Fork Gate Badge pill via pure Android Canvas & vector Path (zero emojis),
-     * including a small crisp directional arrow pointing into the alternative branch.
-     */
     internal fun createForkGatePillBitmap(
         label: String,
         isSelected: Boolean,
@@ -1886,124 +881,10 @@ object MapRouteRenderer {
         isFaster: Boolean = false,
         branchSide: AlternativeRoutePolicy.ForkBranchSide? = null,
         deltaTone: AlternativeRoutePolicy.AltRouteDeltaTone = if (isFaster) AlternativeRoutePolicy.AltRouteDeltaTone.FASTER else AlternativeRoutePolicy.AltRouteDeltaTone.SLOWER
-    ): Bitmap {
-        val palette = resolveForkGatePalette(isSelected = isSelected, isDark = isDark, isFaster = isFaster, deltaTone = deltaTone)
-        val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            textSize = 34f
-            typeface = runCatching { com.aly.typography.ArabicFonts.boldTypeface() }
-                .getOrDefault(Typeface.create(Typeface.DEFAULT, Typeface.BOLD))
-            color = Color.parseColor(palette.textHex)
-        }
-        val textWidth = textPaint.measureText(label)
-        val showArrow = !isSelected && branchSide != null
-        val arrowBoxW = if (showArrow) 24f else 0f
-        val arrowGap = if (showArrow) 8f else 0f
-        val hPad = 20f
-        val vPad = 13f
-        val fm = textPaint.fontMetrics
-        val textHeight = fm.descent - fm.ascent
-        val contentW = textWidth + arrowBoxW + arrowGap
-        val w = (contentW + hPad * 2f + 10f).toInt().coerceAtLeast(86)
-        val h = (textHeight + vPad * 2f + 10f).toInt().coerceAtLeast(58)
-        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(bmp)
-        val rect = RectF(5f, 3f, w - 5f, h - 7f)
-        val radius = 15f
-
-        // Crisp elevation shadow above map geometry
-        canvas.drawRoundRect(
-            RectF(rect.left, rect.top + 3f, rect.right, rect.bottom + 3f),
-            radius,
-            radius,
-            Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = 0x62000000
-                style = Paint.Style.FILL
-            }
+    ): Bitmap =
+        com.sahl.maps.ui.map.MapRouteBitmapFactory.createForkGatePillBitmap(
+            label, isSelected, isDark, isFaster, branchSide, deltaTone
         )
-        // High-contrast sharp pill fill
-        canvas.drawRoundRect(rect, radius, radius, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor(palette.bgHex)
-            style = Paint.Style.FILL
-        })
-        // Sharp high-contrast border
-        canvas.drawRoundRect(rect, radius, radius, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor(palette.borderHex)
-            style = Paint.Style.STROKE
-            strokeWidth = 4.4f
-        })
-
-        val contentStartX = rect.centerX() - contentW / 2f
-        val baseline = rect.centerY() - (fm.ascent + fm.descent) / 2f
-        val arrowOnRight = showArrow && branchSide == AlternativeRoutePolicy.ForkBranchSide.RIGHT
-        val textX = if (showArrow && !arrowOnRight) contentStartX + arrowBoxW + arrowGap else contentStartX
-        canvas.drawText(label, textX, baseline, textPaint)
-
-        if (showArrow && branchSide != null) {
-            val arrowCenterX = if (arrowOnRight) {
-                textX + textWidth + arrowGap + arrowBoxW / 2f
-            } else {
-                contentStartX + arrowBoxW / 2f
-            }
-            drawForkGateArrow(
-                canvas = canvas,
-                cx = arrowCenterX,
-                cy = rect.centerY(),
-                side = branchSide,
-                colorInt = Color.parseColor(palette.arrowHex)
-            )
-        }
-        return bmp
-    }
-
-    private fun drawForkGateArrow(
-        canvas: Canvas,
-        cx: Float,
-        cy: Float,
-        side: AlternativeRoutePolicy.ForkBranchSide,
-        colorInt: Int
-    ) {
-        val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = colorInt
-            style = Paint.Style.STROKE
-            strokeWidth = 4.2f
-            strokeCap = Paint.Cap.ROUND
-            strokeJoin = Paint.Join.ROUND
-        }
-        val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = colorInt
-            style = Paint.Style.FILL
-        }
-        val shaft = Path()
-        val head = Path()
-        when (side) {
-            AlternativeRoutePolicy.ForkBranchSide.RIGHT -> {
-                shaft.moveTo(cx - 7.5f, cy + 7.5f)
-                shaft.lineTo(cx + 5.0f, cy - 5.0f)
-                head.moveTo(cx + 9.0f, cy - 9.0f)
-                head.lineTo(cx - 1.5f, cy - 7.5f)
-                head.lineTo(cx + 7.5f, cy + 1.5f)
-                head.close()
-            }
-            AlternativeRoutePolicy.ForkBranchSide.LEFT -> {
-                shaft.moveTo(cx + 7.5f, cy + 7.5f)
-                shaft.lineTo(cx - 5.0f, cy - 5.0f)
-                head.moveTo(cx - 9.0f, cy - 9.0f)
-                head.lineTo(cx + 1.5f, cy - 7.5f)
-                head.lineTo(cx - 7.5f, cy + 1.5f)
-                head.close()
-            }
-            AlternativeRoutePolicy.ForkBranchSide.AHEAD -> {
-                shaft.moveTo(cx, cy + 8.5f)
-                shaft.lineTo(cx, cy - 3.5f)
-                head.moveTo(cx, cy - 10.0f)
-                head.lineTo(cx - 7.0f, cy - 1.0f)
-                head.lineTo(cx + 7.0f, cy - 1.0f)
-                head.close()
-            }
-        }
-        canvas.drawPath(shaft, strokePaint)
-        canvas.drawPath(head, fillPaint)
-    }
 
     private fun createEtaPillBitmap(
         label: String,
@@ -2021,38 +902,9 @@ object MapRouteRenderer {
     private fun routeChevronBitmap(): Bitmap {
         val cached = badgeCache[IMG_ROUTE_CHEVRON]
         if (cached != null && !cached.isRecycled) return cached
-        val fresh = createRouteChevronBitmap()
+        val fresh = com.sahl.maps.ui.map.MapRouteBitmapFactory.createRouteChevronBitmap()
         badgeCache[IMG_ROUTE_CHEVRON] = fresh
         return fresh
-    }
-
-    private fun createRouteChevronBitmap(): Bitmap {
-        val size = 64
-        val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(bmp)
-        // Right-pointing (+X) chevron so MapLibre SYMBOL_PLACEMENT_LINE aligns it forward along the route
-        val chevron = Path().apply {
-            moveTo(20f, 15f)
-            lineTo(44f, 32f)
-            lineTo(20f, 49f)
-        }
-        // Subtle dark emerald backing stroke so chevrons stay legible on both emerald and amber/red traffic segments
-        canvas.drawPath(chevron, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = 0x4D05241C
-            style = Paint.Style.STROKE
-            strokeWidth = 8.4f
-            strokeCap = Paint.Cap.ROUND
-            strokeJoin = Paint.Join.ROUND
-        })
-        // Crisp anti-aliased light-mint/white chevron
-        canvas.drawPath(chevron, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = 0xE6E8FFF6.toInt()
-            style = Paint.Style.STROKE
-            strokeWidth = 5.2f
-            strokeCap = Paint.Cap.ROUND
-            strokeJoin = Paint.Join.ROUND
-        })
-        return bmp
     }
 
     private fun incidentBadgeBitmap(id: String, bgHex: String, glyph: String): Bitmap {
@@ -2140,38 +992,8 @@ object MapRouteRenderer {
         }
     }
 
-    private fun createIncidentBadgeBitmap(bgHex: String, glyph: String): Bitmap {
-        val size = 72
-        val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(bmp)
-        val cx = size / 2f
-        val cy = size / 2f
-        val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = 0x44000000
-            style = Paint.Style.FILL
-        }
-        val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor(bgHex)
-            style = Paint.Style.FILL
-        }
-        val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#F8F6F0")
-            style = Paint.Style.STROKE
-            strokeWidth = 4.5f
-        }
-        val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.WHITE
-            textSize = 31f
-            textAlign = Paint.Align.CENTER
-            isFakeBoldText = true
-        }
-        canvas.drawCircle(cx, cy + 2f, 26f, shadowPaint)
-        canvas.drawCircle(cx, cy, 25f, bgPaint)
-        canvas.drawCircle(cx, cy, 25f, borderPaint)
-        val fm = textPaint.fontMetrics
-        canvas.drawText(glyph, cx, cy - (fm.ascent + fm.descent) / 2f, textPaint)
-        return bmp
-    }
+    private fun createIncidentBadgeBitmap(bgHex: String, glyph: String): Bitmap =
+        com.sahl.maps.ui.map.MapRouteBitmapFactory.createIncidentBadgeBitmap(bgHex, glyph)
 
     internal fun zoomWidthExpr(base: Float, vararg stops: Pair<Int, Float>): Expression {
         val safeBase = if (base.isFinite() && base > 0f && base != 1f) base.toDouble() else 1.4
@@ -2943,271 +1765,31 @@ object MapRouteRenderer {
         labelLanguage: com.sahl.maps.data.MapsPrefs.LabelLanguage = com.sahl.maps.data.MapsPrefs.LabelLanguage.AUTO
     ) {
         if (!style.isFullyLoaded) return
-        val palette = SahlMapStyles.paletteFor(isDark, darkContrast)
         runOnMainIfLoaded(style) {
-            val layersSnapshot = runCatching { style.layers.toList() }.getOrElse { return@runOnMainIfLoaded }
-            var hasExisting3dBuildings = false
-            var buildingSourceId: String? = null
-            var buildingSourceLayer: String? = null
-
-            for (layer in layersSnapshot) {
-                runCatching {
-                    when (layer) {
-                        is BackgroundLayer -> {
-                            val role = SahlMapStyles.classifyTomTomLayer(layer.id, "background")
-                            if (role == SahlMapStyles.TomTomLayerRole.BACKGROUND) {
-                                layer.setProperties(backgroundColor(palette.background))
-                            }
-                        }
-                        is SymbolLayer -> {
-                            val hasText = runCatching {
-                                val tf = layer.textField
-                                tf.isValue || tf.isExpression
-                            }.getOrDefault(false)
-                            val role = SahlMapStyles.classifyTomTomLayer(
-                                layerId = layer.id,
-                                layerType = "symbol",
-                                sourceLayer = runCatching { layer.sourceLayer }.getOrNull(),
-                                hasTextField = hasText
-                            )
-                            if (role == SahlMapStyles.TomTomLayerRole.TEXT_SYMBOL) {
-                                val isPlaceOrLandmark = layer.id == "place-labels" || layer.id == "poi-landmarks"
-                                val haloW = if (isCarSurface) maxOf(palette.textHaloWidth, 2.2f) else maxOf(palette.textHaloWidth, 2.0f)
-                                layer.setProperties(
-                                    textColor(if (isPlaceOrLandmark) palette.placeColor else palette.textColor),
-                                    textHaloColor(palette.textHaloColor),
-                                    textHaloWidth(haloW),
-                                    textHaloBlur(0.4f)
-                                )
-                                // Remap TomTom vector label language safely without breaking icons/shields
-                                if (labelLanguage != com.sahl.maps.data.MapsPrefs.LabelLanguage.AUTO) {
-                                    val lowerId = layer.id.lowercase(java.util.Locale.ROOT)
-                                    val isShieldOrIcon = lowerId.contains("shield") || lowerId.contains("exit") || lowerId.contains("num") || lowerId.contains("ref")
-                                    if (!isShieldOrIcon) {
-                                        val langExpr = when (labelLanguage) {
-                                            com.sahl.maps.data.MapsPrefs.LabelLanguage.ARABIC -> Expression.coalesce(
-                                                Expression.get("name_ar"),
-                                                Expression.get("name:ar"),
-                                                Expression.get("name"),
-                                                Expression.get("name_en"),
-                                                Expression.get("name:en")
-                                            )
-                                            com.sahl.maps.data.MapsPrefs.LabelLanguage.ENGLISH -> Expression.coalesce(
-                                                Expression.get("name_en"),
-                                                Expression.get("name:en"),
-                                                Expression.get("name:latin"),
-                                                Expression.get("name")
-                                            )
-                                            com.sahl.maps.data.MapsPrefs.LabelLanguage.BILINGUAL -> Expression.format(
-                                                Expression.formatEntry(
-                                                    Expression.coalesce(
-                                                        Expression.get("name_ar"),
-                                                        Expression.get("name:ar"),
-                                                        Expression.get("name")
-                                                    )
-                                                ),
-                                                Expression.formatEntry(Expression.literal("\n")),
-                                                Expression.formatEntry(
-                                                    Expression.coalesce(
-                                                        Expression.get("name_en"),
-                                                        Expression.get("name:en"),
-                                                        Expression.get("name:latin"),
-                                                        Expression.literal("")
-                                                    )
-                                                )
-                                            )
-                                            else -> null
-                                        }
-                                        if (langExpr != null) {
-                                            layer.setProperties(textField(langExpr))
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        is FillExtrusionLayer -> {
-                            val role = SahlMapStyles.classifyTomTomLayer(
-                                layerId = layer.id,
-                                layerType = "fill-extrusion",
-                                sourceLayer = runCatching { layer.sourceLayer }.getOrNull()
-                            )
-                            if (role == SahlMapStyles.TomTomLayerRole.BUILDING_FOOTPRINT) {
-                                hasExisting3dBuildings = true
-                                layer.setProperties(
-                                    fillExtrusionColor(
-                                        Expression.interpolate(
-                                            Expression.linear(),
-                                            Expression.coalesce(
-                                                Expression.get("render_height"),
-                                                Expression.get("height"),
-                                                Expression.literal(12.0)
-                                            ),
-                                            Expression.stop(0.0, Expression.color(Color.parseColor(palette.building))),
-                                            Expression.stop(40.0, Expression.color(Color.parseColor(palette.buildingMid))),
-                                            Expression.stop(150.0, Expression.color(Color.parseColor(palette.buildingHigh)))
-                                        )
-                                    ),
-                                    fillExtrusionOpacity(
-                                        Expression.interpolate(
-                                            Expression.linear(),
-                                            Expression.zoom(),
-                                            Expression.stop(14.0, 0.0),
-                                            Expression.stop(15.2, if (isDark) 0.54 else 0.50),
-                                            Expression.stop(17.5, if (isDark) 0.54 else 0.50),
-                                            Expression.stop(19.0, if (isDark) 0.36 else 0.34)
-                                        )
-                                    ),
-                                    fillExtrusionVerticalGradient(true)
-                                )
-                            }
-                        }
-                        is FillLayer -> {
-                            val srcLayer = runCatching { layer.sourceLayer }.getOrNull()
-                            val role = SahlMapStyles.classifyTomTomLayer(
-                                layerId = layer.id,
-                                layerType = "fill",
-                                sourceLayer = srcLayer
-                            )
-                            when (role) {
-                                SahlMapStyles.TomTomLayerRole.WATER_FILL ->
-                                    layer.setProperties(fillColor(palette.water))
-                                SahlMapStyles.TomTomLayerRole.PARK_FILL ->
-                                    layer.setProperties(fillColor(palette.park))
-                                SahlMapStyles.TomTomLayerRole.PARK_DEEP_FILL ->
-                                    layer.setProperties(fillColor(palette.parkDeep))
-                                SahlMapStyles.TomTomLayerRole.SAND_FILL ->
-                                    layer.setProperties(fillColor(palette.landSand))
-                                SahlMapStyles.TomTomLayerRole.LAND_FILL -> {
-                                    val landColor = when (layer.id) {
-                                        "landuse-commercial" -> palette.landSand
-                                        "landuse-civic", "aeroway-area" -> palette.landCivic
-                                        else -> palette.land
-                                    }
-                                    layer.setProperties(fillColor(landColor))
-                                }
-                                SahlMapStyles.TomTomLayerRole.BUILDING_FOOTPRINT -> {
-                                    if (buildingSourceId == null && !srcLayer.isNullOrBlank()) {
-                                        val srcId = runCatching { layer.sourceId }.getOrNull()
-                                        if (!srcId.isNullOrBlank()) {
-                                            buildingSourceId = srcId
-                                            buildingSourceLayer = srcLayer
-                                        }
-                                    }
-                                    layer.setProperties(fillColor(palette.building))
-                                }
-                                else -> Unit
-                            }
-                        }
-                        is LineLayer -> {
-                            val srcLayer = runCatching { layer.sourceLayer }.getOrNull()
-                            val role = SahlMapStyles.classifyTomTomLayer(
-                                layerId = layer.id,
-                                layerType = "line",
-                                sourceLayer = srcLayer
-                            )
-                            val lowerId = layer.id.lowercase(java.util.Locale.ROOT)
-                            when (role) {
-                                SahlMapStyles.TomTomLayerRole.ROAD_MOTORWAY_LINE ->
-                                    layer.setProperties(lineColor(palette.roadMotorway))
-                                SahlMapStyles.TomTomLayerRole.ROAD_MAJOR_LINE -> {
-                                    val isSecondary = lowerId.contains("secondary")
-                                    layer.setProperties(lineColor(if (isSecondary) palette.roadSecondary else palette.roadPrimary))
-                                }
-                                SahlMapStyles.TomTomLayerRole.ROAD_MINOR_LINE -> {
-                                    val isService = lowerId.contains("service")
-                                    layer.setProperties(lineColor(if (isService) palette.roadService else palette.roadMinor))
-                                }
-                                SahlMapStyles.TomTomLayerRole.ROAD_CASING_LINE -> {
-                                    val isMotorwayCasing = lowerId.contains("motorway") || lowerId.contains("highway") || lowerId.contains("trunk")
-                                    layer.setProperties(lineColor(if (isMotorwayCasing) palette.roadMotorwayCasing else palette.roadCasing))
-                                }
-                                else -> Unit
-                            }
-                        }
+            com.sahl.maps.ui.map.MapRoutePaletteStyler.applyLiveMapPaletteNow(
+                style = style,
+                isDark = isDark,
+                darkContrast = darkContrast,
+                isCarSurface = isCarSurface,
+                addTomTom3dBuildings = addTomTom3dBuildings,
+                labelLanguage = labelLanguage,
+                extrusionAnchorCandidates = listOf(
+                    LYR_ROUTE_TRAVERSED,
+                    LYR_ROUTE_SHADOW,
+                    LYR_ALT_ROUTES_CASING,
+                    LYR_ROUTE_CASING
+                ),
+                resolveFallbackAnchor = { resolveRouteLabelAnchor(it) },
+                onAfterPalette = { s ->
+                    if (s.getLayer(LYR_ROUTE_CASING) != null || s.getLayer(LYR_ALT_ROUTES) != null) {
+                        ensureAltRouteLayersOrdered(s)
+                        ensureRouteTrafficLayersOrdered(s)
+                    }
+                    if (s.getLayer(LYR_CAMERAS) != null) {
+                        ensureCameraLayerOnTop(s)
                     }
                 }
-            }
-
-            // Enable subtle 3D building extrusions if the TomTom vector style includes a building footprint layer
-            if (addTomTom3dBuildings &&
-                !hasExisting3dBuildings &&
-                !buildingSourceId.isNullOrBlank() &&
-                !buildingSourceLayer.isNullOrBlank() &&
-                style.getLayer(SahlMapStyles.TOMTOM_BUILDING_3D_LAYER_ID) == null
-            ) {
-                runCatching {
-                    val extrusion = FillExtrusionLayer(
-                        SahlMapStyles.TOMTOM_BUILDING_3D_LAYER_ID,
-                        buildingSourceId!!
-                    ).apply {
-                        sourceLayer = buildingSourceLayer!!
-                        minZoom = 14.0f
-                        setProperties(
-                            fillExtrusionColor(
-                                Expression.interpolate(
-                                    Expression.linear(),
-                                    Expression.coalesce(
-                                        Expression.get("render_height"),
-                                        Expression.get("height"),
-                                        Expression.literal(12.0)
-                                    ),
-                                    Expression.stop(0.0, Expression.color(Color.parseColor(palette.building))),
-                                    Expression.stop(40.0, Expression.color(Color.parseColor(palette.buildingMid))),
-                                    Expression.stop(150.0, Expression.color(Color.parseColor(palette.buildingHigh)))
-                                )
-                            ),
-                            fillExtrusionHeight(
-                                Expression.min(
-                                    Expression.literal(125.0),
-                                    Expression.product(
-                                        Expression.literal(0.65),
-                                        Expression.coalesce(
-                                            Expression.get("height"),
-                                            Expression.get("render_height"),
-                                            Expression.literal(12.0)
-                                        )
-                                    )
-                                )
-                            ),
-                            fillExtrusionBase(
-                                Expression.coalesce(
-                                    Expression.get("min_height"),
-                                    Expression.get("render_min_height"),
-                                    Expression.literal(0.0)
-                                )
-                            ),
-                            fillExtrusionOpacity(
-                                Expression.interpolate(
-                                    Expression.linear(),
-                                    Expression.zoom(),
-                                    Expression.stop(14.0, 0.0),
-                                    Expression.stop(15.2, if (isDark) 0.48 else 0.44),
-                                    Expression.stop(18.5, if (isDark) 0.32 else 0.28)
-                                )
-                            ),
-                            fillExtrusionVerticalGradient(true)
-                        )
-                    }
-                    val anchor = listOf(
-                        LYR_ROUTE_TRAVERSED,
-                        LYR_ROUTE_SHADOW,
-                        LYR_ALT_ROUTES_CASING,
-                        LYR_ROUTE_CASING
-                    ).firstOrNull { style.getLayer(it) != null } ?: resolveRouteLabelAnchor(style)
-                    if (anchor != null && style.getLayer(anchor) != null) {
-                        style.addLayerBelow(extrusion, anchor)
-                    } else {
-                        style.addLayer(extrusion)
-                    }
-                }
-            }
-            if (style.getLayer(LYR_ROUTE_CASING) != null || style.getLayer(LYR_ALT_ROUTES) != null) {
-                ensureAltRouteLayersOrdered(style)
-                ensureRouteTrafficLayersOrdered(style)
-            }
-            if (style.getLayer(LYR_CAMERAS) != null) {
-                ensureCameraLayerOnTop(style)
-            }
+            )
         }
     }
 
@@ -3609,24 +2191,7 @@ object MapRouteRenderer {
 
     private fun renderHeadingConeBitmap(): Bitmap {
         badgeCache[IMG_HEADING_CONE]?.let { if (!it.isRecycled) return it }
-        val size = 128
-        val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(bmp)
-        val path = Path().apply {
-            moveTo(64f, 124f)
-            lineTo(18f, 10f)
-            lineTo(110f, 10f)
-            close()
-        }
-        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            shader = LinearGradient(
-                64f, 124f, 64f, 10f,
-                intArrayOf(0x662B8A65, 0x222B8A65, 0x002B8A65),
-                floatArrayOf(0f, 0.55f, 1f),
-                Shader.TileMode.CLAMP
-            )
-        }
-        canvas.drawPath(path, paint)
+        val bmp = com.sahl.maps.ui.map.MapRouteBitmapFactory.renderHeadingConeBitmap()
         badgeCache[IMG_HEADING_CONE] = bmp
         return bmp
     }
@@ -3812,48 +2377,7 @@ object MapRouteRenderer {
      */
     internal fun createTrafficSignalBitmap(): Bitmap {
         badgeCache[IMG_TRAFFIC_SIGNAL]?.let { if (!it.isRecycled) return it }
-        val size = 64
-        val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(bmp)
-        val cx = size / 2f
-        val cy = size / 2f
-        val badgeRect = RectF(10f, 6f, size - 10f, size - 6f)
-
-        val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = 0x55000000
-            style = Paint.Style.FILL
-        }
-        canvas.drawRoundRect(RectF(10f, 8f, size - 10f, size - 4f), 14f, 14f, shadowPaint)
-
-        val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = 0xF20A221B.toInt()
-            style = Paint.Style.FILL
-        }
-        canvas.drawRoundRect(badgeRect, 14f, 14f, bgPaint)
-
-        val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = 0xCCE5BC54.toInt()
-            style = Paint.Style.STROKE
-            strokeWidth = 2.5f
-        }
-        canvas.drawRoundRect(badgeRect, 14f, 14f, borderPaint)
-
-        val housingRect = RectF(cx - 10f, 13f, cx + 10f, size - 13f)
-        val housingPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = 0xFF040E0B.toInt()
-            style = Paint.Style.FILL
-        }
-        canvas.drawRoundRect(housingRect, 7f, 7f, housingPaint)
-
-        val ledRadius = 4.6f
-        val ledPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
-        ledPaint.color = 0xFFEF4444.toInt()
-        canvas.drawCircle(cx, cy - 11.5f, ledRadius, ledPaint)
-        ledPaint.color = 0xFFF59E0B.toInt()
-        canvas.drawCircle(cx, cy, ledRadius, ledPaint)
-        ledPaint.color = 0xFF22C55E.toInt()
-        canvas.drawCircle(cx, cy + 11.5f, ledRadius, ledPaint)
-
+        val bmp = com.sahl.maps.ui.map.MapRouteBitmapFactory.createTrafficSignalBitmap()
         badgeCache[IMG_TRAFFIC_SIGNAL] = bmp
         return bmp
     }
@@ -3890,103 +2414,7 @@ object MapRouteRenderer {
      */
     internal fun createDestinationPinBitmap(): Bitmap {
         badgeCache[IMG_DEST_PIN_3D]?.let { if (!it.isRecycled) return it }
-        val w = 128
-        val h = 160
-        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(bmp)
-        val cx = w / 2f
-        val headCy = 52f
-        val headR = 42f
-        val tipY = h - 6f
-
-        // Teardrop silhouette path anchored at (cx, tipY)
-        val pinPath = Path().apply {
-            moveTo(cx, tipY)
-            cubicTo(cx - 8f, tipY - 26f, cx - headR - 3f, headCy + 26f, cx - headR, headCy)
-            arcTo(RectF(cx - headR, headCy - headR, cx + headR, headCy + headR), 180f, 180f, false)
-            cubicTo(cx + headR + 3f, headCy + 26f, cx + 8f, tipY - 26f, cx, tipY)
-            close()
-        }
-
-        // 3D Sahl Gold body gradient
-        val bodyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.FILL
-            shader = LinearGradient(
-                cx - headR, headCy - headR, cx + headR, tipY,
-                intArrayOf(0xFFF7DF94.toInt(), 0xFFE5BC54.toInt(), 0xFFB7892E.toInt()),
-                floatArrayOf(0f, 0.52f, 1f),
-                Shader.TileMode.CLAMP
-            )
-        }
-        canvas.drawPath(pinPath, bodyPaint)
-
-        // Subtle 3D top-left specular highlight crescent
-        val highlightPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE
-            strokeWidth = 5f
-            strokeCap = Paint.Cap.ROUND
-            color = 0x80FFF9E6.toInt()
-        }
-        val hiRect = RectF(cx - headR + 8f, headCy - headR + 8f, cx + headR - 8f, headCy + headR - 8f)
-        canvas.drawArc(hiRect, 200f, 75f, false, highlightPaint)
-
-        // Crisp dark emerald outer outline (#071A14)
-        val outlinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE
-            strokeWidth = 5.5f
-            strokeJoin = Paint.Join.ROUND
-            color = 0xFF071A14.toInt()
-        }
-        canvas.drawPath(pinPath, outlinePaint)
-
-        // Inner dark emerald medallion
-        val innerR = 26f
-        val medallionPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.FILL
-            color = 0xFF071A14.toInt()
-        }
-        canvas.drawCircle(cx, headCy, innerR, medallionPaint)
-
-        val innerRimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE
-            strokeWidth = 2.2f
-            color = 0xCCF5DC92.toInt()
-        }
-        canvas.drawCircle(cx, headCy, innerR - 1.5f, innerRimPaint)
-
-        // Clean checkered-flag destination emblem inside medallion (zero emoji)
-        val poleX = cx - 10f
-        val poleTop = headCy - 13f
-        val poleBottom = headCy + 14f
-        val polePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE
-            strokeWidth = 3.2f
-            strokeCap = Paint.Cap.ROUND
-            color = 0xFFE5BC54.toInt()
-        }
-        canvas.drawLine(poleX, poleTop, poleX, poleBottom, polePaint)
-
-        val flagLeft = poleX + 2.5f
-        val flagTop = poleTop + 1f
-        val cellW = 7f
-        val cellH = 6.5f
-        val lightCellPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFF8F7F2.toInt(); style = Paint.Style.FILL }
-        val darkCellPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF143C31.toInt(); style = Paint.Style.FILL }
-        for (row in 0 until 2) {
-            for (col in 0 until 3) {
-                val l = flagLeft + col * cellW
-                val t = flagTop + row * cellH
-                val paint = if ((row + col) % 2 == 0) lightCellPaint else darkCellPaint
-                canvas.drawRect(l, t, l + cellW, t + cellH, paint)
-            }
-        }
-        val flagBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE
-            strokeWidth = 1.5f
-            color = 0xFFE5BC54.toInt()
-        }
-        canvas.drawRect(flagLeft, flagTop, flagLeft + 3 * cellW, flagTop + 2 * cellH, flagBorderPaint)
-
+        val bmp = com.sahl.maps.ui.map.MapRouteBitmapFactory.createDestinationPinBitmap()
         badgeCache[IMG_DEST_PIN_3D] = bmp
         return bmp
     }
@@ -4032,68 +2460,7 @@ object MapRouteRenderer {
      */
     internal fun createSpeedBumpBitmap(): Bitmap {
         badgeCache[IMG_SPEED_BUMP]?.let { if (!it.isRecycled) return it }
-        val size = 64
-        val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(bmp)
-        val cx = size / 2f
-        val cy = size / 2f
-        val badgeRect = RectF(6f, 6f, size - 6f, size - 6f)
-
-        val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = 0x55000000
-            style = Paint.Style.FILL
-        }
-        canvas.drawRoundRect(RectF(6f, 8f, size - 6f, size - 4f), 16f, 16f, shadowPaint)
-
-        val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = 0xF2261909.toInt()
-            style = Paint.Style.FILL
-        }
-        canvas.drawRoundRect(badgeRect, 16f, 16f, bgPaint)
-
-        val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = 0xFFFFA726.toInt()
-            style = Paint.Style.STROKE
-            strokeWidth = 3.2f
-        }
-        canvas.drawRoundRect(badgeRect, 16f, 16f, borderPaint)
-
-        // Flat road baseline
-        val roadY = cy + 10f
-        val roadPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = 0xFFFFD54F.toInt()
-            style = Paint.Style.STROKE
-            strokeWidth = 3.6f
-            strokeCap = Paint.Cap.ROUND
-        }
-        canvas.drawLine(14f, roadY, size - 14f, roadY, roadPaint)
-
-        // Smooth curved speed-bump hump above the road baseline
-        val humpPath = Path().apply {
-            moveTo(15f, roadY - 2f)
-            cubicTo(22f, roadY - 2f, 24f, cy - 12f, cx, cy - 12f)
-            cubicTo(size - 24f, cy - 12f, size - 22f, roadY - 2f, size - 15f, roadY - 2f)
-            close()
-        }
-        val humpPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = 0xFFFFA726.toInt()
-            style = Paint.Style.FILL
-        }
-        canvas.drawPath(humpPath, humpPaint)
-
-        // Subtle inner highlight crest
-        val highlightPath = Path().apply {
-            moveTo(22f, cy - 2f)
-            quadTo(cx, cy - 10f, size - 22f, cy - 2f)
-        }
-        val highlightPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = 0xCCFFF8E1.toInt()
-            style = Paint.Style.STROKE
-            strokeWidth = 2.0f
-            strokeCap = Paint.Cap.ROUND
-        }
-        canvas.drawPath(highlightPath, highlightPaint)
-
+        val bmp = com.sahl.maps.ui.map.MapRouteBitmapFactory.createSpeedBumpBitmap()
         badgeCache[IMG_SPEED_BUMP] = bmp
         return bmp
     }
@@ -4160,39 +2527,7 @@ object MapRouteRenderer {
 
     private fun createFavoritePinBitmap(): Bitmap {
         badgeCache[IMG_PIN_FAVORITE]?.let { if (!it.isRecycled) return it }
-        val size = 76
-        val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(bmp)
-        val cx = size / 2f
-        val cy = size / 2f
-        val r = size * 0.40f
-        canvas.drawCircle(cx, cy + 2f, r + 2f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = 0x55000000
-            style = Paint.Style.FILL
-        })
-        canvas.drawCircle(cx, cy, r + 2f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#E5BC54")
-            style = Paint.Style.FILL
-        })
-        canvas.drawCircle(cx, cy, r - 1.5f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#0D2B22")
-            style = Paint.Style.FILL
-        })
-        val starPath = Path()
-        val outerR = r * 0.56f
-        val innerR = r * 0.25f
-        for (i in 0 until 10) {
-            val angle = Math.toRadians(-90.0 + i * 36.0)
-            val rad = if (i % 2 == 0) outerR else innerR
-            val x = cx + (kotlin.math.cos(angle) * rad).toFloat()
-            val y = cy + (kotlin.math.sin(angle) * rad).toFloat()
-            if (i == 0) starPath.moveTo(x, y) else starPath.lineTo(x, y)
-        }
-        starPath.close()
-        canvas.drawPath(starPath, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#F5D68B")
-            style = Paint.Style.FILL
-        })
+        val bmp = com.sahl.maps.ui.map.MapRouteBitmapFactory.createFavoritePinBitmap()
         badgeCache[IMG_PIN_FAVORITE] = bmp
         return bmp
     }
@@ -4201,36 +2536,7 @@ object MapRouteRenderer {
         val clamped = index.coerceIn(1, 9)
         val key = "$IMG_WAYPOINT_PREFIX$clamped"
         badgeCache[key]?.let { if (!it.isRecycled) return it }
-        val size = 80
-        val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(bmp)
-        val cx = size / 2f
-        val cy = size / 2f
-        val r = size * 0.39f
-        canvas.drawCircle(cx, cy + 2.5f, r + 3f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = 0x55000000
-            style = Paint.Style.FILL
-        })
-        canvas.drawCircle(cx, cy, r + 3f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.WHITE
-            style = Paint.Style.FILL
-        })
-        canvas.drawCircle(cx, cy, r, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#E5BC54")
-            style = Paint.Style.FILL
-        })
-        canvas.drawCircle(cx, cy, r - 3.5f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#0D2B22")
-            style = Paint.Style.FILL
-        })
-        val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#F5D68B")
-            textAlign = Paint.Align.CENTER
-            textSize = size * 0.44f
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-        }
-        val fm = textPaint.fontMetrics
-        canvas.drawText(clamped.toString(), cx, cy - (fm.ascent + fm.descent) / 2f, textPaint)
+        val bmp = com.sahl.maps.ui.map.MapRouteBitmapFactory.createWaypointBadgeBitmap(clamped)
         badgeCache[key] = bmp
         return bmp
     }
@@ -4605,50 +2911,11 @@ object MapRouteRenderer {
         smoothedMapLibrePts: List<Point>,
         cumulativeDistances: DoubleArray,
         targetAlongMeters: Double
-    ): RouteTrimSlice? {
-        if (smoothedPoints.size < 2 || smoothedMapLibrePts.size < smoothedPoints.size || cumulativeDistances.size < 2) {
-            return null
-        }
-        val totalSmoothedLen = cumulativeDistances.lastOrNull() ?: return null
-        if (!totalSmoothedLen.isFinite() || totalSmoothedLen <= 0.0) return null
-        val safeTarget = if (targetAlongMeters.isFinite()) targetAlongMeters else 0.0
-        val clampedAnchor = safeTarget.coerceIn(0.0, (totalSmoothedLen - 0.5).coerceAtLeast(0.0))
-
-        // Binary-search exact segment at clampedAnchor on the smoothed polyline
-        var lo = 0
-        var hi = (cumulativeDistances.size - 2).coerceAtLeast(0)
-        while (lo < hi) {
-            val mid = (lo + hi + 1) ushr 1
-            if (cumulativeDistances[mid] <= clampedAnchor) lo = mid else hi = mid - 1
-        }
-        val segIdx = lo
-        val segStartD = cumulativeDistances[segIdx]
-        val segEndD = cumulativeDistances.getOrElse(segIdx + 1) { segStartD }
-        val segLen = (segEndD - segStartD).coerceAtLeast(1e-6)
-        val segT = ((clampedAnchor - segStartD) / segLen).coerceIn(0.0, 1.0)
-        val a = smoothedPoints[segIdx]
-        val b = smoothedPoints[(segIdx + 1).coerceAtMost(smoothedPoints.lastIndex)]
-        val splitGeo = GeoPoint(
-            lat = a.lat + (b.lat - a.lat) * segT,
-            lon = a.lon + (b.lon - a.lon) * segT
+    ): RouteTrimSlice? =
+        com.sahl.maps.ui.map.MapRouteGeometryMath.sliceRemainingRouteAtAlongMeters(
+            smoothedPoints, smoothedMapLibrePts, cumulativeDistances, targetAlongMeters
         )
 
-        // Reuse pre-converted smoothedMapLibrePts (zero Point.fromLngLat loop)
-        val startIdx = if (segT > 1.0 - 1e-4 && segIdx + 1 < smoothedMapLibrePts.lastIndex) segIdx + 2 else segIdx + 1
-        if (startIdx > smoothedMapLibrePts.lastIndex) return null
-        val remainingMl = ArrayList<Point>(smoothedMapLibrePts.size - startIdx + 1)
-        remainingMl.add(Point.fromLngLat(splitGeo.lon, splitGeo.lat))
-        remainingMl.addAll(smoothedMapLibrePts.subList(startIdx, smoothedMapLibrePts.size))
-        if (remainingMl.size < 2) return null
-
-        val newBaseLen = (totalSmoothedLen - clampedAnchor).coerceAtLeast(1.0)
-        return RouteTrimSlice(
-            segIdx = segIdx,
-            splitPoint = splitGeo,
-            remainingPoints = remainingMl,
-            newBaseLengthMeters = newBaseLen
-        )
-    }
     internal const val GRADIENT_TRIM_MIN_MOVE_M = 0.75
     internal const val STRUCTURAL_TRIM_MIN_MOVE_M = 50.0
     internal const val STRUCTURAL_TRIM_MIN_INTERVAL_MS = 2_000L
@@ -4669,14 +2936,10 @@ object MapRouteRenderer {
         minMoveM: Double = TRIM_MIN_MOVE_M,
         fastMoveM: Double = TRIM_FAST_MOVE_M,
         minIntervalMs: Long = TRIM_MIN_INTERVAL_MS
-    ): Boolean {
-        if (!nextAlongM.isFinite() || nextSegIdx < 0) return false
-        if (lastAlongM < 0.0 || lastSegIdx < 0) return true
-        if (nextSegIdx < lastSegIdx || nextAlongM < lastAlongM) return false
-        val forwardM = nextAlongM - lastAlongM
-        if (forwardM < minMoveM) return false
-        return forwardM >= fastMoveM || elapsedMs >= minIntervalMs
-    }
+    ): Boolean =
+        com.sahl.maps.ui.map.MapRouteGeometryMath.shouldAdvanceTrim(
+            elapsedMs, nextAlongM, lastAlongM, nextSegIdx, lastSegIdx, minMoveM, fastMoveM, minIntervalMs
+        )
 
     internal const val ROUTE_CASING_COLOR = "#071A15"
     internal const val NIGHT_ROUTE_CASING_COLOR = ROUTE_CASING_COLOR
@@ -4754,54 +3017,17 @@ object MapRouteRenderer {
     internal fun computeTurnArrowVisuals(
         distanceToStepMeters: Int,
         currentlyVisible: Boolean
-    ): TurnArrowVisuals {
-        if (distanceToStepMeters <= 0) {
-            return TurnArrowVisuals(visible = false, opacity = 0f, headScale = TURN_ARROW_SCALE_MIN)
-        }
-        val maxVisM = TURN_ARROW_VISIBILITY_M + TURN_ARROW_HIDE_HYSTERESIS_M
-        val visible = if (currentlyVisible) {
-            distanceToStepMeters <= maxVisM
-        } else {
-            distanceToStepMeters <= TURN_ARROW_VISIBILITY_M
-        }
-        if (!visible) {
-            return TurnArrowVisuals(visible = false, opacity = 0f, headScale = TURN_ARROW_SCALE_MIN)
-        }
-        val fadeSpan = (maxVisM - TURN_ARROW_FADE_FULL_M).toDouble().coerceAtLeast(1.0)
-        val fadeT = ((maxVisM - distanceToStepMeters) / fadeSpan).coerceIn(0.0, 1.0)
-        val smoothFade = fadeT * fadeT * (3.0 - 2.0 * fadeT)
-        val opacity = (0.08 + 0.92 * smoothFade).toFloat().coerceIn(0f, 1f)
+    ): TurnArrowVisuals =
+        com.sahl.maps.ui.map.MapRouteGeometryMath.computeTurnArrowVisuals(distanceToStepMeters, currentlyVisible)
 
-        val scaleSpan = (TURN_ARROW_SCALE_START_M - TURN_ARROW_SCALE_END_M).toDouble().coerceAtLeast(1.0)
-        val scaleT = ((TURN_ARROW_SCALE_START_M - distanceToStepMeters) / scaleSpan).coerceIn(0.0, 1.0)
-        val smoothScale = scaleT * scaleT * (3.0 - 2.0 * scaleT)
-        val headScale = TURN_ARROW_SCALE_MIN + (TURN_ARROW_SCALE_MAX - TURN_ARROW_SCALE_MIN) * smoothScale
-        return TurnArrowVisuals(visible = true, opacity = opacity, headScale = headScale)
-    }
-
-    /**
-     * Visibility & head-scale hysteresis for the junction turn arrow so it never flickers
-     * on/off at 350m or pulses between 0.44x/0.56x at 120m under GPS distance jitter.
-     */
     internal fun computeTurnArrowVisibilityAndScale(
         distanceToStepMeters: Int,
         currentlyVisible: Boolean,
         currentlyLarge: Boolean
-    ): Pair<Boolean, Boolean> {
-        if (distanceToStepMeters <= 0) return false to false
-        val visible = if (currentlyVisible) {
-            distanceToStepMeters <= TURN_ARROW_VISIBILITY_M + TURN_ARROW_HIDE_HYSTERESIS_M
-        } else {
-            distanceToStepMeters <= TURN_ARROW_VISIBILITY_M
-        }
-        if (!visible) return false to false
-        val large = if (currentlyLarge) {
-            distanceToStepMeters <= TURN_ARROW_LARGE_EXIT_M
-        } else {
-            distanceToStepMeters <= TURN_ARROW_LARGE_ENTER_M
-        }
-        return true to large
-    }
+    ): Pair<Boolean, Boolean> =
+        com.sahl.maps.ui.map.MapRouteGeometryMath.computeTurnArrowVisibilityAndScale(
+            distanceToStepMeters, currentlyVisible, currentlyLarge
+        )
 
     private fun computeAlongDistance(
         points: List<GeoPoint>,
