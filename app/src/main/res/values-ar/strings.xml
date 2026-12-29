@@ -209,6 +209,8 @@
     <string name="offline_size_mb_fmt">%1$.1f م.ب</string>
     <string name="offline_delete_title">حذف الخريطة المحفوظة</string>
     <string name="offline_delete_confirm_fmt">هل تريد حذف «%1$s»؟ يمكنك تنزيلها مرة أخرى في أي وقت.</string>
+    <string name="offline_delete_failed_fmt">تعذّر حذف الخريطة المحفوظة: %1$s</string>
+    <string name="offline_region_incomplete">غير مكتملة</string>
     <string name="offline_jump_hint">اضغط للانتقال إلى المنطقة</string>
     <string name="offline_banner_text">وضع عدم الاتصال — الخرائط المحفوظة وGPS يعملان</string>
     <string name="offline_requires_internet">يتطلب البحث وحساب المسار وحركة المرور المباشرة اتصالًا بالإنترنت.</string>

@@ -121,6 +121,7 @@ class SettingsActivity : AppCompatActivity() {
     }
     private lateinit var uiPalette: SahlUiPalette
     private var activeDownloadHandle: OfflineRegionManager.DownloadHandle? = null
+    private var loadedOfflineRegionNames: List<String> = emptyList()
     private var takeoutImportJob: kotlinx.coroutines.Job? = null
     private lateinit var cloudSync: CloudSyncManager
     private lateinit var accountSyncCardContainer: LinearLayout
@@ -1458,6 +1459,10 @@ class SettingsActivity : AppCompatActivity() {
                 val stamp = SimpleDateFormat("dd MMM HH:mm", Formatters.appLocale(this@SettingsActivity)).format(Date())
                 val defaultName = getString(R.string.offline_default_area_fmt, stamp)
                 promptOfflineName(defaultName, pal) { regionName ->
+                    val uniqueName = OfflineRegionManager.resolveUniqueRegionName(
+                        regionName,
+                        loadedOfflineRegionNames
+                    )
                     activeDownloadHandle?.cancel()
                     btnDownloadOffline.isEnabled = false
                     tvOfflineStatus.text = getString(R.string.offline_downloading_mb_fmt, 0, 0.0)
@@ -1466,7 +1471,7 @@ class SettingsActivity : AppCompatActivity() {
                     btnCancelOffline.visibility = View.VISIBLE
                     activeDownloadHandle = OfflineRegionManager.downloadAround(
                         context = this@SettingsActivity,
-                        name = regionName,
+                        name = uniqueName,
                         center = center,
                         onProgress = { pct, bytes ->
                             runOnUiThread {
@@ -2730,6 +2735,7 @@ class SettingsActivity : AppCompatActivity() {
             runOnUiThread {
                 if (isFinishing || isDestroyed) return@runOnUiThread
                 offlineListContainer.removeAllViews()
+                loadedOfflineRegionNames = regions.map { it.name }
                 if (regions.isEmpty()) {
                     offlineListContainer.addView(TextView(this).apply {
                         text = getString(R.string.offline_empty)
@@ -2765,9 +2771,20 @@ class SettingsActivity : AppCompatActivity() {
                                 textAlignment = View.TEXT_ALIGNMENT_VIEW_START
                             })
                             val mb = OfflineRegionManager.bytesToMb(info.sizeBytes)
+                            val subText = if (!info.isComplete) {
+                                "${getString(R.string.offline_size_mb_fmt, mb)} · ${getString(R.string.offline_region_incomplete)}"
+                            } else {
+                                getString(R.string.offline_size_mb_fmt, mb)
+                            }
                             addView(TextView(this@SettingsActivity).apply {
-                                text = getString(R.string.offline_size_mb_fmt, mb)
-                                setTextColor(mutedCol)
+                                text = subText
+                                setTextColor(
+                                    if (!info.isComplete) {
+                                        ContextCompat.getColor(this@SettingsActivity, R.color.sahl_traffic_amber)
+                                    } else {
+                                        mutedCol
+                                    }
+                                )
                                 textSize = 11.5f
                                 textAlignment = View.TEXT_ALIGNMENT_VIEW_START
                             })
@@ -2783,7 +2800,20 @@ class SettingsActivity : AppCompatActivity() {
                                     .setTitle(R.string.offline_delete_title)
                                     .setMessage(getString(R.string.offline_delete_confirm_fmt, info.name))
                                     .setPositiveButton(R.string.offline_delete) { _, _ ->
-                                        OfflineRegionManager.deleteRegion(info.region) {
+                                        OfflineRegionManager.deleteRegion(
+                                            region = info.region,
+                                            onError = { err ->
+                                                runOnUiThread {
+                                                    if (!isFinishing && !isDestroyed) {
+                                                        Toast.makeText(
+                                                            this@SettingsActivity,
+                                                            getString(R.string.offline_delete_failed_fmt, err),
+                                                            Toast.LENGTH_LONG
+                                                        ).show()
+                                                    }
+                                                }
+                                            }
+                                        ) {
                                             refreshOfflineList(textCol, mutedCol)
                                         }
                                     }

@@ -157,8 +157,28 @@ object OfflineRegionManager {
         val name: String,
         val sizeBytes: Long,
         val bounds: LatLngBounds?,
-        val region: OfflineRegion
+        val region: OfflineRegion,
+        val isComplete: Boolean = true
     )
+
+    /**
+     * Disambiguates [desiredName] against [existingNames] case-insensitively,
+     * returning `"Name (2)"`, `"Name (3)"`, etc. when duplicates exist.
+     */
+    fun resolveUniqueRegionName(desiredName: String, existingNames: Collection<String>): String {
+        val base = desiredName.trim()
+        if (base.isEmpty()) return base
+        val taken = existingNames.mapTo(HashSet(existingNames.size)) {
+            it.trim().lowercase(java.util.Locale.ROOT)
+        }
+        if (base.lowercase(java.util.Locale.ROOT) !in taken) return base
+        var suffix = 2
+        while (true) {
+            val candidate = "$base ($suffix)"
+            if (candidate.lowercase(java.util.Locale.ROOT) !in taken) return candidate
+            suffix++
+        }
+    }
 
     /**
      * Handle for an active offline region download allowing safe cancellation at any stage
@@ -329,14 +349,15 @@ object OfflineRegionManager {
                     reg.getStatus(object : OfflineRegion.OfflineRegionStatusCallback {
                         override fun onStatus(status: OfflineRegionStatus?) {
                             val bytes = status?.completedResourceSize ?: 0L
-                            results[idx] = RegionInfo(reg.id, name, bytes, metaBounds, reg)
+                            val isComplete = status?.isComplete ?: false
+                            results[idx] = RegionInfo(reg.id, name, bytes, metaBounds, reg, isComplete = isComplete)
                             if (remaining.decrementAndGet() == 0) {
                                 onResult(results.filterNotNull().sortedBy { it.id })
                             }
                         }
 
                         override fun onError(error: String?) {
-                            results[idx] = RegionInfo(reg.id, name, 0L, metaBounds, reg)
+                            results[idx] = RegionInfo(reg.id, name, 0L, metaBounds, reg, isComplete = false)
                             if (remaining.decrementAndGet() == 0) {
                                 onResult(results.filterNotNull().sortedBy { it.id })
                             }
@@ -537,10 +558,30 @@ object OfflineRegionManager {
         })
     }
 
-    fun deleteRegion(region: OfflineRegion, onDone: () -> Unit) {
+    internal fun dispatchDeleteCallback(
+        succeeded: Boolean,
+        error: String = "",
+        onError: ((String) -> Unit)? = null,
+        onDone: () -> Unit
+    ) {
+        if (succeeded) {
+            onDone()
+        } else if (onError != null) {
+            onError(error)
+        } else {
+            onDone()
+        }
+    }
+
+    fun deleteRegion(
+        region: OfflineRegion,
+        onError: ((String) -> Unit)? = null,
+        onDone: () -> Unit
+    ) {
         region.delete(object : OfflineRegion.OfflineRegionDeleteCallback {
-            override fun onDelete() = onDone()
-            override fun onError(error: String) = onDone()
+            override fun onDelete() = dispatchDeleteCallback(succeeded = true, onError = onError, onDone = onDone)
+            override fun onError(error: String) =
+                dispatchDeleteCallback(succeeded = false, error = error, onError = onError, onDone = onDone)
         })
     }
 

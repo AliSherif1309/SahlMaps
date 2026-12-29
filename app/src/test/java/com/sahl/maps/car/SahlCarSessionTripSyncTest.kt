@@ -277,4 +277,41 @@ class SahlCarSessionTripSyncTest {
         assertEquals(0, dispatcher.trips.size)
         assertEquals(0, dispatcher.endedCount)
     }
+
+    @Test
+    fun resetSessionTrackingForReentry_forcesNavigationStartedAndUpdateTripAgain() {
+        val (session, dispatcher) = createSession()
+        var nowMs = 30_000L
+        session.tripClockMs = { nowMs }
+
+        val r1 = sampleRoute("r1", "Souq Waqif", 5_400, 420)
+        val s1 = NavState(
+            mode = NavMode.NAVIGATING,
+            routeId = 1L,
+            route = r1,
+            currentStepIndex = 0,
+            distanceToNextStepMeters = 600,
+            remainingDistanceMeters = 5_400,
+            remainingTimeSeconds = 420
+        )
+
+        session.syncNavigationManager(s1)
+        assertEquals(1, dispatcher.startedCount)
+        assertEquals(1, dispatcher.trips.size)
+
+        // Schedule a deferred update before re-entry
+        nowMs += 100L
+        session.syncNavigationManager(s1.copy(distanceToNextStepMeters = 500))
+
+        // Simulate Session.onCreateScreen re-entry
+        session.resetSessionTrackingForReentry()
+        Shadows.shadowOf(Looper.getMainLooper()).idleFor(1_200L, TimeUnit.MILLISECONDS)
+        // Deferred pre-reentry trip update must have been cancelled
+        assertEquals(1, dispatcher.trips.size)
+
+        // Re-syncing the exact same state after re-entry must re-emit navigationStarted + updateTrip
+        session.syncNavigationManager(s1)
+        assertEquals(2, dispatcher.startedCount)
+        assertEquals(2, dispatcher.trips.size)
+    }
 }

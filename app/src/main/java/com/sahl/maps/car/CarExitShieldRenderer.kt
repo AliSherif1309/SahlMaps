@@ -11,6 +11,7 @@ import android.util.DisplayMetrics
 import androidx.car.app.model.CarIcon
 import androidx.car.app.model.CarIconSpan
 import androidx.core.graphics.drawable.IconCompat
+import com.aly.typography.ArabicFonts
 import kotlin.math.ceil
 
 /**
@@ -44,6 +45,9 @@ internal object CarExitShieldRenderer {
         bitmapCache.clear()
     }
 
+    private fun boldTypeface(): Typeface =
+        runCatching { ArabicFonts.boldTypeface() }.getOrNull() ?: Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+
     @Synchronized
     internal fun buildShieldBitmap(label: String): Bitmap {
         val clean = label.trim().ifEmpty { "EXIT" }
@@ -55,7 +59,7 @@ internal object CarExitShieldRenderer {
         val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = COLOR_SHIELD_TEXT
             textSize = TEXT_SIZE_PX
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            typeface = boldTypeface()
             textAlign = Paint.Align.CENTER
         }
         val textWidth = textPaint.measureText(clean)

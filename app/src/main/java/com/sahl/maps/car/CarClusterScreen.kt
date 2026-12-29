@@ -75,10 +75,7 @@ class CarClusterScreen(
                         val prevKey = lastKey
                         val nowElapsed = SystemClock.elapsedRealtime()
                         val elapsed = nowElapsed - lastInvalidateElapsedMs
-                        val urgent = prevKey == null ||
-                            key.mode != prevKey.mode ||
-                            key.stepIndex != prevKey.stepIndex ||
-                            key.isRerouting != prevKey.isRerouting
+                        val urgent = isUrgentClusterChange(prevKey, key)
                         if (urgent || elapsed >= REFRESH_THROTTLE_MS) {
                             cancelPendingRefresh()
                             lastKey = key
@@ -158,6 +155,14 @@ class CarClusterScreen(
     }
 
     companion object {
+        internal fun isUrgentClusterChange(
+            prevKey: CarTemplateDeduplicator.Key?,
+            nextKey: CarTemplateDeduplicator.Key
+        ): Boolean = prevKey == null ||
+            nextKey.mode != prevKey.mode ||
+            nextKey.routeId != prevKey.routeId ||
+            nextKey.stepIndex != prevKey.stepIndex ||
+            nextKey.isRerouting != prevKey.isRerouting
         private const val REFRESH_THROTTLE_MS = 1_000L
     }
 }

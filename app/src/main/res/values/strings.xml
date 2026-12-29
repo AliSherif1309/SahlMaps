@@ -209,6 +209,8 @@
     <string name="offline_size_mb_fmt">%1$.1f MB</string>
     <string name="offline_delete_title">Delete Offline Map</string>
     <string name="offline_delete_confirm_fmt">Delete \"%1$s\"? You can download it again anytime.</string>
+    <string name="offline_delete_failed_fmt">Couldn\'t delete offline map: %1$s</string>
+    <string name="offline_region_incomplete">Incomplete</string>
     <string name="offline_jump_hint">Tap to view on map</string>
     <string name="offline_banner_text">Offline mode — saved maps and GPS active</string>
     <string name="offline_requires_internet">Internet connection is required for online search, routing, and live traffic.</string>

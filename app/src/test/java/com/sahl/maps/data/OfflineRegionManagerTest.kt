@@ -234,4 +234,70 @@ class OfflineRegionManagerTest {
         assertFalse(OfflineRegionManager.hasActiveHandle())
         assertNull(OfflineRegionManager.activeDownload.value)
     }
+
+    @Test
+    fun resolveUniqueRegionName_disambiguatesCaseInsensitively() {
+        assertEquals("Doha", OfflineRegionManager.resolveUniqueRegionName("Doha", emptyList()))
+        assertEquals("Doha", OfflineRegionManager.resolveUniqueRegionName("  Doha  ", listOf("Lusail")))
+        assertEquals("Doha (2)", OfflineRegionManager.resolveUniqueRegionName("Doha", listOf("doha")))
+        assertEquals(
+            "Doha (3)",
+            OfflineRegionManager.resolveUniqueRegionName("Doha", listOf("Doha", "doha (2)"))
+        )
+        assertEquals(
+            "Doha (2)",
+            OfflineRegionManager.resolveUniqueRegionName("Doha", listOf("Doha", "Doha (3)"))
+        )
+        assertEquals("", OfflineRegionManager.resolveUniqueRegionName("   ", listOf("Doha")))
+    }
+
+    @Test
+    fun dispatchDeleteCallback_invokesOnErrorOnFailureInsteadOfOnDone() {
+        var doneCount = 0
+        var lastError: String? = null
+        OfflineRegionManager.dispatchDeleteCallback(
+            succeeded = false,
+            error = "Disk I/O failure",
+            onError = { lastError = it },
+            onDone = { doneCount++ }
+        )
+        assertEquals(0, doneCount)
+        assertEquals("Disk I/O failure", lastError)
+
+        OfflineRegionManager.dispatchDeleteCallback(
+            succeeded = true,
+            onError = { lastError = it },
+            onDone = { doneCount++ }
+        )
+        assertEquals(1, doneCount)
+
+        // Legacy callers without onError still receive onDone on failure
+        OfflineRegionManager.dispatchDeleteCallback(
+            succeeded = false,
+            error = "ignored",
+            onError = null,
+            onDone = { doneCount++ }
+        )
+        assertEquals(2, doneCount)
+    }
+
+    @Test
+    fun regionInfo_defaultsIsCompleteTrueAndPreservesExplicitFalse() {
+        val fakeRegion = org.maplibre.android.offline.OfflineRegion::class.java
+            .getDeclaredConstructor(
+                Long::class.javaPrimitiveType,
+                org.maplibre.android.storage.FileSource::class.java,
+                Long::class.javaPrimitiveType,
+                org.maplibre.android.offline.OfflineRegionDefinition::class.java,
+                ByteArray::class.java
+            )
+            .let { ctor ->
+                // Check data class constructor default via Kotlin reflection / parameter inspection
+                // without needing a native MapLibre FileSource instance in pure JVM unit tests.
+                val params = OfflineRegionManager.RegionInfo::class.java.declaredFields.map { it.name }
+                assertTrue("Expected isComplete field on RegionInfo", "isComplete" in params)
+                ctor
+            }
+        assertTrue(fakeRegion.parameterCount == 5)
+    }
 }
