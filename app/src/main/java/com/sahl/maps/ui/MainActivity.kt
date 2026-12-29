@@ -383,6 +383,9 @@ class MainActivity : AppCompatActivity(), LocationListener {
     private lateinit var ivManeuverIcon: ImageView
     private lateinit var tvTurnDistance: TextView
     private lateinit var tvTurnInstruction: TextView
+    private lateinit var btnRepeatManeuverVoice: android.widget.ImageButton
+    private lateinit var tvIntermediateRoundaboutPill: TextView
+    private lateinit var tvArrivalSideBannerPill: TextView
     private lateinit var laneGuidanceRow: LinearLayout
     private lateinit var thenRow: View
     private lateinit var ivThenManeuverIcon: ImageView
@@ -734,6 +737,9 @@ class MainActivity : AppCompatActivity(), LocationListener {
         tvHighwayExitBadge = findViewById(R.id.tvHighwayExitBadge)
         tvHighwayExitSignpost = findViewById(R.id.tvHighwayExitSignpost)
         tvTurnInstruction = findViewById(R.id.tvTurnInstruction)
+        btnRepeatManeuverVoice = findViewById(R.id.btnRepeatManeuverVoice)
+        tvIntermediateRoundaboutPill = findViewById(R.id.tvIntermediateRoundaboutPill)
+        tvArrivalSideBannerPill = findViewById(R.id.tvArrivalSideBannerPill)
         laneGuidanceRow = findViewById(R.id.laneGuidanceRow)
         thenRow = findViewById(R.id.thenRow)
         ivThenManeuverIcon = findViewById(R.id.ivThenManeuverIcon)
@@ -923,6 +929,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
             btnClearSearch,
             btnSettings,
             btnDismissBgLocation,
+            btnRepeatManeuverVoice,
             btnReportNotThere,
             btnReportStillThere,
             btnFasterRouteKeep,
@@ -1801,9 +1808,8 @@ class MainActivity : AppCompatActivity(), LocationListener {
                 showTurnListSheet()
             }
         }
-        maneuverBannerCard.setOnLongClickListener {
-            bannerLongPressFired = true
-            it.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+        val triggerRepeatVoice: (View) -> Unit = { anchor ->
+            anchor.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
             ivManeuverIcon.animate().cancel()
             ivManeuverIcon.animate()
                 .scaleX(1.12f)
@@ -1824,6 +1830,11 @@ class MainActivity : AppCompatActivity(), LocationListener {
             if (toastRes != null) {
                 Toast.makeText(this, toastRes, Toast.LENGTH_SHORT).show()
             }
+        }
+        btnRepeatManeuverVoice.setOnClickListener { triggerRepeatVoice(it) }
+        maneuverBannerCard.setOnLongClickListener {
+            bannerLongPressFired = true
+            triggerRepeatVoice(it)
             true
         }
 
@@ -3093,7 +3104,9 @@ class MainActivity : AppCompatActivity(), LocationListener {
             } else {
                 st.currentStep
             }
-            ivManeuverIcon.setImageResource(Formatters.maneuverIconRes(displayStep?.maneuver))
+            ivManeuverIcon.setImageResource(
+                Formatters.maneuverIconRes(displayStep?.maneuver, displayStep?.roundaboutExitNumber)
+            )
             tvTurnDistance.setTextIfChanged(
                 when {
                     clampedOffset > 0 -> getString(
@@ -3102,7 +3115,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
                         steps.size
                     )
                     st.mode == NavMode.ARRIVED -> getString(R.string.arrived)
-                    st.isRerouting -> "..."
+                    st.isRerouting -> getString(R.string.rerouting_calm_title)
                     else -> Formatters.formatDistance(this, st.distanceToNextStepMeters)
                 }
             )
@@ -3131,7 +3144,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
             val hasExitOrRoadShield = !exitBadgeText.isNullOrBlank() || !roadShieldText.isNullOrBlank()
             tvTurnInstruction.setTextIfChanged(
                 when {
-                    st.isRerouting -> getString(R.string.rerouting)
+                    st.isRerouting -> getString(R.string.rerouting_calm_sub)
                     st.mode == NavMode.ARRIVED -> st.route?.destination?.name.orEmpty()
                     roundaboutBadgeText != null -> {
                         val formatted = Formatters.formatStepInstruction(this, displayStep)
@@ -3224,10 +3237,33 @@ class MainActivity : AppCompatActivity(), LocationListener {
                     slideOffsetPx = dp(this, 10f).toFloat()
                 )
             }
-            maneuverBannerCard.strokeColor = if (clampedOffset > 0) {
-                palette().gold
+            maneuverBannerCard.strokeColor = when {
+                st.isRerouting -> 0xFFF59E0B.toInt()
+                clampedOffset > 0 -> palette().gold
+                else -> 0x70D4A359
+            }
+
+            tvIntermediateRoundaboutPill.visibility = if (
+                st.mode == NavMode.NAVIGATING &&
+                !st.isRerouting &&
+                clampedOffset == 0 &&
+                st.intermediateRoundaboutAhead
+            ) View.VISIBLE else View.GONE
+
+            val approachSideCue = st.arrivalSideCue?.trim()?.takeIf { it.isNotEmpty() }
+            if (
+                st.mode == NavMode.NAVIGATING &&
+                !st.isRerouting &&
+                clampedOffset == 0 &&
+                approachSideCue != null &&
+                st.remainingDistanceMeters in 1..100
+            ) {
+                tvArrivalSideBannerPill.setTextIfChanged(
+                    getString(R.string.destination_side_banner_fmt, approachSideCue)
+                )
+                tvArrivalSideBannerPill.visibility = View.VISIBLE
             } else {
-                0x70D4A359
+                tvArrivalSideBannerPill.visibility = View.GONE
             }
 
             if (clampedOffset == 0 && st.distanceToNextStepMeters in 1..300) {
@@ -3285,7 +3321,9 @@ class MainActivity : AppCompatActivity(), LocationListener {
                 val showGap = gapMeters in 1..600
                 thenRow.visibility = View.VISIBLE
                 findViewById<View?>(R.id.divThenRow)?.visibility = View.VISIBLE
-                ivThenManeuverIcon.setImageResource(Formatters.maneuverIconRes(next.maneuver))
+                ivThenManeuverIcon.setImageResource(
+                    Formatters.maneuverIconRes(next.maneuver, next.roundaboutExitNumber)
+                )
                 val nextText = Formatters.formatStepInstruction(this, next)
                 tvThenInstruction.setTextIfChanged(
                     if (showGap) {

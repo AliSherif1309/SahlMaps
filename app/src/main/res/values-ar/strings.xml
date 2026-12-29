@@ -18,6 +18,12 @@
     <string name="traffic_on">حركة المرور: مفعّلة</string>
     <string name="traffic_off">حركة المرور: متوقفة</string>
     <string name="rerouting">جارٍ إعادة التوجيه…</string>
+    <string name="rerouting_calm_title">جارٍ إيجاد مسار جديد</string>
+    <string name="rerouting_calm_sub">قُد بأمان — جارٍ إعادة حساب المسار…</string>
+    <string name="repeat_voice_desc">إعادة التوجيه الصوتي</string>
+    <string name="roundabout_straight_ahead">واصل مستقيمًا عبر الدوار القادم</string>
+    <string name="car_roundabout_straight_cue">واصل مستقيمًا عبر الدوار</string>
+    <string name="destination_side_banner_fmt">الوجهة %1$s</string>
     <string name="arrived">لقد وصلت إلى وجهتك</string>
     <string name="speed_unit">كم/س</string>
     <string name="eta_min_fmt">%1$d د</string>

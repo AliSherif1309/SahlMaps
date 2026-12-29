@@ -139,6 +139,10 @@ object Formatters {
     }
 
     private val MULTI_CLAUSE_NEWLINE_REGEX = Regex("\\s*\\r?\\n+\\s*")
+    private val SECONDARY_CLAUSE_COMMA_EN_REGEX = Regex(
+        ",\\s+(?=(?:Go through|Pass by|Destination will be)\\b)",
+        RegexOption.IGNORE_CASE
+    )
     private val SECONDARY_CLAUSE_REGEX = Regex(
         "(?<=[^·.,;:!\\s])\\s+(?=(?:Go through|Pass by|Destination will be)\\b)",
         RegexOption.IGNORE_CASE
@@ -153,6 +157,7 @@ object Formatters {
         if (trimmed.isEmpty()) return ""
         val singleLine = trimmed.replace(MULTI_CLAUSE_NEWLINE_REGEX, " · ")
         val separated = singleLine
+            .replace(SECONDARY_CLAUSE_COMMA_EN_REGEX, " · ")
             .replace(SECONDARY_CLAUSE_REGEX, " · ")
             .replace(SECONDARY_CLAUSE_AR_REGEX, " · ")
         return separated.replace(REPEATED_SEPARATOR_REGEX, " · ").trim()
@@ -196,6 +201,19 @@ object Formatters {
         ManeuverKind.ARRIVE, ManeuverKind.WAYPOINT -> R.drawable.ic_maneuver_arrive
         else -> R.drawable.ic_maneuver_straight
     }
+
+    fun maneuverIconRes(kind: ManeuverKind?, roundaboutExitNumber: Int?): Int =
+        if (kind == ManeuverKind.ROUNDABOUT) {
+            when (roundaboutExitNumber) {
+                1 -> R.drawable.ic_maneuver_roundabout_exit_1
+                2 -> R.drawable.ic_maneuver_roundabout_exit_2
+                3 -> R.drawable.ic_maneuver_roundabout_exit_3
+                4 -> R.drawable.ic_maneuver_roundabout_exit_4
+                else -> R.drawable.ic_maneuver_roundabout
+            }
+        } else {
+            maneuverIconRes(kind)
+        }
 
     fun formatPrayerHint(context: Context, destination: GeoPoint, remainingSeconds: Int): String? =
         runCatching {

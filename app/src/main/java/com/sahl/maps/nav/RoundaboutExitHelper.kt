@@ -109,6 +109,41 @@ object RoundaboutExitHelper {
         }
     }
 
+    private val INTERMEDIATE_ROUNDABOUT_EN_REGEX = Regex(
+        """\bgo\s+through\s+(?:the\s+|\d+\s+)?roundabouts?\b|\bthrough\s+\d+\s+roundabouts?\b""",
+        RegexOption.IGNORE_CASE
+    )
+
+    private val INTERMEDIATE_ROUNDABOUT_AR_REGEX = Regex(
+        """المرور\s+بـ?\s*(?:\d+\s+|الدوار|دوار)"""
+    )
+
+    /**
+     * Returns true when a step instruction contains a secondary "go through ... roundabout"
+     * clause (EN or AR) appended by Google Routes / TomTom.
+     */
+    fun hasIntermediateRoundaboutClause(instruction: String?): Boolean {
+        if (instruction.isNullOrBlank()) return false
+        val normalized = SearchCoordinateHelper.normalizeDigitsAndSeparators(instruction)
+        return INTERMEDIATE_ROUNDABOUT_EN_REGEX.containsMatchIn(normalized) ||
+            INTERMEDIATE_ROUNDABOUT_AR_REGEX.containsMatchIn(normalized)
+    }
+
+    /**
+     * Returns true while approaching the next step when the *previous* step carried a
+     * "go through ... roundabout" clause, the current step doesn't already mention it,
+     * and the driver is still more than 45 m away from the next maneuver.
+     */
+    fun hasIntermediateRoundaboutCue(
+        prevStepInstruction: String?,
+        currentStepInstruction: String?,
+        distanceToNextStepMeters: Int
+    ): Boolean {
+        if (distanceToNextStepMeters <= 45) return false
+        if (hasIntermediateRoundaboutClause(currentStepInstruction)) return false
+        return hasIntermediateRoundaboutClause(prevStepInstruction)
+    }
+
     fun englishOrdinal(n: Int): String {
         val mod100 = n % 100
         val suffix = if (mod100 in 11..13) {

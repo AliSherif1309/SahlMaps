@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Dim full roundabout ring -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M12,7 A5,5 0 1,1 11.99,7 Z"
+        android:strokeAlpha="0.38"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="2.1" />
+    <!-- Bright entry + CCW arc to 1st exit (3 o'clock / right) -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M12,21 L12,17 A5,5 0 0,0 17,12 L21,12"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="2.4" />
+    <!-- Right exit arrowhead -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M18.2,9.2 L21.2,12 L18.2,14.8"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="2.4" />
+</vector>
