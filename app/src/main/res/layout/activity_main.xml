@@ -11,6 +11,16 @@
         android:layout_width="match_parent"
         android:layout_height="match_parent" />
 
+    <!-- Subtle top status-bar gradient scrim so clock/signal/battery stay crisp over map labels -->
+    <View
+        android:id="@+id/statusBarScrim"
+        android:layout_width="match_parent"
+        android:layout_height="56dp"
+        android:layout_gravity="top"
+        android:clickable="false"
+        android:focusable="false"
+        android:importantForAccessibility="no" />
+
     <!-- Atmospheric 3D horizon haze behind top HUD during tilted navigation -->
     <View
         android:id="@+id/horizonHazeView"

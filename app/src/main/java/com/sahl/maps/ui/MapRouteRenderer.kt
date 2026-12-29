@@ -802,6 +802,9 @@ object MapRouteRenderer {
             routePoints, maneuverPoint, hintSegmentIndex, preMeters, postMeters
         )
 
+    internal fun clampRouteCalloutFraction(rawFraction: Double): Double =
+        com.sahl.maps.ui.map.MapRouteGeometryMath.clampRouteCalloutFraction(rawFraction)
+
     internal fun pickEtaPillAnchor(
         routePoints: List<GeoPoint>,
         otherRoutes: List<List<GeoPoint>>
@@ -936,19 +939,30 @@ object MapRouteRenderer {
         st.registeredCameraIcons.add(iconId)
     }
 
+    private fun puckGroundingShadowBitmap(): Bitmap {
+        val cached = badgeCache[IMG_PUCK_SHADOW]
+        if (cached != null && !cached.isRecycled) return cached
+        val fresh = com.sahl.maps.ui.map.MapRouteBitmapFactory.createPuckGroundingShadowBitmap()
+        badgeCache[IMG_PUCK_SHADOW] = fresh
+        return fresh
+    }
+
     private fun buildCameraSymbolLayer(
         visible: Boolean,
         scale: Float = currentCameraIconScale
-    ): SymbolLayer =
-        SymbolLayer(LYR_CAMERAS, SRC_CAMERAS).withProperties(
+    ): SymbolLayer {
+        val collision = com.sahl.maps.ui.map.MapRouteLayerPolicy.cameraCollisionPolicy(isAlertedActive = false)
+        return SymbolLayer(LYR_CAMERAS, SRC_CAMERAS).withProperties(
             iconImage(Expression.coalesce(Expression.get("icon"), Expression.literal(IMG_CAM_SPEED))),
             iconSize(buildCameraIconSizeExpression(scale)),
-            iconAllowOverlap(CAMERA_ICON_ALLOW_OVERLAP),
-            iconIgnorePlacement(CAMERA_ICON_IGNORE_PLACEMENT),
+            iconAllowOverlap(collision.allowOverlap),
+            iconIgnorePlacement(collision.ignorePlacement),
+            iconPadding(collision.iconPaddingDp),
             iconPitchAlignment(Property.ICON_PITCH_ALIGNMENT_VIEWPORT),
             iconRotationAlignment(Property.ICON_ROTATION_ALIGNMENT_VIEWPORT),
             visibility(if (visible) Property.VISIBLE else Property.NONE)
         )
+    }
 
     /**
      * Dynamically updates the symbol scale of all speed camera icons (`sahl-cam-*` including
@@ -1086,7 +1100,7 @@ object MapRouteRenderer {
         20.0f to 1.39f
     )
     internal const val VEHICLE_CAR_SURFACE_SIZE_MULTIPLIER = 1.12f
-    internal const val VEHICLE_SHADOW_SIZE_MULTIPLIER = 1.04f
+    internal const val VEHICLE_SHADOW_SIZE_MULTIPLIER = 1.14f
     internal const val VEHICLE_TURNTABLE_HD_SCALE = 144f / VehicleTurntableCatalog.SPRITE_SIZE_PX.toFloat()
 
     internal fun vehicleTurntableScaleStops(
@@ -1300,7 +1314,8 @@ object MapRouteRenderer {
                         )
                     ),
                     iconAnchor(Property.ICON_ANCHOR_CENTER),
-                    iconOffset(arrayOf(0f, 0f)),
+                    iconOffset(arrayOf(0f, 2f)),
+                    iconOpacity(0.92f),
                     iconRotate(Expression.coalesce(Expression.get("bearing"), Expression.literal(0.0))),
                     iconRotationAlignment(Property.ICON_ROTATION_ALIGNMENT_MAP),
                     iconPitchAlignment(Property.ICON_PITCH_ALIGNMENT_MAP),
@@ -1462,6 +1477,7 @@ object MapRouteRenderer {
             textAllowOverlap(true),
             iconIgnorePlacement(ALT_PILL_ICON_IGNORE_PLACEMENT),
             textIgnorePlacement(true),
+            symbolAvoidEdges(true),
             iconPitchAlignment(Property.ICON_PITCH_ALIGNMENT_VIEWPORT),
             iconRotationAlignment(Property.ICON_ROTATION_ALIGNMENT_VIEWPORT)
         )
@@ -1528,7 +1544,7 @@ object MapRouteRenderer {
             symbolSpacing(72f),
             iconImage(IMG_ROUTE_CHEVRON),
             iconSize(zoomWidthExpr(1.5f, 13 to 0.28f, 15 to 0.36f, 17 to 0.44f, 19 to 0.52f)),
-            iconOpacity(0.84f),
+            iconOpacity(0.95f),
             iconRotationAlignment(Property.ICON_ROTATION_ALIGNMENT_MAP),
             iconPitchAlignment(Property.ICON_PITCH_ALIGNMENT_MAP),
             iconAllowOverlap(false),
@@ -1837,6 +1853,7 @@ object MapRouteRenderer {
                     NavAvatarRenderer.renderPuckBitmap(currentAvatarStyle, currentAvatarColor)
                 )
             }
+            addImageIfValid(style, IMG_PUCK_SHADOW, puckGroundingShadowBitmap())
             addImageIfValid(style, IMG_HEADING_CONE, renderHeadingConeBitmap())
             addImageIfValid(style, IMG_INC_ACCIDENT, incidentBadgeBitmap(IMG_INC_ACCIDENT, "#EF4444", "!"))
             addImageIfValid(style, IMG_INC_ROADWORK, incidentBadgeBitmap(IMG_INC_ROADWORK, "#F59E0B", "▲"))
@@ -1915,10 +1932,10 @@ object MapRouteRenderer {
             // Active route ambient shadow & emerald glow beneath the alt-route and active-casing stack
             addRouteLayer(
                 LineLayer(LYR_ROUTE_SHADOW, SRC_ROUTE_BASE).withProperties(
-                    lineColor("#030C09"),
-                    lineOpacity(0.58f),
-                    lineWidth(zoomWidthExpr(1.5f, 8 to 12.8f, 13 to 22.0f, 17 to 32.0f)),
-                    lineBlur(5.0f),
+                    lineColor("#02120E"),
+                    lineOpacity(0.68f),
+                    lineWidth(zoomWidthExpr(1.5f, 8 to ACTIVE_ROUTE_SHADOW_WIDTH_Z8, 13 to ACTIVE_ROUTE_SHADOW_WIDTH_Z13, 17 to ACTIVE_ROUTE_SHADOW_WIDTH_Z17)),
+                    lineBlur(5.2f),
                     lineTranslate(arrayOf(0f, 2.5f)),
                     lineCap(Property.LINE_CAP_ROUND),
                     lineJoin(Property.LINE_JOIN_ROUND)
@@ -2144,7 +2161,8 @@ object MapRouteRenderer {
                     ),
                     iconRotate(Expression.coalesce(Expression.get("bearing"), Expression.literal(0.0))),
                     iconAnchor(Property.ICON_ANCHOR_CENTER),
-                    iconOffset(arrayOf(0f, 0f)),
+                    iconOffset(arrayOf(0f, 2f)),
+                    iconOpacity(0.92f),
                     iconRotationAlignment(Property.ICON_ROTATION_ALIGNMENT_MAP),
                     iconPitchAlignment(Property.ICON_PITCH_ALIGNMENT_MAP),
                     iconAllowOverlap(true),
@@ -2990,9 +3008,12 @@ object MapRouteRenderer {
     internal const val ALT_LINE_WIDTH_Z8 = 3.6f
     internal const val ALT_LINE_WIDTH_Z13 = 7.1f
     internal const val ALT_LINE_WIDTH_Z17 = 10.9f
-    internal const val ACTIVE_ROUTE_CASING_WIDTH_Z8 = 9.7f
-    internal const val ACTIVE_ROUTE_CASING_WIDTH_Z13 = 17.0f
-    internal const val ACTIVE_ROUTE_CASING_WIDTH_Z17 = 25.2f
+    internal const val ACTIVE_ROUTE_SHADOW_WIDTH_Z8 = 14.3f
+    internal const val ACTIVE_ROUTE_SHADOW_WIDTH_Z13 = 23.5f
+    internal const val ACTIVE_ROUTE_SHADOW_WIDTH_Z17 = 33.5f
+    internal const val ACTIVE_ROUTE_CASING_WIDTH_Z8 = 10.7f
+    internal const val ACTIVE_ROUTE_CASING_WIDTH_Z13 = 18.0f
+    internal const val ACTIVE_ROUTE_CASING_WIDTH_Z17 = 26.2f
     internal const val ACTIVE_ROUTE_LINE_WIDTH_Z8 = 6.2f
     internal const val ACTIVE_ROUTE_LINE_WIDTH_Z13 = 12.0f
     internal const val ACTIVE_ROUTE_LINE_WIDTH_Z17 = 18.4f
@@ -3133,7 +3154,7 @@ object MapRouteRenderer {
             )
             if (isDark) {
                 style.getLayerAs<LineLayer>(LYR_ROUTE_TRAVERSED)?.setProperties(lineColor("#1A3A32"), lineOpacity(0.10f))
-                style.getLayerAs<LineLayer>(LYR_ROUTE_SHADOW)?.setProperties(lineColor("#030C09"), lineOpacity(0.58f))
+                style.getLayerAs<LineLayer>(LYR_ROUTE_SHADOW)?.setProperties(lineColor("#02120E"), lineOpacity(0.68f))
                 style.getLayerAs<LineLayer>(LYR_ROUTE_GLOW)?.setProperties(lineColor("#10B981"), lineOpacity(0.18f))
                 style.getLayerAs<LineLayer>(LYR_ROUTE_CASING)?.setProperties(lineColor(NIGHT_ROUTE_CASING_COLOR))
                 style.getLayerAs<LineLayer>(LYR_ROUTE_CLEAR)?.setProperties(lineColor(NIGHT_ROUTE_CLEAR_COLOR))
@@ -3144,7 +3165,7 @@ object MapRouteRenderer {
             } else {
                 // High-Contrast Daylight: vivid emerald core + same dark #071A15 casing so traffic bands pop unmistakably
                 style.getLayerAs<LineLayer>(LYR_ROUTE_TRAVERSED)?.setProperties(lineColor("#8A9E98"), lineOpacity(0.35f))
-                style.getLayerAs<LineLayer>(LYR_ROUTE_SHADOW)?.setProperties(lineColor("#053328"), lineOpacity(0.28f))
+                style.getLayerAs<LineLayer>(LYR_ROUTE_SHADOW)?.setProperties(lineColor("#04261E"), lineOpacity(0.38f))
                 style.getLayerAs<LineLayer>(LYR_ROUTE_GLOW)?.setProperties(lineColor(DAY_ROUTE_CLEAR_COLOR), lineOpacity(0f))
                 style.getLayerAs<LineLayer>(LYR_ROUTE_CASING)?.setProperties(lineColor(DAY_ROUTE_CASING_COLOR))
                 style.getLayerAs<LineLayer>(LYR_ROUTE_CLEAR)?.setProperties(lineColor(DAY_ROUTE_CLEAR_COLOR))
@@ -3988,10 +4009,23 @@ object MapRouteRenderer {
                         altTravelSeconds = effectiveAltTravel,
                         activeTravelSeconds = activeTravelSec ?: alt.travelTimeSeconds
                     )
+                    val previewSafeAnchor = if (!isNavigating && alt.points.size >= 2) {
+                        val minDistFromOriginM = maxOf(120.0, alt.lengthMeters * clampRouteCalloutFraction(0.0) * 0.6)
+                        if (GeoMath.distanceMeters(gate.pillAnchor, alt.points.first()) < minDistFromOriginM) {
+                            val otherPts = alternatives.mapIndexedNotNull { oIdx, other ->
+                                if (oIdx == idx) null else other.points
+                            }
+                            pickEtaPillAnchor(alt.points, otherPts) ?: gate.pillAnchor
+                        } else {
+                            gate.pillAnchor
+                        }
+                    } else {
+                        gate.pillAnchor
+                    }
                     entries.add(
                         PillEntry(
                             idx = idx,
-                            pillAnchor = gate.pillAnchor,
+                            pillAnchor = previewSafeAnchor,
                             forkPoint = gate.forkPoint,
                             label = labels[idx],
                             branchSide = gate.branchSide,

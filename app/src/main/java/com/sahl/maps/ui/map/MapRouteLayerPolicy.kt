@@ -166,6 +166,24 @@ internal object MapRouteLayerPolicy {
         return MapRouteRenderer.CameraLayerPlacement(alreadyOptimal = optimal, belowLayerId = puckAnchor)
     }
 
+    data class CameraLayerCollisionPolicy(
+        val allowOverlap: Boolean,
+        val ignorePlacement: Boolean,
+        val iconPaddingDp: Float
+    )
+
+    /**
+     * Collision policy for camera symbol layers:
+     * - Overview/explore camera layer (`isAlertedActive = false`) declutters stacked pins cleanly.
+     * - Alerted/approaching active safety cameras (`isAlertedActive = true`) are never hidden.
+     */
+    fun cameraCollisionPolicy(isAlertedActive: Boolean): CameraLayerCollisionPolicy =
+        if (isAlertedActive) {
+            CameraLayerCollisionPolicy(allowOverlap = true, ignorePlacement = true, iconPaddingDp = 0f)
+        } else {
+            CameraLayerCollisionPolicy(allowOverlap = false, ignorePlacement = false, iconPaddingDp = 4f)
+        }
+
     fun cameraIconZoomStops(
         baseStops: List<Pair<Int, Float>>,
         scale: Float

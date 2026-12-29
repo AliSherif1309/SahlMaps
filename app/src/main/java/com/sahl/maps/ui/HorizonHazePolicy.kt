@@ -20,6 +20,23 @@ object HorizonHazePolicy {
     const val DARK_HIGH_CONTRAST_RGB: Int = 0x263632
     const val DAY_RGB: Int = 0xD6C4A0
 
+    const val STATUS_BAR_SCRIM_DARK_START: Int = 0xD90A1814.toInt()
+    const val STATUS_BAR_SCRIM_DARK_END: Int = 0x000A1814
+    const val STATUS_BAR_SCRIM_DAY_START: Int = 0xC8F7F5EE.toInt()
+    const val STATUS_BAR_SCRIM_DAY_END: Int = 0x00F7F5EE
+
+    /**
+     * Vertical top-to-bottom gradient stops keeping status bar icons crisp over scrolling map labels.
+     */
+    fun statusBarScrimColors(isDark: Boolean): IntArray = if (isDark) {
+        intArrayOf(STATUS_BAR_SCRIM_DARK_START, STATUS_BAR_SCRIM_DARK_END)
+    } else {
+        intArrayOf(STATUS_BAR_SCRIM_DAY_START, STATUS_BAR_SCRIM_DAY_END)
+    }
+
+    fun createStatusBarScrimDrawable(isDark: Boolean): GradientDrawable =
+        GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, statusBarScrimColors(isDark))
+
     /** Android Auto Night haze matches the raised-contrast charcoal-slate car land (`#172220`). */
     const val CAR_NIGHT_RGB: Int = 0x172220
 

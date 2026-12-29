@@ -305,6 +305,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
     }
 
     internal lateinit var rootContainer: ViewGroup
+    private lateinit var statusBarScrim: View
     private lateinit var horizonHazeView: View
     private lateinit var topOverlayContainer: ViewGroup
     private lateinit var bottomOverlayContainer: ViewGroup
@@ -675,6 +676,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
     private fun bindViews() {
         rootContainer = findViewById(R.id.rootContainer)
         mapView = findViewById(R.id.mapView)
+        statusBarScrim = findViewById(R.id.statusBarScrim)
         horizonHazeView = findViewById(R.id.horizonHazeView)
         topOverlayContainer = findViewById(R.id.topOverlayContainer)
         bottomOverlayContainer = findViewById(R.id.bottomOverlayContainer)
@@ -969,6 +971,13 @@ class MainActivity : AppCompatActivity(), LocationListener {
             val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
             navBarBottomInset = bars.bottom
             // Use physical setPadding so left/right display cutouts never swap in Arabic RTL
+            val scrimHeight = bars.top + dp(this, 28f)
+            (statusBarScrim.layoutParams as? ViewGroup.LayoutParams)?.let { lp ->
+                if (lp.height != scrimHeight) {
+                    lp.height = scrimHeight
+                    statusBarScrim.layoutParams = lp
+                }
+            }
             topOverlayContainer.setPadding(bars.left + dp14, bars.top + dp14, bars.right + dp14, 0)
             bottomOverlayContainer.setPadding(
                 bars.left + dp14, 0, bars.right + dp14, maxOf(bars.bottom, ime.bottom) + dp16
@@ -1131,6 +1140,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
         searchBarCard.strokeColor = focusStroke
         findViewById<ImageView?>(R.id.ivSearchIcon)?.imageTintList = ColorStateList.valueOf(accentColor)
 
+        statusBarScrim.background = HorizonHazePolicy.createStatusBarScrimDrawable(isDark)
         horizonHazeView.background = HorizonHazePolicy.createDrawable(
             isDark = isDark,
             isCarSurface = false,
@@ -3820,6 +3830,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
                             isCarSurface = false
                         )
                     }
+                    statusBarScrim.background = HorizonHazePolicy.createStatusBarScrimDrawable(resolvedDark)
                     horizonHazeView.background = HorizonHazePolicy.createDrawable(
                         isDark = resolvedDark,
                         isCarSurface = false,
