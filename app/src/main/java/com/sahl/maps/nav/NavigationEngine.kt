@@ -2545,7 +2545,7 @@ class NavigationEngine(
 
     companion object {
         /**
-         * Safely parses opaque `geo:` URIs without calling `Uri.getQueryParameter()`
+         * Safely parses opaque geo: URIs without calling Uri.getQueryParameter()
          * (which throws UnsupportedOperationException on non-hierarchical URIs).
          */
         internal fun parseGeoUri(uri: Uri?): ParsedGeoTarget? {
@@ -2554,430 +2554,59 @@ class NavigationEngine(
             return parseGeoSsp(ssp)
         }
 
-        internal fun parseGeoSsp(rawSsp: String): ParsedGeoTarget? {
-            val ssp = SearchCoordinateHelper.normalizeDigitsAndSeparators(rawSsp.trim())
-            if (ssp.isEmpty()) return null
-            val coordsPart = ssp.substringBefore("?")
-            val queryPart = if (ssp.contains("?")) ssp.substringAfter("?") else ""
-            val params = queryPart.split("&").mapNotNull { pair ->
-                val idx = pair.indexOf('=')
-                if (idx <= 0) null else {
-                    val k = pair.substring(0, idx).trim().lowercase(Locale.ROOT)
-                    val v = runCatching {
-                        URLDecoder.decode(pair.substring(idx + 1), "UTF-8")
-                    }.getOrDefault(pair.substring(idx + 1))
-                    k to v
-                }
-            }.toMap()
-            val qVal = params["q"]?.let { SearchCoordinateHelper.normalizeDigitsAndSeparators(it).trim() }.orEmpty()
+        internal fun parseGeoSsp(rawSsp: String): ParsedGeoTarget? =
+            NavRoutePolicy.parseGeoSsp(rawSsp)
 
-            val latLon = coordsPart.split(",").mapNotNull { s -> s.trim().toDoubleOrNull() }
-            if (latLon.size >= 2) {
-                val lat = latLon[0]
-                val lon = latLon[1]
-                if (lat.isFinite() && lon.isFinite() && lat in -90.0..90.0 && lon in -180.0..180.0 &&
-                    (lat != 0.0 || lon != 0.0)
-                ) {
-                    val label = qVal.substringAfter("(", "").substringBefore(")").trim().ifBlank { null }
-                    return ParsedGeoTarget.Coordinates(GeoPoint(lat, lon), label)
-                }
-            }
-            if (qVal.isNotBlank()) {
-                val qCoords = qVal.substringBefore("(").split(",").mapNotNull { s -> s.trim().toDoubleOrNull() }
-                if (qCoords.size >= 2 && qCoords[0] in -90.0..90.0 && qCoords[1] in -180.0..180.0 &&
-                    (qCoords[0] != 0.0 || qCoords[1] != 0.0)
-                ) {
-                    val label = qVal.substringAfter("(", "").substringBefore(")").trim().ifBlank { null }
-                    return ParsedGeoTarget.Coordinates(GeoPoint(qCoords[0], qCoords[1]), label)
-                }
-                return ParsedGeoTarget.Query(qVal)
-            }
-            return null
-        }
-
-        internal fun roundVoiceDistance(meters: Int): Int {
-            val d = meters.coerceAtLeast(0)
-            return when {
-                d < 100 -> ((d + 5) / 10) * 10
-                d < 1000 -> ((d + 25) / 50) * 50
-                else -> ((d + 50) / 100) * 100
-            }
-        }
+        internal fun roundVoiceDistance(meters: Int): Int =
+            NavVoicePromptFormatter.roundVoiceDistance(meters)
 
         internal fun routeDivergesFrom(
             candidate: List<GeoPoint>,
             current: List<GeoPoint>,
             traversedIndex: Int,
             minSeparationMeters: Double = 120.0
-        ): Boolean {
-            if (candidate.size < 2 || current.size < 2) return false
-            val rem = current.subList(traversedIndex.coerceIn(0, current.lastIndex - 1), current.size)
-            val samples = 12
-            for (i in 1 until samples) {
-                val idx = ((candidate.size - 1) * i / samples).coerceIn(0, candidate.lastIndex)
-                val dist = GeoMath.distanceToPolylineMeters(candidate[idx], rem)
-                if (dist >= minSeparationMeters) return true
-            }
-            return false
-        }
+        ): Boolean = NavRoutePolicy.routeDivergesFrom(candidate, current, traversedIndex, minSeparationMeters)
 
-        private val RAW_ENUM_INSTRUCTION_REGEX = Regex("""^[A-Z]+_[A-Z0-9_]+$""")
-        private val ROUNDABOUT_ABBREV_REGEX = Regex("""\bR\s*/\s*A\b""", RegexOption.IGNORE_CASE)
-        private val SPACED_SLASH_REGEX = Regex("""\s+/\s+""")
-        private val TIGHT_WORD_SLASH_REGEX = Regex("""(\b\p{L}+)/(\p{L}+\b)""")
-        private val AMPERSAND_REGEX = Regex("""\s*&\s*""")
-        private val QATAR_RING_ROAD_REGEX = Regex("""\b([A-G])\s*-\s*Ring\b""", RegexOption.IGNORE_CASE)
-        private val ST_ABBREV_REGEX = Regex(
-            """\bSt\.?(?=$|\s*[,،;:]|\s+(?:to|toward|towards|for|via|then|and|or|north|south|east|west|onto|into|after|before|near|at|in|on)\b|\s+\d)""",
-            RegexOption.IGNORE_CASE
-        )
-        private val DR_ABBREV_REGEX = Regex(
-            """\bDr\.?(?=$|\s*[,،;:]|\s+(?:to|toward|towards|for|via|then|and|or|north|south|east|west|onto|into|after|before|near|at|in|on)\b|\s+\d)""",
-            RegexOption.IGNORE_CASE
-        )
-        private val RD_ABBREV_REGEX = Regex("""\bRd\.?(?=$|[\s,،;:])""", RegexOption.IGNORE_CASE)
-        private val AVE_ABBREV_REGEX = Regex("""\bAve\.?(?=$|[\s,،;:])""", RegexOption.IGNORE_CASE)
-        private val BLVD_ABBREV_REGEX = Regex("""\bBlvd\.?(?=$|[\s,،;:])""", RegexOption.IGNORE_CASE)
-        private val EXPY_ABBREV_REGEX = Regex("""\bExpy\.?(?=$|[\s,،;:])""", RegexOption.IGNORE_CASE)
-        private val HWY_ABBREV_REGEX = Regex("""\bHwy\.?(?=$|[\s,،;:])""", RegexOption.IGNORE_CASE)
-        private val PKWY_ABBREV_REGEX = Regex("""\bPkwy\.?(?=$|[\s,،;:])""", RegexOption.IGNORE_CASE)
-        private val JCT_ABBREV_REGEX = Regex("""\bJct\.?(?=$|[\s,،;:])""", RegexOption.IGNORE_CASE)
-        private val EN_CARDINAL_EXIT_REGEX = Regex("""\b(take)\s+exit\s+(\d+)\b""", RegexOption.IGNORE_CASE)
-        private val AR_CARDINAL_EXIT_REGEX = Regex("""المخرج\s+(\d+)""")
-        private val ROUNDABOUT_TEXT_HINT_REGEX = Regex("""(?i)\broundabout\b|\bR\s*/\s*A\b|دوار""")
-        private val SECONDARY_CLAUSE_EN_REGEX = Regex("""(?i)(?<![,،.!?])\s+(?=(?:go through|pass by|destination will be)\b)""")
-        private val SECONDARY_CLAUSE_AR_REGEX = Regex("""(?<![,،.!?؟])\s+(?=(?:المرور بـ|ستكون وجهتك))""")
-        private val EN_INT_ABBREV_REGEX = Regex("""\bInt\.?(?=$|[\s,،;:])""", RegexOption.IGNORE_CASE)
-        private val EN_FWY_ABBREV_REGEX = Regex("""\bFwy\.?(?=$|[\s,،;:])""", RegexOption.IGNORE_CASE)
-        private val EN_SQ_ABBREV_REGEX = Regex("""\bSq\.?(?=$|[\s,،;:])""", RegexOption.IGNORE_CASE)
-        private val EN_LN_ABBREV_REGEX = Regex("""\bLn\.?(?=$|[\s,،;:])""", RegexOption.IGNORE_CASE)
-        private val EN_TRAILING_CARDINAL_REGEX = Regex("""\b(Road|Street|Ring|Expressway|Boulevard|Avenue|Highway|Freeway)\s+([NSEW])\.?(?=$|[\s,،;:])""", RegexOption.IGNORE_CASE)
-        private val AR_ST_ABBREV_REGEX = Regex("""(?<!\p{L})ش\.?(?=\s|$)""")
-        private val AR_RD_ABBREV_REGEX = Regex("""(?<!\p{L})ط\.?(?=\s|$)""")
-        private val EN_ARRIVE_VERB_REGEX = Regex("""(?i)\b(?:arrive|destination)\b""")
-        private val AR_ARRIVE_VERB_REGEX = Regex("""(?:وصلت|ستصل|وجهتك)""")
-        private val EN_CONTINUE_START_REGEX = Regex("""(?i)^continue\b""")
-        private val AR_CONTINUE_START_REGEX = Regex("""^واصل السير""")
-        private val EN_SIDE_RIGHT_TEXT_REGEX = Regex("""(?i)\bon\s+(?:the|your)\s+right\b""")
-        private val EN_SIDE_LEFT_TEXT_REGEX = Regex("""(?i)\bon\s+(?:the|your)\s+left\b""")
-        private val AR_SIDE_RIGHT_TEXT_REGEX = Regex("""على\s+(?:اليمين|يمينك)""")
-        private val AR_SIDE_LEFT_TEXT_REGEX = Regex("""على\s+(?:اليسار|يسارك)""")
+        internal fun formatRoundaboutExitOrdinal(exit: Int, isArabic: Boolean): String =
+            NavVoicePromptFormatter.formatRoundaboutExitOrdinal(exit, isArabic)
 
-        private fun normalizeArabicIndicDigits(text: String): String {
-            var changed = false
-            val sb = StringBuilder(text.length)
-            for (ch in text) {
-                when (ch) {
-                    in '\u0660'..'\u0669' -> {
-                        sb.append('0' + (ch - '\u0660'))
-                        changed = true
-                    }
-                    in '\u06F0'..'\u06F9' -> {
-                        sb.append('0' + (ch - '\u06F0'))
-                        changed = true
-                    }
-                    else -> sb.append(ch)
-                }
-            }
-            return if (changed) sb.toString() else text
-        }
-
-        private fun arabicRingOrdinal(letter: String): String = when (letter.uppercase(Locale.ROOT)) {
-            "A" -> "الدائري الأول"
-            "B" -> "الدائري الثاني"
-            "C" -> "الدائري الثالث"
-            "D" -> "الدائري الرابع"
-            "E" -> "الدائري الخامس"
-            "F" -> "الدائري السادس"
-            "G" -> "الدائري السابع"
-            else -> letter
-        }
-
-        /**
-         * Formats roundabout exits as natural ordinals (`2nd exit` / `المخرج الثاني`).
-         */
-        internal fun formatRoundaboutExitOrdinal(exit: Int, isArabic: Boolean): String {
-            val n = exit.coerceAtLeast(1)
-            if (isArabic) {
-                return when (n) {
-                    1 -> "المخرج الأول"
-                    2 -> "المخرج الثاني"
-                    3 -> "المخرج الثالث"
-                    4 -> "المخرج الرابع"
-                    5 -> "المخرج الخامس"
-                    6 -> "المخرج السادس"
-                    7 -> "المخرج السابع"
-                    8 -> "المخرج الثامن"
-                    9 -> "المخرج التاسع"
-                    10 -> "المخرج العاشر"
-                    else -> "المخرج رقم $n"
-                }
-            }
-            val mod100 = n % 100
-            val suffix = if (mod100 in 11..13) {
-                "th"
-            } else {
-                when (n % 10) {
-                    1 -> "st"
-                    2 -> "nd"
-                    3 -> "rd"
-                    else -> "th"
-                }
-            }
-            return "${n}${suffix} exit"
-        }
-
-        /**
-         * Cleans navigation text for bilingual Arabic/English TTS with Qatar/GCC road
-         * abbreviation expansion. Auto-detects roundabouts from text when [isRoundabout]
-         * is not explicitly supplied.
-         */
         internal fun sanitizeForSpeech(text: String, isArabic: Boolean): String =
-            sanitizeForSpeech(
-                text = text,
-                isArabic = isArabic,
-                isRoundabout = ROUNDABOUT_TEXT_HINT_REGEX.containsMatchIn(text)
-            )
+            NavVoicePromptFormatter.sanitizeForSpeech(text, isArabic)
 
-        internal fun sanitizeForSpeech(text: String, isArabic: Boolean, isRoundabout: Boolean): String {
-            val trimmed = text.trim()
-            if (trimmed.isEmpty()) return ""
-            if (RAW_ENUM_INSTRUCTION_REGEX.matches(trimmed)) {
-                return TomTomClient.humanizeManeuver(trimmed, isArabic)
-            }
-            val sep = if (isArabic) "، " else ", "
-            var out = normalizeArabicIndicDigits(trimmed)
-            // Turn newlines, middots, and unpunctuated secondary clauses into natural pauses.
-            out = out.replace(Regex("""\r?\n+"""), sep)
-                .replace("·", sep)
-            out = if (isArabic) {
-                SECONDARY_CLAUSE_AR_REGEX.replace(out, sep)
-            } else {
-                SECONDARY_CLAUSE_EN_REGEX.replace(out, sep)
-            }
-            // Expand R/A before generic slash cleanup.
-            out = ROUNDABOUT_ABBREV_REGEX.replace(out, if (isArabic) "دوار" else "Roundabout")
-            // Clean dual-name "/" separators without touching km/h or كم/س.
-            out = SPACED_SLASH_REGEX.replace(out, sep)
-            out = TIGHT_WORD_SLASH_REGEX.replace(out) { m ->
-                val left = m.groupValues[1]
-                val right = m.groupValues[2]
-                if ((left.equals("km", ignoreCase = true) && right.equals("h", ignoreCase = true)) ||
-                    (left == "كم" && right == "س")
-                ) {
-                    m.value
-                } else {
-                    "$left$sep$right"
-                }
-            }
-            // Expand ampersands to spoken conjunctions.
-            out = AMPERSAND_REGEX.replace(out, if (isArabic) " و " else " and ")
-            // Branch road abbreviation expansion on language so Arabic TTS never reads English words.
-            if (isArabic) {
-                out = QATAR_RING_ROAD_REGEX.replace(out) { m -> arabicRingOrdinal(m.groupValues[1]) }
-                out = AR_ST_ABBREV_REGEX.replace(out, "شارع")
-                out = AR_RD_ABBREV_REGEX.replace(out, "طريق")
-                out = ST_ABBREV_REGEX.replace(out, "شارع")
-                out = RD_ABBREV_REGEX.replace(out, "طريق")
-                out = BLVD_ABBREV_REGEX.replace(out, "بوليفارد")
-                out = EXPY_ABBREV_REGEX.replace(out, "الطريق السريع")
-                out = HWY_ABBREV_REGEX.replace(out, "الطريق السريع")
-                out = EN_FWY_ABBREV_REGEX.replace(out, "الطريق السريع")
-                out = EN_INT_ABBREV_REGEX.replace(out, "تقاطع")
-                out = JCT_ABBREV_REGEX.replace(out, "تقاطع")
-            } else {
-                // Pronounce Doha ring roads cleanly ("D-Ring Rd" -> "D Ring Road").
-                out = QATAR_RING_ROAD_REGEX.replace(out) { m ->
-                    "${m.groupValues[1].uppercase(Locale.ROOT)} Ring"
-                }
-                out = ST_ABBREV_REGEX.replace(out, "Street")
-                out = RD_ABBREV_REGEX.replace(out, "Road")
-                out = AVE_ABBREV_REGEX.replace(out, "Avenue")
-                out = BLVD_ABBREV_REGEX.replace(out, "Boulevard")
-                out = EXPY_ABBREV_REGEX.replace(out, "Expressway")
-                out = HWY_ABBREV_REGEX.replace(out, "Highway")
-                out = EN_FWY_ABBREV_REGEX.replace(out, "Freeway")
-                out = PKWY_ABBREV_REGEX.replace(out, "Parkway")
-                out = DR_ABBREV_REGEX.replace(out, "Drive")
-                out = EN_INT_ABBREV_REGEX.replace(out, "Interchange")
-                out = JCT_ABBREV_REGEX.replace(out, "Junction")
-                out = EN_SQ_ABBREV_REGEX.replace(out, "Square")
-                out = EN_LN_ABBREV_REGEX.replace(out, "Lane")
-                out = EN_TRAILING_CARDINAL_REGEX.replace(out) { m ->
-                    val dir = when (m.groupValues[2].uppercase(Locale.ROOT)) {
-                        "N" -> "North"
-                        "S" -> "South"
-                        "E" -> "East"
-                        "W" -> "West"
-                        else -> m.groupValues[2]
-                    }
-                    "${m.groupValues[1]} $dir"
-                }
-            }
-            // Upgrade cardinal roundabout exits strictly for roundabouts (never highway exits!).
-            if (isRoundabout) {
-                out = if (isArabic) {
-                    AR_CARDINAL_EXIT_REGEX.replace(out) { m ->
-                        val n = m.groupValues[1].toIntOrNull()
-                        if (n != null && n > 0) formatRoundaboutExitOrdinal(n, isArabic = true) else m.value
-                    }
-                } else {
-                    EN_CARDINAL_EXIT_REGEX.replace(out) { m ->
-                        val verb = m.groupValues[1]
-                        val n = m.groupValues[2].toIntOrNull()
-                        if (n != null && n > 0) "$verb the ${formatRoundaboutExitOrdinal(n, isArabic = false)}" else m.value
-                    }
-                }
-            }
-            return out
-                .replace(Regex("""\s+"""), " ")
-                .replace(Regex("""\s*([,،])\s*"""), sep)
-                .replace(Regex("""(?:[,،]\s*){2,}"""), sep)
-                .trim()
-        }
+        internal fun sanitizeForSpeech(text: String, isArabic: Boolean, isRoundabout: Boolean): String =
+            NavVoicePromptFormatter.sanitizeForSpeech(text, isArabic, isRoundabout)
 
-        internal fun formatSpokenKilometers(roundedMeters: Int, isArabic: Boolean): String {
-            val tenths = (roundedMeters.coerceAtLeast(1000) / 100)
-            val whole = tenths / 10
-            val frac = tenths % 10
-            if (isArabic) {
-                return when {
-                    tenths == 10 -> "كيلومتر واحد"
-                    tenths == 20 -> "كيلومترين"
-                    frac == 0 && whole in 3..10 -> "$whole كيلومترات"
-                    frac == 0 -> "$whole كيلومتر"
-                    else -> "$whole.$frac كيلومتر"
-                }
-            }
-            return when {
-                tenths == 10 -> "1 kilometer"
-                frac == 0 -> "$whole kilometers"
-                else -> "$whole.$frac kilometers"
-            }
-        }
+        internal fun formatSpokenKilometers(roundedMeters: Int, isArabic: Boolean): String =
+            NavVoicePromptFormatter.formatSpokenKilometers(roundedMeters, isArabic)
 
-        internal fun formatMinutesSaved(minutes: Int, isArabic: Boolean): String {
-            val m = minutes.coerceAtLeast(1)
-            if (isArabic) {
-                return when {
-                    m == 1 -> "دقيقة واحدة"
-                    m == 2 -> "دقيقتين"
-                    m in 3..10 -> "$m دقائق"
-                    else -> "$m دقيقة"
-                }
-            }
-            return if (m == 1) "1 minute" else "$m minutes"
-        }
+        internal fun formatMinutesSaved(minutes: Int, isArabic: Boolean): String =
+            NavVoicePromptFormatter.formatMinutesSaved(minutes, isArabic)
 
-        internal fun formatFasterRouteSpoken(minutes: Int, isArabic: Boolean): String {
-            val dur = formatMinutesSaved(minutes, isArabic)
-            return if (isArabic) {
-                "يوجد مسار أسرع يوفّر $dur"
-            } else {
-                "Faster route found, saving $dur"
-            }
-        }
+        internal fun formatFasterRouteSpoken(minutes: Int, isArabic: Boolean): String =
+            NavVoicePromptFormatter.formatFasterRouteSpoken(minutes, isArabic)
 
         internal fun formatTurnPrompt(
             tier: Int,
             distanceMeters: Int,
             spokenStep: String,
             isArabic: Boolean
-        ): String {
-            val step = spokenStep.trim()
-            if (step.isEmpty()) return ""
-            if (distanceMeters < IMMEDIATE_VOICE_DISTANCE_M) {
-                return if (isArabic) "الآن، $step" else "Now, $step"
-            }
-            val rounded = roundVoiceDistance(distanceMeters)
-            return when (tier) {
-                TIER_NOW_M -> step
-                TIER_150_M, TIER_500_M, TIER_FAR_M -> {
-                    if (rounded >= 1000) {
-                        val km = formatSpokenKilometers(rounded, isArabic)
-                        if (isArabic) "بعد $km، $step" else "In $km, $step"
-                    } else {
-                        if (isArabic) "بعد $rounded متر، $step" else "In $rounded meters, $step"
-                    }
-                }
-                TIER_INITIAL -> {
-                    if (rounded >= 1000) {
-                        val km = formatSpokenKilometers(rounded, isArabic)
-                        val alreadyContinues = if (isArabic) {
-                            AR_CONTINUE_START_REGEX.containsMatchIn(step)
-                        } else {
-                            EN_CONTINUE_START_REGEX.containsMatchIn(step)
-                        }
-                        if (alreadyContinues) {
-                            step
-                        } else if (isArabic) {
-                            "واصل السير لمسافة $km، ثم $step"
-                        } else {
-                            "Continue for $km, then $step"
-                        }
-                    } else if (rounded >= 150) {
-                        if (isArabic) "بعد $rounded متر، $step" else "In $rounded meters, $step"
-                    } else {
-                        step
-                    }
-                }
-                else -> step
-            }
-        }
+        ): String = NavVoicePromptFormatter.formatTurnPrompt(tier, distanceMeters, spokenStep, isArabic)
 
-        internal fun turnPromptPriority(tier: Int, distanceMeters: Int): VoiceGuidance.Priority = when {
-            tier == TIER_NOW_M -> VoiceGuidance.Priority.CRITICAL
-            distanceMeters <= IMMINENT_TURN_DISTANCE_M || tier == TIER_150_M -> VoiceGuidance.Priority.HIGH
-            else -> VoiceGuidance.Priority.NORMAL
-        }
+        internal fun turnPromptPriority(tier: Int, distanceMeters: Int): VoiceGuidance.Priority =
+            NavVoicePromptFormatter.turnPromptPriority(tier, distanceMeters)
 
-        /**
-         * Formats spoken camera alert text including the verified speed limit when known
-         * (`"Speed camera ahead, 80"` / `"كاميرا سرعة أمامك، السرعة 80"`), or cleanly
-         * without any guessed number when unknown.
-         */
         internal fun formatCameraSpokenAlert(
             context: Context,
             camLabel: String,
             distanceMeters: Int,
             verifiedSpeedLimitKmh: Int?
-        ): String {
-            return if (verifiedSpeedLimitKmh != null) {
-                if (distanceMeters < IMMEDIATE_VOICE_DISTANCE_M) {
-                    context.getString(R.string.camera_ahead_now_with_speed_spoken, camLabel, verifiedSpeedLimitKmh)
-                } else {
-                    context.getString(R.string.camera_ahead_with_speed_spoken, camLabel, verifiedSpeedLimitKmh)
-                }
-            } else {
-                if (distanceMeters < IMMEDIATE_VOICE_DISTANCE_M) {
-                    context.getString(R.string.camera_ahead_now_spoken, camLabel)
-                } else {
-                    val roundedDist = roundVoiceDistance(distanceMeters)
-                    context.resources.getQuantityString(
-                        R.plurals.camera_ahead_spoken,
-                        roundedDist,
-                        camLabel,
-                        roundedDist
-                    )
-                }
-            }
-        }
+        ): String = NavVoicePromptFormatter.formatCameraSpokenAlert(context, camLabel, distanceMeters, verifiedSpeedLimitKmh)
 
         internal fun cameraAlertPriority(
             isNavigating: Boolean,
             distanceToNextStepMeters: Int?
-        ): VoiceGuidance.Priority {
-            if (isNavigating && distanceToNextStepMeters != null && distanceToNextStepMeters <= IMMINENT_TURN_DISTANCE_M) {
-                return VoiceGuidance.Priority.NORMAL
-            }
-            return VoiceGuidance.Priority.HIGH
-        }
+        ): VoiceGuidance.Priority = NavVoicePromptFormatter.cameraAlertPriority(isNavigating, distanceToNextStepMeters)
 
-        /**
-         * Resolves the next voice prompt tier for the active step and marks suppressed tiers
-         * so a step starting just outside `tierMid` (e.g. 650m) does not fire back-to-back
-         * `TIER_INITIAL` and `TIER_500_M` prompts seconds apart.
-         */
         internal fun selectPromptTier(
             distanceMeters: Int,
             effectiveStepDistMeters: Int,
@@ -2986,160 +2615,28 @@ class NavigationEngine(
             isArrivalApproach: Boolean,
             spokenTiers: MutableSet<Int>,
             speedKmh: Int = 0
-        ): Int? {
-            val fastMotorway = isHighway && speedKmh >= 95
-            val tierNow = when {
-                isArrivalApproach -> ARRIVAL_SIDE_CALLOUT_MAX_M
-                fastMotorway -> 115
-                isHighway -> 85
-                else -> 55
-            }
-            val tierNear = when {
-                fastMotorway -> 320
-                isHighway || isRoundabout -> 250
-                else -> 180
-            }
-            val tierMid = if (fastMotorway) 700 else if (isHighway) 600 else 500
-            val tierFar = if (isHighway) 1500 else 900
+        ): Int? = NavVoicePromptFormatter.selectPromptTier(
+            distanceMeters = distanceMeters,
+            effectiveStepDistMeters = effectiveStepDistMeters,
+            isHighway = isHighway,
+            isRoundabout = isRoundabout,
+            isArrivalApproach = isArrivalApproach,
+            spokenTiers = spokenTiers,
+            speedKmh = speedKmh
+        )
 
-            val tier = when {
-                effectiveStepDistMeters <= tierNow -> TIER_NOW_M
-                distanceMeters <= tierNear -> TIER_150_M
-                distanceMeters <= tierMid -> TIER_500_M
-                isHighway && distanceMeters <= tierFar -> TIER_FAR_M
-                spokenTiers.isEmpty() -> TIER_INITIAL
-                else -> return null
-            }
-            if (!spokenTiers.add(tier)) return null
-
-            // Trim redundant back-to-back prompts when TIER_INITIAL is already close to the next tier,
-            // and mark outer tiers covered whenever a closer tier fires first.
-            when (tier) {
-                TIER_INITIAL -> {
-                    if (distanceMeters <= tierMid + INITIAL_SUPPRESS_MID_MARGIN_M) {
-                        spokenTiers.add(TIER_500_M)
-                    }
-                    if (isHighway && distanceMeters <= tierFar + INITIAL_SUPPRESS_FAR_MARGIN_M) {
-                        spokenTiers.add(TIER_FAR_M)
-                    }
-                }
-                TIER_FAR_M -> {
-                    spokenTiers.add(TIER_INITIAL)
-                }
-                TIER_500_M -> {
-                    spokenTiers.add(TIER_INITIAL)
-                    spokenTiers.add(TIER_FAR_M)
-                }
-                TIER_150_M -> {
-                    spokenTiers.add(TIER_INITIAL)
-                    spokenTiers.add(TIER_FAR_M)
-                    spokenTiers.add(TIER_500_M)
-                }
-                TIER_NOW_M -> {
-                    spokenTiers.add(TIER_INITIAL)
-                    spokenTiers.add(TIER_FAR_M)
-                    spokenTiers.add(TIER_500_M)
-                    spokenTiers.add(TIER_150_M)
-                }
-            }
-            return tier
-        }
-
-        internal fun formatSpokenStep(step: NavStep, isArabic: Boolean): String {
-            val isRoundabout = step.maneuver == ManeuverKind.ROUNDABOUT
-            val base = sanitizeForSpeech(step.instruction, isArabic, isRoundabout = isRoundabout)
-            val sep = if (isArabic) "، " else ", "
-            if (isRoundabout) {
-                val exit = step.roundaboutExitNumber
-                if (exit != null && exit > 0) {
-                    val hasExitWord = base.contains("exit", ignoreCase = true) ||
-                        base.contains("مخرج")
-                    if (!hasExitWord) {
-                        val ordinal = formatRoundaboutExitOrdinal(exit, isArabic)
-                        val suffix = if (isArabic) {
-                            "خذ $ordinal"
-                        } else if (base.isNotBlank()) {
-                            "take the $ordinal"
-                        } else {
-                            "Take the $ordinal"
-                        }
-                        return if (base.isNotBlank()) "$base$sep$suffix" else suffix
-                    }
-                }
-            }
-            if (step.maneuver == ManeuverKind.ARRIVE && base.isNotBlank()) {
-                val hasArriveVerb = if (isArabic) {
-                    AR_ARRIVE_VERB_REGEX.containsMatchIn(base)
-                } else {
-                    EN_ARRIVE_VERB_REGEX.containsMatchIn(base)
-                }
-                if (!hasArriveVerb) {
-                    return if (isArabic) "ستصل إلى $base" else "you will arrive at $base"
-                }
-            }
-            if (step.maneuver == ManeuverKind.SLIGHT_RIGHT && base.isBlank()) {
-                return if (isArabic) "الزم اليمين" else "Keep right"
-            }
-            if (step.maneuver == ManeuverKind.SLIGHT_LEFT && base.isBlank()) {
-                return if (isArabic) "الزم اليسار" else "Keep left"
-            }
-            // Weave OSM-enriched or structured highway exit numbers into voice guidance when
-            // the provider instruction omitted the exit number.
-            val exitNum = HighwayExitHelper.normalizeExitToken(step.exitNumber)
-            if (exitNum.isNotEmpty() &&
-                !isRoundabout &&
-                HighwayExitHelper.extractFromInstruction(base, step.maneuver).isEmpty() &&
-                !base.contains(exitNum, ignoreCase = true)
-            ) {
-                val exitPhrase = if (isArabic) "مخرج $exitNum" else "Exit $exitNum"
-                return if (base.isNotBlank()) "$base$sep$exitPhrase" else exitPhrase
-            }
-            return base
-        }
+        internal fun formatSpokenStep(step: NavStep, isArabic: Boolean): String =
+            NavVoicePromptFormatter.formatSpokenStep(step, isArabic)
 
         const val COMPOUND_PROMPT_URBAN_MAX_GAP_M = 220
         const val COMPOUND_PROMPT_HIGHWAY_MAX_GAP_M = 400
 
-        /**
-         * Formats compound back-to-back maneuver voice prompts when [nextStep] follows closely
-         * after [step] (e.g., `"Take exit 14, then turn left"` / `"اسلك مخرج 14، ثم انعطف يسارًا"`)
-         * so drivers have advance warning to pick the right lane before the first turn.
-         */
         internal fun formatCompoundSpokenStep(
             step: NavStep,
             nextStep: NavStep?,
             speedKmh: Int = 0,
             isArabic: Boolean
-        ): String {
-            val primary = formatSpokenStep(step, isArabic)
-            if (primary.isBlank() || nextStep == null) return primary
-            if (nextStep.maneuver == ManeuverKind.DEPART || nextStep.maneuver == ManeuverKind.STRAIGHT) {
-                return primary
-            }
-            // Don't duplicate if provider already included a combined "then ..." clause
-            if (primary.contains(" then ", ignoreCase = true) || primary.contains(" ثم ")) {
-                return primary
-            }
-            val gapMeters = if (step.routeOffsetMeters >= 0 && nextStep.routeOffsetMeters > step.routeOffsetMeters) {
-                nextStep.routeOffsetMeters - step.routeOffsetMeters
-            } else {
-                GeoMath.distanceMeters(step.point, nextStep.point).roundToInt()
-            }
-            val isHighwayOrExit = speedKmh >= 75 ||
-                step.maneuver == ManeuverKind.EXIT_RIGHT ||
-                step.maneuver == ManeuverKind.EXIT_LEFT
-            val maxGap = if (isHighwayOrExit) COMPOUND_PROMPT_HIGHWAY_MAX_GAP_M else COMPOUND_PROMPT_URBAN_MAX_GAP_M
-            if (gapMeters !in 1..maxGap) return primary
-
-            val secondary = formatSpokenStep(nextStep, isArabic).trim()
-            if (secondary.isBlank()) return primary
-            return if (isArabic) {
-                "$primary، ثم $secondary"
-            } else {
-                val lowered = secondary.replaceFirstChar { it.lowercase(Locale.ROOT) }
-                "$primary, then $lowered"
-            }
-        }
+        ): String = NavVoicePromptFormatter.formatCompoundSpokenStep(step, nextStep, speedKmh, isArabic)
 
         internal const val RECENT_HEADING_MAX_AGE_MS = 30_000L
 
@@ -3147,37 +2644,15 @@ class NavigationEngine(
             geom: PrecomputedRouteGeometry,
             step: NavStep,
             hintSegIdx: Int
-        ): Float? {
-            if (geom.points.size < 2) return null
-            val snap = GeoMath.snapToPolyline(step.point, geom.points, hintSegmentIndex = hintSegIdx)
-            val preIdx = (snap.segmentIndex - 1).coerceAtLeast(0)
-            return geom.segmentBearings.getOrNull(preIdx)?.takeIf { it.isFinite() }
-                ?: geom.segmentBearings.getOrNull(snap.segmentIndex)?.takeIf { it.isFinite() }
-        }
+        ): Float? = NavRoutePolicy.incomingBearingBeforeStep(geom, step, hintSegIdx)
 
         internal fun outgoingBearingAfterStep(
             geom: PrecomputedRouteGeometry,
             step: NavStep,
             stepIndex: Int,
             hintSegIdx: Int
-        ): Float? {
-            if (geom.points.size < 2) return null
-            val snap = GeoMath.snapToPolyline(step.point, geom.points, hintSegmentIndex = hintSegIdx)
-            val segCount = geom.points.size - 1
-            val vIdx = snap.segmentIndex.coerceIn(0, segCount - 1)
-            val nearEnd = (geom.cumulativeDistances[vIdx + 1] - snap.distanceAlongRouteMeters) <= 3.0
-            val outIdx = if (nearEnd && vIdx < segCount - 1) vIdx + 1 else (vIdx + 1).coerceAtMost(segCount - 1)
-            return geom.segmentBearings.getOrNull(outIdx)?.takeIf { it.isFinite() }
-        }
+        ): Float? = NavRoutePolicy.outgoingBearingAfterStep(geom, step, hintSegIdx)
 
-        /**
-         * Strict post-maneuver step progression preventing premature advances 22m BEFORE a turn:
-         * - `DEPART` / 0-offset initial `STRAIGHT`: advances after moving > 20m along route.
-         * - Offset-based advance: advances cleanly once `scaledAlong >= routeOffsetMeters + 12m`.
-         * - Proximity advance: ONLY fires once at or past `routeOffsetMeters - 3m` (never 22m early!),
-         *   and for actual turns requires vehicle heading to already align with the outgoing leg
-         *   (`<= 35°` and closer to outgoing than incoming).
-         */
         internal fun shouldAdvanceStep(
             step: NavStep,
             stepIndex: Int,
@@ -3189,64 +2664,18 @@ class NavigationEngine(
             outgoingBearingDeg: Float?,
             allowProximityAdvance: Boolean = true,
             nextStep: NavStep? = null
-        ): Boolean {
-            val passedDepart = stepIndex == 0 &&
-                (step.maneuver == ManeuverKind.DEPART ||
-                    (step.routeOffsetMeters == 0 && step.maneuver == ManeuverKind.STRAIGHT)) &&
-                scaledAlongMeters > 20.0
-            if (passedDepart) return true
-
-            // For roundabouts, retain the ROUNDABOUT step through the arc until exiting past exitOffset + 10m
-            // (bounded by nextStep.routeOffsetMeters) or outgoing heading aligns past the arc.
-            if (step.maneuver == ManeuverKind.ROUNDABOUT && step.routeOffsetMeters > 0) {
-                val estExitOffset = if (nextStep != null && nextStep.routeOffsetMeters > step.routeOffsetMeters) {
-                    minOf(nextStep.routeOffsetMeters.toDouble(), step.routeOffsetMeters + 85.0)
-                } else {
-                    step.routeOffsetMeters + 50.0
-                }
-                if (scaledAlongMeters >= estExitOffset + 10.0) return true
-                if (scaledAlongMeters < step.routeOffsetMeters + 10.0) return false
-                if (hasValidBearing && vehicleBearingDeg.isFinite() &&
-                    outgoingBearingDeg != null && outgoingBearingDeg.isFinite() &&
-                    abs(GeoMath.shortestAngleDelta(vehicleBearingDeg, outgoingBearingDeg)) <= POST_TURN_LOCK_BEARING_TOL_DEG &&
-                    scaledAlongMeters >= estExitOffset - 15.0
-                ) {
-                    return true
-                }
-                return false
-            }
-
-            val passedByOffset = step.routeOffsetMeters > 0 &&
-                scaledAlongMeters >= (step.routeOffsetMeters + STEP_ADVANCE_AFTER_M)
-            if (passedByOffset) return true
-
-            if (!allowProximityAdvance) return false
-            if (step.maneuver == ManeuverKind.ARRIVE) return false
-
-            val reachedManeuverOffset = step.routeOffsetMeters <= 0 || scaledAlongMeters >= (step.routeOffsetMeters - 3.0)
-            if (!reachedManeuverOffset) return false
-
-            val distToStepPt = GeoMath.distanceMeters(snappedPos, step.point)
-            if (distToStepPt > STEP_PROXIMITY_ADVANCE_M) return false
-
-            val isNonTurning = step.maneuver == ManeuverKind.STRAIGHT || step.maneuver == ManeuverKind.DEPART
-            if (isNonTurning) return true
-
-            if (hasValidBearing && vehicleBearingDeg.isFinite() && outgoingBearingDeg != null && outgoingBearingDeg.isFinite()) {
-                val outDelta = abs(GeoMath.shortestAngleDelta(vehicleBearingDeg, outgoingBearingDeg))
-                if (outDelta <= POST_TURN_LOCK_BEARING_TOL_DEG) {
-                    if (incomingBearingDeg != null && incomingBearingDeg.isFinite()) {
-                        val turnAngle = abs(GeoMath.shortestAngleDelta(incomingBearingDeg, outgoingBearingDeg))
-                        if (turnAngle >= 25f) {
-                            val inDelta = abs(GeoMath.shortestAngleDelta(vehicleBearingDeg, incomingBearingDeg))
-                            return outDelta < inDelta
-                        }
-                    }
-                    return true
-                }
-            }
-            return false
-        }
+        ): Boolean = NavRoutePolicy.shouldAdvanceStep(
+            step = step,
+            stepIndex = stepIndex,
+            scaledAlongMeters = scaledAlongMeters,
+            snappedPos = snappedPos,
+            vehicleBearingDeg = vehicleBearingDeg,
+            hasValidBearing = hasValidBearing,
+            incomingBearingDeg = incomingBearingDeg,
+            outgoingBearingDeg = outgoingBearingDeg,
+            allowProximityAdvance = allowProximityAdvance,
+            nextStep = nextStep
+        )
 
         const val ARRIVAL_THRESHOLD_M = 40.0
         const val ARRIVAL_REMAINING_ROUTE_MAX_M = 45.0
@@ -3262,39 +2691,14 @@ class NavigationEngine(
             elapsedSinceArrivalMs: Long,
             timeoutMs: Long = ARRIVED_AUTO_DISMISS_MS
         ): Boolean = mode == NavMode.ARRIVED && elapsedSinceArrivalMs >= timeoutMs
+
         const val STEP_ADVANCE_THRESHOLD_M = 28.0
 
-        internal fun isBlockingArrivalManeuver(maneuver: ManeuverKind): Boolean = when (maneuver) {
-            ManeuverKind.UTURN,
-            ManeuverKind.ROUNDABOUT,
-            ManeuverKind.TURN_LEFT,
-            ManeuverKind.TURN_RIGHT,
-            ManeuverKind.SHARP_LEFT,
-            ManeuverKind.SHARP_RIGHT,
-            ManeuverKind.EXIT_LEFT,
-            ManeuverKind.EXIT_RIGHT -> true
-            ManeuverKind.STRAIGHT,
-            ManeuverKind.SLIGHT_LEFT,
-            ManeuverKind.SLIGHT_RIGHT,
-            ManeuverKind.DEPART,
-            ManeuverKind.ARRIVE,
-            ManeuverKind.WAYPOINT -> false
-        }
+        internal fun isBlockingArrivalManeuver(maneuver: ManeuverKind): Boolean =
+            NavRoutePolicy.isBlockingArrivalManeuver(maneuver)
 
-        internal fun finalLegBearingDeg(routePoints: List<GeoPoint>): Float? {
-            if (routePoints.size < 2) return null
-            val end = routePoints.last()
-            for (i in routePoints.lastIndex - 1 downTo 0) {
-                val p = routePoints[i]
-                if (GeoMath.distanceMeters(p, end) >= 12.0) {
-                    return GeoMath.bearingDegrees(p, end).toFloat()
-                }
-            }
-            val prev = routePoints[routePoints.lastIndex - 1]
-            return if (GeoMath.distanceMeters(prev, end) >= 1.0) {
-                GeoMath.bearingDegrees(prev, end).toFloat()
-            } else null
-        }
+        internal fun finalLegBearingDeg(routePoints: List<GeoPoint>): Float? =
+            NavRoutePolicy.finalLegBearingDeg(routePoints)
 
         internal fun shouldTriggerArrival(
             remainingRouteMeters: Double,
@@ -3304,32 +2708,15 @@ class NavigationEngine(
             hasValidBearing: Boolean,
             speedMps: Float,
             finalLegBearingDeg: Float?
-        ): Boolean {
-            if (!remainingRouteMeters.isFinite() || remainingRouteMeters > ARRIVAL_REMAINING_ROUTE_MAX_M) {
-                return false
-            }
-            if (steps.isNotEmpty()) {
-                val startIdx = currentStepIndex.coerceIn(0, steps.lastIndex)
-                for (i in startIdx..steps.lastIndex) {
-                    if (isBlockingArrivalManeuver(steps[i].maneuver)) {
-                        return false
-                    }
-                }
-            }
-            if (speedMps.isFinite() &&
-                speedMps >= ARRIVAL_OPPOSITE_HEADING_MIN_SPEED_MPS &&
-                hasValidBearing &&
-                vehicleHeadingDeg.isFinite() &&
-                finalLegBearingDeg != null &&
-                finalLegBearingDeg.isFinite()
-            ) {
-                val delta = abs(GeoMath.shortestAngleDelta(vehicleHeadingDeg, finalLegBearingDeg))
-                if (delta > ARRIVAL_OPPOSITE_HEADING_MAX_DEG) {
-                    return false
-                }
-            }
-            return true
-        }
+        ): Boolean = NavRoutePolicy.shouldTriggerArrival(
+            remainingRouteMeters = remainingRouteMeters,
+            steps = steps,
+            currentStepIndex = currentStepIndex,
+            vehicleHeadingDeg = vehicleHeadingDeg,
+            hasValidBearing = hasValidBearing,
+            speedMps = speedMps,
+            finalLegBearingDeg = finalLegBearingDeg
+        )
 
         internal fun evaluateArrivedDriveAway(
             currentPoint: GeoPoint,
@@ -3337,16 +2724,14 @@ class NavigationEngine(
             speedKmh: Int,
             nowMs: Long,
             driveAwaySinceMs: Long
-        ): Pair<Boolean, Long> {
-            if (arrivedDestination == null) return false to 0L
-            val distM = GeoMath.distanceMeters(currentPoint, arrivedDestination)
-            if (distM > ARRIVED_DRIVE_AWAY_DIST_M && speedKmh >= ARRIVED_DRIVE_AWAY_MIN_SPEED_KMH) {
-                val since = if (driveAwaySinceMs > 0L) driveAwaySinceMs else nowMs
-                val elapsed = (nowMs - since).coerceAtLeast(0L)
-                return (elapsed >= ARRIVED_DRIVE_AWAY_HOLD_MS) to since
-            }
-            return false to 0L
-        }
+        ): Pair<Boolean, Long> = NavRoutePolicy.evaluateArrivedDriveAway(
+            currentPoint = currentPoint,
+            arrivedDestination = arrivedDestination,
+            speedKmh = speedKmh,
+            nowMs = nowMs,
+            driveAwaySinceMs = driveAwaySinceMs
+        )
+
         const val STEP_ADVANCE_AFTER_M = 12.0
         const val STEP_PROXIMITY_ADVANCE_M = 22.0
         const val OFF_ROUTE_THRESHOLD_M = 30.0
@@ -3371,8 +2756,6 @@ class NavigationEngine(
         const val TUNNEL_DR_ACTIVATION_GAP_MS = 2_500L
         const val TUNNEL_DR_MAX_DURATION_MS = 90_000L
         const val TUNNEL_DR_TICK_MS = 500L
-        private const val TUNNEL_DR_STEADY_DURATION_MS = 30_000L
-        private const val TUNNEL_DR_DECAY_RATE_PER_SEC = 0.035
         const val ARRIVAL_SIDE_MIN_LATERAL_M = 4.0
         const val ARRIVAL_SIDE_CALLOUT_MAX_M = 80
         const val ROUNDABOUT_GUARD_RADIUS_M = 65.0
@@ -3386,76 +2769,25 @@ class NavigationEngine(
             prevStep: NavStep?,
             distanceToNextStepMeters: Int,
             steps: List<NavStep>
-        ): Boolean {
-            if (activeStep?.maneuver == ManeuverKind.ROUNDABOUT) {
-                val activeIdx = steps.indexOf(activeStep)
-                val nextStep = if (activeIdx >= 0) steps.getOrNull(activeIdx + 1) else null
-                val entryOffset = activeStep.routeOffsetMeters
-                val exitSpan = if (nextStep != null && entryOffset > 0 && nextStep.routeOffsetMeters > entryOffset) {
-                    (nextStep.routeOffsetMeters - entryOffset).coerceAtMost(95)
-                } else 55
-                if (distanceToNextStepMeters in -exitSpan - 25..ROUNDABOUT_GUARD_RADIUS_M.toInt()) return true
-                if (GeoMath.distanceMeters(point, activeStep.point) <= ROUNDABOUT_GUARD_RADIUS_M + 25.0) return true
-            }
-            if (prevStep?.maneuver == ManeuverKind.ROUNDABOUT &&
-                GeoMath.distanceMeters(point, prevStep.point) <= ROUNDABOUT_GUARD_RADIUS_M
-            ) {
-                return true
-            }
-            for (s in steps) {
-                if (s.maneuver == ManeuverKind.ROUNDABOUT &&
-                    GeoMath.distanceMeters(point, s.point) <= 50.0
-                ) {
-                    return true
-                }
-            }
-            return false
-        }
+        ): Boolean = NavRoutePolicy.isInsideRoundaboutZone(point, activeStep, prevStep, distanceToNextStepMeters, steps)
 
         internal fun shouldTriggerImmediateOffRoute(
             distOffRouteMeters: Double,
             hasValidBearing: Boolean,
             bearingDeg: Float,
             segBearingDeg: Float?
-        ): Boolean {
-            if (!hasValidBearing || segBearingDeg == null || !bearingDeg.isFinite() || !segBearingDeg.isFinite()) {
-                return false
-            }
-            if (distOffRouteMeters <= IMMEDIATE_OFF_ROUTE_DIST_M) return false
-            return abs(GeoMath.shortestAngleDelta(bearingDeg, segBearingDeg)) > IMMEDIATE_OFF_ROUTE_HEADING_DEG
-        }
+        ): Boolean = NavRoutePolicy.shouldTriggerImmediateOffRoute(distOffRouteMeters, hasValidBearing, bearingDeg, segBearingDeg)
 
         internal const val SIM_TURN_DECEL_START_M = 60
         internal const val SIM_TURN_CORNER_HOLD_M = 15
         internal const val SIM_TURN_CORNER_SPEED_KMH = 30f
 
-        /**
-         * Smoothly slows simulated driving speed when approaching a non-straight turn within
-         * [SIM_TURN_DECEL_START_M] so 90° residential corners glide realistically instead of
-         * hitting them at full cruise speed.
-         */
         internal fun computeSimulatedSpeedKmh(
             baseCruiseKmh: Int,
             distanceToNextTurnMeters: Int,
             upcomingManeuver: ManeuverKind?
-        ): Float {
-            val cruise = baseCruiseKmh.coerceAtLeast(SIM_TURN_CORNER_SPEED_KMH.toInt()).toFloat()
-            val isTurn = upcomingManeuver != null &&
-                upcomingManeuver != ManeuverKind.STRAIGHT &&
-                upcomingManeuver != ManeuverKind.DEPART &&
-                upcomingManeuver != ManeuverKind.ARRIVE
-            if (!isTurn || distanceToNextTurnMeters !in 0..SIM_TURN_DECEL_START_M) return cruise
-            if (distanceToNextTurnMeters <= SIM_TURN_CORNER_HOLD_M) return SIM_TURN_CORNER_SPEED_KMH
-            val frac = ((distanceToNextTurnMeters - SIM_TURN_CORNER_HOLD_M).toFloat() /
-                (SIM_TURN_DECEL_START_M - SIM_TURN_CORNER_HOLD_M).toFloat()).coerceIn(0f, 1f)
-            val smooth = frac * frac * (3f - 2f * frac)
-            return SIM_TURN_CORNER_SPEED_KMH + (cruise - SIM_TURN_CORNER_SPEED_KMH) * smooth
-        }
+        ): Float = NavRoutePolicy.computeSimulatedSpeedKmh(baseCruiseKmh, distanceToNextTurnMeters, upcomingManeuver)
 
-        /**
-         * Strictly blocks all live routing, traffic, speed-limit, and alternative-route network
-         * calls while route simulation is active.
-         */
         internal fun shouldEmitFasterRouteFallbackNotice(
             liveMode: NavMode,
             liveRouteId: Long,
@@ -3467,16 +2799,6 @@ class NavigationEngine(
             fromSimulation: Boolean = false
         ): Boolean = !isSimulating && !fromSimulation
 
-        /**
-         * Heading-weighted off-route hysteresis for overpasses, parallel service roads, and roundabouts:
-         * - Requires sustained off-route confirmation (>= 3s) before ANY automatic off-route reroute
-         *   so a single GPS glitch or roundabout arc never burns a Google Routes API call.
-         * - Inside a roundabout zone: suppresses heading-divergence reroutes and requires sustained
-         *   off-route (> 55m, >= 3 consecutive fixes, and >= 3s sustained).
-         * - Wrong-way driving requires >= 3 consecutive wrong-way fixes (~3s at 1 Hz GPS).
-         * - Moderate off-route (25-55m) with heading aligned <= 35 deg holds off rerouting until
-         *   sustained >= 4s and >= 3 consecutive fixes.
-         */
         internal fun shouldTriggerOffRouteReroute(
             distOffRouteMeters: Double,
             offRouteLimitMeters: Double = OFF_ROUTE_THRESHOLD_M,
@@ -3487,62 +2809,18 @@ class NavigationEngine(
             offRouteSustainedMs: Long = 0L,
             consecutiveWrongWayFixes: Int = 0,
             inRoundaboutZone: Boolean = false
-        ): Boolean {
-            if (!distOffRouteMeters.isFinite() || distOffRouteMeters < 0.0) return false
-            if (inRoundaboutZone) {
-                val rbLimit = maxOf(offRouteLimitMeters, ROUNDABOUT_OFF_ROUTE_THRESHOLD_M)
-                return distOffRouteMeters > rbLimit &&
-                    consecutiveOffRouteFixes >= ROUNDABOUT_OFF_ROUTE_CONSECUTIVE_FIXES &&
-                    offRouteSustainedMs >= REROUTE_MIN_SUSTAINED_OFF_ROUTE_MS
-            }
-            if (consecutiveWrongWayFixes >= ROUNDABOUT_OFF_ROUTE_CONSECUTIVE_FIXES) return true
+        ): Boolean = NavRoutePolicy.shouldTriggerOffRouteReroute(
+            distOffRouteMeters = distOffRouteMeters,
+            offRouteLimitMeters = offRouteLimitMeters,
+            hasValidBearing = hasValidBearing,
+            bearingDeg = bearingDeg,
+            segBearingDeg = segBearingDeg,
+            consecutiveOffRouteFixes = consecutiveOffRouteFixes,
+            offRouteSustainedMs = offRouteSustainedMs,
+            consecutiveWrongWayFixes = consecutiveWrongWayFixes,
+            inRoundaboutZone = inRoundaboutZone
+        )
 
-            // Sustained off-route debounce (>= 3s): a single GPS or roundabout glitch never burns a route call.
-            if (offRouteSustainedMs < REROUTE_MIN_SUSTAINED_OFF_ROUTE_MS) return false
-
-            val headingDeltaDeg: Float? = if (
-                hasValidBearing && segBearingDeg != null && bearingDeg.isFinite() && segBearingDeg.isFinite()
-            ) {
-                abs(GeoMath.shortestAngleDelta(bearingDeg, segBearingDeg))
-            } else {
-                null
-            }
-
-            // Genuine turn away from the active route (already confirmed >= 3s sustained)
-            if (headingDeltaDeg != null &&
-                ((headingDeltaDeg > GENUINE_TURN_HEADING_DIV_DEG && distOffRouteMeters > GENUINE_TURN_OFF_ROUTE_DIST_M) ||
-                    (headingDeltaDeg > IMMEDIATE_OFF_ROUTE_HEADING_DEG && distOffRouteMeters > IMMEDIATE_OFF_ROUTE_DIST_M))
-            ) {
-                return true
-            }
-
-            // Severe off-route (> 60m) with >= 3s sustained confirmation
-            if (distOffRouteMeters > SEVERE_OFF_ROUTE_DIST_M) {
-                return consecutiveOffRouteFixes >= OFF_ROUTE_CONSECUTIVE_FIXES
-            }
-
-            // Parallel service-road / stacked-highway hysteresis zone (25-55m and heading <= 35 deg)
-            if (distOffRouteMeters in PARALLEL_OFF_ROUTE_MIN_M..PARALLEL_OFF_ROUTE_MAX_M &&
-                headingDeltaDeg != null &&
-                headingDeltaDeg <= PARALLEL_HEADING_ALIGN_DEG
-            ) {
-                if (distOffRouteMeters <= offRouteLimitMeters && consecutiveOffRouteFixes < PARALLEL_CONSECUTIVE_FIXES) {
-                    return false
-                }
-                return offRouteSustainedMs >= PARALLEL_HOLD_DURATION_MS &&
-                    consecutiveOffRouteFixes >= PARALLEL_CONSECUTIVE_FIXES
-            }
-
-            return distOffRouteMeters > offRouteLimitMeters &&
-                consecutiveOffRouteFixes >= OFF_ROUTE_CONSECUTIVE_FIXES
-        }
-
-        /**
-         * Tunnel dead-reckoning along the active route polyline.
-         * Activates ONLY when active navigation is running, last valid speed >= 20 km/h,
-         * and no fresh GPS fix has arrived for > 2.5s (up to 90s max, with gentle speed
-         * decay starting after 30s so projected position doesn't overshoot in traffic).
-         */
         internal fun extrapolateTunnelPosition(
             activeRoute: RoutePlan?,
             geom: PrecomputedRouteGeometry? = null,
@@ -3550,112 +2828,27 @@ class NavigationEngine(
             lastValidSpeedKmh: Float,
             elapsedGapMs: Long,
             fallbackBearingDeg: Float = 0f
-        ): TunnelExtrapolation? {
-            if (activeRoute == null || activeRoute.points.size < 2) return null
-            if (!lastValidSpeedKmh.isFinite() || lastValidSpeedKmh < TUNNEL_DR_MIN_SPEED_KMH) return null
-            if (!baseAlongMeters.isFinite() || baseAlongMeters < 0.0) return null
-            if (elapsedGapMs <= TUNNEL_DR_ACTIVATION_GAP_MS || elapsedGapMs > TUNNEL_DR_MAX_DURATION_MS) return null
+        ): TunnelExtrapolation? = NavRoutePolicy.extrapolateTunnelPosition(
+            activeRoute = activeRoute,
+            geom = geom,
+            baseAlongMeters = baseAlongMeters,
+            lastValidSpeedKmh = lastValidSpeedKmh,
+            elapsedGapMs = elapsedGapMs,
+            fallbackBearingDeg = fallbackBearingDeg
+        )
 
-            val routeGeom = geom ?: GeoMath.precomputeRoute(activeRoute.points)
-            if (routeGeom.points.size < 2 || routeGeom.totalLengthMeters <= 1.0) return null
-
-            val activeDtSec = (elapsedGapMs - TUNNEL_DR_ACTIVATION_GAP_MS) / 1000.0
-            val steadySec = (TUNNEL_DR_STEADY_DURATION_MS / 1000.0)
-            val v0Mps = lastValidSpeedKmh / 3.6
-            val (deltaMeters, decay) = if (activeDtSec <= steadySec) {
-                (v0Mps * activeDtSec) to 1.0
-            } else {
-                val decayDt = activeDtSec - steadySec
-                val d = exp(-TUNNEL_DR_DECAY_RATE_PER_SEC * decayDt)
-                val steadyDist = v0Mps * steadySec
-                val decayDist = (v0Mps / TUNNEL_DR_DECAY_RATE_PER_SEC) * (1.0 - d)
-                (steadyDist + decayDist) to d
-            }
-            val maxSafeAlong = (routeGeom.totalLengthMeters - ARRIVAL_THRESHOLD_M - 5.0)
-                .coerceAtLeast(baseAlongMeters.coerceAtMost(routeGeom.totalLengthMeters))
-            val targetAlong = (baseAlongMeters + deltaMeters).coerceIn(0.0, maxSafeAlong)
-
-            val (point, segIdx) = GeoMath.pointAtDistanceAlongRoute(routeGeom, targetAlong) ?: return null
-            val segBearing = routeGeom.segmentBearings.getOrNull(segIdx)?.takeIf { it.isFinite() }
-                ?: if (fallbackBearingDeg.isFinite()) fallbackBearingDeg else 0f
-            val decayedKmh = (lastValidSpeedKmh * decay).roundToInt().coerceAtLeast(0)
-            val remaining = (routeGeom.totalLengthMeters - targetAlong).coerceAtLeast(0.0)
-            return TunnelExtrapolation(
-                point = point,
-                segmentIndex = segIdx,
-                bearingDeg = ((segBearing % 360f) + 360f) % 360f,
-                distanceAlongRouteMeters = targetAlong,
-                remainingDistanceMeters = remaining,
-                decayedSpeedKmh = decayedKmh,
-                elapsedGapMs = elapsedGapMs
-            )
-        }
-
-        /**
-         * 2D cross-product geometry comparing the final route segment vector against the exact
-         * destination coordinate. Requires >= 4m lateral offset to report LEFT or RIGHT.
-         */
         internal fun computeDestinationSide(
             routePoints: List<GeoPoint>,
             destination: GeoPoint,
             minLateralOffsetMeters: Double = ARRIVAL_SIDE_MIN_LATERAL_M,
             finalStep: NavStep? = null
-        ): DestinationSide {
-            if (finalStep?.arrivalSideHint != null && finalStep.arrivalSideHint != DestinationSide.AHEAD) {
-                return finalStep.arrivalSideHint
-            }
-            val instr = finalStep?.instruction.orEmpty()
-            if (instr.isNotBlank()) {
-                when {
-                    EN_SIDE_RIGHT_TEXT_REGEX.containsMatchIn(instr) || AR_SIDE_RIGHT_TEXT_REGEX.containsMatchIn(instr) ->
-                        return DestinationSide.RIGHT
-                    EN_SIDE_LEFT_TEXT_REGEX.containsMatchIn(instr) || AR_SIDE_LEFT_TEXT_REGEX.containsMatchIn(instr) ->
-                        return DestinationSide.LEFT
-                }
-            }
-            if (routePoints.size < 2) return DestinationSide.AHEAD
-            if (!destination.lat.isFinite() || !destination.lon.isFinite()) return DestinationSide.AHEAD
-            val endPt = routePoints.last()
-            if (!endPt.lat.isFinite() || !endPt.lon.isFinite()) return DestinationSide.AHEAD
+        ): DestinationSide = NavRoutePolicy.computeDestinationSide(
+            routePoints = routePoints,
+            destination = destination,
+            minLateralOffsetMeters = minLateralOffsetMeters,
+            finalStep = finalStep
+        )
 
-            // Walk backward to find a non-degenerate final approach segment (>= 3m)
-            var startPt: GeoPoint? = null
-            for (i in routePoints.lastIndex - 1 downTo 0) {
-                val cand = routePoints[i]
-                if (!cand.lat.isFinite() || !cand.lon.isFinite()) continue
-                if (GeoMath.distanceMeters(cand, endPt) >= 3.0) {
-                    startPt = cand
-                    break
-                }
-            }
-            if (startPt == null) {
-                val first = routePoints.first()
-                if (!first.lat.isFinite() || !first.lon.isFinite() || GeoMath.distanceMeters(first, endPt) < 0.5) {
-                    return DestinationSide.AHEAD
-                }
-                startPt = first
-            }
-
-            val cosLat = cos(Math.toRadians(endPt.lat))
-            if (!cosLat.isFinite() || abs(cosLat) < 1e-6) return DestinationSide.AHEAD
-            val metersPerDegLat = 111_195.0
-            val metersPerDegLon = metersPerDegLat * cosLat
-
-            val vx = (endPt.lon - startPt.lon) * metersPerDegLon
-            val vy = (endPt.lat - startPt.lat) * metersPerDegLat
-            val lenV = hypot(vx, vy)
-            if (lenV < 0.5) return DestinationSide.AHEAD
-
-            val wx = (destination.lon - startPt.lon) * metersPerDegLon
-            val wy = (destination.lat - startPt.lat) * metersPerDegLat
-            // 2D cross product (East=+X, North=+Y): positive = LEFT of travel vector, negative = RIGHT
-            val signedLateralMeters = (vx * wy - vy * wx) / lenV
-            return when {
-                signedLateralMeters >= minLateralOffsetMeters -> DestinationSide.LEFT
-                signedLateralMeters <= -minLateralOffsetMeters -> DestinationSide.RIGHT
-                else -> DestinationSide.AHEAD
-            }
-        }
         const val SPEED_ALERT_TOLERANCE_KMH = 5
         const val SPEED_ALERT_COOLDOWN_MS = 90_000L
         const val MIN_BEARING_SPEED_KMH = 3
@@ -3673,89 +2866,23 @@ class NavigationEngine(
             requestedEngine: MapsPrefs.RoutingEngine,
             tomtomApiKey: String,
             googleApiKey: String
-        ): Boolean = tomtomApiKey.isNotBlank() ||
-            (requestedEngine == MapsPrefs.RoutingEngine.GOOGLE_ROUTES && googleApiKey.isNotBlank())
+        ): Boolean = NavRoutePolicy.hasUsableRoutingKey(requestedEngine, tomtomApiKey, googleApiKey)
 
         const val FASTER_ROUTE_MIN_SAVINGS_SEC = 180
         const val FASTER_ROUTE_MIN_REMAINING_SEC = 480
 
-        /**
-         * Refreshes the active route's live traffic bands and traffic delay from a periodic
-         * mid-trip route poll by projecting the matching (non-diverging) polled plan's traffic
-         * sections onto [activeRoute.points] ahead of [traversedPointIndex].
-         *
-         * Returns [activeRoute] unchanged if no matching corridor plan was returned or traffic
-         * conditions have not changed.
-         */
         internal fun refreshActiveRouteTraffic(
             activeRoute: RoutePlan,
             polledPlans: List<RoutePlan>,
             traversedPointIndex: Int,
             corridorToleranceMeters: Double = 85.0
-        ): RoutePlan {
-            val activePts = activeRoute.points
-            if (activePts.size < 2 || polledPlans.isEmpty()) return activeRoute
-            val safeTraversed = traversedPointIndex.coerceIn(0, activePts.lastIndex)
-            val matching = polledPlans.firstOrNull { cand ->
-                cand.points.size >= 2 && !routeDivergesFrom(cand.points, activePts, safeTraversed)
-            } ?: return activeRoute
+        ): RoutePlan = NavRoutePolicy.refreshActiveRouteTraffic(
+            activeRoute = activeRoute,
+            polledPlans = polledPlans,
+            traversedPointIndex = traversedPointIndex,
+            corridorToleranceMeters = corridorToleranceMeters
+        )
 
-            val remainingActive = activePts.subList(safeTraversed, activePts.size)
-            if (remainingActive.size < 2) return activeRoute
-
-            val projected = ArrayList<TrafficSection>(matching.trafficSections.size)
-            var searchHint = 0
-            for (sec in matching.trafficSections) {
-                if (sec.level == CongestionLevel.CLEAR) continue
-                val sRaw = sec.startPointIndex.coerceIn(0, matching.points.lastIndex)
-                val eRaw = sec.endPointIndex.coerceIn(sRaw, matching.points.lastIndex)
-                if (eRaw <= sRaw) continue
-
-                val startGeo = matching.points[sRaw]
-                val endGeo = matching.points[eRaw]
-                val startSnap = GeoMath.snapToPolyline(startGeo, remainingActive, searchHint)
-                if (startSnap.distanceOffRouteMeters > corridorToleranceMeters) continue
-                val endSnap = GeoMath.snapToPolyline(endGeo, remainingActive, startSnap.segmentIndex)
-                if (endSnap.distanceOffRouteMeters > corridorToleranceMeters) continue
-
-                val localStart = startSnap.segmentIndex.coerceIn(0, remainingActive.lastIndex - 1)
-                val endVertexOffset = if (endSnap.segmentIndex < remainingActive.lastIndex) {
-                    val distToA = GeoMath.distanceMeters(endSnap.snappedPoint, remainingActive[endSnap.segmentIndex])
-                    val distToB = GeoMath.distanceMeters(endSnap.snappedPoint, remainingActive[endSnap.segmentIndex + 1])
-                    if (distToB <= distToA) endSnap.segmentIndex + 1 else endSnap.segmentIndex
-                } else {
-                    remainingActive.lastIndex
-                }
-                val localEnd = max(localStart + 1, endVertexOffset).coerceAtMost(remainingActive.lastIndex)
-                if (localEnd <= localStart) continue
-                searchHint = localStart
-
-                projected.add(
-                    TrafficSection(
-                        startPointIndex = safeTraversed + localStart,
-                        endPointIndex = safeTraversed + localEnd,
-                        level = sec.level,
-                        delaySeconds = sec.delaySeconds
-                    )
-                )
-            }
-            projected.sortBy { it.startPointIndex }
-
-            val delayChanged = matching.trafficDelaySeconds != activeRoute.trafficDelaySeconds
-            val sectionsChanged = projected != activeRoute.trafficSections
-            if (!delayChanged && !sectionsChanged) return activeRoute
-
-            return activeRoute.copy(
-                trafficSections = projected,
-                trafficDelaySeconds = matching.trafficDelaySeconds
-            )
-        }
-
-        /**
-         * Merges newly polled diverging alternative routes behind [activeRoute] while retaining
-         * any still-diverging existing alternatives when a mid-trip poll returns fewer/no fresh
-         * branches (supporting both TomTom Routing and Google Routes seamlessly).
-         */
         internal fun mergeLiveAlternatives(
             activeRoute: RoutePlan,
             divergingCandidates: List<RoutePlan>,
@@ -3763,35 +2890,14 @@ class NavigationEngine(
             existingAlternatives: List<RoutePlan> = emptyList(),
             existingSelectedIndex: Int = 0,
             traversedPointIndex: Int = 0
-        ): Pair<List<RoutePlan>, Int> {
-            val safeMax = maxAlternatives.coerceAtLeast(0)
-            val merged = ArrayList<RoutePlan>(safeMax)
-            for (cand in divergingCandidates) {
-                if (merged.size >= safeMax) break
-                if (cand.points.size >= 2) merged.add(cand)
-            }
-            if (merged.size < safeMax && existingAlternatives.isNotEmpty()) {
-                for (i in existingAlternatives.indices) {
-                    if (merged.size >= safeMax) break
-                    if (i == existingSelectedIndex) continue
-                    val prev = existingAlternatives[i]
-                    if (prev.points.size < 2) continue
-                    if (prev === activeRoute) continue
-                    val stillDiverges = routeDivergesFrom(
-                        candidate = prev.points,
-                        current = activeRoute.points,
-                        traversedIndex = traversedPointIndex,
-                        minSeparationMeters = AlternativeRoutePolicy.FORK_DIVERGENCE_THRESHOLD_M
-                    )
-                    if (!stillDiverges) continue
-                    val duplicateOfFresh = merged.any { fresh ->
-                        !routeDivergesFrom(prev.points, fresh.points, 0, minSeparationMeters = 45.0)
-                    }
-                    if (!duplicateOfFresh) merged.add(prev)
-                }
-            }
-            return (listOf(activeRoute) + merged) to 0
-        }
+        ): Pair<List<RoutePlan>, Int> = NavRoutePolicy.mergeLiveAlternatives(
+            activeRoute = activeRoute,
+            divergingCandidates = divergingCandidates,
+            maxAlternatives = maxAlternatives,
+            existingAlternatives = existingAlternatives,
+            existingSelectedIndex = existingSelectedIndex,
+            traversedPointIndex = traversedPointIndex
+        )
 
         const val MAX_FIX_AGE_SEC = 1.0
         const val DR_MIN_SPEED_MPS = 1.5f
@@ -3802,61 +2908,23 @@ class NavigationEngine(
         const val POST_TURN_LOCK_MAX_DIST_M = 25.0
         const val POST_TURN_LOCK_BEARING_TOL_DEG = 35f
 
-        /**
-         * Computes clamped GPS fix age in seconds (`0.0..1.0s`).
-         * Returns `0.0` if monotonic timestamps are unavailable.
-         */
-        internal fun computeFixAgeSec(fixElapsedNanos: Long, nowElapsedNanos: Long): Double {
-            if (fixElapsedNanos <= 0L || nowElapsedNanos <= 0L) return 0.0
-            val ageSec = (nowElapsedNanos - fixElapsedNanos) / 1_000_000_000.0
-            return ageSec.coerceIn(0.0, MAX_FIX_AGE_SEC)
-        }
+        internal fun computeFixAgeSec(fixElapsedNanos: Long, nowElapsedNanos: Long): Double =
+            NavRoutePolicy.computeFixAgeSec(fixElapsedNanos, nowElapsedNanos)
 
-        /**
-         * Route-snapped forward extrapolation distance (meters) compensating for GPS fix age
-         * and short-horizon dead reckoning:
-         * - Zero when stopped/slow (`speedMps < 1.5f`).
-         * - Capped cleanly at `<= 1.2s` and `<= 30m` past the last fix.
-         * - Tapered smoothly when decelerating/braking (`decel > 1.0 m/s`).
-         * - Clamped so the puck stops at least `15m` before the next turn vertex (zero overshoot).
-         */
         internal fun computeForwardExtrapolationMeters(
             speedMps: Float,
             prevSpeedMps: Float? = null,
             ageSec: Double,
             dtExtraSec: Double = 0.0,
             distToNextTurnMeters: Double? = null
-        ): Double {
-            if (!speedMps.isFinite() || speedMps < DR_MIN_SPEED_MPS) return 0.0
-            val safeAge = if (ageSec.isFinite()) ageSec.coerceAtLeast(0.0) else 0.0
-            val safeExtra = if (dtExtraSec.isFinite()) dtExtraSec.coerceAtLeast(0.0) else 0.0
-            val leadSec = (safeAge + safeExtra).coerceIn(0.0, DR_MAX_LEAD_SEC)
-            if (leadSec <= 0.0) return 0.0
+        ): Double = NavRoutePolicy.computeForwardExtrapolationMeters(
+            speedMps = speedMps,
+            prevSpeedMps = prevSpeedMps,
+            ageSec = ageSec,
+            dtExtraSec = dtExtraSec,
+            distToNextTurnMeters = distToNextTurnMeters
+        )
 
-            var brakingFactor = 1.0
-            if (prevSpeedMps != null && prevSpeedMps.isFinite()) {
-                val deltaV = speedMps - prevSpeedMps
-                if (deltaV < -1.0f) {
-                    val decel = (-deltaV - 1.0f).toDouble()
-                    brakingFactor = (1.0 - decel / 3.0).coerceIn(0.0, 1.0)
-                }
-            }
-            if (brakingFactor <= 0.0) return 0.0
-
-            var meters = (speedMps.toDouble() * leadSec * brakingFactor).coerceIn(0.0, DR_MAX_LEAD_METERS)
-            if (distToNextTurnMeters != null && distToNextTurnMeters.isFinite()) {
-                if (distToNextTurnMeters <= DR_TURN_STOP_MARGIN_M) return 0.0
-                val maxBeforeTurn = (distToNextTurnMeters - DR_TURN_STOP_MARGIN_M).coerceAtLeast(0.0)
-                if (meters > maxBeforeTurn) meters = maxBeforeTurn
-            }
-            return meters
-        }
-
-        /**
-         * Instant post-turn lock-on: when the vehicle is within `<= 25m` of an upcoming turn vertex
-         * and its bearing has rotated within `±35°` of the post-turn leg, immediately commits the
-         * snapped position onto the post-turn segment so it never sticks to the old road.
-         */
         internal fun findPostTurnLockSnap(
             point: GeoPoint,
             geom: PrecomputedRouteGeometry,
@@ -3865,77 +2933,15 @@ class NavigationEngine(
             hasValidBearing: Boolean,
             speedMps: Float,
             hintSegmentIndex: Int? = null
-        ): PolylineSnap? {
-            if (activeStep == null || !hasValidBearing || !currentBearingDeg.isFinite()) return null
-            if (!speedMps.isFinite() || speedMps < DR_MIN_SPEED_MPS) return null
-            if (activeStep.maneuver == ManeuverKind.STRAIGHT ||
-                activeStep.maneuver == ManeuverKind.DEPART ||
-                activeStep.maneuver == ManeuverKind.ARRIVE ||
-                activeStep.maneuver == ManeuverKind.WAYPOINT ||
-                activeStep.maneuver == ManeuverKind.ROUNDABOUT
-            ) return null
-            if (geom.points.size < 2) return null
-
-            val distToVertex = GeoMath.distanceMeters(point, activeStep.point)
-            if (distToVertex > POST_TURN_LOCK_MAX_DIST_M) return null
-
-            val vertexSnap = GeoMath.snapToPolyline(activeStep.point, geom.points, hintSegmentIndex = hintSegmentIndex)
-            val segCount = geom.points.size - 1
-            val vIdx = vertexSnap.segmentIndex.coerceIn(0, segCount - 1)
-            val vSegStart = geom.cumulativeDistances[vIdx]
-            val vSegEnd = geom.cumulativeDistances[vIdx + 1]
-            val nearEndOfVIdx = (vSegEnd - vertexSnap.distanceAlongRouteMeters) <= 2.0
-            val postStartIdx = if (nearEndOfVIdx && vIdx < segCount - 1) vIdx + 1 else vIdx
-            val preIdx = if (postStartIdx > 0) postStartIdx - 1 else -1
-            val preBearing = if (preIdx >= 0) geom.segmentBearings.getOrNull(preIdx)?.takeIf { it.isFinite() } else null
-            // Never trigger on the incoming leg if the route doesn't have a segment past the turn vertex
-            if (postStartIdx == preIdx || (nearEndOfVIdx && vIdx >= segCount - 1)) return null
-
-            // Scan up to 4 segments starting at the post-turn leg
-            val endIdx = (postStartIdx + 4).coerceAtMost(segCount - 1)
-            val cosLat = cos(Math.toRadians(point.lat))
-            for (segIdx in postStartIdx..endIdx) {
-                val segBearing = geom.segmentBearings.getOrNull(segIdx)?.takeIf { it.isFinite() } ?: continue
-                val bearingDelta = abs(GeoMath.shortestAngleDelta(currentBearingDeg, segBearing))
-                if (bearingDelta > POST_TURN_LOCK_BEARING_TOL_DEG) continue
-                // Require the turn to actually be distinct from the incoming leg and closer to the post-turn bearing
-                if (preBearing != null) {
-                    val turnAngle = abs(GeoMath.shortestAngleDelta(preBearing, segBearing))
-                    if (turnAngle >= 25f) {
-                        val preDelta = abs(GeoMath.shortestAngleDelta(currentBearingDeg, preBearing))
-                        if (bearingDelta >= preDelta) continue
-                    } else {
-                        continue
-                    }
-                }
-
-                val a = geom.points[segIdx]
-                val b = geom.points[segIdx + 1]
-                val ax = a.lon * cosLat
-                val ay = a.lat
-                val bx = b.lon * cosLat
-                val by = b.lat
-                val dx = bx - ax
-                val dy = by - ay
-                val lenSq = dx * dx + dy * dy
-                val px = point.lon * cosLat
-                val py = point.lat
-                val t = if (lenSq > 0.0) (((px - ax) * dx + (py - ay) * dy) / lenSq).coerceIn(0.0, 1.0) else 0.0
-                val proj = GeoPoint(a.lat + t * (b.lat - a.lat), a.lon + t * (b.lon - a.lon))
-                val offDist = GeoMath.distanceMeters(point, proj)
-                if (offDist > POST_TURN_LOCK_MAX_DIST_M) continue
-                val segLen = geom.cumulativeDistances[segIdx + 1] - geom.cumulativeDistances[segIdx]
-                val along = geom.cumulativeDistances[segIdx] + segLen * t
-                return PolylineSnap(
-                    snappedPoint = proj,
-                    segmentIndex = segIdx,
-                    distanceOffRouteMeters = offDist,
-                    distanceAlongRouteMeters = along,
-                    totalRouteLengthMeters = geom.totalLengthMeters
-                )
-            }
-            return null
-        }
+        ): PolylineSnap? = NavRoutePolicy.findPostTurnLockSnap(
+            point = point,
+            geom = geom,
+            activeStep = activeStep,
+            currentBearingDeg = currentBearingDeg,
+            hasValidBearing = hasValidBearing,
+            speedMps = speedMps,
+            hintSegmentIndex = hintSegmentIndex
+        )
 
         const val MAX_BACKWARD_PROGRESS_RESET_M = 35.0
 
@@ -3947,14 +2953,15 @@ class NavigationEngine(
             currentAlongMeters: Double,
             snappedAlongMeters: Double,
             maxBackwardResetMeters: Double = MAX_BACKWARD_PROGRESS_RESET_M
-        ): Int {
-            if (!snapAligned || !isOnRoute) return currentIndex
-            if (snappedIndex >= currentIndex) return snappedIndex
-            if (currentAlongMeters >= 0.0 && (currentAlongMeters - snappedAlongMeters) > maxBackwardResetMeters) {
-                return snappedIndex
-            }
-            return currentIndex
-        }
+        ): Int = NavRoutePolicy.advanceTraversedIndexMonotonic(
+            currentIndex = currentIndex,
+            snappedIndex = snappedIndex,
+            snapAligned = snapAligned,
+            isOnRoute = isOnRoute,
+            currentAlongMeters = currentAlongMeters,
+            snappedAlongMeters = snappedAlongMeters,
+            maxBackwardResetMeters = maxBackwardResetMeters
+        )
 
         internal fun resolveEffectiveBearing(
             safeBearing: Float,
@@ -3963,25 +2970,25 @@ class NavigationEngine(
             speedKmh: Int,
             snapAligned: Boolean,
             segBearing: Float?
-        ): Float = when {
-            snapAligned && segBearing != null && segBearing.isFinite() -> ((segBearing % 360f) + 360f) % 360f
-            hasValidBearing -> safeBearing
-            speedKmh < 5 -> currentBearing
-            else -> currentBearing
-        }
+        ): Float = NavRoutePolicy.resolveEffectiveBearing(
+            safeBearing = safeBearing,
+            currentBearing = currentBearing,
+            hasValidBearing = hasValidBearing,
+            speedKmh = speedKmh,
+            snapAligned = snapAligned,
+            segBearing = segBearing
+        )
 
         internal fun pickFasterRouteCandidate(
             currentRemainingSec: Int,
             candidates: List<RoutePlan>,
             minSavingsSec: Int = FASTER_ROUTE_MIN_SAVINGS_SEC
-        ): Pair<RoutePlan, Int>? {
-            val best = candidates
-                .filter { it.points.size >= 2 && it.travelTimeSeconds > 0 }
-                .minByOrNull { it.travelTimeSeconds }
-                ?: return null
-            val savedSec = currentRemainingSec - best.travelTimeSeconds
-            return if (savedSec >= minSavingsSec) best to savedSec else null
-        }
+        ): Pair<RoutePlan, Int>? = NavRoutePolicy.pickFasterRouteCandidate(
+            currentRemainingSec = currentRemainingSec,
+            candidates = candidates,
+            minSavingsSec = minSavingsSec
+        )
+
         const val FREE_DRIVE_SPEED_LIMIT_MIN_INTERVAL_MS = 45_000L
         const val FREE_DRIVE_MOTORWAY_SPEED_REFRESH_MS = 15_000L
         const val FREE_DRIVE_SPEED_LIMIT_MAX_AGE_MS = 60_000L
