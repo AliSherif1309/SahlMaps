@@ -141,4 +141,151 @@ class SearchLinkResolverTest {
         assertEquals(25.3692, rawExact.point.lat, 1e-5)
         assertEquals(51.5513, rawExact.point.lon, 1e-5)
     }
+
+    @Test
+    fun geminiFtidLink_extractsFtidUnsignedCidAndNeedsNetworkResolution() {
+        val geminiUrl = "https://www.google.com/maps/place//data=!4m2!3m1!1s0x3e45cfedb1d3d245:0xc38f57eb2f6197f5?entry=gemini&hl=en-GB"
+        assertTrue(SearchLinkResolver.isSupportedMapUrl(geminiUrl))
+        assertTrue(SearchLinkResolver.looksLikeMapLink(geminiUrl))
+        assertTrue(SearchLinkResolver.needsNetworkResolution(geminiUrl))
+        assertEquals("0x3e45cfedb1d3d245:0xc38f57eb2f6197f5", SearchLinkResolver.extractFtid(geminiUrl))
+        assertEquals("14091578426689427445", SearchLinkResolver.ftidToUnsignedCid("0x3e45cfedb1d3d245:0xc38f57eb2f6197f5"))
+        assertEquals("14091578426689427445", SearchLinkResolver.extractCid(geminiUrl))
+    }
+
+    @Test
+    fun extractFromHtmlSnippet_parsesOgImageCenterPb2d3dAndAppInitState() {
+        val url = "https://www.google.com/maps/place//data=!4m2!3m1!1s0x3e45cfedb1d3d245:0xc38f57eb2f6197f5?entry=gemini&hl=en-GB"
+
+        val ogHtml = """
+            <html><head>
+            <meta content="Google Maps" property="og:title">
+            <meta content="https://maps.google.com/maps/api/staticmap?center=25.2713037%2C51.5244032&amp;zoom=15&amp;size=900x900" property="og:image">
+            </head></html>
+        """.trimIndent()
+        val ogRes = SearchLinkResolver.extractFromHtmlSnippet(ogHtml, url) as LinkResolution.ExactCoordinate
+        assertEquals(25.2713037, ogRes.point.lat, 1e-6)
+        assertEquals(51.5244032, ogRes.point.lon, 1e-6)
+
+        val pbHtml = """
+            <link href="/maps/preview/place?pb=%211m15%211s0x3e45cfedb1d3d245%3A0xc38f57eb2f6197f5%212s%213m12%211m3%211d14431.9%212d51.52440319999999%213d25.2713037">
+        """.trimIndent()
+        val pbRes = SearchLinkResolver.extractFromHtmlSnippet(pbHtml, url) as LinkResolution.ExactCoordinate
+        assertEquals(25.2713037, pbRes.point.lat, 1e-6)
+        assertEquals(51.5244032, pbRes.point.lon, 1e-6)
+
+        val appStateHtml = """
+            <script>window.APP_INITIALIZATION_STATE=[[[14431.914168289994,51.52440319999999,25.2713037],[0,0,0],[1024,768],13.1]];</script>
+        """.trimIndent()
+        val stateRes = SearchLinkResolver.extractFromHtmlSnippet(appStateHtml, url) as LinkResolution.ExactCoordinate
+        assertEquals(25.2713037, stateRes.point.lat, 1e-6)
+        assertEquals(51.5244032, stateRes.point.lon, 1e-6)
+    }
+
+    @Test
+    fun resolve_geminiFtidLink_fallsBackToUnsignedCidWhenFirstFetchEmpty() = runBlocking {
+        val geminiUrl = "https://www.google.com/maps/place//data=!4m2!3m1!1s0x3e45cfedb1d3d245:0xc38f57eb2f6197f5?entry=gemini&hl=en-GB"
+        val fetched = mutableListOf<String>()
+        val resolved = SearchLinkResolver.resolve(
+            rawText = geminiUrl,
+            redirectFollower = { target ->
+                fetched.add(target)
+                if (target.contains("cid=14091578426689427445")) {
+                    SearchLinkResolver.RedirectOutcome(
+                        finalUrl = target,
+                        htmlSnippet = """<meta content="https://maps.google.com/maps/api/staticmap?center=25.2713037%2C51.5244032&amp;zoom=15" property="og:image">"""
+                    )
+                } else {
+                    SearchLinkResolver.RedirectOutcome(
+                        finalUrl = target,
+                        htmlSnippet = """<meta content="" property="og:title">"""
+                    )
+                }
+            }
+        )
+        assertEquals(listOf(geminiUrl, "https://maps.google.com/?cid=14091578426689427445"), fetched)
+        assertTrue(resolved is LinkResolution.ExactCoordinate)
+        val exact = resolved as LinkResolution.ExactCoordinate
+        assertEquals(25.2713037, exact.point.lat, 1e-6)
+        assertEquals(51.5244032, exact.point.lon, 1e-6)
+    }
+
+    @Test
+    fun supportedUrls_coverCidFtidPlaceIdWazeAppleShortAndGcoLinks() {
+        assertTrue(SearchLinkResolver.isSupportedMapUrl("https://maps.google.com/?cid=14091578426689427445"))
+        assertTrue(SearchLinkResolver.isSupportedMapUrl("https://www.google.com/?cid=14091578426689427445"))
+        assertTrue(SearchLinkResolver.isSupportedMapUrl("https://www.google.com/?ftid=0x3e45cfedb1d3d245:0xc38f57eb2f6197f5"))
+        assertTrue(SearchLinkResolver.isSupportedMapUrl("https://maps.google.com/?ftid=0x3e45cfedb1d3d245:0xc38f57eb2f6197f5"))
+        assertTrue(SearchLinkResolver.isSupportedMapUrl("https://maps.app.goo.gl/abc123"))
+        assertTrue(SearchLinkResolver.isSupportedMapUrl("https://share.google/xyz789"))
+        assertTrue(SearchLinkResolver.isSupportedMapUrl("https://g.co/kgs/abc123"))
+        assertFalse(SearchLinkResolver.isSupportedMapUrl("https://g.co/other/abc123"))
+
+        assertEquals(
+            "14091578426689427445",
+            SearchLinkResolver.extractCid("https://maps.google.com/?cid=14091578426689427445")
+        )
+        assertEquals(
+            "0x3e45cfedb1d3d245:0xc38f57eb2f6197f5",
+            SearchLinkResolver.extractFtid("https://maps.google.com/?ftid=0x3e45cfedb1d3d245:0xc38f57eb2f6197f5")
+        )
+
+        val searchPlaceId = SearchLinkResolver.extractFromUrl(
+            "https://www.google.com/maps/search/?api=1&query=Souq+Waqif&query_place_id=ChIJ123"
+        ) as LinkResolution.FallbackQuery
+        assertEquals("Souq Waqif", searchPlaceId.query)
+
+        val dirPlaceId = SearchLinkResolver.extractFromUrl(
+            "https://www.google.com/maps/dir/?api=1&destination=Katara+Doha&destination_place_id=ChIJ456"
+        ) as LinkResolution.FallbackQuery
+        assertEquals("Katara Doha", dirPlaceId.query)
+
+        val appleAddr = SearchLinkResolver.extractFromUrl(
+            "https://maps.apple.com/?address=West+Bay+Doha"
+        ) as LinkResolution.FallbackQuery
+        assertEquals("West Bay Doha", appleAddr.query)
+
+        val appleDaddr = SearchLinkResolver.extractFromUrl(
+            "https://maps.apple.com/?daddr=25.2854,51.5310"
+        ) as LinkResolution.ExactCoordinate
+        assertEquals(25.2854, appleDaddr.point.lat, 1e-6)
+        assertEquals(51.5310, appleDaddr.point.lon, 1e-6)
+
+        val wazeUl = SearchLinkResolver.extractFromUrl("https://waze.com/ul?ll=25.2854,51.5310&navigate=yes") as LinkResolution.ExactCoordinate
+        assertEquals(25.2854, wazeUl.point.lat, 1e-6)
+        val wazeUri = SearchLinkResolver.extractFromUrl("waze://?ll=25.2854,51.5310") as LinkResolution.ExactCoordinate
+        assertEquals(25.2854, wazeUri.point.lat, 1e-6)
+        val wazeLive = SearchLinkResolver.extractFromUrl("https://www.waze.com/live-map/directions?to=ll.25.2854,51.5310") as LinkResolution.ExactCoordinate
+        assertEquals(25.2854, wazeLive.point.lat, 1e-6)
+    }
+
+    @Test
+    fun geoUri_usesPlainQueryLabelWhenNoParentheses() = runBlocking {
+        // SearchLinkResolver path
+        val plain = SearchLinkResolver.resolve("geo:25.2854,51.5310?q=Souq%20Waqif") as LinkResolution.ExactCoordinate
+        assertEquals(25.2854, plain.point.lat, 1e-6)
+        assertEquals(51.5310, plain.point.lon, 1e-6)
+        assertEquals("Souq Waqif", plain.label)
+
+        val paren = SearchLinkResolver.resolve("geo:25.2854,51.5310?q=25.2854,51.5310(Souq%20Waqif)") as LinkResolution.ExactCoordinate
+        assertEquals("Souq Waqif", paren.label)
+
+        val coordsOnly = SearchLinkResolver.resolve("geo:25.2854,51.5310?q=25.2854,51.5310") as LinkResolution.ExactCoordinate
+        assertNull(coordsOnly.label)
+
+        // NavRoutePolicy / NavigationEngine.parseGeoSsp path
+        val navPlain = com.sahl.maps.nav.NavigationEngine.parseGeoSsp("25.2854,51.5310?q=Souq%20Waqif")
+            as com.sahl.maps.nav.NavigationEngine.ParsedGeoTarget.Coordinates
+        assertEquals(25.2854, navPlain.point.lat, 1e-6)
+        assertEquals(51.5310, navPlain.point.lon, 1e-6)
+        assertEquals("Souq Waqif", navPlain.label)
+
+        val navParen = com.sahl.maps.nav.NavigationEngine.parseGeoSsp("25.2854,51.5310?q=25.2854,51.5310(Souq%20Waqif)")
+            as com.sahl.maps.nav.NavigationEngine.ParsedGeoTarget.Coordinates
+        assertEquals("Souq Waqif", navParen.label)
+
+        val navCoordsOnly = com.sahl.maps.nav.NavigationEngine.parseGeoSsp("25.2854,51.5310?q=25.2854,51.5310")
+            as com.sahl.maps.nav.NavigationEngine.ParsedGeoTarget.Coordinates
+        assertNull(navCoordsOnly.label)
+    }
 }
