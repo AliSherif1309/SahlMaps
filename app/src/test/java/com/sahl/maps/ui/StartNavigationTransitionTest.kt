@@ -269,19 +269,30 @@ class StartNavigationTransitionTest {
             isXIncludeAware = false
             isExpandEntityReferences = false
         }
-        val mainDoc = factory.newDocumentBuilder().parse(File("src/main/res/layout/activity_main.xml"))
+        val builder = factory.newDocumentBuilder()
+        val mainFile = File("src/main/res/layout/activity_main.xml")
+        val mainDoc = builder.parse(mainFile)
         assertEquals(
             "androidx.coordinatorlayout.widget.CoordinatorLayout",
             mainDoc.documentElement.tagName
         )
 
         val elementsById = mutableMapOf<String, Element>()
-        val allNodes = mainDoc.getElementsByTagName("*")
-        for (i in 0 until allNodes.length) {
-            val el = allNodes.item(i) as? Element ?: continue
-            val id = el.getAttribute("android:id")
-            if (id.isNotBlank()) elementsById[id.substringAfter("/")] = el
+        fun collectIds(docFile: File) {
+            val doc = if (docFile == mainFile) mainDoc else builder.parse(docFile)
+            val allNodes = doc.getElementsByTagName("*")
+            for (i in 0 until allNodes.length) {
+                val el = allNodes.item(i) as? Element ?: continue
+                if (el.tagName == "include") {
+                    val ref = el.getAttribute("layout").removePrefix("@layout/")
+                    if (ref.isNotBlank()) collectIds(File(docFile.parentFile, "$ref.xml"))
+                    continue
+                }
+                val id = el.getAttribute("android:id")
+                if (id.isNotBlank()) elementsById[id.substringAfter("/")] = el
+            }
         }
+        collectIds(mainFile)
 
         val requiredMainIds = listOf(
             "mapView", "topOverlayContainer", "bottomOverlayContainer",

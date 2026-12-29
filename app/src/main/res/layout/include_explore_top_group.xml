@@ -1,0 +1,303 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout
+    xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/exploreTopGroup"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="vertical">
+
+    <com.google.android.material.card.MaterialCardView
+        android:id="@+id/searchBarCard"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        app:cardBackgroundColor="@color/sahl_glass_dark"
+        app:cardCornerRadius="26dp"
+        app:cardElevation="8dp"
+        app:strokeColor="@color/sahl_hairline_dark"
+        app:strokeWidth="1dp">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingStart="16dp"
+            android:paddingTop="3dp"
+            android:paddingEnd="8dp"
+            android:paddingBottom="3dp">
+
+            <ImageView
+                android:id="@+id/ivSearchIcon"
+                android:layout_width="20dp"
+                android:layout_height="20dp"
+                android:contentDescription="@string/car_search_action"
+                android:src="@drawable/ic_search"
+                app:tint="@color/sahl_warm_gold" />
+
+            <EditText
+                android:id="@+id/searchInput"
+                android:layout_width="0dp"
+                android:layout_height="46dp"
+                android:layout_weight="1"
+                android:background="@android:color/transparent"
+                android:clickable="true"
+                android:focusable="false"
+                android:gravity="center_vertical|start"
+                android:hint="@string/search_hint"
+                android:imeOptions="actionSearch"
+                android:importantForAutofill="no"
+                android:inputType="text"
+                android:maxLines="1"
+                android:paddingStart="12dp"
+                android:paddingEnd="8dp"
+                android:textAlignment="viewStart"
+                android:textColor="@color/sahl_text_dark"
+                android:textColorHint="@color/sahl_muted_dark"
+                android:textDirection="firstStrong"
+                android:textSize="15sp" />
+
+            <ProgressBar
+                android:id="@+id/searchProgress"
+                style="?android:attr/progressBarStyleSmall"
+                android:layout_width="20dp"
+                android:layout_height="20dp"
+                android:layout_marginEnd="6dp"
+                android:indeterminateTint="@color/sahl_warm_gold"
+                android:visibility="gone" />
+
+            <ImageButton
+                android:id="@+id/btnVoiceSearch"
+                android:layout_width="38dp"
+                android:layout_height="38dp"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:contentDescription="@string/voice_search_desc"
+                android:src="@drawable/ic_mic"
+                app:tint="@color/sahl_warm_gold" />
+
+            <ImageButton
+                android:id="@+id/btnClearSearch"
+                android:layout_width="38dp"
+                android:layout_height="38dp"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:contentDescription="@string/clear_search"
+                android:src="@drawable/ic_close"
+                android:visibility="gone"
+                app:tint="@color/sahl_muted_dark" />
+
+            <View
+                android:id="@+id/searchSettingsDivider"
+                android:layout_width="1dp"
+                android:layout_height="22dp"
+                android:layout_marginStart="2dp"
+                android:layout_marginEnd="2dp"
+                android:background="@color/sahl_divider_dark" />
+
+            <ImageButton
+                android:id="@+id/btnSettings"
+                android:layout_width="40dp"
+                android:layout_height="40dp"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:contentDescription="@string/settings_title"
+                android:src="@drawable/ic_settings"
+                app:tint="@color/sahl_muted_dark" />
+        </LinearLayout>
+    </com.google.android.material.card.MaterialCardView>
+
+    <HorizontalScrollView
+        android:id="@+id/quickChipsScroll"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:clipChildren="false"
+        android:clipToPadding="false"
+        android:overScrollMode="ifContentScrolls"
+        android:scrollbars="none">
+
+        <LinearLayout
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:clipChildren="false"
+            android:clipToPadding="false"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingStart="2dp"
+            android:paddingTop="4dp"
+            android:paddingEnd="14dp"
+            android:paddingBottom="4dp">
+
+            <com.google.android.material.chip.Chip
+                android:id="@+id/chipHome"
+                style="@style/Widget.SahlMaps.QuickChip"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="8dp"
+                android:text="@string/chip_home"
+                app:chipIcon="@drawable/ic_home" />
+
+            <com.google.android.material.chip.Chip
+                android:id="@+id/chipWork"
+                style="@style/Widget.SahlMaps.QuickChip"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="8dp"
+                android:text="@string/chip_work"
+                app:chipIcon="@drawable/ic_work" />
+
+            <com.google.android.material.chip.Chip
+                android:id="@+id/chipMyCar"
+                style="@style/Widget.SahlMaps.QuickChip"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="8dp"
+                android:text="@string/chip_my_car"
+                android:visibility="gone"
+                app:chipIcon="@drawable/ic_parking" />
+
+            <com.google.android.material.chip.Chip
+                android:id="@+id/chipMosque"
+                style="@style/Widget.SahlMaps.QuickChip"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="8dp"
+                android:text="@string/chip_mosque"
+                app:chipIcon="@drawable/ic_mosque" />
+
+            <com.google.android.material.chip.Chip
+                android:id="@+id/chipFuel"
+                style="@style/Widget.SahlMaps.QuickChip"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="8dp"
+                android:text="@string/chip_fuel"
+                app:chipIcon="@drawable/ic_fuel" />
+
+            <com.google.android.material.chip.Chip
+                android:id="@+id/chipCoffee"
+                style="@style/Widget.SahlMaps.QuickChip"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="8dp"
+                android:text="@string/stop_coffee"
+                app:chipIcon="@drawable/ic_coffee" />
+
+            <com.google.android.material.chip.Chip
+                android:id="@+id/chipPharmacy"
+                style="@style/Widget.SahlMaps.QuickChip"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="8dp"
+                android:text="@string/stop_pharmacy"
+                app:chipIcon="@drawable/ic_pharmacy" />
+
+            <com.google.android.material.chip.Chip
+                android:id="@+id/chipParking"
+                style="@style/Widget.SahlMaps.QuickChip"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/chip_save_parking"
+                app:chipIcon="@drawable/ic_parking" />
+        </LinearLayout>
+    </HorizontalScrollView>
+
+    <!-- Non-blocking Background Location Banner for Android Auto cold-start GPS -->
+    <com.google.android.material.card.MaterialCardView
+        android:id="@+id/bgLocationBanner"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:visibility="gone"
+        app:cardBackgroundColor="#F00E2A22"
+        app:cardCornerRadius="16dp"
+        app:cardElevation="6dp"
+        app:strokeColor="#80E5BC54"
+        app:strokeWidth="1dp">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingStart="12dp"
+            android:paddingTop="10dp"
+            android:paddingEnd="8dp"
+            android:paddingBottom="10dp">
+
+            <ImageView
+                android:layout_width="20dp"
+                android:layout_height="20dp"
+                android:layout_marginEnd="10dp"
+                android:contentDescription="@string/bg_loc_banner_title"
+                android:src="@drawable/ic_warning"
+                app:tint="@color/sahl_warm_gold" />
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:orientation="vertical">
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="@string/bg_loc_banner_title"
+                    android:textAlignment="viewStart"
+                    android:textColor="@color/sahl_warm_gold"
+                    android:textSize="12.5sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="2dp"
+                    android:text="@string/bg_loc_banner_body"
+                    android:textAlignment="viewStart"
+                    android:textColor="@color/sahl_text_dark"
+                    android:textSize="11.5sp" />
+            </LinearLayout>
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnBgLocationSettings"
+                style="@style/Widget.Material3.Button.TextButton"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:minWidth="0dp"
+                android:paddingStart="10dp"
+                android:paddingEnd="10dp"
+                android:text="@string/bg_loc_banner_btn"
+                android:textColor="@color/sahl_warm_gold"
+                android:textSize="12sp"
+                android:textStyle="bold" />
+
+            <ImageButton
+                android:id="@+id/btnDismissBgLocation"
+                android:layout_width="32dp"
+                android:layout_height="32dp"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:contentDescription="@string/bg_loc_dismiss"
+                android:src="@drawable/ic_close"
+                app:tint="@color/sahl_muted_dark" />
+        </LinearLayout>
+    </com.google.android.material.card.MaterialCardView>
+
+    <!-- Search Results Card -->
+    <com.google.android.material.card.MaterialCardView
+        android:id="@+id/searchResultsCard"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:visibility="gone"
+        app:cardBackgroundColor="@color/sahl_glass_dark"
+        app:cardCornerRadius="20dp"
+        app:cardElevation="10dp"
+        app:strokeColor="@color/sahl_hairline_dark"
+        app:strokeWidth="1dp">
+
+        <LinearLayout
+            android:id="@+id/searchResultsList"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:padding="6dp" />
+    </com.google.android.material.card.MaterialCardView>
+</LinearLayout>

@@ -61,14 +61,23 @@ class CarSpeedHudPositionTest {
             isXIncludeAware = false
             isExpandEntityReferences = false
         }
-        val doc = factory.newDocumentBuilder().parse(File("src/main/res/layout/activity_main.xml"))
-        val nodes = doc.getElementsByTagName("*")
+        val builder = factory.newDocumentBuilder()
         val byId = mutableMapOf<String, Element>()
-        for (i in 0 until nodes.length) {
-            val el = nodes.item(i) as? Element ?: continue
-            val id = el.getAttribute("android:id")
-            if (id.isNotBlank()) byId[id.substringAfter("/")] = el
+        fun indexLayout(file: File) {
+            val doc = builder.parse(file)
+            val nodes = doc.getElementsByTagName("*")
+            for (i in 0 until nodes.length) {
+                val el = nodes.item(i) as? Element ?: continue
+                if (el.tagName == "include") {
+                    val ref = el.getAttribute("layout").removePrefix("@layout/")
+                    if (ref.isNotBlank()) indexLayout(File(file.parentFile, "$ref.xml"))
+                    continue
+                }
+                val id = el.getAttribute("android:id")
+                if (id.isNotBlank()) byId[id.substringAfter("/")] = el
+            }
         }
+        indexLayout(File("src/main/res/layout/activity_main.xml"))
 
         val bottomStartHud = byId.getValue("bottomStartHudGroup")
         assertEquals("start|bottom", bottomStartHud.getAttribute("android:layout_gravity"))

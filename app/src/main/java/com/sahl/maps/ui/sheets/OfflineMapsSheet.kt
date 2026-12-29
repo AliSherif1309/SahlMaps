@@ -223,7 +223,12 @@ internal fun MainActivity.showOfflineMapsSheet() {
                 val totalMb = OfflineRegionManager.bytesToMb(
                     OfflineRegionManager.totalSizeBytes(regions.map { it.sizeBytes })
                 )
-                storageSummaryView.text = getString(R.string.offline_total_storage_fmt, totalMb, regions.size)
+                storageSummaryView.text = resources.getQuantityString(
+                    R.plurals.offline_total_storage_fmt,
+                    regions.size,
+                    totalMb,
+                    regions.size
+                )
                 storageSummaryView.visibility = View.VISIBLE
                 regions.forEachIndexed { idx, info ->
                     val row = LinearLayout(this).apply {
@@ -325,10 +330,12 @@ internal fun MainActivity.showOfflineMapsSheet() {
         val tileCount = OfflineRegionManager.estimateTileCount(targetBounds)
         if (tileCount > OfflineRegionManager.MAX_TILES_PER_REGION) {
             statusView.visibility = View.VISIBLE
-            statusView.text = getString(R.string.offline_area_too_large_fmt, tileCount)
+            val qty = tileCount.coerceIn(0L, Int.MAX_VALUE.toLong()).toInt()
+            val msg = resources.getQuantityString(R.plurals.offline_area_too_large_fmt, qty, tileCount)
+            statusView.text = msg
             Toast.makeText(
                 this,
-                getString(R.string.offline_area_too_large_fmt, tileCount),
+                msg,
                 Toast.LENGTH_LONG
             ).show()
             return@setOnClickListener
@@ -358,10 +365,12 @@ internal fun MainActivity.showOfflineMapsSheet() {
         val tileCount = OfflineRegionManager.estimateTileCount(homeBounds)
         if (tileCount > OfflineRegionManager.MAX_TILES_PER_REGION) {
             statusView.visibility = View.VISIBLE
-            statusView.text = getString(R.string.offline_area_too_large_fmt, tileCount)
+            val qty = tileCount.coerceIn(0L, Int.MAX_VALUE.toLong()).toInt()
+            val msg = resources.getQuantityString(R.plurals.offline_area_too_large_fmt, qty, tileCount)
+            statusView.text = msg
             Toast.makeText(
                 this,
-                getString(R.string.offline_area_too_large_fmt, tileCount),
+                msg,
                 Toast.LENGTH_LONG
             ).show()
             return@setOnClickListener
@@ -405,10 +414,12 @@ internal fun MainActivity.showOfflineMapsSheet() {
         val tileCount = OfflineRegionManager.estimateTileCount(bounds)
         if (tileCount > OfflineRegionManager.MAX_TILES_PER_REGION) {
             statusView.visibility = View.VISIBLE
-            statusView.text = getString(R.string.offline_area_too_large_fmt, tileCount)
+            val qty = tileCount.coerceIn(0L, Int.MAX_VALUE.toLong()).toInt()
+            val msg = resources.getQuantityString(R.plurals.offline_area_too_large_fmt, qty, tileCount)
+            statusView.text = msg
             Toast.makeText(
                 this,
-                getString(R.string.offline_area_too_large_fmt, tileCount),
+                msg,
                 Toast.LENGTH_LONG
             ).show()
             return@setOnClickListener

@@ -92,7 +92,7 @@ class CarFavoriteCategoriesScreen(
             val countText = if (cat.count == 1) {
                 carContext.getString(R.string.car_list_count_one)
             } else {
-                carContext.getString(R.string.car_list_count_many_fmt, cat.count)
+                carContext.resources.getQuantityString(R.plurals.car_list_count_many_fmt, cat.count, cat.count)
             }
             val row = CarPlaceRowFormatter.buildListRowSafe(
                 context = carContext,

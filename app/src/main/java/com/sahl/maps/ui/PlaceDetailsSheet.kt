@@ -574,7 +574,8 @@ class PlaceDetailsSheet(
             val count = details.userRatingCount
             if (count != null && count > 0) {
                 val fmtCount = NumberFormat.getIntegerInstance(Locale.getDefault()).format(count)
-                ratingCountView.text = context.getString(R.string.place_details_reviews_fmt, count)
+                ratingCountView.text = context.resources
+                    .getQuantityString(R.plurals.place_details_reviews_fmt, count, count)
                     .replace(count.toString(), fmtCount)
                 ratingCountView.visibility = View.VISIBLE
             } else {
