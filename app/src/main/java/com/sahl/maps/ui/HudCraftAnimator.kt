@@ -17,6 +17,17 @@ import kotlin.math.cos
 import kotlin.math.roundToInt
 
 /**
+ * Skips redundant [TextView.setText] writes when text is already equal so 1 Hz GPS ticks
+ * never trigger unnecessary measure/layout passes on unchanged HUD labels.
+ */
+internal fun TextView.setTextIfChanged(next: CharSequence?) {
+    val target = next ?: ""
+    if (!android.text.TextUtils.equals(text, target)) {
+        text = target
+    }
+}
+
+/**
  * GPU-friendly micro-animations, tabular numeral configuration, and overspeed/camera pulse
  * helpers for Phone and Car HUD surfaces (Craft Pack #4 + #7).
  */
@@ -161,6 +172,7 @@ object HudCraftAnimator {
             .translationY(0f)
             .setDuration(MANEUVER_STEP_ANIM_DURATION_MS)
             .setInterpolator(DecelerateInterpolator())
+            .withLayer()
             .start()
     }
 
@@ -182,6 +194,7 @@ object HudCraftAnimator {
                     .translationY(0f)
                     .setDuration(ALERT_BANNER_ENTER_DURATION_MS)
                     .setInterpolator(DecelerateInterpolator())
+                    .withLayer()
                     .withEndAction(null)
                     .start()
             }
@@ -206,6 +219,7 @@ object HudCraftAnimator {
                 .translationY(-slideOffsetPx)
                 .setDuration(ALERT_BANNER_EXIT_DURATION_MS)
                 .setInterpolator(DecelerateInterpolator())
+                .withLayer()
                 .withEndAction {
                     hidingBanners.remove(view)
                     view.visibility = View.GONE

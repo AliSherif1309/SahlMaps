@@ -23,6 +23,8 @@ object NavFrameThrottlePolicy {
     const val TURN_BOOST_DISTANCE_TO_STEP_M = 150
     const val TURN_BOOST_HOLDOVER_MS = 350L
     const val STATIONARY_SPEED_MPS = 1.5f
+    const val STATIONARY_ENTER_SPEED_MPS = 0.9f // ~3.2 km/h: enter stationary sleep
+    const val STATIONARY_EXIT_SPEED_MPS = STATIONARY_SPEED_MPS // 1.5 m/s (~5.4 km/h): wake from sleep
     const val STATIONARY_SPEED_KMH = 5.4f
     const val STATIONARY_MOVE_THRESHOLD_M = 1.5
     const val STATIONARY_HEADING_THRESHOLD_DEG = 2f
@@ -43,6 +45,12 @@ object NavFrameThrottlePolicy {
         val isNearManeuver = distanceToNextStepMeters in 1..TURN_BOOST_DISTANCE_TO_STEP_M
         if (!isSwooping && !isTurning && !isNearManeuver) return safeBase
         return minOf(safeBase, CAR_ACTIVE_MOTION_INTERVAL_MS)
+    }
+
+    fun isStationaryWithHysteresis(speedMps: Float, wasStationary: Boolean): Boolean {
+        if (!speedMps.isFinite()) return true
+        return if (wasStationary) speedMps < STATIONARY_EXIT_SPEED_MPS
+        else speedMps < STATIONARY_ENTER_SPEED_MPS
     }
 
     fun shouldIdleStopped(speedMps: Float, isSwooping: Boolean, interpFrac: Float): Boolean {

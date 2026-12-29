@@ -2941,14 +2941,16 @@ class MainActivity : AppCompatActivity(), LocationListener {
 
         if (isPreview || isNav) {
             val route = st.route
-            tvDestinationTitle.text = route?.destination?.name.orEmpty()
-            tvEtaMain.text = Formatters.formatDuration(this, st.remainingTimeSeconds)
-            tvTrafficBadge.text = Formatters.formatTrafficBadge(this, st.trafficDelaySeconds)
+            tvDestinationTitle.setTextIfChanged(route?.destination?.name.orEmpty())
+            tvEtaMain.setTextIfChanged(Formatters.formatDuration(this, st.remainingTimeSeconds))
+            tvTrafficBadge.setTextIfChanged(Formatters.formatTrafficBadge(this, st.trafficDelaySeconds))
             applyEtaTrafficColors(st, pal)
-            tvEtaSub.text = getString(
-                R.string.eta_sub_fmt,
-                Formatters.formatDistance(this, st.remainingDistanceMeters),
-                Formatters.formatArrivalClock(this, st.remainingTimeSeconds)
+            tvEtaSub.setTextIfChanged(
+                getString(
+                    R.string.eta_sub_fmt,
+                    Formatters.formatDistance(this, st.remainingDistanceMeters),
+                    Formatters.formatArrivalClock(this, st.remainingTimeSeconds)
+                )
             )
 
             btnStartOrEnd.text = getString(if (isPreview) R.string.start_navigation else R.string.end_navigation)
@@ -3062,7 +3064,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
         }
 
         if (showSpeedHud) {
-            tvSpeed.text = st.speedKmh.toString()
+            tvSpeed.setTextIfChanged(st.speedKmh.toString())
         }
         phoneSpeedCardController?.update(
             alertLevel = speedAlert,
@@ -3092,16 +3094,18 @@ class MainActivity : AppCompatActivity(), LocationListener {
                 st.currentStep
             }
             ivManeuverIcon.setImageResource(Formatters.maneuverIconRes(displayStep?.maneuver))
-            tvTurnDistance.text = when {
-                clampedOffset > 0 -> getString(
-                    R.string.preview_step_fmt,
-                    st.currentStepIndex + clampedOffset + 1,
-                    steps.size
-                )
-                st.mode == NavMode.ARRIVED -> getString(R.string.arrived)
-                st.isRerouting -> "..."
-                else -> Formatters.formatDistance(this, st.distanceToNextStepMeters)
-            }
+            tvTurnDistance.setTextIfChanged(
+                when {
+                    clampedOffset > 0 -> getString(
+                        R.string.preview_step_fmt,
+                        st.currentStepIndex + clampedOffset + 1,
+                        steps.size
+                    )
+                    st.mode == NavMode.ARRIVED -> getString(R.string.arrived)
+                    st.isRerouting -> "..."
+                    else -> Formatters.formatDistance(this, st.distanceToNextStepMeters)
+                }
+            )
             val isAr = resources.configuration.locales.get(0)?.language?.equals("ar", ignoreCase = true) == true
             val roundaboutExitNum = if (!st.isRerouting && st.mode != NavMode.ARRIVED && displayStep?.maneuver == ManeuverKind.ROUNDABOUT) {
                 displayStep.roundaboutExitNumber?.takeIf { it > 0 }
@@ -3125,22 +3129,24 @@ class MainActivity : AppCompatActivity(), LocationListener {
                 signpostTextForRow.isNotBlank() &&
                 !signpostTextForRow.equals(roadShieldText, ignoreCase = true)
             val hasExitOrRoadShield = !exitBadgeText.isNullOrBlank() || !roadShieldText.isNullOrBlank()
-            tvTurnInstruction.text = when {
-                st.isRerouting -> getString(R.string.rerouting)
-                st.mode == NavMode.ARRIVED -> st.route?.destination?.name.orEmpty()
-                roundaboutBadgeText != null -> {
-                    val formatted = Formatters.formatStepInstruction(this, displayStep)
-                    val prefix = "$roundaboutBadgeText · "
-                    if (formatted.startsWith(prefix, ignoreCase = true)) {
-                        formatted.removePrefix(prefix).trim().ifBlank { displayStep?.street.orEmpty().ifBlank { formatted } }
-                    } else if (formatted.equals(roundaboutBadgeText, ignoreCase = true)) {
-                        displayStep?.street.orEmpty().ifBlank { formatted }
-                    } else {
-                        formatted
+            tvTurnInstruction.setTextIfChanged(
+                when {
+                    st.isRerouting -> getString(R.string.rerouting)
+                    st.mode == NavMode.ARRIVED -> st.route?.destination?.name.orEmpty()
+                    roundaboutBadgeText != null -> {
+                        val formatted = Formatters.formatStepInstruction(this, displayStep)
+                        val prefix = "$roundaboutBadgeText · "
+                        if (formatted.startsWith(prefix, ignoreCase = true)) {
+                            formatted.removePrefix(prefix).trim().ifBlank { displayStep?.street.orEmpty().ifBlank { formatted } }
+                        } else if (formatted.equals(roundaboutBadgeText, ignoreCase = true)) {
+                            displayStep?.street.orEmpty().ifBlank { formatted }
+                        } else {
+                            formatted
+                        }
                     }
+                    else -> Formatters.formatStepInstruction(this, displayStep)
                 }
-                else -> Formatters.formatStepInstruction(this, displayStep)
-            }
+            )
             val nextExitRowVis = if (hasExitOrRoadShield) View.VISIBLE else View.GONE
             val curStepForAnim = st.currentStep
             val nextForAnim = st.nextStep
@@ -3180,10 +3186,10 @@ class MainActivity : AppCompatActivity(), LocationListener {
             if (!exitBadgeText.isNullOrBlank()) {
                 tvHighwayExitBadge.setBackgroundResource(R.drawable.bg_highway_exit_badge)
                 tvHighwayExitBadge.setTextColor(0xFF091E18.toInt())
-                tvHighwayExitBadge.text = exitBadgeText
+                tvHighwayExitBadge.setTextIfChanged(exitBadgeText)
                 tvHighwayExitBadge.visibility = View.VISIBLE
                 if (signpostTextForRow.isNotBlank()) {
-                    tvHighwayExitSignpost.text = signpostTextForRow
+                    tvHighwayExitSignpost.setTextIfChanged(signpostTextForRow)
                     tvHighwayExitSignpost.visibility = View.VISIBLE
                 } else {
                     tvHighwayExitSignpost.visibility = View.GONE
@@ -3198,10 +3204,10 @@ class MainActivity : AppCompatActivity(), LocationListener {
                     strokeDp = 1f
                 )
                 tvHighwayExitBadge.setTextColor(0xFFFFFFFF.toInt())
-                tvHighwayExitBadge.text = roadShieldText
+                tvHighwayExitBadge.setTextIfChanged(roadShieldText)
                 tvHighwayExitBadge.visibility = View.VISIBLE
                 if (showSignpostWithoutExit) {
-                    tvHighwayExitSignpost.text = signpostTextForRow
+                    tvHighwayExitSignpost.setTextIfChanged(signpostTextForRow)
                     tvHighwayExitSignpost.visibility = View.VISIBLE
                 } else {
                     tvHighwayExitSignpost.visibility = View.GONE
@@ -3281,11 +3287,13 @@ class MainActivity : AppCompatActivity(), LocationListener {
                 findViewById<View?>(R.id.divThenRow)?.visibility = View.VISIBLE
                 ivThenManeuverIcon.setImageResource(Formatters.maneuverIconRes(next.maneuver))
                 val nextText = Formatters.formatStepInstruction(this, next)
-                tvThenInstruction.text = if (showGap) {
-                    "${getString(R.string.then_prefix)} (${Formatters.formatDistance(this, gapMeters)}): $nextText"
-                } else {
-                    "${getString(R.string.then_prefix)}: $nextText"
-                }
+                tvThenInstruction.setTextIfChanged(
+                    if (showGap) {
+                        "${getString(R.string.then_prefix)} (${Formatters.formatDistance(this, gapMeters)}): $nextText"
+                    } else {
+                        "${getString(R.string.then_prefix)}: $nextText"
+                    }
+                )
             } else {
                 thenRow.visibility = View.GONE
                 findViewById<View?>(R.id.divThenRow)?.visibility = View.GONE
@@ -3314,7 +3322,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
 
             if (prayerText != null) {
                 prayerEtaPillCard.visibility = View.VISIBLE
-                tvPrayerEtaPill.text = prayerText
+                tvPrayerEtaPill.setTextIfChanged(prayerText)
             } else {
                 prayerEtaPillCard.visibility = View.GONE
             }
