@@ -56,7 +56,12 @@ internal fun SettingsActivity.refreshDeviceSetupCard() {
     lastSetupSnapshot = snap
 
     tvSetupSummary?.let { summary ->
-        val summaryText = getString(R.string.settings_setup_summary_ready_fmt, snap.readyCount, snap.totalCount)
+        val summaryText = resources.getQuantityString(
+            R.plurals.settings_setup_summary_ready_fmt,
+            snap.readyCount,
+            snap.readyCount,
+            snap.totalCount
+        )
         summary.text = summaryText
         val readyColor = if (uiPalette.isDark) 0xFF1FD199.toInt() else 0xFF05664D.toInt()
         val warnColor = if (uiPalette.isDark) 0xFFE5BC54.toInt() else 0xFFB45309.toInt()

@@ -176,8 +176,9 @@ class SettingsActivity : AppCompatActivity() {
                         refreshCameraStatus(app)
                         Toast.makeText(
                             this@SettingsActivity,
-                            getString(
-                                R.string.settings_cameras_import_report_fmt,
+                            resources.getQuantityString(
+                                R.plurals.settings_cameras_import_report_fmt,
+                                report.duplicateCount,
                                 report.format,
                                 report.addedCount,
                                 report.parsedCount,
@@ -1855,7 +1856,7 @@ class SettingsActivity : AppCompatActivity() {
                             refreshCameraStatus(app)
                             Toast.makeText(
                                 this@SettingsActivity,
-                                getString(R.string.settings_cameras_refreshed_fmt, count),
+                                resources.getQuantityString(R.plurals.settings_cameras_refreshed_fmt, count, count),
                                 Toast.LENGTH_SHORT
                             ).show()
                         }

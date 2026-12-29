@@ -66,7 +66,10 @@
     <string name="car_traffic_action">Traffic</string>
     <string name="car_recenter_action">Recenter</string>
     <string name="car_navigate_title">Navigate</string>
-    <string name="speed_alert_spoken">Speed limit %1$d kilometers per hour</string>
+    <plurals name="speed_alert_spoken">
+        <item quantity="one">Speed limit %1$d kilometer per hour</item>
+        <item quantity="other">Speed limit %1$d kilometers per hour</item>
+    </plurals>
     <string name="settings_label_lang">Map Road Labels</string>
     <string name="label_lang_auto">Auto (Device)</string>
     <string name="label_lang_ar">Arabic (العربية)</string>
@@ -152,7 +155,10 @@
     <string name="report_hazard_title">Report on Road</string>
     <string name="report_thanks">Report added — thank you!</string>
     <string name="report_logged_spoken">Reported %1$s</string>
-    <string name="report_ahead_spoken">%1$s reported %2$d meters ahead</string>
+    <plurals name="report_ahead_spoken">
+        <item quantity="one">%1$s reported %2$d meter ahead</item>
+        <item quantity="other">%1$s reported %2$d meters ahead</item>
+    </plurals>
     <string name="report_banner_fmt">%1$s · %2$d m ahead</string>
     <string name="report_still_there">Still there</string>
     <string name="report_not_there">Gone</string>
@@ -190,7 +196,10 @@
     <string name="offline_download_action">Download</string>
     <string name="offline_cancel_download">Cancel Download</string>
     <string name="offline_cancelled">Download cancelled</string>
-    <string name="offline_area_too_large_fmt">Area is too large (%1$d tiles). Zoom in slightly and try again.</string>
+    <plurals name="offline_area_too_large_fmt">
+        <item quantity="one">Area is too large (%1$d tile). Zoom in slightly and try again.</item>
+        <item quantity="other">Area is too large (%1$d tiles). Zoom in slightly and try again.</item>
+    </plurals>
     <string name="offline_downloading_mb_fmt">Downloading… %1$d%% (%2$.1f MB)</string>
     <string name="offline_size_mb_fmt">%1$.1f MB</string>
     <string name="offline_delete_title">Delete Offline Map</string>
@@ -251,7 +260,10 @@
     <string name="mode_walk">Walk</string>
     <string name="mode_bike">Bike</string>
     <string name="settings_avoid_ferries">Avoid Ferries</string>
-    <string name="offline_total_storage_fmt">Total storage: %1$.1f MB (%2$d areas)</string>
+    <plurals name="offline_total_storage_fmt">
+        <item quantity="one">Total storage: %1$.1f MB (%2$d area)</item>
+        <item quantity="other">Total storage: %1$.1f MB (%2$d areas)</item>
+    </plurals>
     <string name="offline_download_home_btn">Download Home Area (15 km)</string>
     <string name="offline_update">Update</string>
     <string name="preview_step_fmt">Step %1$d/%2$d · Tap to return</string>
@@ -264,7 +276,10 @@
     <string name="camera_average_speed">Average Speed Zone</string>
     <string name="camera_save_section">Save Personal Camera Here</string>
     <string name="camera_saved_toast">Saved %1$s</string>
-    <string name="camera_ahead_spoken">%1$s ahead in %2$d meters</string>
+    <plurals name="camera_ahead_spoken">
+        <item quantity="one">%1$s ahead in %2$d meter</item>
+        <item quantity="other">%1$s ahead in %2$d meters</item>
+    </plurals>
     <string name="camera_ahead_banner_fmt">%1$s · %2$d m ahead</string>
     <string name="settings_cameras_section">Speed &amp; Enforcement Cameras</string>
     <string name="settings_cameras_refresh">Refresh Local Cameras</string>
@@ -273,7 +288,10 @@
     <string name="settings_cameras_manage">Manage Saved</string>
     <string name="settings_cameras_export">Export JSON</string>
     <string name="settings_cameras_empty">No personal cameras saved yet.</string>
-    <string name="settings_cameras_refreshed_fmt">Updated %1$d local cameras</string>
+    <plurals name="settings_cameras_refreshed_fmt">
+        <item quantity="one">Updated %1$d local camera</item>
+        <item quantity="other">Updated %1$d local cameras</item>
+    </plurals>
     <string name="settings_cameras_refresh_failed">Could not refresh cameras. Check connection.</string>
     <string name="settings_cameras_exported">Cameras exported to JSON</string>
     <string name="settings_cameras_delete_title">Delete Camera</string>
@@ -304,7 +322,10 @@
     <string name="settings_cameras_layer_off">Hidden (tap Test Visibility to enable)</string>
     <string name="settings_cameras_test_visibility">Test Camera Visibility &amp; Reload</string>
     <string name="settings_cameras_reloaded_fmt">Reloaded %1$s cameras (Built-in: %2$s · Imported: %3$s) — layer visible on map</string>
-    <string name="settings_cameras_import_report_fmt">%1$s: +%2$d added (%3$d parsed, %4$d duplicates skipped)</string>
+    <plurals name="settings_cameras_import_report_fmt">
+        <item quantity="one">%1$s: +%2$d added (%3$d parsed, %4$d duplicate skipped)</item>
+        <item quantity="other">%1$s: +%2$d added (%3$d parsed, %4$d duplicates skipped)</item>
+    </plurals>
     <string name="settings_cameras_import_failed_fmt">Import failed: %1$s</string>
     <string name="settings_cameras_import_unsupported">Unsupported format</string>
     <string name="settings_cameras_import_read_error">Read error</string>
@@ -438,7 +459,10 @@
     <string name="settings_camera_icon_size_sub">Compact default (75%) keeps multi-camera junctions clean</string>
     <string name="settings_reset_default">Reset</string>
     <string name="settings_setup_title">Setup &amp; Permissions</string>
-    <string name="settings_setup_summary_ready_fmt">%1$d/%2$d Ready</string>
+    <plurals name="settings_setup_summary_ready_fmt">
+        <item quantity="one">%1$d/%2$d Ready</item>
+        <item quantity="other">%1$d/%2$d Ready</item>
+    </plurals>
     <string name="settings_setup_status_ready">Ready</string>
     <string name="settings_setup_status_enable">Enable</string>
     <string name="setup_gps_title">GPS &amp; Location Services</string>
@@ -515,13 +539,22 @@
     <string name="car_lists_title">Favorite Lists</string>
     <string name="car_lists_empty">No custom favorite lists yet</string>
     <string name="car_list_count_one">1 place</string>
-    <string name="car_list_count_many_fmt">%1$d places</string>
+    <plurals name="car_list_count_many_fmt">
+        <item quantity="one">%1$d place</item>
+        <item quantity="other">%1$d places</item>
+    </plurals>
     <string name="takeout_import_title">Import from Google Maps</string>
     <string name="takeout_import_sub">Import Takeout .zip, Saved Places.json, or list .csv</string>
     <string name="takeout_import_reading">Reading Google Maps Takeout file…</string>
     <string name="takeout_import_resolving_fmt">Resolving %1$d / %2$d…</string>
-    <string name="takeout_import_summary_fmt">Imported %1$d · Skipped %2$d duplicates</string>
-    <string name="takeout_import_summary_unresolved_fmt">Imported %1$d · Skipped %2$d duplicates · %3$d unresolved</string>
+    <plurals name="takeout_import_summary_fmt">
+        <item quantity="one">Imported %1$d · Skipped %2$d duplicate</item>
+        <item quantity="other">Imported %1$d · Skipped %2$d duplicates</item>
+    </plurals>
+    <plurals name="takeout_import_summary_unresolved_fmt">
+        <item quantity="one">Imported %1$d · Skipped %2$d duplicate · %3$d unresolved</item>
+        <item quantity="other">Imported %1$d · Skipped %2$d duplicates · %3$d unresolved</item>
+    </plurals>
     <string name="takeout_import_categories_fmt">Lists added: %1$s</string>
     <string name="takeout_import_nothing_found">No valid Google Maps places were found in the selected file.</string>
     <string name="takeout_import_failed_fmt">Import failed: %1$s</string>
@@ -561,7 +594,10 @@
     <string name="place_details_closed">Closed</string>
     <string name="place_details_show_hours">Weekly hours</string>
     <string name="place_details_hide_hours">Hide hours</string>
-    <string name="place_details_reviews_fmt">%1$d reviews</string>
+    <plurals name="place_details_reviews_fmt">
+        <item quantity="one">%1$d review</item>
+        <item quantity="other">%1$d reviews</item>
+    </plurals>
     <string name="place_details_address_copied">Address copied</string>
     <string name="place_details_loading">Loading place details…</string>
     <string name="place_details_source_osm">OpenStreetMap</string>
@@ -598,7 +634,10 @@
     <string name="calculating_route">Calculating route…</string>
     <string name="parking_note_title">Parking Note</string>
     <string name="label_lang_bilingual">Bilingual (Ar + En)</string>
-    <string name="jam_ahead_spoken">Heavy traffic ahead in %1$s, about %2$d minutes delay</string>
+    <plurals name="jam_ahead_spoken">
+        <item quantity="one">Heavy traffic ahead in %1$s, about %2$d minute delay</item>
+        <item quantity="other">Heavy traffic ahead in %1$s, about %2$d minutes delay</item>
+    </plurals>
 
     <!-- v2.65 Flagship Upgrade Strings -->
     <string name="avoid_unpaved">Avoid unpaved</string>

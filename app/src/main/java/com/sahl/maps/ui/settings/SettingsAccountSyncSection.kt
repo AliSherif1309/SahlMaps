@@ -624,15 +624,17 @@ internal fun SettingsActivity.startGoogleTakeoutImport(uri: android.net.Uri) {
                 report.importedCount == 0 && report.skippedDuplicates == 0 && report.unresolvedCount == 0 ->
                     getString(R.string.takeout_import_nothing_found)
                 report.unresolvedCount > 0 ->
-                    getString(
-                        R.string.takeout_import_summary_unresolved_fmt,
+                    resources.getQuantityString(
+                        R.plurals.takeout_import_summary_unresolved_fmt,
+                        report.skippedDuplicates,
                         report.importedCount,
                         report.skippedDuplicates,
                         report.unresolvedCount
                     )
                 else ->
-                    getString(
-                        R.string.takeout_import_summary_fmt,
+                    resources.getQuantityString(
+                        R.plurals.takeout_import_summary_fmt,
+                        report.skippedDuplicates,
                         report.importedCount,
                         report.skippedDuplicates
                     )

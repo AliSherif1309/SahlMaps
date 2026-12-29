@@ -1,6 +1,7 @@
 package com.sahl.maps.ui
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.animation.ValueAnimator
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -1786,24 +1787,11 @@ class MainActivity : AppCompatActivity(), LocationListener {
                 return true
             }
         })
-        maneuverBannerCard.setOnTouchListener { view, event ->
-            if (event.actionMasked == MotionEvent.ACTION_DOWN) {
-                bannerLongPressFired = false
-            }
-            val handled = bannerGesture.onTouchEvent(event)
-            if (handled) {
-                view.isPressed = false
-                return@setOnTouchListener true
-            }
-            if (event.actionMasked == MotionEvent.ACTION_UP) {
-                view.isPressed = false
-                if (!bannerLongPressFired) {
-                    view.performClick()
-                }
-                return@setOnTouchListener true
-            }
-            false
-        }
+        attachManeuverBannerTouchListener(
+            bannerGesture = bannerGesture,
+            onDown = { bannerLongPressFired = false },
+            wasLongPressFired = { bannerLongPressFired }
+        )
         maneuverBannerCard.setOnClickListener {
             if (previewStepOffset > 0) {
                 previewStepOffset = 0
@@ -4616,6 +4604,33 @@ class MainActivity : AppCompatActivity(), LocationListener {
         outState.putBoolean("state_follow_user", followUser)
         outState.putBoolean("state_overview_mode", isOverviewMode)
         mapView.onSaveInstanceState(outState)
+    }
+
+    // performClick() is explicitly invoked on ACTION_UP when long-press did not fire.
+    @SuppressLint("ClickableViewAccessibility")
+    private fun attachManeuverBannerTouchListener(
+        bannerGesture: GestureDetector,
+        onDown: () -> Unit,
+        wasLongPressFired: () -> Boolean
+    ) {
+        maneuverBannerCard.setOnTouchListener { view, event ->
+            if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+                onDown()
+            }
+            val handled = bannerGesture.onTouchEvent(event)
+            if (handled) {
+                view.isPressed = false
+                return@setOnTouchListener true
+            }
+            if (event.actionMasked == MotionEvent.ACTION_UP) {
+                view.isPressed = false
+                if (!wasLongPressFired()) {
+                    view.performClick()
+                }
+                return@setOnTouchListener true
+            }
+            false
+        }
     }
 
     companion object {

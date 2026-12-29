@@ -1841,7 +1841,10 @@ class NavigationEngine(
             ) {
                 wasOverSpeedLimit = true
                 lastSpeedAlertTimeMs = now
-                speakSafely(appContext.getString(R.string.speed_alert_spoken, speedLimit), VoiceGuidance.Priority.LOW)
+                speakSafely(
+                    appContext.resources.getQuantityString(R.plurals.speed_alert_spoken, speedLimit, speedLimit),
+                    VoiceGuidance.Priority.LOW
+                )
             }
         } else if (speedLimit != null && speedKmh <= speedLimit + 2) {
             if (underLimitSinceMs == 0L) underLimitSinceMs = now
@@ -2180,7 +2183,13 @@ class NavigationEngine(
             val spoken = if (dist < IMMEDIATE_VOICE_DISTANCE_M) {
                 appContext.getString(R.string.report_ahead_now_spoken, hazardLabel(rep.kind))
             } else {
-                appContext.getString(R.string.report_ahead_spoken, hazardLabel(rep.kind), roundVoiceDistance(dist))
+                val roundedDist = roundVoiceDistance(dist)
+                appContext.resources.getQuantityString(
+                    R.plurals.report_ahead_spoken,
+                    roundedDist,
+                    hazardLabel(rep.kind),
+                    roundedDist
+                )
             }
             speakSafely(spoken, VoiceGuidance.Priority.NORMAL)
         }
@@ -2348,7 +2357,10 @@ class NavigationEngine(
             if (isAr) "$roundedDist متر" else "$roundedDist meters"
         }
         val delayMin = (jam.delaySeconds / 60.0).roundToInt().coerceAtLeast(1)
-        speakSafely(appContext.getString(R.string.jam_ahead_spoken, distText, delayMin), VoiceGuidance.Priority.NORMAL)
+        speakSafely(
+            appContext.resources.getQuantityString(R.plurals.jam_ahead_spoken, delayMin, distText, delayMin),
+            VoiceGuidance.Priority.NORMAL
+        )
     }
 
     private fun localizedArrivalSideCue(side: DestinationSide): String? = when (side) {
@@ -2941,7 +2953,12 @@ class NavigationEngine(
                     context.getString(R.string.camera_ahead_now_spoken, camLabel)
                 } else {
                     val roundedDist = roundVoiceDistance(distanceMeters)
-                    context.getString(R.string.camera_ahead_spoken, camLabel, roundedDist)
+                    context.resources.getQuantityString(
+                        R.plurals.camera_ahead_spoken,
+                        roundedDist,
+                        camLabel,
+                        roundedDist
+                    )
                 }
             }
         }

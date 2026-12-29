@@ -1,0 +1,159 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout
+    xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/rightActionRail"
+    android:layout_width="wrap_content"
+    android:layout_height="wrap_content"
+    android:layout_gravity="end|bottom"
+    android:layout_marginEnd="14dp"
+    android:layout_marginBottom="16dp"
+    android:gravity="center_horizontal"
+    android:orientation="vertical">
+
+    <com.google.android.material.card.MaterialCardView
+        android:id="@+id/mapControlDockCard"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="10dp"
+        app:cardBackgroundColor="@color/sahl_glass_dark"
+        app:cardCornerRadius="22dp"
+        app:cardElevation="6dp"
+        app:strokeColor="@color/sahl_hairline_dark"
+        app:strokeWidth="1dp">
+
+        <LinearLayout
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:gravity="center_horizontal"
+            android:orientation="vertical"
+            android:paddingTop="4dp"
+            android:paddingBottom="4dp">
+
+            <ImageButton
+                android:id="@+id/btnMapLayers"
+                android:layout_width="44dp"
+                android:layout_height="44dp"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:contentDescription="@string/map_layers_action"
+                android:padding="10dp"
+                android:src="@drawable/ic_layers"
+                app:tint="@color/sahl_warm_gold" />
+
+            <View
+                android:id="@+id/divDock1"
+                android:layout_width="24dp"
+                android:layout_height="1dp"
+                android:background="@color/sahl_divider_dark" />
+
+            <ImageButton
+                android:id="@+id/btnTraffic"
+                android:layout_width="44dp"
+                android:layout_height="44dp"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:contentDescription="@string/car_traffic_action"
+                android:padding="10dp"
+                android:src="@drawable/ic_traffic"
+                app:tint="@color/sahl_muted_dark" />
+
+            <View
+                android:id="@+id/divDock2"
+                android:layout_width="24dp"
+                android:layout_height="1dp"
+                android:background="@color/sahl_divider_dark"
+                android:visibility="gone" />
+
+            <ImageButton
+                android:id="@+id/btnVoice"
+                android:layout_width="44dp"
+                android:layout_height="44dp"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:contentDescription="@string/car_mute_action"
+                android:padding="10dp"
+                android:src="@drawable/ic_voice"
+                android:visibility="gone"
+                app:tint="@color/sahl_text_dark" />
+
+            <View
+                android:id="@+id/divDock3"
+                android:layout_width="24dp"
+                android:layout_height="1dp"
+                android:background="@color/sahl_divider_dark"
+                android:visibility="gone" />
+
+            <ImageButton
+                android:id="@+id/btnAddStop"
+                android:layout_width="44dp"
+                android:layout_height="44dp"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:contentDescription="@string/add_stop_action"
+                android:padding="10dp"
+                android:src="@drawable/ic_add_stop"
+                android:visibility="gone"
+                app:tint="@color/sahl_warm_gold" />
+
+            <View
+                android:id="@+id/divDock4"
+                android:layout_width="24dp"
+                android:layout_height="1dp"
+                android:background="@color/sahl_divider_dark"
+                android:visibility="gone" />
+
+            <ImageButton
+                android:id="@+id/btnOverview"
+                android:layout_width="44dp"
+                android:layout_height="44dp"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:contentDescription="@string/route_overview"
+                android:padding="10dp"
+                android:src="@drawable/ic_overview"
+                android:visibility="gone"
+                app:tint="@color/sahl_warm_gold" />
+
+            <View
+                android:id="@+id/divDock5"
+                android:layout_width="24dp"
+                android:layout_height="1dp"
+                android:background="@color/sahl_divider_dark" />
+
+            <ImageButton
+                android:id="@+id/btnReportHazard"
+                android:layout_width="44dp"
+                android:layout_height="44dp"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:contentDescription="@string/report_hazard_title"
+                android:padding="10dp"
+                android:src="@drawable/ic_report"
+                app:tint="@null" />
+
+            <View
+                android:id="@+id/divDock6"
+                android:layout_width="24dp"
+                android:layout_height="1dp"
+                android:background="@color/sahl_divider_dark" />
+
+            <ImageButton
+                android:id="@+id/btnMarkSpeedBump"
+                android:layout_width="44dp"
+                android:layout_height="44dp"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:contentDescription="@string/mark_speed_bump"
+                android:padding="10dp"
+                android:src="@drawable/ic_speed_bump"
+                app:tint="#FFFFA726" />
+        </LinearLayout>
+    </com.google.android.material.card.MaterialCardView>
+
+    <com.google.android.material.floatingactionbutton.FloatingActionButton
+        android:id="@+id/fabRecenter"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="10dp"
+        android:contentDescription="@string/car_recenter_action"
+        android:src="@drawable/ic_recenter"
+        app:backgroundTint="@color/sahl_deep_emerald"
+        app:elevation="6dp"
+        app:fabSize="mini"
+        app:shapeAppearanceOverlay="@style/ShapeAppearance.Material3.Corner.Full"
+        app:tint="@color/sahl_warm_gold" />
+</LinearLayout>

@@ -66,7 +66,14 @@
     <string name="car_traffic_action">المرور</string>
     <string name="car_recenter_action">توسيط</string>
     <string name="car_navigate_title">الملاحة</string>
-    <string name="speed_alert_spoken">السرعة القصوى %1$d كيلومتر في الساعة</string>
+    <plurals name="speed_alert_spoken">
+        <item quantity="zero">السرعة القصوى %1$d كيلومتر في الساعة</item>
+        <item quantity="one">السرعة القصوى كيلومتر واحد في الساعة</item>
+        <item quantity="two">السرعة القصوى كيلومتران في الساعة</item>
+        <item quantity="few">السرعة القصوى %1$d كيلومترات في الساعة</item>
+        <item quantity="many">السرعة القصوى %1$d كيلومترًا في الساعة</item>
+        <item quantity="other">السرعة القصوى %1$d كيلومتر في الساعة</item>
+    </plurals>
     <string name="settings_label_lang">لغة أسماء الطرق</string>
     <string name="label_lang_auto">تلقائي (لغة الجهاز)</string>
     <string name="label_lang_ar">العربية</string>
@@ -152,7 +159,14 @@
     <string name="report_hazard_title">إبلاغ على الطريق</string>
     <string name="report_thanks">تم إرسال البلاغ، شكرًا لك</string>
     <string name="report_logged_spoken">تم الإبلاغ عن %1$s</string>
-    <string name="report_ahead_spoken">تنبيه: %1$s على بُعد %2$d متر</string>
+    <plurals name="report_ahead_spoken">
+        <item quantity="zero">تنبيه: %1$s على بُعد %2$d متر</item>
+        <item quantity="one">تنبيه: %1$s على بُعد متر واحد</item>
+        <item quantity="two">تنبيه: %1$s على بُعد مترين</item>
+        <item quantity="few">تنبيه: %1$s على بُعد %2$d أمتار</item>
+        <item quantity="many">تنبيه: %1$s على بُعد %2$d مترًا</item>
+        <item quantity="other">تنبيه: %1$s على بُعد %2$d متر</item>
+    </plurals>
     <string name="report_banner_fmt">%1$s · بعد %2$d م</string>
     <string name="report_still_there">موجود</string>
     <string name="report_not_there">انتهى</string>
@@ -190,7 +204,14 @@
     <string name="offline_download_action">تنزيل</string>
     <string name="offline_cancel_download">إلغاء التنزيل</string>
     <string name="offline_cancelled">تم إلغاء التنزيل</string>
-    <string name="offline_area_too_large_fmt">المنطقة كبيرة جدًا (%1$d مربع). قرّب الخريطة قليلًا ثم حاول مرة أخرى.</string>
+    <plurals name="offline_area_too_large_fmt">
+        <item quantity="zero">المنطقة كبيرة جدًا (%1$d مربع). قرّب الخريطة قليلًا ثم حاول مرة أخرى.</item>
+        <item quantity="one">المنطقة كبيرة جدًا (مربع واحد). قرّب الخريطة قليلًا ثم حاول مرة أخرى.</item>
+        <item quantity="two">المنطقة كبيرة جدًا (مربعان). قرّب الخريطة قليلًا ثم حاول مرة أخرى.</item>
+        <item quantity="few">المنطقة كبيرة جدًا (%1$d مربعات). قرّب الخريطة قليلًا ثم حاول مرة أخرى.</item>
+        <item quantity="many">المنطقة كبيرة جدًا (%1$d مربعًا). قرّب الخريطة قليلًا ثم حاول مرة أخرى.</item>
+        <item quantity="other">المنطقة كبيرة جدًا (%1$d مربع). قرّب الخريطة قليلًا ثم حاول مرة أخرى.</item>
+    </plurals>
     <string name="offline_downloading_mb_fmt">جارٍ التنزيل… %1$d%% (%2$.1f م.ب)</string>
     <string name="offline_size_mb_fmt">%1$.1f م.ب</string>
     <string name="offline_delete_title">حذف الخريطة المحفوظة</string>
@@ -251,7 +272,14 @@
     <string name="mode_walk">مشي</string>
     <string name="mode_bike">دراجة</string>
     <string name="settings_avoid_ferries">تجنّب العبّارات</string>
-    <string name="offline_total_storage_fmt">إجمالي التخزين: %1$.1f م.ب (%2$d مناطق)</string>
+    <plurals name="offline_total_storage_fmt">
+        <item quantity="zero">إجمالي التخزين: %1$.1f م.ب (لا مناطق)</item>
+        <item quantity="one">إجمالي التخزين: %1$.1f م.ب (منطقة واحدة)</item>
+        <item quantity="two">إجمالي التخزين: %1$.1f م.ب (منطقتان)</item>
+        <item quantity="few">إجمالي التخزين: %1$.1f م.ب (%2$d مناطق)</item>
+        <item quantity="many">إجمالي التخزين: %1$.1f م.ب (%2$d منطقة)</item>
+        <item quantity="other">إجمالي التخزين: %1$.1f م.ب (%2$d منطقة)</item>
+    </plurals>
     <string name="offline_download_home_btn">تنزيل منطقة المنزل (15 كم)</string>
     <string name="offline_update">تحديث</string>
     <string name="preview_step_fmt">الخطوة %1$d/%2$d · اضغط للعودة</string>
@@ -264,7 +292,14 @@
     <string name="camera_average_speed">رادار متوسط سرعة</string>
     <string name="camera_save_section">حفظ كاميرا شخصية هنا</string>
     <string name="camera_saved_toast">تم حفظ %1$s</string>
-    <string name="camera_ahead_spoken">%1$s بعد %2$d متر</string>
+    <plurals name="camera_ahead_spoken">
+        <item quantity="zero">%1$s بعد %2$d متر</item>
+        <item quantity="one">%1$s بعد متر واحد</item>
+        <item quantity="two">%1$s بعد مترين</item>
+        <item quantity="few">%1$s بعد %2$d أمتار</item>
+        <item quantity="many">%1$s بعد %2$d مترًا</item>
+        <item quantity="other">%1$s بعد %2$d متر</item>
+    </plurals>
     <string name="camera_ahead_banner_fmt">%1$s · بعد %2$d م</string>
     <string name="settings_cameras_section">كاميرات السرعة والمخالفات</string>
     <string name="settings_cameras_refresh">تحديث الكاميرات المحلية</string>
@@ -273,7 +308,14 @@
     <string name="settings_cameras_manage">إدارة المحفوظة</string>
     <string name="settings_cameras_export">تصدير JSON</string>
     <string name="settings_cameras_empty">لا توجد كاميرات شخصية محفوظة بعد.</string>
-    <string name="settings_cameras_refreshed_fmt">تم تحديث %1$d كاميرا محلية</string>
+    <plurals name="settings_cameras_refreshed_fmt">
+        <item quantity="zero">تم تحديث %1$d كاميرا محلية</item>
+        <item quantity="one">تم تحديث كاميرا محلية واحدة</item>
+        <item quantity="two">تم تحديث كاميرتين محليتين</item>
+        <item quantity="few">تم تحديث %1$d كاميرات محلية</item>
+        <item quantity="many">تم تحديث %1$d كاميرا محلية</item>
+        <item quantity="other">تم تحديث %1$d كاميرا محلية</item>
+    </plurals>
     <string name="settings_cameras_refresh_failed">تعذّر تحديث الكاميرات. تحقّق من الاتصال.</string>
     <string name="settings_cameras_exported">تم تصدير الكاميرات إلى ملف JSON</string>
     <string name="settings_cameras_delete_title">حذف الكاميرا</string>
@@ -304,7 +346,14 @@
     <string name="settings_cameras_layer_off">مخفية (اضغط اختبار الظهور لتفعيلها)</string>
     <string name="settings_cameras_test_visibility">اختبار ظهور الكاميرات وإعادة التحميل</string>
     <string name="settings_cameras_reloaded_fmt">تم تحميل %1$s كاميرا (مدمجة: %2$s · مستوردة: %3$s) — الطبقة مفعّلة على الخريطة</string>
-    <string name="settings_cameras_import_report_fmt">%1$s: تمت إضافة +%2$d (تمت قراءة %3$d، وتخطي %4$d مكرر)</string>
+    <plurals name="settings_cameras_import_report_fmt">
+        <item quantity="zero">%1$s: تمت إضافة +%2$d (تمت قراءة %3$d، دون مكررات)</item>
+        <item quantity="one">%1$s: تمت إضافة +%2$d (تمت قراءة %3$d، وتخطي مكرر واحد)</item>
+        <item quantity="two">%1$s: تمت إضافة +%2$d (تمت قراءة %3$d، وتخطي مكررين)</item>
+        <item quantity="few">%1$s: تمت إضافة +%2$d (تمت قراءة %3$d، وتخطي %4$d مكررات)</item>
+        <item quantity="many">%1$s: تمت إضافة +%2$d (تمت قراءة %3$d، وتخطي %4$d مكررًا)</item>
+        <item quantity="other">%1$s: تمت إضافة +%2$d (تمت قراءة %3$d، وتخطي %4$d مكرر)</item>
+    </plurals>
     <string name="settings_cameras_import_failed_fmt">فشل الاستيراد: %1$s</string>
     <string name="settings_cameras_import_unsupported">صيغة غير مدعومة</string>
     <string name="settings_cameras_import_read_error">خطأ في القراءة</string>
@@ -438,7 +487,14 @@
     <string name="settings_camera_icon_size_sub">الحجم الافتراضي المدمج (75%) يحافظ على وضوح التقاطعات متعددة الكاميرات</string>
     <string name="settings_reset_default">افتراضي</string>
     <string name="settings_setup_title">الإعدادات الأساسية والأذونات</string>
-    <string name="settings_setup_summary_ready_fmt">%1$d/%2$d جاهز</string>
+    <plurals name="settings_setup_summary_ready_fmt">
+        <item quantity="zero">%1$d/%2$d جاهز</item>
+        <item quantity="one">%1$d/%2$d جاهز</item>
+        <item quantity="two">%1$d/%2$d جاهزان</item>
+        <item quantity="few">%1$d/%2$d جاهزة</item>
+        <item quantity="many">%1$d/%2$d جاهزًا</item>
+        <item quantity="other">%1$d/%2$d جاهز</item>
+    </plurals>
     <string name="settings_setup_status_ready">جاهز</string>
     <string name="settings_setup_status_enable">تفعيل</string>
     <string name="setup_gps_title">خدمات الموقع و GPS</string>
@@ -515,13 +571,34 @@
     <string name="car_lists_title">قوائم المفضّلة</string>
     <string name="car_lists_empty">لا توجد قوائم مفضّلة مخصّصة بعد</string>
     <string name="car_list_count_one">مكان واحد</string>
-    <string name="car_list_count_many_fmt">%1$d أماكن</string>
+    <plurals name="car_list_count_many_fmt">
+        <item quantity="zero">لا توجد أماكن</item>
+        <item quantity="one">مكان واحد</item>
+        <item quantity="two">مكانان</item>
+        <item quantity="few">%1$d أماكن</item>
+        <item quantity="many">%1$d مكانًا</item>
+        <item quantity="other">%1$d مكان</item>
+    </plurals>
     <string name="takeout_import_title">استيراد من خرائط جوجل</string>
     <string name="takeout_import_sub">استيراد ملف Takeout (.zip) أو Saved Places.json أو قوائم .csv</string>
     <string name="takeout_import_reading">جارٍ قراءة ملف خرائط جوجل…</string>
     <string name="takeout_import_resolving_fmt">جارٍ تحديد المواقع %1$d / %2$d…</string>
-    <string name="takeout_import_summary_fmt">تم استيراد %1$d · تم تخطّي %2$d مكرّر</string>
-    <string name="takeout_import_summary_unresolved_fmt">تم استيراد %1$d · تم تخطّي %2$d مكرّر · تعذّر تحديد %3$d</string>
+    <plurals name="takeout_import_summary_fmt">
+        <item quantity="zero">تم استيراد %1$d · دون مكرّرات</item>
+        <item quantity="one">تم استيراد %1$d · تم تخطّي مكرّر واحد</item>
+        <item quantity="two">تم استيراد %1$d · تم تخطّي مكرّرين</item>
+        <item quantity="few">تم استيراد %1$d · تم تخطّي %2$d مكرّرات</item>
+        <item quantity="many">تم استيراد %1$d · تم تخطّي %2$d مكرّرًا</item>
+        <item quantity="other">تم استيراد %1$d · تم تخطّي %2$d مكرّر</item>
+    </plurals>
+    <plurals name="takeout_import_summary_unresolved_fmt">
+        <item quantity="zero">تم استيراد %1$d · دون مكرّرات · تعذّر تحديد %3$d</item>
+        <item quantity="one">تم استيراد %1$d · تم تخطّي مكرّر واحد · تعذّر تحديد %3$d</item>
+        <item quantity="two">تم استيراد %1$d · تم تخطّي مكرّرين · تعذّر تحديد %3$d</item>
+        <item quantity="few">تم استيراد %1$d · تم تخطّي %2$d مكرّرات · تعذّر تحديد %3$d</item>
+        <item quantity="many">تم استيراد %1$d · تم تخطّي %2$d مكرّرًا · تعذّر تحديد %3$d</item>
+        <item quantity="other">تم استيراد %1$d · تم تخطّي %2$d مكرّر · تعذّر تحديد %3$d</item>
+    </plurals>
     <string name="takeout_import_categories_fmt">القوائم المضافة: %1$s</string>
     <string name="takeout_import_nothing_found">لم يُعثر على أماكن صالحة من خرائط جوجل في الملف المختار.</string>
     <string name="takeout_import_failed_fmt">تعذّر الاستيراد: %1$s</string>
@@ -561,7 +638,14 @@
     <string name="place_details_closed">مغلق</string>
     <string name="place_details_show_hours">الجدول الأسبوعي</string>
     <string name="place_details_hide_hours">إخفاء الساعات</string>
-    <string name="place_details_reviews_fmt">%1$d تقييم</string>
+    <plurals name="place_details_reviews_fmt">
+        <item quantity="zero">لا توجد تقييمات</item>
+        <item quantity="one">تقييم واحد</item>
+        <item quantity="two">تقييمان</item>
+        <item quantity="few">%1$d تقييمات</item>
+        <item quantity="many">%1$d تقييمًا</item>
+        <item quantity="other">%1$d تقييم</item>
+    </plurals>
     <string name="place_details_address_copied">تم نسخ العنوان</string>
     <string name="place_details_loading">جارٍ تحميل تفاصيل المكان…</string>
     <string name="place_details_source_osm">OpenStreetMap</string>
@@ -598,7 +682,14 @@
     <string name="calculating_route">جارٍ حساب المسار…</string>
     <string name="parking_note_title">ملاحظة الموقف</string>
     <string name="label_lang_bilingual">ثنائي اللغة (عربي + إنجليزي)</string>
-    <string name="jam_ahead_spoken">ازدحام شديد أمامك بعد %1$s، تأخير نحو %2$d دقائق</string>
+    <plurals name="jam_ahead_spoken">
+        <item quantity="zero">ازدحام شديد أمامك بعد %1$s، دون تأخير يُذكر</item>
+        <item quantity="one">ازدحام شديد أمامك بعد %1$s، تأخير نحو دقيقة واحدة</item>
+        <item quantity="two">ازدحام شديد أمامك بعد %1$s، تأخير نحو دقيقتين</item>
+        <item quantity="few">ازدحام شديد أمامك بعد %1$s، تأخير نحو %2$d دقائق</item>
+        <item quantity="many">ازدحام شديد أمامك بعد %1$s، تأخير نحو %2$d دقيقة</item>
+        <item quantity="other">ازدحام شديد أمامك بعد %1$s، تأخير نحو %2$d دقيقة</item>
+    </plurals>
 
     <!-- v2.65 Flagship Upgrade Strings -->
     <string name="avoid_unpaved">تجنّب الطرق الترابية</string>
