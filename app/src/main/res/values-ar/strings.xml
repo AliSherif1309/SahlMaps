@@ -34,7 +34,7 @@
     <string name="mosque_on_route_action">مسجد على الطريق</string>
     <string name="mosque_stop_added_fmt">تمت إضافة محطة: %1$s</string>
     <string name="mosque_on_route_none">لم يُعثر على مسجد على مسارك</string>
-    <string name="mosque_on_route_searching">جارٍ البحث عن مسجد على الطريق...</string>
+    <string name="mosque_on_route_searching">جارٍ البحث عن مسجد على الطريق…</string>
     <string name="missing_api_key">أضف مفتاح TomTom المجاني من الإعدادات لتفعيل حركة المرور والبحث والتوجيه.</string>
     <string name="location_permission_needed">يلزم إذن الموقع لتحديد موقعك وبدء الملاحة.</string>
     <string name="route_error">تعذّر حساب المسار. تحقّق من الاتصال أو مفتاح API.</string>
@@ -717,4 +717,10 @@
     <string name="aa_companion_show_map">عرض الخريطة على الهاتف</string>
     <string name="aa_companion_start_on_car">بدء على السيارة</string>
     <string name="aa_companion_end_nav">إنهاء الملاحة</string>
+    <string name="label_count_fmt">%1$s (%2$d)</string>
+    <string name="eta_sub_fmt">%1$s · %2$s</string>
+    <string name="aa_companion_eta_fmt">%1$s · %2$s · %3$s</string>
+    <string name="percent_int_fmt">%1$d%%</string>
+    <string name="version_badge_fmt">v%1$s</string>
+    <string name="stop_number_fmt">%1$d</string>
 </resources>

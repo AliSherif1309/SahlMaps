@@ -40,7 +40,7 @@
         <item name="textEndPadding">2dp</item>
         <item name="chipIconSize">16dp</item>
         <item name="chipIconTint">@color/sahl_warm_gold</item>
-        <item name="ensureMinTouchTargetSize">false</item>
+        <item name="ensureMinTouchTargetSize">true</item>
         <item name="android:textColor">@color/sahl_text_dark</item>
         <item name="elevation">3dp</item>
     </style>

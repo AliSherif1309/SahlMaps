@@ -581,7 +581,7 @@ class SettingsActivity : AppCompatActivity() {
                     textAlignment = View.TEXT_ALIGNMENT_VIEW_START
                 })
                 nameRow.addView(TextView(this@SettingsActivity).apply {
-                    text = "v${BuildConfig.VERSION_NAME}"
+                    text = getString(R.string.version_badge_fmt, BuildConfig.VERSION_NAME)
                     setTextColor(accentTitle)
                     textSize = 11f
                     setTypeface(typeface, Typeface.BOLD)
@@ -1591,7 +1591,7 @@ class SettingsActivity : AppCompatActivity() {
             }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
 
             val tvCamScalePct = TextView(this@SettingsActivity).apply {
-                text = "${MapsPrefs.cameraIconScaleToPercent(activeCamScale)}%"
+                text = getString(R.string.percent_int_fmt, MapsPrefs.cameraIconScaleToPercent(activeCamScale))
                 setTextColor(accentTitle)
                 textSize = 13.5f
                 setTypeface(typeface, Typeface.BOLD)
@@ -1697,7 +1697,7 @@ class SettingsActivity : AppCompatActivity() {
                         MapsPrefs.MIN_CAMERA_ICON_SCALE + sliderStep * MapsPrefs.STEP_CAMERA_ICON_SCALE
                     )
                     activeCamScale = nextScale
-                    tvCamScalePct.text = "${MapsPrefs.cameraIconScaleToPercent(nextScale)}%"
+                    tvCamScalePct.text = getString(R.string.percent_int_fmt, MapsPrefs.cameraIconScaleToPercent(nextScale))
                     camPreviewIcon.scaleX = nextScale
                     camPreviewIcon.scaleY = nextScale
                     syncResetBtnState(nextScale)
@@ -1762,6 +1762,10 @@ class SettingsActivity : AppCompatActivity() {
                     thumbPaint.color = pal.cardSurface
                     canvas.drawCircle(thumbX, centerY, dp(this@SettingsActivity, 3f).toFloat(), thumbPaint)
                 }
+                override fun performClick(): Boolean {
+                    super.performClick()
+                    return true
+                }
                 override fun onTouchEvent(event: MotionEvent): Boolean {
                     when (event.actionMasked) {
                         MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE -> {
@@ -1772,6 +1776,7 @@ class SettingsActivity : AppCompatActivity() {
                         MotionEvent.ACTION_UP -> {
                             updateFromX(event.x)
                             performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                            performClick()
                             parent?.requestDisallowInterceptTouchEvent(false)
                             return true
                         }

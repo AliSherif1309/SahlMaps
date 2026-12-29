@@ -241,7 +241,7 @@ object NavAvatarPickerUi {
             textAlignment = View.TEXT_ALIGNMENT_VIEW_START
         }
         val pctLabel = TextView(context).apply {
-            text = "${kotlin.math.round(selectedScale * 100f).toInt()}%"
+            text = context.getString(R.string.percent_int_fmt, kotlin.math.round(selectedScale * 100f).toInt())
             setTextColor(if (pal.isDark) pal.gold else pal.emerald)
             textSize = 13f
             setTypeface(typeface, Typeface.BOLD)
@@ -260,7 +260,7 @@ object NavAvatarPickerUi {
                 override fun onProgressChanged(sb: android.widget.SeekBar?, p: Int, fromUser: Boolean) {
                     val stepScale = com.sahl.maps.data.MapsPrefs.clampPuckSizeScale(0.7f + p * 0.1f)
                     selectedScale = stepScale
-                    pctLabel.text = "${kotlin.math.round(stepScale * 100f).toInt()}%"
+                    pctLabel.text = context.getString(R.string.percent_int_fmt, kotlin.math.round(stepScale * 100f).toInt())
                     previewImage.scaleX = stepScale
                     previewImage.scaleY = stepScale
                     if (fromUser) {
@@ -463,9 +463,20 @@ object NavAvatarPickerUi {
         private val isDark: Boolean
     ) : View(context) {
         private val clipPath = Path()
+        private val clipRect = RectF()
         private val roadPath = Path()
+        private val routePath = Path()
+        private val casingPath = Path()
         private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG)
         private val roadPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val routeCasingPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xFF0A4D39.toInt()
+            style = Paint.Style.FILL
+        }
+        private val routeFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xFF1FD199.toInt()
+            style = Paint.Style.FILL
+        }
         private val shoulderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
             strokeWidth = dp(context, 1.2f).toFloat()
@@ -478,6 +489,38 @@ object NavAvatarPickerUi {
                 0f
             )
         }
+        private var cachedW = -1f
+        private var cachedH = -1f
+        private var cachedCornerRadius = dp(context, 16f).toFloat()
+
+        private fun ensureShaders(w: Float, h: Float) {
+            if (w == cachedW && h == cachedH) return
+            cachedW = w
+            cachedH = h
+            bgPaint.shader = RadialGradient(
+                w * 0.5f, h * 0.35f, w * 0.65f,
+                if (isDark) 0xFF163026.toInt() else 0xFFD9E8E0.toInt(),
+                if (isDark) 0xFF0B1117.toInt() else 0xFFEBE5D8.toInt(),
+                Shader.TileMode.CLAMP
+            )
+            val roadBottomColor = if (isDark) 0xFF1E3B2F.toInt() else 0xFFCFC7B4.toInt()
+            roadPaint.shader = LinearGradient(
+                0f, 0f, 0f, h,
+                Color.TRANSPARENT, roadBottomColor,
+                Shader.TileMode.CLAMP
+            )
+            val shoulderBottom = if (isDark) 0x662B8A65 else 0x551F6F50
+            shoulderPaint.shader = LinearGradient(
+                0f, 0f, 0f, h,
+                Color.TRANSPARENT, shoulderBottom,
+                Shader.TileMode.CLAMP
+            )
+            centerDashPaint.shader = LinearGradient(
+                0f, h * 0.1f, 0f, h,
+                Color.TRANSPARENT, 0x66FFFFFF,
+                Shader.TileMode.CLAMP
+            )
+        }
 
         override fun onDraw(canvas: Canvas) {
             super.onDraw(canvas)
@@ -485,19 +528,15 @@ object NavAvatarPickerUi {
             val h = height.toFloat()
             if (w <= 0f || h <= 0f) return
 
-            val r = dp(context, 16f).toFloat()
+            ensureShaders(w, h)
+
+            clipRect.set(0f, 0f, w, h)
             clipPath.reset()
-            clipPath.addRoundRect(RectF(0f, 0f, w, h), r, r, Path.Direction.CW)
+            clipPath.addRoundRect(clipRect, cachedCornerRadius, cachedCornerRadius, Path.Direction.CW)
             canvas.save()
             canvas.clipPath(clipPath)
 
             // Studio radial glow
-            bgPaint.shader = RadialGradient(
-                w * 0.5f, h * 0.35f, w * 0.65f,
-                if (isDark) 0xFF163026.toInt() else 0xFFD9E8E0.toInt(),
-                if (isDark) 0xFF0B1117.toInt() else 0xFFEBE5D8.toInt(),
-                Shader.TileMode.CLAMP
-            )
             canvas.drawRect(0f, 0f, w, h, bgPaint)
 
             // Perspective trapezoid road with horizon fade
@@ -510,62 +549,34 @@ object NavAvatarPickerUi {
             roadPath.lineTo(cx + botHalf, h)
             roadPath.lineTo(cx - botHalf, h)
             roadPath.close()
-
-            val roadBottomColor = if (isDark) 0xFF1E3B2F.toInt() else 0xFFCFC7B4.toInt()
-            roadPaint.shader = LinearGradient(
-                0f, 0f, 0f, h,
-                Color.TRANSPARENT, roadBottomColor,
-                Shader.TileMode.CLAMP
-            )
             canvas.drawPath(roadPath, roadPaint)
 
             // Live #1FD199 emerald route stripe running down the perspective road
             val routeTopHalf = w * 0.025f
             val routeBotHalf = w * 0.068f
-            val routePath = Path().apply {
-                moveTo(cx - routeTopHalf, 0f)
-                lineTo(cx + routeTopHalf, 0f)
-                lineTo(cx + routeBotHalf, h)
-                lineTo(cx - routeBotHalf, h)
-                close()
-            }
-            val routeCasingPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = 0xFF0A4D39.toInt()
-                style = Paint.Style.FILL
-            }
-            val routeFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = 0xFF1FD199.toInt()
-                style = Paint.Style.FILL
-            }
+            routePath.reset()
+            routePath.moveTo(cx - routeTopHalf, 0f)
+            routePath.lineTo(cx + routeTopHalf, 0f)
+            routePath.lineTo(cx + routeBotHalf, h)
+            routePath.lineTo(cx - routeBotHalf, h)
+            routePath.close()
+
             val casingPadTop = w * 0.008f
             val casingPadBot = w * 0.015f
-            val casingPath = Path().apply {
-                moveTo(cx - routeTopHalf - casingPadTop, 0f)
-                lineTo(cx + routeTopHalf + casingPadTop, 0f)
-                lineTo(cx + routeBotHalf + casingPadBot, h)
-                lineTo(cx - routeBotHalf - casingPadBot, h)
-                close()
-            }
+            casingPath.reset()
+            casingPath.moveTo(cx - routeTopHalf - casingPadTop, 0f)
+            casingPath.lineTo(cx + routeTopHalf + casingPadTop, 0f)
+            casingPath.lineTo(cx + routeBotHalf + casingPadBot, h)
+            casingPath.lineTo(cx - routeBotHalf - casingPadBot, h)
+            casingPath.close()
             canvas.drawPath(casingPath, routeCasingPaint)
             canvas.drawPath(routePath, routeFillPaint)
 
             // Shoulder lines
-            val shoulderBottom = if (isDark) 0x662B8A65 else 0x551F6F50
-            shoulderPaint.shader = LinearGradient(
-                0f, 0f, 0f, h,
-                Color.TRANSPARENT, shoulderBottom,
-                Shader.TileMode.CLAMP
-            )
             canvas.drawLine(cx - topHalf, 0f, cx - botHalf, h, shoulderPaint)
             canvas.drawLine(cx + topHalf, 0f, cx + botHalf, h, shoulderPaint)
 
             // Subtle dashed center sheen over the #1FD199 route line
-            val dashBottom = 0x66FFFFFF
-            centerDashPaint.shader = LinearGradient(
-                0f, h * 0.1f, 0f, h,
-                Color.TRANSPARENT, dashBottom,
-                Shader.TileMode.CLAMP
-            )
             canvas.drawLine(cx, h * 0.1f, cx, h, centerDashPaint)
 
             canvas.restore()

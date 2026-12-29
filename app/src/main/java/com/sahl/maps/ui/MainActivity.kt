@@ -349,7 +349,6 @@ class MainActivity : AppCompatActivity(), LocationListener {
     private var phoneSpeedCardController: PhoneSpeedCardController? = null
     private var cameraAlertPulseController: CameraAlertPulseController? = null
     private lateinit var exploreBottomSheet: LinearLayout
-    private lateinit var exploreBottomGroup: View
     private lateinit var exploreHandleHeader: View
     private lateinit var tvRecentTitle: TextView
     private lateinit var ivExploreChevron: ImageView
@@ -685,7 +684,6 @@ class MainActivity : AppCompatActivity(), LocationListener {
         turnApproachTrack = findViewById(R.id.turnApproachTrack)
         turnApproachProgress = findViewById(R.id.turnApproachProgress)
         exploreBottomSheet = findViewById(R.id.exploreBottomSheet)
-        exploreBottomGroup = findViewById(R.id.exploreBottomGroup)
         exploreHandleHeader = findViewById(R.id.exploreHandleHeader)
         tvRecentTitle = findViewById(R.id.tvRecentTitle)
         ivExploreChevron = findViewById(R.id.ivExploreChevron)
@@ -918,6 +916,38 @@ class MainActivity : AppCompatActivity(), LocationListener {
         btnAaCompanionSearch = findViewById(R.id.btnAaCompanionSearch)
         btnAaCompanionSettings = findViewById(R.id.btnAaCompanionSettings)
         btnAaCompanionShowMap = findViewById(R.id.btnAaCompanionShowMap)
+
+        TouchTargetHelper.ensureMinTouchTarget(
+            btnVoiceSearch,
+            btnClearSearch,
+            btnSettings,
+            btnDismissBgLocation,
+            btnReportNotThere,
+            btnReportStillThere,
+            btnFasterRouteKeep,
+            btnFasterRouteSwitch,
+            btnEnableGps,
+            btnMapLayers,
+            btnTraffic,
+            btnVoice,
+            btnAddStop,
+            btnOverview,
+            btnReportHazard,
+            btnMarkSpeedBump,
+            btnSimPill,
+            btnArrivedParkingNote,
+            btnArrivedFindParking,
+            btnArrivedSave,
+            btnArrivedWalk,
+            btnSimulateRoute,
+            btnShareEta,
+            btnAaCompanionTripAction,
+            btnAaCompanionSettings,
+            btnAaCompanionShowMap,
+            btnSearchOverlayBack,
+            btnSearchOverlayVoice,
+            btnSearchOverlayClear
+        )
     }
 
     private fun applyEdgeToEdgeInsets() {
@@ -1717,6 +1747,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
         }
 
         // Swipe left/right on maneuver banner to preview upcoming steps; tap to return or open Turn List
+        var bannerLongPressFired = false
         val bannerGesture = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
             override fun onFling(
                 e1: MotionEvent?,
@@ -1755,8 +1786,22 @@ class MainActivity : AppCompatActivity(), LocationListener {
                 return true
             }
         })
-        maneuverBannerCard.setOnTouchListener { _, event ->
-            bannerGesture.onTouchEvent(event)
+        maneuverBannerCard.setOnTouchListener { view, event ->
+            if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+                bannerLongPressFired = false
+            }
+            val handled = bannerGesture.onTouchEvent(event)
+            if (handled) {
+                view.isPressed = false
+                return@setOnTouchListener true
+            }
+            if (event.actionMasked == MotionEvent.ACTION_UP) {
+                view.isPressed = false
+                if (!bannerLongPressFired) {
+                    view.performClick()
+                }
+                return@setOnTouchListener true
+            }
             false
         }
         maneuverBannerCard.setOnClickListener {
@@ -1769,6 +1814,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
             }
         }
         maneuverBannerCard.setOnLongClickListener {
+            bannerLongPressFired = true
             it.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
             ivManeuverIcon.animate().cancel()
             ivManeuverIcon.animate()
@@ -3447,7 +3493,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
                 )
                 attachSahlPressSpring()
                 addView(TextView(this@MainActivity).apply {
-                    text = "$label ($count)"
+                    text = getString(R.string.label_count_fmt, label, count)
                     setTextColor(fg)
                     textSize = 12f
                     setTypeface(typeface, Typeface.BOLD)
@@ -3577,7 +3623,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
                     })
                 }
                 addView(TextView(this@MainActivity).apply {
-                    text = "$label ($count)"
+                    text = getString(R.string.label_count_fmt, label, count)
                     setTextColor(fg)
                     textSize = 12f
                     setTypeface(typeface, Typeface.BOLD)
@@ -4857,7 +4903,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
         val st = app.navEngine.state.value
         val dest = st.route?.destination ?: return
         val destName = dest.displayTitle.ifBlank { return }
-        val arrivalClock = Formatters.formatArrivalClock(st.remainingTimeSeconds)
+        val arrivalClock = Formatters.formatArrivalClock(this, st.remainingTimeSeconds)
         val isArabic = Formatters.isArabic(this)
         val text = com.sahl.maps.nav.ShareEtaFormatter.format(
             isArabic = isArabic,
@@ -5384,7 +5430,11 @@ class MainActivity : AppCompatActivity(), LocationListener {
             tvEtaMain.text = Formatters.formatDuration(this, st.remainingTimeSeconds)
             tvTrafficBadge.text = Formatters.formatTrafficBadge(this, st.trafficDelaySeconds)
             applyEtaTrafficColors(st, pal)
-            tvEtaSub.text = "${Formatters.formatDistance(this, st.remainingDistanceMeters)} · ${Formatters.formatArrivalClock(st.remainingTimeSeconds)}"
+            tvEtaSub.text = getString(
+                R.string.eta_sub_fmt,
+                Formatters.formatDistance(this, st.remainingDistanceMeters),
+                Formatters.formatArrivalClock(this, st.remainingTimeSeconds)
+            )
 
             btnStartOrEnd.text = getString(if (isPreview) R.string.start_navigation else R.string.end_navigation)
             btnStartOrEnd.icon = if (isPreview) ContextCompat.getDrawable(this, R.drawable.ic_nav_arrow) else null
@@ -6800,8 +6850,8 @@ class MainActivity : AppCompatActivity(), LocationListener {
 
         val etaText = Formatters.formatDuration(this, st.remainingTimeSeconds)
         val distText = Formatters.formatDistance(this, st.remainingDistanceMeters)
-        val arrivalClock = Formatters.formatArrivalClock(st.remainingTimeSeconds)
-        tvAaCompanionEta.text = "$etaText · $distText · $arrivalClock"
+        val arrivalClock = Formatters.formatArrivalClock(this, st.remainingTimeSeconds)
+        tvAaCompanionEta.text = getString(R.string.aa_companion_eta_fmt, etaText, distText, arrivalClock)
 
         val pal = palette()
         if (st.mode == NavMode.PREVIEW) {

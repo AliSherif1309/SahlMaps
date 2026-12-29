@@ -7,13 +7,29 @@ import com.sahl.maps.data.ManeuverKind
 import com.sahl.maps.data.NavStep
 import com.sahl.maps.nav.PrayerEtaHelper
 import java.text.DateFormat
+import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
 object Formatters {
 
-    private val timeFormatThreadLocal = ThreadLocal.withInitial {
-        DateFormat.getTimeInstance(DateFormat.SHORT)
+    private data class TimeFormatKey(val locale: Locale, val is24Hour: Boolean?)
+
+    private val timeFormatCache = ThreadLocal.withInitial {
+        mutableMapOf<TimeFormatKey, DateFormat>()
+    }
+
+    private fun getTimeFormatter(locale: Locale, is24Hour: Boolean? = null): DateFormat {
+        val map = timeFormatCache.get()
+            ?: mutableMapOf<TimeFormatKey, DateFormat>().also { timeFormatCache.set(it) }
+        val key = TimeFormatKey(locale, is24Hour)
+        return map.getOrPut(key) {
+            when (is24Hour) {
+                true -> SimpleDateFormat("HH:mm", locale)
+                false -> SimpleDateFormat("h:mm a", locale)
+                null -> DateFormat.getTimeInstance(DateFormat.SHORT, locale)
+            }
+        }
     }
     @Volatile private var cachedPrayerMinuteKey: Long = -1L
     @Volatile private var cachedPrayerHint: PrayerEtaHelper.PrayerArrivalHint? = null
@@ -55,9 +71,20 @@ object Formatters {
         }
     }
 
-    fun formatArrivalClock(remainingSeconds: Int): String {
+    @JvmOverloads
+    fun formatArrivalClock(
+        remainingSeconds: Int,
+        locale: Locale = Locale.getDefault(),
+        is24Hour: Boolean? = null
+    ): String {
         val etaMs = System.currentTimeMillis() + remainingSeconds.coerceAtLeast(0) * 1000L
-        return (timeFormatThreadLocal.get() ?: DateFormat.getTimeInstance(DateFormat.SHORT)).format(Date(etaMs))
+        return getTimeFormatter(locale, is24Hour).format(Date(etaMs))
+    }
+
+    fun formatArrivalClock(context: Context, remainingSeconds: Int): String {
+        val locale = appLocale(context)
+        val is24Hour = android.text.format.DateFormat.is24HourFormat(context)
+        return formatArrivalClock(remainingSeconds, locale = locale, is24Hour = is24Hour)
     }
 
     enum class TrafficEtaSeverity {
