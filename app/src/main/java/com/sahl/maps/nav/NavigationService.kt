@@ -23,6 +23,7 @@ import android.widget.RemoteViews
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 import com.sahl.maps.R
 import com.sahl.maps.SahlMapsApp
@@ -51,6 +52,10 @@ class NavigationService : Service(), LocationListener {
     private val gpsThrottle = GpsThrottle()
     private var isForegroundStarted = false
     private var lastNotifKey: String? = null
+    private var lastNotifStepKey: String? = null
+    private var lastNotifDispatchElapsedMs: Long = 0L
+    private var lastAcceptedPoint: GeoPoint? = null
+    private var lastAcceptedTimeMs: Long = 0L
     private var networkBootstrapActive = false
     private var useFallbackProvider = false
     private var lastFallbackSwitchElapsedMs: Long = 0L
@@ -192,24 +197,42 @@ class NavigationService : Service(), LocationListener {
                     val title: String
                     val sub: String
                     val maneuver: ManeuverKind?
+                    val stepKey: String
                     if (isNav) {
                         val step = st.currentStep
                         val stepText = Formatters.formatStepInstruction(this@NavigationService, step)
                             .ifBlank { getString(R.string.notif_nav_title) }
-                        title = if (st.distanceToNextStepMeters > 0) {
-                            "${Formatters.formatDistance(this@NavigationService, st.distanceToNextStepMeters)} · $stepText"
+                        val qDist = quantizeNotificationDistanceMeters(st.distanceToNextStepMeters)
+                        title = if (qDist > 0) {
+                            "${Formatters.formatDistance(this@NavigationService, qDist)} · $stepText"
                         } else stepText
                         val eta = Formatters.formatDuration(this@NavigationService, st.remainingTimeSeconds)
                         sub = st.route?.destination?.name?.let { "$it · $eta" }.orEmpty()
                         maneuver = step?.maneuver
+                        stepKey = "nav|${st.routeId}|${st.currentStepIndex}|${maneuver?.name}|${st.voiceMuted}"
                     } else {
                         title = getString(R.string.notif_car_active_title)
                         sub = getString(R.string.notif_car_active_subtitle)
                         maneuver = ManeuverKind.STRAIGHT
+                        stepKey = "free|${st.voiceMuted}"
                     }
                     val notifKey = "$isNav|$title|$sub|${maneuver?.name}|${st.voiceMuted}"
-                    if (notifKey == lastNotifKey) return@runCatching
+                    val nowElapsed = SystemClock.elapsedRealtime()
+                    val elapsedSinceNotify = (nowElapsed - lastNotifDispatchElapsedMs).coerceAtLeast(0L)
+                    if (!shouldDispatchNotificationUpdate(
+                            prevStepKey = lastNotifStepKey,
+                            nextStepKey = stepKey,
+                            prevFullKey = lastNotifKey,
+                            nextFullKey = notifKey,
+                            elapsedSinceLastNotifyMs = elapsedSinceNotify,
+                            isCarActiveAndPhoneBg = carSessionActive && !phoneUiForeground
+                        )
+                    ) {
+                        return@runCatching
+                    }
+                    lastNotifStepKey = stepKey
                     lastNotifKey = notifKey
+                    lastNotifDispatchElapsedMs = nowElapsed
                     val nm = getSystemService(NotificationManager::class.java) ?: return@runCatching
                     val notif = buildNotification(title, sub, maneuver, muted = st.voiceMuted, includeNavActions = isNav)
                     runCatching {
@@ -229,12 +252,23 @@ class NavigationService : Service(), LocationListener {
         val engine = (application as? SahlMapsApp)?.navEngine
         when (intent?.action) {
             ACTION_CAR_CONNECTED -> {
-                activeMainCarSessions.compareAndSet(0, 1)
-                _carSessionActiveFlow.value = activeMainCarSessions.get() > 0
+                val sid = intent.getStringExtra(EXTRA_SESSION_ID) ?: DEFAULT_SESSION_ID
+                activeCarSessionIds.add(sid)
+                activeMainCarSessions.set(activeCarSessionIds.size)
+                _carSessionActiveFlow.value = activeCarSessionIds.isNotEmpty()
+                val staleOrMissing = !isForegroundStarted ||
+                    activeHighAccuracyProvider == null ||
+                    (SystemClock.elapsedRealtime() - lastCallbackElapsedMs) > WATCHDOG_STALE_MS
+                if (staleOrMissing) {
+                    gpsThrottle.resetToMoving()
+                    startLocationUpdates(gpsThrottle.current)
+                }
             }
             ACTION_CAR_DISCONNECTED -> {
-                activeMainCarSessions.set(0)
-                _carSessionActiveFlow.value = false
+                val sid = intent.getStringExtra(EXTRA_SESSION_ID) ?: DEFAULT_SESSION_ID
+                activeCarSessionIds.remove(sid)
+                activeMainCarSessions.set(activeCarSessionIds.size)
+                _carSessionActiveFlow.value = activeCarSessionIds.isNotEmpty()
                 if (releaseWakeLockOnDisconnectIfNeeded(
                         wakeLock = heldWakeLock,
                         isCarSessionActive = carSessionActive,
@@ -263,6 +297,7 @@ class NavigationService : Service(), LocationListener {
             else -> {
                 // Re-ensure 1Hz GPS listener is active when starting a 2nd/3rd route after End
                 if (shouldStayRunning(carSessionActive, engine?.state?.value?.mode)) {
+                    gpsThrottle.resetToMoving()
                     startLocationUpdates(gpsThrottle.current)
                 }
             }
@@ -388,7 +423,8 @@ class NavigationService : Service(), LocationListener {
             hasBearing = best.hasBearing() && best.bearing.isFinite(),
             speedMps = if (best.hasSpeed() && best.speed.isFinite()) best.speed else -1f,
             accuracyMeters = if (best.hasAccuracy() && best.accuracy.isFinite()) best.accuracy else 60f,
-            fixElapsedNanos = best.elapsedRealtimeNanos
+            fixElapsedNanos = best.elapsedRealtimeNanos,
+            isSeededLastKnown = true
         )
     }
 
@@ -423,16 +459,22 @@ class NavigationService : Service(), LocationListener {
         val looper = Looper.getMainLooper()
 
         // Single active primary high-accuracy provider (FUSED_PROVIDER on API 31+ when available,
-        // else GPS_PROVIDER) at native 1 Hz (`1000ms / 1000ms / 0ms delay / 0m`) while moving.
-        // Never register both simultaneously (eliminates paired double-beat bursts & extra GNSS wakeups).
-        // The secondary provider is activated strictly by the 4s stall watchdog.
-        val navReq = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && isNavigating && !isNavStationary) {
+        // else GPS_PROVIDER). ALWAYS pass an explicit QUALITY_HIGH_ACCURACY LocationRequest on API 31+
+        // for both active nav and Android Auto free-drive so the OS never downgrades to cell/Wi-Fi only.
+        val navReq = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+            shouldUseHighAccuracyLocationRequest(
+                sdkInt = Build.VERSION.SDK_INT,
+                hasFinePermission = hasFine,
+                isNavigating = isNavigating,
+                isCarSessionActive = carSessionActive
+            )
+        ) {
             runCatching {
-                android.location.LocationRequest.Builder(1000L)
+                android.location.LocationRequest.Builder(minTime)
                     .setQuality(android.location.LocationRequest.QUALITY_HIGH_ACCURACY)
-                    .setMinUpdateIntervalMillis(1000L)
+                    .setMinUpdateIntervalMillis(minTime)
                     .setMaxUpdateDelayMillis(0L)
-                    .setMinUpdateDistanceMeters(0f)
+                    .setMinUpdateDistanceMeters(minDist)
                     .build()
             }.getOrNull()
         } else null
@@ -536,12 +578,29 @@ class NavigationService : Service(), LocationListener {
         val isNavigating = engine.state.value.mode == com.sahl.maps.data.NavMode.NAVIGATING
         val hasSpeed = location.hasSpeed() && location.speed.isFinite()
         val hasBearing = location.hasBearing() && location.bearing.isFinite()
-        if (hasSpeed) {
-            gpsThrottle.onSpeedSample(location.speed * 3.6f, now)?.let { startLocationUpdates(it) }
+        val curPoint = GeoPoint(location.latitude, location.longitude)
+        val reportedKmh = if (hasSpeed) (location.speed * 3.6f).coerceAtLeast(0f) else 0f
+        var effectiveKmh = reportedKmh
+        val prevPt = lastAcceptedPoint
+        val prevTimeMs = lastAcceptedTimeMs
+        if (prevPt != null && prevTimeMs > 0L && (!hasSpeed || location.speed < 1.4f)) {
+            val dtSec = ((now - prevTimeMs) / 1000.0).coerceAtLeast(0.5)
+            val movedM = GeoMath.distanceMeters(prevPt, curPoint)
+            if (movedM >= 12.0) {
+                val impliedKmh = ((movedM / dtSec) * 3.6).toFloat()
+                if (impliedKmh >= GpsThrottle.MOVING_THRESHOLD_KMH || movedM >= 25.0) {
+                    effectiveKmh = maxOf(reportedKmh, impliedKmh, GpsThrottle.MOVING_THRESHOLD_KMH)
+                }
+            }
+        }
+        lastAcceptedPoint = curPoint
+        lastAcceptedTimeMs = now
+        if (hasSpeed || effectiveKmh >= GpsThrottle.MOVING_THRESHOLD_KMH) {
+            gpsThrottle.onSpeedSample(effectiveKmh, now)?.let { startLocationUpdates(it) }
         }
 
         engine.submitLocationUpdate(
-            point = GeoPoint(location.latitude, location.longitude),
+            point = curPoint,
             bearingDeg = if (hasBearing) location.bearing else 0f,
             hasBearing = hasBearing,
             speedMps = if (hasSpeed) location.speed else -1f,
@@ -643,7 +702,49 @@ class NavigationService : Service(), LocationListener {
         private const val ACTION_END_NAV = "com.sahl.maps.END_NAV"
         private const val ACTION_CAR_CONNECTED = "com.sahl.maps.CAR_CONNECTED"
         private const val ACTION_CAR_DISCONNECTED = "com.sahl.maps.CAR_DISCONNECTED"
+        private const val EXTRA_SESSION_ID = "com.sahl.maps.EXTRA_SESSION_ID"
+        private const val DEFAULT_SESSION_ID = "default"
+        private const val NOTIF_MIN_INTERVAL_PHONE_FG_MS = 5_000L
+        private const val NOTIF_MIN_INTERVAL_CAR_BG_MS = 12_000L
         private const val WATCHDOG_INTERVAL_MS = 4_000L
+
+        /**
+         * Returns true when we should build an explicit API 31+ `QUALITY_HIGH_ACCURACY`
+         * `LocationRequest` (covers active nav, active-nav stops, AND Android Auto free-drive).
+         */
+        internal fun shouldUseHighAccuracyLocationRequest(
+            sdkInt: Int,
+            hasFinePermission: Boolean,
+            isNavigating: Boolean,
+            isCarSessionActive: Boolean
+        ): Boolean = sdkInt >= Build.VERSION_CODES.S && hasFinePermission && (isNavigating || isCarSessionActive)
+
+        /** Quantizes distance strings in the ongoing notification to avoid 1 Hz RemoteViews IPC churn. */
+        internal fun quantizeNotificationDistanceMeters(meters: Int): Int {
+            val m = meters.coerceAtLeast(0)
+            return when {
+                m >= 1000 -> (m / 100) * 100
+                m >= 500 -> (m / 100) * 100
+                m >= 100 -> (m / 50) * 50
+                m >= 20 -> (m / 20) * 20
+                else -> m
+            }
+        }
+
+        /** Gates `NotificationManager.notify()` IPC while preserving instant step/mode/mute transitions. */
+        internal fun shouldDispatchNotificationUpdate(
+            prevStepKey: String?,
+            nextStepKey: String,
+            prevFullKey: String?,
+            nextFullKey: String,
+            elapsedSinceLastNotifyMs: Long,
+            isCarActiveAndPhoneBg: Boolean
+        ): Boolean {
+            if (nextFullKey == prevFullKey) return false
+            if (prevStepKey == null || nextStepKey != prevStepKey) return true
+            val minIntervalMs = if (isCarActiveAndPhoneBg) NOTIF_MIN_INTERVAL_CAR_BG_MS else NOTIF_MIN_INTERVAL_PHONE_FG_MS
+            return elapsedSinceLastNotifyMs >= minIntervalMs
+        }
         internal const val WATCHDOG_STALE_MS = 4_000L
         internal const val WATCHDOG_FREE_DRIVE_MOVING_STALE_MS = 20_000L
         internal const val PRIMARY_RECOVERY_PROBE_MS = 60_000L
@@ -706,6 +807,7 @@ class NavigationService : Service(), LocationListener {
         }
 
         private val activeMainCarSessions = AtomicInteger(0)
+        private val activeCarSessionIds = ConcurrentHashMap.newKeySet<String>()
 
         private val _carSessionActiveFlow = MutableStateFlow(false)
         val carSessionActiveFlow: StateFlow<Boolean> = _carSessionActiveFlow.asStateFlow()
@@ -714,7 +816,7 @@ class NavigationService : Service(), LocationListener {
         val backgroundLocationBlockedFlow: StateFlow<Boolean> = _backgroundLocationBlocked.asStateFlow()
 
         val carSessionActive: Boolean
-            get() = activeMainCarSessions.get() > 0
+            get() = activeCarSessionIds.isNotEmpty() || activeMainCarSessions.get() > 0
 
         @Volatile
         var phoneUiForeground: Boolean = false
@@ -809,15 +911,21 @@ class NavigationService : Service(), LocationListener {
             return isCarSessionActive || mode == com.sahl.maps.data.NavMode.NAVIGATING
         }
 
-        fun onCarSessionConnected(context: Context): Boolean {
+        fun onCarSessionConnected(context: Context): Boolean =
+            onCarSessionConnected(context, DEFAULT_SESSION_ID)
+
+        fun onCarSessionConnected(context: Context, sessionId: String): Boolean {
             if (!canStartForegroundLocation(context)) {
                 postLocationErrorNotification(context)
                 return false
             }
-            activeMainCarSessions.compareAndSet(0, 1)
-            _carSessionActiveFlow.value = activeMainCarSessions.get() > 0
+            activeCarSessionIds.add(sessionId)
+            activeMainCarSessions.set(activeCarSessionIds.size)
+            _carSessionActiveFlow.value = activeCarSessionIds.isNotEmpty()
             return try {
-                val intent = Intent(context, NavigationService::class.java).setAction(ACTION_CAR_CONNECTED)
+                val intent = Intent(context, NavigationService::class.java)
+                    .setAction(ACTION_CAR_CONNECTED)
+                    .putExtra(EXTRA_SESSION_ID, sessionId)
                 ContextCompat.startForegroundService(context, intent)
                 _backgroundLocationBlocked.value = false
                 true
@@ -853,18 +961,27 @@ class NavigationService : Service(), LocationListener {
             }
         }
 
-        fun onCarSessionDisconnected(context: Context, currentMode: com.sahl.maps.data.NavMode? = null) {
-            val remaining = activeMainCarSessions.updateAndGet { if (it > 0) it - 1 else 0 }
-            _carSessionActiveFlow.value = remaining > 0
+        fun onCarSessionDisconnected(context: Context, currentMode: com.sahl.maps.data.NavMode? = null) =
+            onCarSessionDisconnected(context, DEFAULT_SESSION_ID, currentMode)
+
+        fun onCarSessionDisconnected(
+            context: Context,
+            sessionId: String,
+            currentMode: com.sahl.maps.data.NavMode? = null
+        ) {
+            activeCarSessionIds.remove(sessionId)
+            activeMainCarSessions.set(activeCarSessionIds.size)
+            val remaining = activeCarSessionIds.isNotEmpty() || activeMainCarSessions.get() > 0
+            _carSessionActiveFlow.value = remaining
             if (releaseWakeLockOnDisconnectIfNeeded(
                     wakeLock = activeWakeLockHandle,
-                    isCarSessionActive = remaining > 0,
+                    isCarSessionActive = remaining,
                     isPhoneUiForeground = phoneUiForeground
                 )
             ) {
                 activeWakeLockHandle = null
             }
-            if (!shouldStayRunning(remaining > 0, currentMode)) {
+            if (!shouldStayRunning(remaining, currentMode)) {
                 _backgroundLocationBlocked.value = false
                 stop(context)
             }

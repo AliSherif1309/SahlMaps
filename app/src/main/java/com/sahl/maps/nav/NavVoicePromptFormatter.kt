@@ -485,18 +485,32 @@ internal object NavVoicePromptFormatter {
         if (step.maneuver == ManeuverKind.SLIGHT_LEFT && base.isBlank()) {
             return if (isArabic) "الزم اليسار" else "Keep left"
         }
+        val adjBefore = step.adjacentExitsBefore
+        val withAdjacentOrdinal = if (!isRoundabout && adjBefore > 0) {
+            val ordinalNum = adjBefore + 1
+            val ordinalPhrase = formatRoundaboutExitOrdinal(ordinalNum, isArabic)
+            val alreadyHasOrdinal = base.contains(ordinalPhrase, ignoreCase = true) ||
+                base.contains("2nd exit", ignoreCase = true) ||
+                base.contains("3rd exit", ignoreCase = true) ||
+                base.contains("المخرج الثاني") ||
+                base.contains("المخرج الثالث")
+            if (!alreadyHasOrdinal) {
+                val prefix = if (isArabic) "خذ $ordinalPhrase" else "Take the $ordinalPhrase"
+                if (base.isNotBlank()) "$prefix$sep$base" else prefix
+            } else base
+        } else base
         // Weave OSM-enriched or structured highway exit numbers into voice guidance when
         // the provider instruction omitted the exit number.
         val exitNum = HighwayExitHelper.normalizeExitToken(step.exitNumber)
         if (exitNum.isNotEmpty() &&
             !isRoundabout &&
-            HighwayExitHelper.extractFromInstruction(base, step.maneuver).isEmpty() &&
-            !base.contains(exitNum, ignoreCase = true)
+            HighwayExitHelper.extractFromInstruction(withAdjacentOrdinal, step.maneuver).isEmpty() &&
+            !withAdjacentOrdinal.contains(exitNum, ignoreCase = true)
         ) {
             val exitPhrase = if (isArabic) "مخرج $exitNum" else "Exit $exitNum"
-            return if (base.isNotBlank()) "$base$sep$exitPhrase" else exitPhrase
+            return if (withAdjacentOrdinal.isNotBlank()) "$withAdjacentOrdinal$sep$exitPhrase" else exitPhrase
         }
-        return base
+        return withAdjacentOrdinal
     }
 
     /**

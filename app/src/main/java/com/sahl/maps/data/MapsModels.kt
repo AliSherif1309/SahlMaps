@@ -142,7 +142,9 @@ data class NavStep(
     val roadNumbers: List<String> = emptyList(),
     val signpostText: String = "",
     val exitNumber: String = "",
-    val arrivalSideHint: DestinationSide? = null
+    val arrivalSideHint: DestinationSide? = null,
+    val adjacentExitsBefore: Int = 0,
+    val adjacentExitsAfter: Int = 0
 )
 
 enum class CongestionLevel {

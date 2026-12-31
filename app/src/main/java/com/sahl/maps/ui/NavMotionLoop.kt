@@ -19,6 +19,7 @@ import com.sahl.maps.nav.GeoMath
 class ChoreographerNavLoop(
     minFrameIntervalMs: Long = NavFrameThrottlePolicy.PHONE_MIN_FRAME_INTERVAL_MS,
     private val cameraTargetProvider: com.sahl.maps.nav.NavCameraTargetProvider? = null,
+    private val enableScreenOffFallback: Boolean = false,
     private val onFrame: (FrameState) -> Unit
 ) : Choreographer.FrameCallback {
 
@@ -34,12 +35,19 @@ class ChoreographerNavLoop(
 
     internal interface FrameScheduler {
         fun postFrameCallback(callback: Choreographer.FrameCallback)
+        fun postFrameCallbackDelayed(callback: Choreographer.FrameCallback, delayMs: Long) {
+            postFrameCallback(callback)
+        }
         fun removeFrameCallback(callback: Choreographer.FrameCallback)
     }
 
     private object DefaultChoreographerScheduler : FrameScheduler {
         override fun postFrameCallback(callback: Choreographer.FrameCallback) {
             Choreographer.getInstance().postFrameCallback(callback)
+        }
+
+        override fun postFrameCallbackDelayed(callback: Choreographer.FrameCallback, delayMs: Long) {
+            Choreographer.getInstance().postFrameCallbackDelayed(callback, delayMs)
         }
 
         override fun removeFrameCallback(callback: Choreographer.FrameCallback) {
@@ -93,6 +101,12 @@ class ChoreographerNavLoop(
     private var running = false
     private var lastFrameNanos = 0L
     private var lastDispatchedFrameNanos = 0L
+    private val screenOffFallbackRunnable = Runnable {
+        if (enableScreenOffFallback && running && hostActive) {
+            frameScheduler.removeFrameCallback(this)
+            doFrame(System.nanoTime())
+        }
+    }
     private var lastDispatchedPoint: GeoPoint? = null
     private var lastDispatchedBearing = Float.NaN
 
@@ -477,6 +491,15 @@ class ChoreographerNavLoop(
             cameraPitch = p
             cameraInitialized = true
         }
+        if (enableScreenOffFallback && running && lastDispatchedFrameNanos > 0L) {
+            val elapsedSinceLastMs = (nowMonoNanos - lastDispatchedFrameNanos) / 1_000_000L
+            if (elapsedSinceLastMs > 300L) {
+                mainHandler.removeCallbacks(screenOffFallbackRunnable)
+                frameScheduler.removeFrameCallback(this)
+                doFrame(nowMonoNanos)
+                return
+            }
+        }
         startLoopIfNeeded()
     }
 
@@ -643,14 +666,28 @@ class ChoreographerNavLoop(
         )
     }
 
+    private fun scheduleNextFrame(effectiveIntervalMs: Long, delayMs: Long = 0L) {
+        if (delayMs >= 8L) {
+            frameScheduler.postFrameCallbackDelayed(this, delayMs)
+        } else {
+            frameScheduler.postFrameCallback(this)
+        }
+        if (enableScreenOffFallback && running && hostActive) {
+            mainHandler.removeCallbacks(screenOffFallbackRunnable)
+            val fallbackDelayMs = (effectiveIntervalMs + 80L).coerceIn(96L, 220L)
+            mainHandler.postDelayed(screenOffFallbackRunnable, fallbackDelayMs)
+        }
+    }
+
     private fun startLoopIfNeeded() {
         if (!hostActive || running) return
         running = true
         lastFrameNanos = 0L
-        frameScheduler.postFrameCallback(this)
+        scheduleNextFrame(baseMinFrameIntervalMs)
     }
 
     override fun doFrame(frameTimeNanos: Long) {
+        mainHandler.removeCallbacks(screenOffFallbackRunnable)
         if (!running || !hostActive) {
             running = false
             return
@@ -680,7 +717,10 @@ class ChoreographerNavLoop(
         if (lastDispatchedFrameNanos > 0L) {
             val elapsedSinceDispatchNs = frameTimeNanos - lastDispatchedFrameNanos
             if (!NavFrameThrottlePolicy.shouldDispatchFrameNanos(elapsedSinceDispatchNs, effectiveIntervalMs)) {
-                frameScheduler.postFrameCallback(this)
+                val remainingMs = if (effectiveIntervalMs >= 30L) {
+                    (effectiveIntervalMs - elapsedSinceDispatchNs / 1_000_000L - 8L).coerceAtLeast(0L)
+                } else 0L
+                scheduleNextFrame(effectiveIntervalMs, remainingMs)
                 return
             }
         }
@@ -1090,9 +1130,11 @@ class ChoreographerNavLoop(
             !puckBearingSettled ||
             !camBearingSettled
         if (keepRunning && hostActive) {
-            frameScheduler.postFrameCallback(this)
+            val delayMs = if (effectiveIntervalMs >= 30L) (effectiveIntervalMs - 8L).coerceAtLeast(0L) else 0L
+            scheduleNextFrame(effectiveIntervalMs, delayMs)
         } else {
             running = false
+            mainHandler.removeCallbacks(screenOffFallbackRunnable)
         }
     }
 
@@ -1123,6 +1165,7 @@ class ChoreographerNavLoop(
         cameraTargetLat = Double.NaN
         cameraTargetLon = Double.NaN
         smoothedLookAheadM = 0.0
+        mainHandler.removeCallbacks(screenOffFallbackRunnable)
         frameScheduler.removeFrameCallback(this)
     }
 

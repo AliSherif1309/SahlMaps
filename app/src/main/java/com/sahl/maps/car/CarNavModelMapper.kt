@@ -73,14 +73,36 @@ internal object CarNavModelMapper {
             builder.setRoad(roadName)
         }
 
+        val multiExit = com.sahl.maps.nav.LaneGuidancePolicy.resolveMultiExitGuidance(
+            step = step,
+            nextStep = nextStep,
+            distanceToStepMeters = distanceToStepMeters,
+            speedKmh = speedKmh,
+            isArabic = isArabic
+        )
         if (!exitBadge.isNullOrBlank()) {
-            val plainFallback = com.sahl.maps.nav.HighwayExitHelper.formatExitCueFallback(step, isArabic) ?: exitBadge
+            val combinedBadge = if (multiExit.exitOrdinalCue.isNotEmpty()) {
+                "$exitBadge · ${multiExit.exitOrdinalCue}"
+            } else {
+                exitBadge
+            }
+            val plainFallback = com.sahl.maps.nav.HighwayExitHelper.formatExitCueFallback(step, isArabic) ?: combinedBadge
             val cueApplied = runCatching {
-                val cue = CarExitShieldRenderer.buildExitCue(exitBadge, exitSignpost)
+                val cue = CarExitShieldRenderer.buildExitCue(combinedBadge, exitSignpost)
                 builder.setCue(cue)
             }.isSuccess
             if (!cueApplied) {
                 runCatching { builder.setCue(plainFallback) }
+            }
+        } else if (multiExit.exitOrdinalCue.isNotEmpty()) {
+            val secondary = multiExit.lanePositionCue.ifBlank { exitSignpost }
+            val cueApplied = runCatching {
+                val cue = CarExitShieldRenderer.buildExitCue(multiExit.exitOrdinalCue, secondary)
+                builder.setCue(cue)
+            }.isSuccess
+            if (!cueApplied) {
+                val plain = listOf(multiExit.exitOrdinalCue, secondary).filter { it.isNotBlank() }.joinToString(" · ")
+                runCatching { builder.setCue(plain) }
             }
         } else if (step?.maneuver == ManeuverKind.ROUNDABOUT &&
             step.roundaboutExitNumber != null &&
@@ -107,11 +129,14 @@ internal object CarNavModelMapper {
         // STRICT Car App Library Invariant: build both Lane list and LanesImage icon atomically
         // BEFORE mutating Step.Builder so addLane(...) and setLanesImage(...) are ALWAYS paired
         // or BOTH omitted safely on any error.
-        val validLanes = resolveEffectiveLanes(step, distanceToStepMeters, speedKmh, nextStep)
+        val validLanes = multiExit.lanes
         if (validLanes.isNotEmpty()) {
             val laneBundle = runCatching {
-                val lanesIcon = CarLaneGuidanceRenderer.buildLanesIcon(validLanes, step?.maneuver)
-                    ?: return@runCatching null
+                val lanesIcon = CarLaneGuidanceRenderer.buildLanesIcon(
+                    lanes = validLanes,
+                    maneuver = step?.maneuver,
+                    optimalLaneIndices = multiExit.optimalLaneIndices
+                ) ?: return@runCatching null
                 val carLanes = validLanes.map { hint ->
                     val laneBuilder = Lane.Builder()
                     hint.directions.forEach { dir ->

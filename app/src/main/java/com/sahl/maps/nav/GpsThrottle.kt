@@ -26,6 +26,14 @@ class GpsThrottle {
         return next
     }
 
+    /** Immediately wakes the throttle back to [MOVING] (e.g. entering active nav or AA connect). */
+    fun resetToMoving(): Profile? {
+        stationarySinceMs = -1L
+        if (current == MOVING) return null
+        current = MOVING
+        return MOVING
+    }
+
     companion object {
         const val MOVING_THRESHOLD_KMH = 5f
         const val STATIONARY_AFTER_MS = 15_000L

@@ -388,6 +388,18 @@ class MainActivity : AppCompatActivity(), LocationListener {
     private lateinit var tvIntermediateRoundaboutPill: TextView
     private lateinit var tvArrivalSideBannerPill: TextView
     private lateinit var laneGuidanceRow: LinearLayout
+    private var ivPhoneJunctionSign: ImageView? = null
+    private var divJunctionSign: View? = null
+    private var tvLaneGuidanceCue: TextView? = null
+    private var lastPhoneJunctionSpec: com.sahl.maps.car.CarJunctionSignRenderer.JunctionSignSpec? = null
+    private var lastRenderedOptimalLanes: Set<Int> = emptySet()
+    private var lastRenderedLaneCue: String = ""
+    private var lastAppliedMaxFps: Int = -1
+    private var lastRenderedIncidentsRef: List<com.sahl.maps.data.TrafficIncident>? = null
+    private var lastRenderedReportsRef: List<com.sahl.maps.data.RoadReport>? = null
+    private var lastRenderedSignalsKey: String = ""
+    private var lastRenderedBumpsKey: String = ""
+    private var lastRenderedPuckKey: String = ""
     private lateinit var thenRow: View
     private lateinit var ivThenManeuverIcon: ImageView
     private lateinit var tvThenInstruction: TextView
@@ -632,6 +644,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
                 mlMap.uiSettings.isAttributionEnabled = false
                 mlMap.uiSettings.isLogoEnabled = false
                 mlMap.uiSettings.isCompassEnabled = false
+                applyPhoneMaxFps(mlMap, isActiveTurnOrSwoop = false)
                 setupMapListeners(mlMap)
                 applyMapStyle(force = true)
                 val jump = pendingJumpBounds
@@ -745,6 +758,9 @@ class MainActivity : AppCompatActivity(), LocationListener {
         tvIntermediateRoundaboutPill = findViewById(R.id.tvIntermediateRoundaboutPill)
         tvArrivalSideBannerPill = findViewById(R.id.tvArrivalSideBannerPill)
         laneGuidanceRow = findViewById(R.id.laneGuidanceRow)
+        ivPhoneJunctionSign = findViewById(R.id.ivPhoneJunctionSign)
+        divJunctionSign = findViewById(R.id.divJunctionSign)
+        tvLaneGuidanceCue = findViewById(R.id.tvLaneGuidanceCue)
         thenRow = findViewById(R.id.thenRow)
         ivThenManeuverIcon = findViewById(R.id.ivThenManeuverIcon)
         tvThenInstruction = findViewById(R.id.tvThenInstruction)
@@ -3208,8 +3224,17 @@ class MainActivity : AppCompatActivity(), LocationListener {
                     nextStep = st.nextStep
                 )
             } else emptyList()
+            val junctionSpec = if (
+                st.mode == NavMode.NAVIGATING &&
+                clampedOffset == 0 &&
+                !st.isRerouting &&
+                !inPip
+            ) {
+                com.sahl.maps.car.CarJunctionSignRenderer.resolveSpec(st, this)
+            } else null
+            val nextJunctionVis = if (junctionSpec != null) View.VISIBLE else View.GONE
             val nextLanesVis = if (activeLanesPreview.any { it.directions.isNotEmpty() }) View.VISIBLE else View.GONE
-            val subRowVisKey = "$nextExitRowVis:$nextLanesVis:$nextThenVis"
+            val subRowVisKey = "$nextExitRowVis:$nextJunctionVis:$nextLanesVis:$nextThenVis"
             if (subRowVisKey != lastManeuverSubRowVisKey && maneuverBannerCard.isLaidOut && maneuverBannerCard.isAttachedToWindow) {
                 lastManeuverSubRowVisKey = subRowVisKey
                 runCatching {
@@ -3363,21 +3388,42 @@ class MainActivity : AppCompatActivity(), LocationListener {
                 findViewById<View?>(R.id.divThenRow)?.visibility = View.GONE
             }
 
-            val activeLanes = if (
+            if (junctionSpec != null) {
+                if (junctionSpec != lastPhoneJunctionSpec) {
+                    lastPhoneJunctionSpec = junctionSpec
+                    runCatching {
+                        val bmp = com.sahl.maps.car.CarJunctionSignRenderer.buildSignBitmap(junctionSpec)
+                        ivPhoneJunctionSign?.setImageBitmap(bmp)
+                    }
+                }
+                ivPhoneJunctionSign?.visibility = View.VISIBLE
+                divJunctionSign?.visibility = View.VISIBLE
+            } else {
+                lastPhoneJunctionSpec = null
+                ivPhoneJunctionSign?.visibility = View.GONE
+                divJunctionSign?.visibility = View.GONE
+            }
+
+            val isArLocale = resources.configuration.locales.get(0)?.language?.equals("ar", ignoreCase = true) == true
+            val multiExit = if (
                 st.mode == NavMode.NAVIGATING &&
                 clampedOffset == 0 &&
                 !st.isRerouting
             ) {
-                com.sahl.maps.nav.LaneGuidancePolicy.resolveEffectiveLanes(
+                com.sahl.maps.nav.LaneGuidancePolicy.resolveMultiExitGuidance(
                     step = st.currentStep,
+                    nextStep = st.nextStep,
                     distanceToStepMeters = st.distanceToNextStepMeters,
                     speedKmh = st.speedKmh,
-                    nextStep = st.nextStep
+                    isArabic = isArLocale
                 )
             } else {
-                emptyList()
+                com.sahl.maps.nav.LaneGuidancePolicy.MultiExitGuidance(emptyList(), emptySet(), "", "", "", false)
             }
-            renderLaneGuidance(activeLanes, curStep?.maneuver)
+            val laneCueText = listOf(multiExit.exitOrdinalCue, multiExit.lanePositionCue)
+                .filter { it.isNotBlank() }
+                .joinToString(" · ")
+            renderLaneGuidance(multiExit.lanes, curStep?.maneuver, multiExit.optimalLaneIndices, laneCueText)
 
             val dest = st.route?.destination?.point
             val prayerText = if (app.prefs.prayerEtaEnabled && dest != null && st.mode == NavMode.NAVIGATING) {
@@ -3476,6 +3522,10 @@ class MainActivity : AppCompatActivity(), LocationListener {
             lastApproachTargetFrac = -1f
             turnApproachProgress.scaleX = 0f
             laneGuidanceRow.visibility = View.GONE
+            tvLaneGuidanceCue?.visibility = View.GONE
+            ivPhoneJunctionSign?.visibility = View.GONE
+            divJunctionSign?.visibility = View.GONE
+            lastPhoneJunctionSpec = null
             prayerEtaPillCard.visibility = View.GONE
             mosqueOnRouteCard.visibility = View.GONE
             highwayExitRow.visibility = View.GONE
@@ -3488,6 +3538,9 @@ class MainActivity : AppCompatActivity(), LocationListener {
 
         if (inPip) {
             laneGuidanceRow.visibility = View.GONE
+            tvLaneGuidanceCue?.visibility = View.GONE
+            ivPhoneJunctionSign?.visibility = View.GONE
+            divJunctionSign?.visibility = View.GONE
             thenRow.visibility = View.GONE
             tripTrafficBar.visibility = View.GONE
             cameraAlertCard.visibility = View.GONE
@@ -3594,15 +3647,33 @@ class MainActivity : AppCompatActivity(), LocationListener {
             )
         }
         runCatching {
+            map?.let { mlMap ->
+                val activeTurnOrSwoop = navFrameLoop.isSwoopActive ||
+                    (isNav && st.distanceToNextStepMeters in 1..NavFrameThrottlePolicy.TURN_BOOST_DISTANCE_TO_STEP_M)
+                applyPhoneMaxFps(mlMap, isActiveTurnOrSwoop = activeTurnOrSwoop)
+            }
             map?.getStyle { style ->
                 if (isFinishing || isDestroyed) return@getStyle
-                MapRouteRenderer.updateIncidents(style, st.incidents)
-                MapRouteRenderer.updateRoadReports(style, st.roadReports)
-                MapRouteRenderer.updateTrafficSignals(
-                    style,
-                    if (isPreview || isNav) st.routeTrafficSignals else emptyList()
-                )
-                MapRouteRenderer.updateSpeedBumps(style, currentMergedSpeedBumps(st))
+                if (st.incidents !== lastRenderedIncidentsRef) {
+                    lastRenderedIncidentsRef = st.incidents
+                    MapRouteRenderer.updateIncidents(style, st.incidents)
+                }
+                if (st.roadReports !== lastRenderedReportsRef) {
+                    lastRenderedReportsRef = st.roadReports
+                    MapRouteRenderer.updateRoadReports(style, st.roadReports)
+                }
+                val sigList = if (isPreview || isNav) st.routeTrafficSignals else emptyList()
+                val sigKey = "${st.routeId}:${sigList.size}:${if (isPreview || isNav) 1 else 0}"
+                if (sigKey != lastRenderedSignalsKey) {
+                    lastRenderedSignalsKey = sigKey
+                    MapRouteRenderer.updateTrafficSignals(style, sigList)
+                }
+                val bumps = currentMergedSpeedBumps(st)
+                val bumpsKey = "${st.routeId}:${bumps.size}:${st.mode.name}"
+                if (bumpsKey != lastRenderedBumpsKey) {
+                    lastRenderedBumpsKey = bumpsKey
+                    MapRouteRenderer.updateSpeedBumps(style, bumps)
+                }
                 MapRouteRenderer.updateRoute(
                     style = style,
                     route = st.route,
@@ -3613,13 +3684,19 @@ class MainActivity : AppCompatActivity(), LocationListener {
                     isDark = palette().isDark,
                     activeRemainingTimeSeconds = if (isNav) st.remainingTimeSeconds else null
                 )
-                MapRouteRenderer.updateVehiclePuck(
-                    style = style,
-                    puckStyle = app.prefs.vehiclePuckStyle,
-                    isCarSurface = false,
-                    isNavigating = isNav,
-                    sizeScale = app.prefs.puckSizeScale
-                )
+                val puckStyle = app.prefs.vehiclePuckStyle
+                val puckScale = app.prefs.puckSizeScale
+                val puckKey = "${puckStyle.name}|$isNav|$puckScale"
+                if (puckKey != lastRenderedPuckKey) {
+                    lastRenderedPuckKey = puckKey
+                    MapRouteRenderer.updateVehiclePuck(
+                        style = style,
+                        puckStyle = puckStyle,
+                        isCarSurface = false,
+                        isNavigating = isNav,
+                        sizeScale = puckScale
+                    )
+                }
                 MapRouteRenderer.updateAlternativeEtaPills(
                     style = style,
                     alternatives = if (isPreview || isNav) st.alternatives else emptyList(),
@@ -3632,12 +3709,20 @@ class MainActivity : AppCompatActivity(), LocationListener {
                 ) { alt, _, isSelected ->
                     formatEtaPillLabel(st.alternatives, alt, isSelected)
                 }
+                val curStep = st.currentStep
+                val nextStep = st.nextStep
+                val showSplitArrow = isNav && curStep != null && nextStep != null &&
+                    com.sahl.maps.nav.LaneGuidancePolicy.shouldIncludeNextStep(curStep, nextStep, st.speedKmh.toDouble()) &&
+                    com.sahl.maps.nav.ManeuverZoomPolicy.isJunctionManeuver(nextStep.maneuver)
                 MapRouteRenderer.updateTurnArrow(
                     style = style,
                     maneuverPoint = upcomingManeuverPoint,
                     distanceToStepMeters = st.distanceToNextStepMeters,
                     hintSegmentIndex = st.traversedPointIndex,
-                    maneuver = st.currentStep?.maneuver
+                    maneuver = curStep?.maneuver,
+                    nextManeuverPoint = if (showSplitArrow) nextStep?.point else null,
+                    nextManeuver = if (showSplitArrow) nextStep?.maneuver else null,
+                    showNextTurnArrow = showSplitArrow
                 )
             }
         }
@@ -3653,41 +3738,89 @@ class MainActivity : AppCompatActivity(), LocationListener {
         }
     }
 
-    private fun renderLaneGuidance(lanes: List<LaneHint>, maneuver: ManeuverKind? = null) {
-        if (lanes == lastRenderedLanes) return
+    private fun applyPhoneMaxFps(mlMap: MapLibreMap, isActiveTurnOrSwoop: Boolean) {
+        val targetFps = NavFrameThrottlePolicy.resolveMapMaxFps(
+            highFrameRateMotion = app.prefs.highFrameRateMotion,
+            isCarSurface = false,
+            isCluster = false,
+            isActiveTurnOrSwoop = isActiveTurnOrSwoop
+        )
+        if (targetFps == lastAppliedMaxFps) return
+        lastAppliedMaxFps = targetFps
+        runCatching { mapView.setMaximumFps(targetFps) }
+    }
+
+    private fun renderLaneGuidance(
+        lanes: List<LaneHint>,
+        maneuver: ManeuverKind? = null,
+        optimalLaneIndices: Set<Int> = emptySet(),
+        cueText: String = ""
+    ) {
+        if (lanes == lastRenderedLanes &&
+            optimalLaneIndices == lastRenderedOptimalLanes &&
+            cueText == lastRenderedLaneCue
+        ) return
         lastRenderedLanes = lanes
+        lastRenderedOptimalLanes = optimalLaneIndices
+        lastRenderedLaneCue = cueText
         // Force physical LTR on highway lane guidance so Arabic RTL never mirrors real road lanes!
         laneGuidanceRow.layoutDirection = View.LAYOUT_DIRECTION_LTR
         laneGuidanceRow.removeAllViews()
         val valid = lanes.filter { it.directions.isNotEmpty() }.take(8)
         if (valid.isEmpty()) {
             laneGuidanceRow.visibility = View.GONE
+            tvLaneGuidanceCue?.visibility = View.GONE
             findViewById<View?>(R.id.divLaneGuidance)?.visibility = View.GONE
             return
         }
         laneGuidanceRow.visibility = View.VISIBLE
         findViewById<View?>(R.id.divLaneGuidance)?.visibility = View.VISIBLE
-        val goldCol = 0xFFE5BC54.toInt()
+        if (cueText.isNotBlank()) {
+            tvLaneGuidanceCue?.setTextIfChanged(cueText)
+            tvLaneGuidanceCue?.visibility = View.VISIBLE
+        } else {
+            tvLaneGuidanceCue?.visibility = View.GONE
+        }
+        val goldCol = 0xFFF2C95A.toInt()
         val whiteCol = 0xFFFFFFFF.toInt()
-        val dimCol = 0x66FFFFFF
-        val iconPx = dp(this, 25f)
-        val padH = dp(this, 6f)
-        val padV = dp(this, 6f)
+        val dimCol = 0x55FFFFFF
+        val iconPx = dp(this, 30f)
+        val padH = dp(this, 7f)
+        val padV = dp(this, 7f)
         val marginPx = dp(this, 3f)
+        val recCount = valid.count { it.recommended }
+        val hasStrictOptimal = optimalLaneIndices.isNotEmpty() && optimalLaneIndices.size < recCount
         valid.forEachIndexed { idx, hint ->
+            if (idx > 0) {
+                val div = View(this).apply {
+                    setBackgroundColor(0x30FFFFFF)
+                }
+                laneGuidanceRow.addView(div, LinearLayout.LayoutParams(dp(this, 1f), dp(this, 26f)).apply {
+                    gravity = Gravity.CENTER_VERTICAL
+                })
+            }
             val dirs = hint.directions.distinct()
             val hasMatchingArrow = maneuver != null && dirs.any {
                 com.sahl.maps.nav.LaneGuidancePolicy.matchesManeuverDirection(it, maneuver)
             }
+            val isOptimal = hint.recommended && (!hasStrictOptimal || idx in optimalLaneIndices)
             val laneCell = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER
                 background = roundedDrawable(
-                    fillColor = if (hint.recommended) 0x381E8A70 else 0x16FFFFFF,
+                    fillColor = when {
+                        isOptimal -> 0xCC0D6E4D.toInt()
+                        hint.recommended -> 0x5510B981
+                        else -> 0x18FFFFFF
+                    },
                     radiusDp = 10f,
                     context = this@MainActivity,
-                    strokeColor = if (hint.recommended) 0x80E5BC54.toInt() else 0x22FFFFFF,
-                    strokeDp = 1f
+                    strokeColor = when {
+                        isOptimal -> 0xFFF2C95A.toInt()
+                        hint.recommended -> 0x70FFFFFF
+                        else -> 0x22FFFFFF
+                    },
+                    strokeDp = if (isOptimal) 1.6f else 1f
                 )
                 setPadding(padH, padV, padH, padV)
             }
@@ -3705,13 +3838,18 @@ class MainActivity : AppCompatActivity(), LocationListener {
                 )
                 val tint = when {
                     !hint.recommended -> dimCol
-                    isEmphasized -> goldCol
+                    isEmphasized && isOptimal -> goldCol
+                    isEmphasized -> whiteCol
                     else -> whiteCol
                 }
                 val iv = ImageView(this).apply {
                     setImageResource(iconRes)
                     imageTintList = ColorStateList.valueOf(tint)
-                    alpha = if (hint.recommended && !isEmphasized) 0.55f else 1.0f
+                    alpha = when {
+                        !hint.recommended -> 0.50f
+                        !isEmphasized -> 0.65f
+                        else -> 1.0f
+                    }
                     importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
                 }
                 laneCell.addView(iv, LinearLayout.LayoutParams(iconPx, iconPx))

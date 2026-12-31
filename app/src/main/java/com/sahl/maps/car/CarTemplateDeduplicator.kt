@@ -47,14 +47,18 @@ object CarTemplateDeduplicator {
         val delayMin = st.trafficDelaySeconds.coerceAtLeast(0) / 60
         val repDistBucket = st.distanceToUpcomingReportMeters?.let { bucketDistance(it) }
         val camDistBucket = st.distanceToUpcomingCameraMeters?.let { bucketCameraDistance(it) }
-        val effectiveLanes = CarNavModelMapper.resolveEffectiveLanes(
+        val multiExit = com.sahl.maps.nav.LaneGuidancePolicy.resolveMultiExitGuidance(
             step = st.currentStep,
+            nextStep = st.nextStep,
             distanceToStepMeters = st.distanceToNextStepMeters,
-            speedKmh = st.speedKmh,
-            nextStep = st.nextStep
+            speedKmh = st.speedKmh
         )
-        val lanesSig = if (effectiveLanes.isNotEmpty()) {
-            CarLaneGuidanceRenderer.computeLaneSignature(effectiveLanes, st.currentStep?.maneuver)
+        val lanesSig = if (multiExit.lanes.isNotEmpty()) {
+            CarLaneGuidanceRenderer.computeLaneSignature(
+                lanes = multiExit.lanes,
+                maneuver = st.currentStep?.maneuver,
+                optimalLaneIndices = multiExit.optimalLaneIndices
+            )
         } else {
             ""
         }
@@ -62,6 +66,10 @@ object CarTemplateDeduplicator {
             append(st.currentStep?.exitNumber.orEmpty())
             append(':')
             append(st.currentStep?.roundaboutExitNumber?.toString().orEmpty())
+            append(':')
+            append(st.currentStep?.adjacentExitsBefore ?: 0)
+            append(',')
+            append(st.currentStep?.adjacentExitsAfter ?: 0)
         }
 
         return Key(

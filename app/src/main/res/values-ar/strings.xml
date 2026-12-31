@@ -391,6 +391,7 @@
     <string name="car_arrived_header_fmt">وصلت · %1$s</string>
     <string name="car_action_done">إنهاء</string>
     <string name="car_gantry_continue">استمر</string>
+    <string name="junction_sign_desc">لوحة مخرج الطريق السريع</string>
     <string name="tab_recent">السجل</string>
     <string name="tab_favorites">المفضلة</string>
     <string name="tab_categories">التصنيفات</string>
