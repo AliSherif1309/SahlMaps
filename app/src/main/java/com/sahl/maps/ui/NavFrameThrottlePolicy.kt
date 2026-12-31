@@ -88,4 +88,22 @@ object NavFrameThrottlePolicy {
         return distanceMovedM <= STATIONARY_MOVE_THRESHOLD_M &&
             kotlin.math.abs(headingDeltaDeg) <= STATIONARY_HEADING_THRESHOLD_DEG
     }
+
+    /**
+     * Resolves MapLibre Native `setMaximumFps(...)` cap to eliminate wasted 90/120 Hz GPU redraws:
+     * - Digital instrument cluster: 20 FPS
+     * - High-FPS preference OR active turn/swoop: 60 FPS
+     * - Default cruise / explore / idle: 30 FPS
+     */
+    fun resolveMapMaxFps(
+        highFrameRateMotion: Boolean,
+        isCarSurface: Boolean,
+        isCluster: Boolean = false,
+        isActiveTurnOrSwoop: Boolean = false
+    ): Int = when {
+        isCluster -> 20
+        highFrameRateMotion -> 60
+        isActiveTurnOrSwoop -> 60
+        else -> 30
+    }
 }

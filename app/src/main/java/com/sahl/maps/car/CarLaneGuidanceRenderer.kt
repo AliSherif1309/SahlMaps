@@ -27,10 +27,12 @@ internal object CarLaneGuidanceRenderer {
     private const val STRIP_HEIGHT_PX = 68
     private const val MAX_CACHE_ENTRIES = 24
 
-    internal const val COLOR_RECOMMENDED_PILL_FILL = 0x4D10B981
-    internal const val COLOR_RECOMMENDED_PILL_STROKE = 0xB3E5BC54.toInt()
+    internal const val COLOR_RECOMMENDED_PILL_FILL = 0xCC0D6E4D.toInt()
+    internal const val COLOR_RECOMMENDED_PILL_STROKE = 0xFFF2C95A.toInt()
+    internal const val COLOR_SECONDARY_PILL_FILL = 0x6610B981
+    internal const val COLOR_SECONDARY_PILL_STROKE = 0x80FFFFFF.toInt()
     internal const val COLOR_RECOMMENDED_ARROW_STEM = 0xFFFFFFFF.toInt()
-    internal const val COLOR_RECOMMENDED_ARROW_HEAD = 0xFFE5BC54.toInt()
+    internal const val COLOR_RECOMMENDED_ARROW_HEAD = 0xFFF2C95A.toInt()
     internal const val COLOR_MUTED_LANE = 0xFF6A7F78.toInt()
 
     private val bitmapCache = object : LinkedHashMap<String, Bitmap>(MAX_CACHE_ENTRIES + 1, 0.75f, true) {
@@ -40,11 +42,20 @@ internal object CarLaneGuidanceRenderer {
 
     internal fun computeLaneSignature(
         lanes: List<LaneHint>,
-        maneuver: ManeuverKind? = null
+        maneuver: ManeuverKind? = null,
+        optimalLaneIndices: Set<Int> = emptySet()
     ): String {
-        val sb = StringBuilder(lanes.size * 12 + 4)
+        val sb = StringBuilder(lanes.size * 12 + 12)
         if (maneuver != null) {
             sb.append('m').append(maneuver.ordinal).append('#')
+        }
+        if (optimalLaneIndices.isNotEmpty()) {
+            sb.append('o')
+            optimalLaneIndices.sorted().forEachIndexed { idx, i ->
+                if (idx > 0) sb.append(',')
+                sb.append(i)
+            }
+            sb.append('#')
         }
         lanes.forEachIndexed { idx, hint ->
             if (idx > 0) sb.append('|')
@@ -67,16 +78,24 @@ internal object CarLaneGuidanceRenderer {
     @Synchronized
     internal fun cacheSize(): Int = bitmapCache.size
 
-    fun buildLanesIcon(lanes: List<LaneHint>, maneuver: ManeuverKind? = null): CarIcon? {
+    fun buildLanesIcon(
+        lanes: List<LaneHint>,
+        maneuver: ManeuverKind? = null,
+        optimalLaneIndices: Set<Int> = emptySet()
+    ): CarIcon? {
         val valid = lanes.filter { it.directions.isNotEmpty() }.take(8)
         if (valid.isEmpty()) return null
-        val bmp = buildLanesBitmap(valid, maneuver)
+        val bmp = buildLanesBitmap(valid, maneuver, optimalLaneIndices)
         return CarIcon.Builder(IconCompat.createWithBitmap(bmp)).build()
     }
 
     @Synchronized
-    internal fun buildLanesBitmap(lanes: List<LaneHint>, maneuver: ManeuverKind? = null): Bitmap {
-        val signature = computeLaneSignature(lanes, maneuver)
+    internal fun buildLanesBitmap(
+        lanes: List<LaneHint>,
+        maneuver: ManeuverKind? = null,
+        optimalLaneIndices: Set<Int> = emptySet()
+    ): Bitmap {
+        val signature = computeLaneSignature(lanes, maneuver, optimalLaneIndices)
         val cached = bitmapCache[signature]
         if (cached != null && !cached.isRecycled) {
             return cached
@@ -86,39 +105,69 @@ internal object CarLaneGuidanceRenderer {
         val bmp = Bitmap.createBitmap(width, STRIP_HEIGHT_PX, Bitmap.Config.ARGB_8888)
         bmp.density = DisplayMetrics.DENSITY_XHIGH
         val canvas = Canvas(bmp)
-        drawLanes(canvas, lanes, maneuver)
+        drawLanes(canvas, lanes, maneuver, optimalLaneIndices)
 
         bitmapCache[signature] = bmp
         return bmp
     }
 
-    internal fun drawLanes(canvas: Canvas, lanes: List<LaneHint>, maneuver: ManeuverKind? = null) {
+    internal fun drawLanes(
+        canvas: Canvas,
+        lanes: List<LaneHint>,
+        maneuver: ManeuverKind? = null,
+        optimalLaneIndices: Set<Int> = emptySet()
+    ) {
         val pillFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = COLOR_RECOMMENDED_PILL_FILL
             style = Paint.Style.FILL
         }
         val pillStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = COLOR_RECOMMENDED_PILL_STROKE
-            strokeWidth = 1.6f
+            strokeWidth = 2.4f
             style = Paint.Style.STROKE
+        }
+        val secondaryFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = COLOR_SECONDARY_PILL_FILL
+            style = Paint.Style.FILL
+        }
+        val secondaryStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = COLOR_SECONDARY_PILL_STROKE
+            strokeWidth = 1.4f
+            style = Paint.Style.STROKE
+        }
+        val topBarPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = COLOR_RECOMMENDED_PILL_STROKE
+            style = Paint.Style.FILL
         }
         val pillRect = RectF()
         val pillRadius = 12f
 
         val dividerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(75, 255, 255, 255)
+            color = Color.argb(90, 255, 255, 255)
             strokeWidth = 2f
             style = Paint.Style.STROKE
+            pathEffect = android.graphics.DashPathEffect(floatArrayOf(6f, 5f), 0f)
         }
         val activePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = COLOR_RECOMMENDED_ARROW_STEM
-            strokeWidth = 5.5f
+            strokeWidth = 6.0f
             style = Paint.Style.STROKE
             strokeCap = Paint.Cap.ROUND
             strokeJoin = Paint.Join.ROUND
         }
         val activeFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = COLOR_RECOMMENDED_ARROW_HEAD
+            style = Paint.Style.FILL
+        }
+        val secondaryArrowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(210, 255, 255, 255)
+            strokeWidth = 4.8f
+            style = Paint.Style.STROKE
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+        }
+        val secondaryArrowFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(220, 255, 255, 255)
             style = Paint.Style.FILL
         }
         val mutedPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -133,16 +182,28 @@ internal object CarLaneGuidanceRenderer {
             style = Paint.Style.FILL
         }
 
+        val recCount = lanes.count { it.recommended }
+        val hasStrictOptimalSubset = optimalLaneIndices.isNotEmpty() && optimalLaneIndices.size < recCount
+
         lanes.forEachIndexed { idx, hint ->
             val left = idx * LANE_WIDTH_PX.toFloat()
             val cx = left + LANE_WIDTH_PX / 2f
             if (idx > 0) {
-                canvas.drawLine(left, 10f, left, STRIP_HEIGHT_PX - 10f, dividerPaint)
+                canvas.drawLine(left, 8f, left, STRIP_HEIGHT_PX - 8f, dividerPaint)
             }
+            val isOptimal = hint.recommended && (!hasStrictOptimalSubset || idx in optimalLaneIndices)
             if (hint.recommended) {
                 pillRect.set(left + 4f, 4f, left + LANE_WIDTH_PX - 4f, STRIP_HEIGHT_PX - 4f)
-                canvas.drawRoundRect(pillRect, pillRadius, pillRadius, pillFillPaint)
-                canvas.drawRoundRect(pillRect, pillRadius, pillRadius, pillStrokePaint)
+                if (isOptimal) {
+                    canvas.drawRoundRect(pillRect, pillRadius, pillRadius, pillFillPaint)
+                    canvas.drawRoundRect(pillRect, pillRadius, pillRadius, pillStrokePaint)
+                    if (hasStrictOptimalSubset) {
+                        canvas.drawRoundRect(left + 12f, 4f, left + LANE_WIDTH_PX - 12f, 8.5f, 3f, 3f, topBarPaint)
+                    }
+                } else {
+                    canvas.drawRoundRect(pillRect, pillRadius, pillRadius, secondaryFillPaint)
+                    canvas.drawRoundRect(pillRect, pillRadius, pillRadius, secondaryStrokePaint)
+                }
             }
             val distinctDirs = hint.directions.distinct()
             val anyMatchesManeuver = hint.recommended &&
@@ -151,8 +212,16 @@ internal object CarLaneGuidanceRenderer {
             for (dir in distinctDirs) {
                 val emphasize = hint.recommended &&
                     (!anyMatchesManeuver || LaneGuidancePolicy.matchesManeuverDirection(dir, maneuver!!))
-                val stroke = if (emphasize) activePaint else mutedPaint
-                val fill = if (emphasize) activeFill else mutedFill
+                val stroke = when {
+                    emphasize && isOptimal -> activePaint
+                    emphasize -> secondaryArrowPaint
+                    else -> mutedPaint
+                }
+                val fill = when {
+                    emphasize && isOptimal -> activeFill
+                    emphasize -> secondaryArrowFill
+                    else -> mutedFill
+                }
                 drawArrow(canvas, cx, STRIP_HEIGHT_PX - 10f, dir, stroke, fill)
             }
         }

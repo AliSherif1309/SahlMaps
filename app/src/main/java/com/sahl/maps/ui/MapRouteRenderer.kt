@@ -121,6 +121,8 @@ object MapRouteRenderer {
     private const val SRC_ROUTE_TRAFFIC_HEAVY = "sahl-route-heavy-src"
     private const val SRC_TURN_ARROW_LINE = "sahl-turn-arrow-line-src"
     private const val SRC_TURN_ARROW_HEAD = "sahl-turn-arrow-head-src"
+    private const val SRC_NEXT_TURN_ARROW_LINE = "sahl-next-turn-arrow-line-src"
+    private const val SRC_NEXT_TURN_ARROW_HEAD = "sahl-next-turn-arrow-head-src"
     private const val SRC_ALT_ETA_PILLS = "sahl-alt-eta-pills-src"
     private const val SRC_INCIDENTS = "sahl-incidents-src"
     private const val SRC_REPORTS = "sahl-reports-src"
@@ -150,6 +152,13 @@ object MapRouteRenderer {
     internal const val LYR_TURN_ARROW_SHADOW = "sahl-turn-arrow-shadow"
     internal const val LYR_TURN_ARROW_LINE = "sahl-turn-arrow-line"
     internal const val LYR_TURN_ARROW_HEAD = "sahl-turn-arrow-head"
+    internal const val LYR_NEXT_TURN_ARROW_SHADOW = "sahl-next-turn-arrow-shadow"
+    internal const val LYR_NEXT_TURN_ARROW_LINE = "sahl-next-turn-arrow-line"
+    internal const val LYR_NEXT_TURN_ARROW_HEAD = "sahl-next-turn-arrow-head"
+    private const val TRAFFIC_TRIM_MIN_INTERVAL_MS = 350L
+    internal const val ACTIVE_ROUTE_FULL_DETAIL_METERS = 1_500.0
+    internal const val ACTIVE_ROUTE_FAR_STRIDE_METERS = 120.0
+    internal const val EXIT_RAMP_TURN_ARROW_POST_METERS = 34.0
     const val LYR_ALT_ETA_PILLS = "sahl-alt-eta-pills"
     const val LYR_INCIDENTS = "sahl-incidents"
     const val LYR_REPORTS = "sahl-reports"
@@ -202,6 +211,9 @@ object MapRouteRenderer {
     private val ROUTE_ABOVE_TRAFFIC_ANCHOR_IDS: List<String> = listOf(
         LYR_ROUTE_SHEEN,
         LYR_ROUTE_CHEVRONS,
+        LYR_NEXT_TURN_ARROW_SHADOW,
+        LYR_NEXT_TURN_ARROW_LINE,
+        LYR_NEXT_TURN_ARROW_HEAD,
         LYR_TURN_ARROW_SHADOW,
         LYR_TURN_ARROW_LINE,
         LYR_TURN_ARROW_HEAD,
@@ -211,6 +223,9 @@ object MapRouteRenderer {
         LYR_USER_CHEVRON
     )
     private val TURN_AND_PUCK_LAYER_IDS: List<String> = listOf(
+        LYR_NEXT_TURN_ARROW_SHADOW,
+        LYR_NEXT_TURN_ARROW_LINE,
+        LYR_NEXT_TURN_ARROW_HEAD,
         LYR_TURN_ARROW_SHADOW,
         LYR_TURN_ARROW_LINE,
         LYR_TURN_ARROW_HEAD,
@@ -227,6 +242,9 @@ object MapRouteRenderer {
         LYR_ROUTE_HEAVY,
         LYR_ROUTE_SHEEN,
         LYR_ROUTE_CHEVRONS,
+        LYR_NEXT_TURN_ARROW_SHADOW,
+        LYR_NEXT_TURN_ARROW_LINE,
+        LYR_NEXT_TURN_ARROW_HEAD,
         LYR_TURN_ARROW_SHADOW,
         LYR_TURN_ARROW_LINE,
         LYR_TURN_ARROW_HEAD
@@ -378,6 +396,7 @@ object MapRouteRenderer {
         var lastStructuralTrimTimeMs: Long = 0L
         var lastTrafficSig: String = ""
         var lastTrafficBandStructSig: String = ""
+        var lastTrafficTrimUploadMs: Long = 0L
         var lastPuckConfigSig: String = ""
         var vehiclePuckStyle: com.sahl.maps.data.VehiclePuckStyle = com.sahl.maps.data.VehiclePuckStyle.PEARL_WHITE
         var puckIsCarSurface: Boolean = false
@@ -420,6 +439,7 @@ object MapRouteRenderer {
         var lastTurnArrowHeadLarge: Boolean = false
         var lastTurnArrowOpacityBucket: Int = -1
         var lastTurnArrowScaleBucket: Int = -1
+        var lastNextTurnArrowSig: String = ""
         var routeJob: Job? = null
         var trimJob: Job? = null
         var etaPillJob: Job? = null
@@ -777,6 +797,51 @@ object MapRouteRenderer {
 
     internal fun computeEffectiveTurnArrowPostMeters(maxPostMeters: Double = 22.0): Double =
         maxPostMeters.coerceAtLeast(1.0)
+
+    internal fun computeEffectiveTurnArrowPostMetersForManeuver(maneuver: ManeuverKind?): Double =
+        when (maneuver) {
+            ManeuverKind.EXIT_RIGHT,
+            ManeuverKind.EXIT_LEFT,
+            ManeuverKind.SLIGHT_RIGHT,
+            ManeuverKind.SLIGHT_LEFT -> EXIT_RAMP_TURN_ARROW_POST_METERS
+            else -> computeEffectiveTurnArrowPostMeters()
+        }
+
+    /**
+     * Horizon-decimates the remaining active route points uploaded on every trim tick:
+     * keeps 100% of vertices within [fullDetailMeters] ahead of the car and thins distant
+     * segments to >= [farStrideMeters] spacing (always preserving the final destination vertex).
+     */
+    internal fun buildHorizonDecimatedPoints(
+        remainingPoints: List<Point>,
+        smoothedPoints: List<GeoPoint>,
+        cumulativeDistances: DoubleArray,
+        splitSegIdx: Int,
+        splitAlongM: Double,
+        fullDetailMeters: Double = ACTIVE_ROUTE_FULL_DETAIL_METERS,
+        farStrideMeters: Double = ACTIVE_ROUTE_FAR_STRIDE_METERS
+    ): List<Point> {
+        if (remainingPoints.size <= 3 || smoothedPoints.size < 2 || cumulativeDistances.isEmpty()) {
+            return remainingPoints
+        }
+        val out = ArrayList<Point>(remainingPoints.size.coerceAtMost(256))
+        out.add(remainingPoints[0])
+        var lastKeptFarAlong = splitAlongM + fullDetailMeters
+        val lastIdx = remainingPoints.lastIndex
+        for (i in 1 until lastIdx) {
+            val origIdx = (splitSegIdx + i).coerceIn(0, cumulativeDistances.lastIndex)
+            val alongM = cumulativeDistances[origIdx]
+            val aheadM = alongM - splitAlongM
+            if (aheadM <= fullDetailMeters) {
+                out.add(remainingPoints[i])
+            } else if ((alongM - lastKeptFarAlong) >= farStrideMeters) {
+                out.add(remainingPoints[i])
+                lastKeptFarAlong = alongM
+            }
+        }
+        out.add(remainingPoints[lastIdx])
+        return out
+    }
 
     internal fun shouldDisplayTurnArrowForGeometry(
         maneuver: ManeuverKind?,
@@ -1588,6 +1653,43 @@ object MapRouteRenderer {
             iconOpacityTransition = TransitionOptions(TURN_ARROW_OPACITY_TRANSITION_MS, 0)
         }
 
+    private fun buildNextTurnArrowShadowLayer(): LineLayer =
+        LineLayer(LYR_NEXT_TURN_ARROW_SHADOW, SRC_NEXT_TURN_ARROW_LINE).withProperties(
+            lineColor("#05241C"),
+            lineOpacity(0f),
+            lineWidth(zoomWidthExpr(1.5f, 13 to 7.6f, 16 to 11.0f, 18 to 14.0f)),
+            lineBlur(0.5f),
+            lineCap(Property.LINE_CAP_ROUND),
+            lineJoin(Property.LINE_JOIN_ROUND)
+        ).apply {
+            lineOpacityTransition = TransitionOptions(TURN_ARROW_OPACITY_TRANSITION_MS, 0)
+        }
+
+    private fun buildNextTurnArrowLineLayer(): LineLayer =
+        LineLayer(LYR_NEXT_TURN_ARROW_LINE, SRC_NEXT_TURN_ARROW_LINE).withProperties(
+            lineColor("#F8E3A3"),
+            lineOpacity(0f),
+            lineWidth(zoomWidthExpr(1.5f, 13 to 4.2f, 16 to 6.4f, 18 to 8.4f)),
+            lineCap(Property.LINE_CAP_ROUND),
+            lineJoin(Property.LINE_JOIN_ROUND)
+        ).apply {
+            lineOpacityTransition = TransitionOptions(TURN_ARROW_OPACITY_TRANSITION_MS, 0)
+        }
+
+    private fun buildNextTurnArrowHeadLayer(): SymbolLayer =
+        SymbolLayer(LYR_NEXT_TURN_ARROW_HEAD, SRC_NEXT_TURN_ARROW_HEAD).withProperties(
+            iconImage(IMG_TURN_ARROW_HEAD),
+            iconOpacity(0f),
+            iconSize(Expression.coalesce(Expression.get("scale"), Expression.literal(0.32))),
+            iconRotate(Expression.coalesce(Expression.get("bearing"), Expression.literal(0.0))),
+            iconRotationAlignment(Property.ICON_ROTATION_ALIGNMENT_MAP),
+            iconPitchAlignment(Property.ICON_PITCH_ALIGNMENT_MAP),
+            iconAllowOverlap(true),
+            iconIgnorePlacement(true)
+        ).apply {
+            iconOpacityTransition = TransitionOptions(TURN_ARROW_OPACITY_TRANSITION_MS, 0)
+        }
+
     private fun buildFreshActiveRouteCoreLayers(isDark: Boolean): List<Layer> = listOf(
         buildRouteCasingLayer(isDark),
         buildRouteClearLayer(isDark),
@@ -1596,6 +1698,9 @@ object MapRouteRenderer {
         buildRouteHeavyLayer(isDark),
         buildRouteSheenLayer(isDark),
         buildRouteChevronsLayer(),
+        buildNextTurnArrowShadowLayer(),
+        buildNextTurnArrowLineLayer(),
+        buildNextTurnArrowHeadLayer(),
         buildTurnArrowShadowLayer(),
         buildTurnArrowLineLayer(),
         buildTurnArrowHeadLayer()
@@ -1895,6 +2000,8 @@ object MapRouteRenderer {
             addSourceIfMissing(style, GeoJsonSource(SRC_ROUTE_TRAFFIC_HEAVY))
             addSourceIfMissing(style, GeoJsonSource(SRC_TURN_ARROW_LINE))
             addSourceIfMissing(style, GeoJsonSource(SRC_TURN_ARROW_HEAD))
+            addSourceIfMissing(style, GeoJsonSource(SRC_NEXT_TURN_ARROW_LINE))
+            addSourceIfMissing(style, GeoJsonSource(SRC_NEXT_TURN_ARROW_HEAD))
             addSourceIfMissing(style, GeoJsonSource(SRC_ALT_ETA_PILLS))
             addSourceIfMissing(style, GeoJsonSource(SRC_INCIDENTS))
             addSourceIfMissing(style, GeoJsonSource(SRC_REPORTS))
@@ -3233,6 +3340,7 @@ object MapRouteRenderer {
             st.lastStructuralTrimTimeMs = 0L
             st.lastTrafficSig = ""
             st.lastTrafficBandStructSig = ""
+            st.lastTrafficTrimUploadMs = 0L
             st.routeCache = null
             st.lastAltPillsSig = ""
             st.lastAltPillsCheapSig = ""
@@ -3243,6 +3351,7 @@ object MapRouteRenderer {
             st.lastTurnArrowHeadLarge = false
             st.lastTurnArrowOpacityBucket = -1
             st.lastTurnArrowScaleBucket = -1
+            st.lastNextTurnArrowSig = ""
             runOnMainIfLoaded(style) {
                 ensureLayers(style)
                 applyRouteTheme(style, isDark)
@@ -3263,6 +3372,11 @@ object MapRouteRenderer {
                 style.getLayerAs<LineLayer>(LYR_TURN_ARROW_SHADOW)?.setProperties(lineOpacity(0f))
                 style.getLayerAs<LineLayer>(LYR_TURN_ARROW_LINE)?.setProperties(lineOpacity(0f))
                 style.getLayerAs<SymbolLayer>(LYR_TURN_ARROW_HEAD)?.setProperties(iconOpacity(0f))
+                style.getSourceAs<GeoJsonSource>(SRC_NEXT_TURN_ARROW_LINE)?.setGeoJson(emptyFeatureCollection)
+                style.getSourceAs<GeoJsonSource>(SRC_NEXT_TURN_ARROW_HEAD)?.setGeoJson(emptyFeatureCollection)
+                style.getLayerAs<LineLayer>(LYR_NEXT_TURN_ARROW_SHADOW)?.setProperties(lineOpacity(0f))
+                style.getLayerAs<LineLayer>(LYR_NEXT_TURN_ARROW_LINE)?.setProperties(lineOpacity(0f))
+                style.getLayerAs<SymbolLayer>(LYR_NEXT_TURN_ARROW_HEAD)?.setProperties(iconOpacity(0f))
             }
             return
         }
@@ -3640,7 +3754,14 @@ object MapRouteRenderer {
             st.baseRouteLengthM = slice.newBaseLengthMeters
             st.lastGradientAlongM = nextAlongM
 
-            val aheadFeature = Feature.fromGeometry(LineString.fromLngLats(slice.remainingPoints))
+            val decimatedAhead = buildHorizonDecimatedPoints(
+                remainingPoints = slice.remainingPoints,
+                smoothedPoints = cache.smoothedPoints,
+                cumulativeDistances = cum,
+                splitSegIdx = slice.segIdx,
+                splitAlongM = clampedAnchor
+            )
+            val aheadFeature = Feature.fromGeometry(LineString.fromLngLats(decimatedAhead))
             style.getSourceAs<GeoJsonSource>(SRC_ROUTE_BASE)?.setGeoJson(aheadFeature)
 
             val nextSpans = if (cache.trafficSections.isEmpty()) {
@@ -3681,26 +3802,31 @@ object MapRouteRenderer {
                     bands.signature
                 }
                 if (nextBandSig != st.lastTrafficSig) {
-                    st.lastTrafficSig = nextBandSig
-                    if (bands.signature != st.lastTrafficBandStructSig) {
-                        st.lastTrafficBandStructSig = bands.signature
-                        ensureRouteTrafficLayersOrdered(style)
-                    }
-                    fun toFeatureCollection(segments: List<List<GeoPoint>>): FeatureCollection {
-                        if (segments.isEmpty()) return emptyFeatureCollection
-                        val feats = ArrayList<Feature>(segments.size)
-                        for (pts in segments) {
-                            val mlPts = ArrayList<Point>(pts.size)
-                            for (p in pts) {
-                                mlPts.add(Point.fromLngLat(p.lon, p.lat))
-                            }
-                            feats.add(Feature.fromGeometry(LineString.fromLngLats(mlPts)))
+                    val structChanged = bands.signature != st.lastTrafficBandStructSig
+                    val throttleElapsed = (applyNow - st.lastTrafficTrimUploadMs) >= TRAFFIC_TRIM_MIN_INTERVAL_MS
+                    if (structChanged || throttleElapsed) {
+                        st.lastTrafficSig = nextBandSig
+                        st.lastTrafficTrimUploadMs = applyNow
+                        if (structChanged) {
+                            st.lastTrafficBandStructSig = bands.signature
+                            ensureRouteTrafficLayersOrdered(style)
                         }
-                        return FeatureCollection.fromFeatures(feats)
+                        fun toFeatureCollection(segments: List<List<GeoPoint>>): FeatureCollection {
+                            if (segments.isEmpty()) return emptyFeatureCollection
+                            val feats = ArrayList<Feature>(segments.size)
+                            for (pts in segments) {
+                                val mlPts = ArrayList<Point>(pts.size)
+                                for (p in pts) {
+                                    mlPts.add(Point.fromLngLat(p.lon, p.lat))
+                                }
+                                feats.add(Feature.fromGeometry(LineString.fromLngLats(mlPts)))
+                            }
+                            return FeatureCollection.fromFeatures(feats)
+                        }
+                        style.getSourceAs<GeoJsonSource>(SRC_ROUTE_TRAFFIC_MOD)?.setGeoJson(toFeatureCollection(bands.moderate))
+                        style.getSourceAs<GeoJsonSource>(SRC_ROUTE_TRAFFIC_SLOW)?.setGeoJson(toFeatureCollection(bands.slow))
+                        style.getSourceAs<GeoJsonSource>(SRC_ROUTE_TRAFFIC_HEAVY)?.setGeoJson(toFeatureCollection(bands.heavy))
                     }
-                    style.getSourceAs<GeoJsonSource>(SRC_ROUTE_TRAFFIC_MOD)?.setGeoJson(toFeatureCollection(bands.moderate))
-                    style.getSourceAs<GeoJsonSource>(SRC_ROUTE_TRAFFIC_SLOW)?.setGeoJson(toFeatureCollection(bands.slow))
-                    style.getSourceAs<GeoJsonSource>(SRC_ROUTE_TRAFFIC_HEAVY)?.setGeoJson(toFeatureCollection(bands.heavy))
                 }
             }
         }
@@ -3711,11 +3837,14 @@ object MapRouteRenderer {
         maneuverPoint: GeoPoint?,
         distanceToStepMeters: Int,
         hintSegmentIndex: Int = 0,
-        maneuver: ManeuverKind? = null
+        maneuver: ManeuverKind? = null,
+        nextManeuverPoint: GeoPoint? = null,
+        nextManeuver: ManeuverKind? = null,
+        showNextTurnArrow: Boolean = false
     ) {
         runOnMainIfLoaded(style) {
             val st = stateFor(style)
-            if (maneuverPoint == null && st.lastTurnArrowSig == "empty") return@runOnMainIfLoaded
+            if (maneuverPoint == null && st.lastTurnArrowSig == "empty" && st.lastNextTurnArrowSig == "empty") return@runOnMainIfLoaded
             ensureLayers(style)
             val cache = st.routeCache
             val smoothedPoints = cache?.smoothedPoints.orEmpty()
@@ -3725,7 +3854,7 @@ object MapRouteRenderer {
             } else {
                 (kotlin.math.round(rawPreMeters / 2.0) * 2.0).coerceIn(3.0, 16.0)
             }
-            val effectivePostMeters = computeEffectiveTurnArrowPostMeters()
+            val effectivePostMeters = computeEffectiveTurnArrowPostMetersForManeuver(maneuver)
             val maneuverAllowed = maneuver == null || ManeuverZoomPolicy.isJunctionManeuver(maneuver)
             val visuals = if (maneuverPoint == null || smoothedPoints.size < 2 || !maneuverAllowed || quantizedPreMeters <= 0.0) {
                 TurnArrowVisuals(visible = false, opacity = 0f, headScale = TURN_ARROW_SCALE_MIN)
@@ -3737,6 +3866,56 @@ object MapRouteRenderer {
             }
             st.lastTurnArrowVisible = visuals.visible
             st.lastTurnArrowHeadLarge = visuals.visible && visuals.headScale >= 0.50
+
+            // Secondary split preview arrow for back-to-back exits / ramp splits
+            val nextLineSrc = style.getSourceAs<GeoJsonSource>(SRC_NEXT_TURN_ARROW_LINE)
+            val nextHeadSrc = style.getSourceAs<GeoJsonSource>(SRC_NEXT_TURN_ARROW_HEAD)
+            if (!showNextTurnArrow || nextManeuverPoint == null || !visuals.visible || smoothedPoints.size < 2) {
+                if (st.lastNextTurnArrowSig != "empty") {
+                    st.lastNextTurnArrowSig = "empty"
+                    style.getLayerAs<LineLayer>(LYR_NEXT_TURN_ARROW_SHADOW)?.setProperties(lineOpacity(0f))
+                    style.getLayerAs<LineLayer>(LYR_NEXT_TURN_ARROW_LINE)?.setProperties(lineOpacity(0f))
+                    style.getLayerAs<SymbolLayer>(LYR_NEXT_TURN_ARROW_HEAD)?.setProperties(iconOpacity(0f))
+                    nextLineSrc?.setGeoJson(emptyFeatureCollection)
+                    nextHeadSrc?.setGeoJson(emptyFeatureCollection)
+                }
+            } else if (nextLineSrc != null && nextHeadSrc != null) {
+                val nextSig = "${cache?.key}:${nextManeuver?.name}:${nextManeuverPoint.lat}:${nextManeuverPoint.lon}"
+                if (nextSig != st.lastNextTurnArrowSig) {
+                    val origToSmoothed = cache?.origToSmoothed
+                    val mappedHint = if (origToSmoothed != null && origToSmoothed.isNotEmpty()) {
+                        origToSmoothed[hintSegmentIndex.coerceIn(0, origToSmoothed.lastIndex)]
+                    } else hintSegmentIndex
+                    val clampedHint = mappedHint.coerceIn(0, (smoothedPoints.size - 2).coerceAtLeast(0))
+                    val nextGeom = computeTurnArrowGeometry(
+                        routePoints = smoothedPoints,
+                        maneuverPoint = nextManeuverPoint,
+                        hintSegmentIndex = clampedHint,
+                        preMeters = 10.0,
+                        postMeters = computeEffectiveTurnArrowPostMetersForManeuver(nextManeuver)
+                    )
+                    if (nextGeom != null && (nextManeuver == null || shouldDisplayTurnArrowForGeometry(nextManeuver, nextGeom.stemPoints))) {
+                        st.lastNextTurnArrowSig = nextSig
+                        nextLineSrc.setGeoJson(Feature.fromGeometry(LineString.fromLngLats(nextGeom.stemPoints.map { Point.fromLngLat(it.lon, it.lat) })))
+                        val nextHeadFeat = Feature.fromGeometry(Point.fromLngLat(nextGeom.tipPoint.lon, nextGeom.tipPoint.lat)).apply {
+                            addNumberProperty("bearing", nextGeom.exitBearing)
+                            addNumberProperty("scale", 0.32)
+                        }
+                        nextHeadSrc.setGeoJson(nextHeadFeat)
+                        val alpha = (visuals.opacity * 0.85f).coerceIn(0f, 0.85f)
+                        style.getLayerAs<LineLayer>(LYR_NEXT_TURN_ARROW_SHADOW)?.setProperties(lineOpacity(TURN_ARROW_SHADOW_MAX_OPACITY * alpha))
+                        style.getLayerAs<LineLayer>(LYR_NEXT_TURN_ARROW_LINE)?.setProperties(lineOpacity(alpha))
+                        style.getLayerAs<SymbolLayer>(LYR_NEXT_TURN_ARROW_HEAD)?.setProperties(iconOpacity(alpha))
+                    } else if (st.lastNextTurnArrowSig != "empty") {
+                        st.lastNextTurnArrowSig = "empty"
+                        style.getLayerAs<LineLayer>(LYR_NEXT_TURN_ARROW_SHADOW)?.setProperties(lineOpacity(0f))
+                        style.getLayerAs<LineLayer>(LYR_NEXT_TURN_ARROW_LINE)?.setProperties(lineOpacity(0f))
+                        style.getLayerAs<SymbolLayer>(LYR_NEXT_TURN_ARROW_HEAD)?.setProperties(iconOpacity(0f))
+                        nextLineSrc.setGeoJson(emptyFeatureCollection)
+                        nextHeadSrc.setGeoJson(emptyFeatureCollection)
+                    }
+                }
+            }
 
             val lineSrc = style.getSourceAs<GeoJsonSource>(SRC_TURN_ARROW_LINE) ?: return@runOnMainIfLoaded
             val headSrc = style.getSourceAs<GeoJsonSource>(SRC_TURN_ARROW_HEAD) ?: return@runOnMainIfLoaded

@@ -131,10 +131,48 @@
             </LinearLayout>
 
             <View
+                android:id="@+id/divJunctionSign"
+                android:layout_width="match_parent"
+                android:layout_height="1dp"
+                android:background="#28E2C25B"
+                android:visibility="gone" />
+
+            <ImageView
+                android:id="@+id/ivPhoneJunctionSign"
+                android:layout_width="match_parent"
+                android:layout_height="108dp"
+                android:adjustViewBounds="true"
+                android:background="#FF091E18"
+                android:contentDescription="@string/junction_sign_desc"
+                android:paddingStart="10dp"
+                android:paddingTop="6dp"
+                android:paddingEnd="10dp"
+                android:paddingBottom="6dp"
+                android:scaleType="fitCenter"
+                android:visibility="gone" />
+
+            <View
                 android:id="@+id/divLaneGuidance"
                 android:layout_width="match_parent"
                 android:layout_height="1dp"
                 android:background="#28E2C25B"
+                android:visibility="gone" />
+
+            <TextView
+                android:id="@+id/tvLaneGuidanceCue"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:background="@color/sahl_deep_emerald_dark"
+                android:ellipsize="end"
+                android:gravity="center"
+                android:maxLines="1"
+                android:paddingStart="12dp"
+                android:paddingTop="5dp"
+                android:paddingEnd="12dp"
+                android:paddingBottom="1dp"
+                android:textColor="#FFF8D774"
+                android:textSize="13.5sp"
+                android:textStyle="bold"
                 android:visibility="gone" />
 
             <LinearLayout

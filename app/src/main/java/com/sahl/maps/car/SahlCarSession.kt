@@ -38,9 +38,11 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import java.util.UUID
 
 class SahlCarSession(private val isCluster: Boolean = false) : Session() {
 
+    private val sessionId: String = UUID.randomUUID().toString()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val mainHandler = Handler(Looper.getMainLooper())
     private var mapRenderer: CarMapSurfaceRenderer? = null
@@ -58,6 +60,8 @@ class SahlCarSession(private val isCluster: Boolean = false) : Session() {
     private var backupCarSensors: CarSensors? = null
     private var backupCarLocationListener: OnCarDataAvailableListener<CarHardwareLocation>? = null
     private var backupGpsTimeoutJob: Job? = null
+    private var backupPrimaryProvider: String? = null
+    private var sessionLivenessJob: Job? = null
 
     override fun onCreateScreen(intent: Intent): Screen {
         val app = carContext.applicationContext as SahlMapsApp
@@ -88,7 +92,7 @@ class SahlCarSession(private val isCluster: Boolean = false) : Session() {
                     if (!isCluster) {
                         com.sahl.maps.nav.NavigationService.clearBackgroundLocationBlockedIfGranted(carContext)
                         runCatching {
-                            com.sahl.maps.nav.NavigationService.onCarSessionConnected(carContext)
+                            com.sahl.maps.nav.NavigationService.onCarSessionConnected(carContext, sessionId)
                         }
                         maybeRegisterBackupCarGps(app)
                         scope.launch {
@@ -98,13 +102,13 @@ class SahlCarSession(private val isCluster: Boolean = false) : Session() {
                                 if (enteredNavigating && !com.sahl.maps.nav.NavigationService.serviceRunning) {
                                     maybeRegisterBackupCarGps(app)
                                     runCatching {
-                                        com.sahl.maps.nav.NavigationService.onCarSessionConnected(carContext)
+                                        com.sahl.maps.nav.NavigationService.onCarSessionConnected(carContext, sessionId)
                                     }
                                 }
                                 if (!shouldKeepBackupCarGpsActive(
                                         serviceRunning = com.sahl.maps.nav.NavigationService.serviceRunning,
                                         hasLocationFix = st.hasLocationFix,
-                                        msSinceLastFix = app.navEngine.msSinceLastFix()
+                                        msSinceLastFix = app.navEngine.msSinceLastLiveFix()
                                     )
                                 ) {
                                     unregisterBackupCarGps()
@@ -120,21 +124,26 @@ class SahlCarSession(private val isCluster: Boolean = false) : Session() {
                     if (!isCluster) {
                         com.sahl.maps.nav.NavigationService.clearBackgroundLocationBlockedIfGranted(carContext)
                         runCatching {
-                            com.sahl.maps.nav.NavigationService.onCarSessionConnected(carContext)
+                            com.sahl.maps.nav.NavigationService.onCarSessionConnected(carContext, sessionId)
                         }
                         maybeRegisterBackupCarGps(app)
+                        startSessionLivenessWatchdog(app)
                     }
                 }
 
                 override fun onStop(owner: LifecycleOwner) {
                     mapRenderer?.setHostVisible(false)
                     if (!isCluster) {
+                        sessionLivenessJob?.cancel()
+                        sessionLivenessJob = null
                         unregisterBackupCarGps()
                     }
                 }
 
                 override fun onDestroy(owner: LifecycleOwner) {
                     cancelDeferredTripUpdate()
+                    sessionLivenessJob?.cancel()
+                    sessionLivenessJob = null
                     if (isCarNavStarted) {
                         runCatching { navManager?.navigationEnded() }
                         isCarNavStarted = false
@@ -148,6 +157,7 @@ class SahlCarSession(private val isCluster: Boolean = false) : Session() {
                         runCatching {
                             com.sahl.maps.nav.NavigationService.onCarSessionDisconnected(
                                 carContext,
+                                sessionId,
                                 st.mode
                             )
                         }
@@ -175,13 +185,36 @@ class SahlCarSession(private val isCluster: Boolean = false) : Session() {
         lastObservedNavMode = NavMode.EXPLORE
     }
 
+    private fun startSessionLivenessWatchdog(app: SahlMapsApp) {
+        sessionLivenessJob?.cancel()
+        sessionLivenessJob = scope.launch {
+            while (isActive) {
+                delay(SESSION_LIVENESS_INTERVAL_MS)
+                val st = app.navEngine.state.value
+                if (shouldTriggerMidDriveRecovery(
+                        serviceRunning = com.sahl.maps.nav.NavigationService.serviceRunning,
+                        isNavigating = st.mode == NavMode.NAVIGATING,
+                        hasLocationFix = st.hasLocationFix,
+                        msSinceLastLiveFix = app.navEngine.msSinceLastLiveFix(),
+                        backupGpsActive = backupLocationListener != null || backupCarLocationListener != null
+                    )
+                ) {
+                    runCatching {
+                        com.sahl.maps.nav.NavigationService.onCarSessionConnected(carContext, sessionId)
+                    }
+                    maybeRegisterBackupCarGps(app)
+                }
+            }
+        }
+    }
+
     private fun maybeRegisterBackupCarGps(app: SahlMapsApp) {
         if (backupLocationListener != null || backupCarLocationListener != null) return
         if (!com.sahl.maps.nav.NavigationService.hasLocationPermission(carContext)) return
         val needBackup = shouldUseBackupCarGps(
             serviceRunning = com.sahl.maps.nav.NavigationService.serviceRunning,
             hasLocationFix = app.navEngine.state.value.hasLocationFix,
-            msSinceLastFix = app.navEngine.msSinceLastFix()
+            msSinceLastFix = app.navEngine.msSinceLastLiveFix()
         )
         if (needBackup) {
             registerBackupCarGps(app)
@@ -207,7 +240,7 @@ class SahlCarSession(private val isCluster: Boolean = false) : Session() {
         if (!shouldKeepBackupCarGpsActive(
                 serviceRunning = com.sahl.maps.nav.NavigationService.serviceRunning,
                 hasLocationFix = app.navEngine.state.value.hasLocationFix,
-                msSinceLastFix = app.navEngine.msSinceLastFix()
+                msSinceLastFix = app.navEngine.msSinceLastLiveFix()
             )
         ) {
             unregisterBackupCarGps()
@@ -256,30 +289,30 @@ class SahlCarSession(private val isCluster: Boolean = false) : Session() {
                 seedFreshestLastKnownLocation(lm, app)
             }
 
-            // 2. Register BOTH GPS_PROVIDER and FUSED_PROVIDER (API 31+) because FUSED_PROVIDER alone
-            //    can stall on MagicOS / background Android Auto cold starts.
+            // 2. Register ONE LocationManager provider (GPS_PROVIDER if enabled, else FUSED_PROVIDER on
+            //    API 31+, else NETWORK_PROVIDER) alongside CarHardwareLocation to save battery.
+            //    The watchdog switches to the alternate provider only if fixes go stale.
             val gpsEnabled = runCatching { lm.isProviderEnabled(LocationManager.GPS_PROVIDER) }.getOrDefault(false)
             val fusedEnabled = android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S &&
                 runCatching { lm.isProviderEnabled(LocationManager.FUSED_PROVIDER) }.getOrDefault(false)
-            if (gpsEnabled) {
-                requestBackupProvider(lm, LocationManager.GPS_PROVIDER, listener)
+            val networkEnabled = runCatching { lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER) }.getOrDefault(false)
+            val primaryProvider = when {
+                gpsEnabled -> LocationManager.GPS_PROVIDER
+                fusedEnabled && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S -> LocationManager.FUSED_PROVIDER
+                networkEnabled -> LocationManager.NETWORK_PROVIDER
+                else -> null
             }
-            if (fusedEnabled && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
-                requestBackupProvider(lm, LocationManager.FUSED_PROVIDER, listener)
-            }
-            if (!gpsEnabled && !fusedEnabled) {
-                val networkEnabled = runCatching { lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER) }.getOrDefault(false)
-                if (networkEnabled) {
-                    requestBackupProvider(lm, LocationManager.NETWORK_PROVIDER, listener)
-                }
+            backupPrimaryProvider = primaryProvider
+            if (primaryProvider != null) {
+                requestBackupProvider(lm, primaryProvider, listener)
             }
         }
 
         if (backupLocationListener == null && backupCarLocationListener == null) return
 
-        // 3. Watchdog: keep backup GPS alive until NavigationService is running with a fresh fix,
+        // 3. Watchdog: keep backup GPS alive until NavigationService is running with a fresh live fix,
         //    retry starting NavigationService rapidly on cold start (1.5s, 4s, then every 8s),
-        //    and re-register GPS_PROVIDER if stalled.
+        //    and switch to the alternate provider if stalled.
         backupGpsTimeoutJob?.cancel()
         backupGpsTimeoutJob = scope.launch {
             var retryAttempt = 0
@@ -287,23 +320,33 @@ class SahlCarSession(private val isCluster: Boolean = false) : Session() {
                 delay(nextBackupGpsRetryDelayMs(retryAttempt++))
                 val serviceRunning = com.sahl.maps.nav.NavigationService.serviceRunning
                 val hasFix = app.navEngine.state.value.hasLocationFix
-                val staleMs = app.navEngine.msSinceLastFix()
+                val staleMs = app.navEngine.msSinceLastLiveFix()
                 if (!shouldKeepBackupCarGpsActive(serviceRunning, hasFix, staleMs)) {
                     unregisterBackupCarGps()
                     break
                 }
                 if (!serviceRunning) {
                     runCatching {
-                        com.sahl.maps.nav.NavigationService.onCarSessionConnected(carContext)
+                        com.sahl.maps.nav.NavigationService.onCarSessionConnected(carContext, sessionId)
                     }
                 }
                 if (staleMs > BACKUP_GPS_STALE_FIX_MS) {
                     val activeLm = backupLocationManager
                     val activeListener = backupLocationListener
                     if (activeLm != null && activeListener != null) {
-                        val canUseGps = runCatching { activeLm.isProviderEnabled(LocationManager.GPS_PROVIDER) }.getOrDefault(false)
-                        if (canUseGps) {
-                            requestBackupProvider(activeLm, LocationManager.GPS_PROVIDER, activeListener)
+                        val altProvider = when {
+                            backupPrimaryProvider == LocationManager.GPS_PROVIDER &&
+                                android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S &&
+                                runCatching { activeLm.isProviderEnabled(LocationManager.FUSED_PROVIDER) }.getOrDefault(false) ->
+                                LocationManager.FUSED_PROVIDER
+                            runCatching { activeLm.isProviderEnabled(LocationManager.GPS_PROVIDER) }.getOrDefault(false) ->
+                                LocationManager.GPS_PROVIDER
+                            else -> null
+                        }
+                        if (altProvider != null) {
+                            runCatching { activeLm.removeUpdates(activeListener) }
+                            backupPrimaryProvider = altProvider
+                            requestBackupProvider(activeLm, altProvider, activeListener)
                         }
                     }
                 }
@@ -342,7 +385,8 @@ class SahlCarSession(private val isCluster: Boolean = false) : Session() {
             speedMps = speedMps,
             accuracyMeters = accuracy,
             hasBearing = hasBearing,
-            fixElapsedNanos = freshest.elapsedRealtimeNanos
+            fixElapsedNanos = freshest.elapsedRealtimeNanos,
+            isSeededLastKnown = true
         )
     }
 
@@ -376,6 +420,7 @@ class SahlCarSession(private val isCluster: Boolean = false) : Session() {
         }
         backupLocationListener = null
         backupLocationManager = null
+        backupPrimaryProvider = null
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -592,6 +637,29 @@ class SahlCarSession(private val isCluster: Boolean = false) : Session() {
         internal const val BACKUP_GPS_FAST_RETRY_2_MS = 4_000L
         internal const val BACKUP_GPS_MAX_SEED_AGE_MS = 10 * 60_000L
         internal const val BACKUP_GPS_MAX_DURATION_MS = 15_000L
+        internal const val SESSION_LIVENESS_INTERVAL_MS = 10_000L
+        internal const val MID_DRIVE_STALL_NAV_MS = 10_000L
+        internal const val MID_DRIVE_STALL_FREE_DRIVE_MS = 25_000L
+
+        /**
+         * Detects mid-drive GPS stalls on Android Auto so the session re-elevates
+         * [NavigationService] and activates backup head-unit GPS even after the first fix.
+         */
+        internal fun shouldTriggerMidDriveRecovery(
+            serviceRunning: Boolean,
+            isNavigating: Boolean,
+            hasLocationFix: Boolean,
+            msSinceLastLiveFix: Long,
+            backupGpsActive: Boolean
+        ): Boolean {
+            if (backupGpsActive) return false
+            if (!serviceRunning || !hasLocationFix) return true
+            return if (isNavigating) {
+                msSinceLastLiveFix > MID_DRIVE_STALL_NAV_MS
+            } else {
+                msSinceLastLiveFix > MID_DRIVE_STALL_FREE_DRIVE_MS
+            }
+        }
 
         /**
          * Returns `true` when a trip update must be dispatched to Android Auto's

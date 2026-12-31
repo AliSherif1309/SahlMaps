@@ -889,6 +889,28 @@ class TomTomClient {
                                     bestStepIdx = si
                                 }
                             }
+                            if (bestStepIdx < 0) {
+                                // Secondary wider window strictly for highway exit/fork maneuvers
+                                for (si in steps.indices) {
+                                    val st = steps[si]
+                                    val isExitOrFork = st.maneuver == ManeuverKind.EXIT_RIGHT ||
+                                        st.maneuver == ManeuverKind.EXIT_LEFT ||
+                                        st.maneuver == ManeuverKind.SLIGHT_RIGHT ||
+                                        st.maneuver == ManeuverKind.SLIGHT_LEFT
+                                    if (!isExitOrFork) continue
+                                    val euclid = GeoMath.distanceMeters(endPt, st.point)
+                                    if (euclid > 180.0) continue
+                                    val alongDiff = if (st.routeOffsetMeters > 0) {
+                                        kotlin.math.abs(st.routeOffsetMeters - endAlongM)
+                                    } else euclid
+                                    if (alongDiff > 220.0) continue
+                                    val score = alongDiff * 0.7 + euclid * 0.3
+                                    if (score < bestScore) {
+                                        bestScore = score
+                                        bestStepIdx = si
+                                    }
+                                }
+                            }
                             if (bestStepIdx >= 0 && steps[bestStepIdx].lanes.isEmpty()) {
                                 steps[bestStepIdx] = steps[bestStepIdx].copy(lanes = laneHints)
                             }

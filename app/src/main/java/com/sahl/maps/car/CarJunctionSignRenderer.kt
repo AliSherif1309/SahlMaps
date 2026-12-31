@@ -12,10 +12,12 @@ import androidx.car.app.model.CarIcon
 import androidx.core.graphics.drawable.IconCompat
 import com.aly.typography.ArabicFonts
 import com.sahl.maps.R
+import com.sahl.maps.data.LaneHint
 import com.sahl.maps.data.ManeuverKind
 import com.sahl.maps.data.NavMode
 import com.sahl.maps.data.NavState
 import com.sahl.maps.nav.HighwayExitHelper
+import com.sahl.maps.nav.LaneGuidancePolicy
 import kotlin.math.ceil
 
 /**
@@ -52,7 +54,13 @@ internal object CarJunctionSignRenderer {
         val exitBadge: String,
         val exitSignpost: String,
         val straightRoadName: String,
-        val isArabic: Boolean
+        val isArabic: Boolean,
+        val exitOrdinalBadge: String = "",
+        val splitFollowUpText: String = "",
+        val splitFollowUpIsLeft: Boolean? = null,
+        val laneSummaryText: String = "",
+        val lanes: List<LaneHint> = emptyList(),
+        val optimalLaneIndices: Set<Int> = emptySet()
     )
 
     private val bitmapCache = object : LinkedHashMap<JunctionSignSpec, Bitmap>(MAX_CACHE_ENTRIES + 1, 0.75f, true) {
@@ -90,6 +98,13 @@ internal object CarJunctionSignRenderer {
 
         val exitBadge = HighwayExitHelper.formatPhoneBadge(step, isArabic).orEmpty()
         val exitSignpost = HighwayExitHelper.resolveStepExitSignpost(step)
+        val multiExit = LaneGuidancePolicy.resolveMultiExitGuidance(
+            step = step,
+            nextStep = st.nextStep,
+            distanceToStepMeters = st.distanceToNextStepMeters,
+            speedKmh = st.speedKmh,
+            isArabic = isArabic
+        )
 
         val isExitOrFork = step.maneuver == ManeuverKind.EXIT_RIGHT ||
             step.maneuver == ManeuverKind.EXIT_LEFT ||
@@ -97,7 +112,7 @@ internal object CarJunctionSignRenderer {
             step.maneuver == ManeuverKind.SLIGHT_LEFT
 
         if (!isExitOrFork && exitBadge.isEmpty()) return null
-        if (exitBadge.isEmpty() && exitSignpost.isEmpty()) return null
+        if (exitBadge.isEmpty() && exitSignpost.isEmpty() && !multiExit.isMultiExitComplex) return null
 
         val isLeftExit = step.maneuver == ManeuverKind.EXIT_LEFT ||
             step.maneuver == ManeuverKind.SLIGHT_LEFT ||
@@ -116,7 +131,25 @@ internal object CarJunctionSignRenderer {
         ).firstOrNull() ?: defaultContinue
 
         val cleanExitLabel = exitSignpost.ifBlank {
-            step.street.trim().ifBlank { exitBadge }
+            step.street.trim().ifBlank { exitBadge.ifBlank { multiExit.exitOrdinalCue } }
+        }
+        val ordinalBadge = when {
+            step.adjacentExitsBefore == 1 -> if (isArabic) "المخرج الثاني" else "2ND EXIT"
+            step.adjacentExitsBefore == 2 -> if (isArabic) "المخرج الثالث" else "3RD EXIT"
+            step.adjacentExitsBefore >= 3 -> {
+                val n = step.adjacentExitsBefore + 1
+                if (isArabic) "المخرج $n" else "${n}TH EXIT"
+            }
+            step.adjacentExitsBefore == 0 && step.adjacentExitsAfter > 0 ->
+                if (isArabic) "المخرج الأول" else "1ST EXIT"
+            else -> ""
+        }
+        val splitIsLeft = when (st.nextStep?.maneuver) {
+            ManeuverKind.SLIGHT_LEFT, ManeuverKind.EXIT_LEFT,
+            ManeuverKind.TURN_LEFT, ManeuverKind.SHARP_LEFT -> true
+            ManeuverKind.SLIGHT_RIGHT, ManeuverKind.EXIT_RIGHT,
+            ManeuverKind.TURN_RIGHT, ManeuverKind.SHARP_RIGHT -> false
+            else -> null
         }
 
         return JunctionSignSpec(
@@ -124,7 +157,13 @@ internal object CarJunctionSignRenderer {
             exitBadge = exitBadge,
             exitSignpost = cleanExitLabel,
             straightRoadName = straightRoad,
-            isArabic = isArabic
+            isArabic = isArabic,
+            exitOrdinalBadge = ordinalBadge,
+            splitFollowUpText = multiExit.splitFollowUpCue,
+            splitFollowUpIsLeft = splitIsLeft,
+            laneSummaryText = multiExit.lanePositionCue,
+            lanes = multiExit.lanes,
+            optimalLaneIndices = multiExit.optimalLaneIndices
         )
     }
 
@@ -153,7 +192,7 @@ internal object CarJunctionSignRenderer {
 
         val padOuter = 12f
         val panelTop = 14f
-        val panelBottom = SIGN_HEIGHT_PX - 12f
+        val panelBottom = if (spec.lanes.isNotEmpty()) SIGN_HEIGHT_PX - 22f else SIGN_HEIGHT_PX - 12f
         val panelGap = 12f
         val usableWidth = SIGN_WIDTH_PX - padOuter * 2f - panelGap
         val straightWidth = usableWidth * 0.44f
@@ -171,6 +210,9 @@ internal object CarJunctionSignRenderer {
 
         drawStraightPanel(canvas, straightRect, spec.straightRoadName)
         drawExitPanel(canvas, exitRect, spec)
+        if (spec.lanes.isNotEmpty()) {
+            drawLaneAlignmentTicks(canvas, padOuter, SIGN_WIDTH_PX - padOuter, panelBottom + 4f, spec)
+        }
 
         bitmapCache[spec] = bmp
         return bmp
@@ -232,46 +274,72 @@ internal object CarJunctionSignRenderer {
         canvas.drawRoundRect(rect, 14f, 14f, fillPaint)
         canvas.drawRoundRect(rect, 14f, 14f, goldBorderPaint)
 
-        var contentTop = rect.top + 12f
-        if (spec.exitBadge.isNotBlank()) {
+        var contentTop = rect.top + 10f
+        val hasBadge = spec.exitBadge.isNotBlank()
+        val hasOrdinal = spec.exitOrdinalBadge.isNotBlank()
+        if (hasBadge || hasOrdinal) {
             val badgePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = COLOR_DARK_TEXT
-                textSize = 20f
+                textSize = if (hasBadge && hasOrdinal) 16f else 19f
                 typeface = boldTypeface()
                 textAlign = Paint.Align.CENTER
             }
-            val badgeTextW = badgePaint.measureText(spec.exitBadge)
-            val pillW = ceil(badgeTextW + 28f).coerceIn(88f, rect.width() - 24f)
-            val pillH = 34f
-            val pillRect = RectF(
-                rect.centerX() - pillW / 2f,
-                contentTop,
-                rect.centerX() + pillW / 2f,
-                contentTop + pillH
-            )
+            val pillH = 30f
             val pillFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = COLOR_SAHL_GOLD
                 style = Paint.Style.FILL
             }
-            canvas.drawRoundRect(pillRect, 9f, 9f, pillFill)
+            val ordinalFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = 0xFFFFB020.toInt()
+                style = Paint.Style.FILL
+            }
             val fm = badgePaint.fontMetrics
-            val baseline = pillRect.centerY() - (fm.ascent + fm.descent) / 2f
-            canvas.drawText(spec.exitBadge, pillRect.centerX(), baseline, badgePaint)
-            contentTop = pillRect.bottom + 8f
+            if (hasBadge && hasOrdinal) {
+                val bW = ceil(badgePaint.measureText(spec.exitBadge) + 20f).coerceAtLeast(66f)
+                val oW = ceil(badgePaint.measureText(spec.exitOrdinalBadge) + 20f).coerceAtLeast(72f)
+                val gap = 8f
+                val totalW = (bW + gap + oW).coerceAtMost(rect.width() - 20f)
+                val scale = totalW / (bW + gap + oW)
+                val sbW = bW * scale
+                val soW = oW * scale
+                val startX = rect.centerX() - totalW / 2f
+                val bRect = RectF(startX, contentTop, startX + sbW, contentTop + pillH)
+                val oRect = RectF(bRect.right + gap * scale, contentTop, bRect.right + gap * scale + soW, contentTop + pillH)
+                canvas.drawRoundRect(bRect, 8f, 8f, pillFill)
+                canvas.drawRoundRect(oRect, 8f, 8f, ordinalFill)
+                val baseline = bRect.centerY() - (fm.ascent + fm.descent) / 2f
+                canvas.drawText(spec.exitBadge, bRect.centerX(), baseline, badgePaint)
+                canvas.drawText(spec.exitOrdinalBadge, oRect.centerX(), baseline, badgePaint)
+            } else {
+                val label = if (hasBadge) spec.exitBadge else spec.exitOrdinalBadge
+                val pillW = ceil(badgePaint.measureText(label) + 28f).coerceIn(88f, rect.width() - 24f)
+                val pillRect = RectF(
+                    rect.centerX() - pillW / 2f,
+                    contentTop,
+                    rect.centerX() + pillW / 2f,
+                    contentTop + pillH
+                )
+                canvas.drawRoundRect(pillRect, 9f, 9f, if (hasBadge) pillFill else ordinalFill)
+                val baseline = pillRect.centerY() - (fm.ascent + fm.descent) / 2f
+                canvas.drawText(label, pillRect.centerX(), baseline, badgePaint)
+            }
+            contentTop += pillH + 6f
         } else {
-            contentTop += 6f
+            contentTop += 4f
         }
 
+        val hasSplitRibbon = spec.splitFollowUpText.isNotBlank()
+        val ribbonH = if (hasSplitRibbon) 26f else 0f
         // Exit destination / signpost text in middle section
-        val textAreaBottom = rect.bottom - 66f
+        val textAreaBottom = rect.bottom - (if (hasSplitRibbon) 56f + ribbonH else 60f)
         drawWrappedCenteredText(
             canvas = canvas,
             text = spec.exitSignpost,
             centerX = rect.centerX(),
             topY = contentTop,
-            bottomY = textAreaBottom,
+            bottomY = textAreaBottom.coerceAtLeast(contentTop + 18f),
             maxWidth = rect.width() - 24f,
-            maxTextSize = 23f,
+            maxTextSize = 22f,
             minTextSize = 15f,
             textColor = COLOR_WHITE
         )
@@ -280,10 +348,81 @@ internal object CarJunctionSignRenderer {
         drawExitArrow(
             canvas = canvas,
             centerX = rect.centerX(),
-            centerY = rect.bottom - 34f,
+            centerY = rect.bottom - (if (hasSplitRibbon) 32f + ribbonH else 32f),
             isLeft = spec.isLeftExit,
             color = COLOR_SAHL_GOLD
         )
+
+        if (hasSplitRibbon) {
+            val ribbonRect = RectF(rect.left + 8f, rect.bottom - ribbonH - 6f, rect.right - 8f, rect.bottom - 6f)
+            val ribbonBg = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = 0xFF063D29.toInt()
+                style = Paint.Style.FILL
+            }
+            canvas.drawRoundRect(ribbonRect, 7f, 7f, ribbonBg)
+            val ribbonPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = COLOR_SAHL_GOLD
+                textSize = 14.5f
+                typeface = boldTypeface()
+                textAlign = Paint.Align.CENTER
+            }
+            val dirPrefix = when (spec.splitFollowUpIsLeft) {
+                true -> if (spec.isArabic) "" else "<- "
+                false -> if (spec.isArabic) "" else "-> "
+                null -> ""
+            }
+            val label = ellipsizeToWidth("$dirPrefix${spec.splitFollowUpText}", ribbonPaint, ribbonRect.width() - 14f)
+            val fm = ribbonPaint.fontMetrics
+            val baseline = ribbonRect.centerY() - (fm.ascent + fm.descent) / 2f
+            canvas.drawText(label, ribbonRect.centerX(), baseline, ribbonPaint)
+        }
+    }
+
+    private fun drawLaneAlignmentTicks(
+        canvas: Canvas,
+        leftX: Float,
+        rightX: Float,
+        topY: Float,
+        spec: JunctionSignSpec
+    ) {
+        val count = spec.lanes.size.coerceIn(1, 8)
+        val totalW = rightX - leftX
+        val cellW = (totalW * 0.56f) / count
+        val startX = if (spec.isLeftExit) leftX else rightX - cellW * count
+        val optimalPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = COLOR_SAHL_GOLD
+            style = Paint.Style.FILL
+        }
+        val secondaryPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xFF10B981.toInt()
+            style = Paint.Style.FILL
+        }
+        val mutedPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xFF3E5A52.toInt()
+            style = Paint.Style.FILL
+        }
+        val recCount = spec.lanes.count { it.recommended }
+        val hasStrictOptimal = spec.optimalLaneIndices.isNotEmpty() && spec.optimalLaneIndices.size < recCount
+        spec.lanes.take(count).forEachIndexed { idx, hint ->
+            val lx = startX + idx * cellW + 3f
+            val rx = startX + (idx + 1) * cellW - 3f
+            val paint = when {
+                hint.recommended && (!hasStrictOptimal || idx in spec.optimalLaneIndices) -> optimalPaint
+                hint.recommended -> secondaryPaint
+                else -> mutedPaint
+            }
+            canvas.drawRoundRect(lx, topY, rx, topY + 9f, 4f, 4f, paint)
+        }
+        if (spec.laneSummaryText.isNotBlank()) {
+            val summaryPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = COLOR_WHITE
+                textSize = 12f
+                typeface = boldTypeface()
+                textAlign = if (spec.isLeftExit) Paint.Align.RIGHT else Paint.Align.LEFT
+            }
+            val sx = if (spec.isLeftExit) rightX - 6f else leftX + 6f
+            canvas.drawText(ellipsizeToWidth(spec.laneSummaryText, summaryPaint, totalW * 0.40f), sx, topY + 9f, summaryPaint)
+        }
     }
 
     private fun drawUpArrow(canvas: Canvas, cx: Float, cy: Float, size: Float, color: Int) {

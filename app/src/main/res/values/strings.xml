@@ -363,6 +363,7 @@
     <string name="car_arrived_header_fmt">Arrived · %1$s</string>
     <string name="car_action_done">Done</string>
     <string name="car_gantry_continue">Continue</string>
+    <string name="junction_sign_desc">Overhead highway exit sign</string>
     <string name="tab_recent">Recent</string>
     <string name="tab_favorites">Favorites</string>
     <string name="tab_categories">Categories</string>

@@ -31,6 +31,7 @@ import com.sahl.maps.ui.ChoreographerNavLoop
 import com.sahl.maps.ui.Formatters
 import com.sahl.maps.ui.HorizonHazePolicy
 import com.sahl.maps.ui.MapRouteRenderer
+import com.sahl.maps.ui.NavFrameThrottlePolicy
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -83,6 +84,9 @@ class CarMapSurfaceRenderer(
     private var destinationPulseAnimator: android.animation.ValueAnimator? = null
     private var destinationPulsePhase: Float = 0f
     private var destinationPulseActive: Boolean = false
+    private var destinationPulseStartedMs: Long = 0L
+    private var lastDestinationPulsePushMs: Long = 0L
+    private var lastAppliedMaxFps: Int = -1
     private val followController = FreeDriveCameraPolicy.FollowController()
     private var lastFramedPreviewRouteId: Long = -1L
     private var activeStyleChain: List<SahlMapStyles.ResolvedStyleSource> = emptyList()
@@ -102,8 +106,9 @@ class CarMapSurfaceRenderer(
     private val maneuverZoom = com.sahl.maps.nav.ManeuverZoomPolicy.Controller()
 
     private val navFrameLoop = ChoreographerNavLoop(
-        minFrameIntervalMs = app.prefs.resolveBaseFrameIntervalMs(isCarSurface = true),
-        cameraTargetProvider = maneuverZoom
+        minFrameIntervalMs = if (isCluster) 50L else app.prefs.resolveBaseFrameIntervalMs(isCarSurface = true),
+        cameraTargetProvider = maneuverZoom,
+        enableScreenOffFallback = true
     ) { frame ->
         val mlMap = map ?: return@ChoreographerNavLoop
         if (!hostVisible) return@ChoreographerNavLoop
@@ -335,9 +340,13 @@ class CarMapSurfaceRenderer(
                 }
             }
             updateCarHorizonHaze(mlMap.cameraPosition.tilt)
+            applyCarMaxFps(mlMap, isActiveTurnOrSwoop = false)
             applyVisibleAreaPadding(mlMap, mv)
             app.prefs.unregisterOnChangeListener(prefsChangeListener)
             app.prefs.registerOnChangeListener(prefsChangeListener)
+            if (hostVisible && app.navEngine.state.value.hasLocationFix) {
+                navFrameLoop.setHostActive(true)
+            }
             refreshStyle()
             recenter()
         }
@@ -354,8 +363,9 @@ class CarMapSurfaceRenderer(
         val mv = mapView ?: return
         if (visible) {
             navFrameLoop.setBaseMinFrameIntervalMs(
-                app.prefs.resolveBaseFrameIntervalMs(isCarSurface = true)
+                if (isCluster) 50L else app.prefs.resolveBaseFrameIntervalMs(isCarSurface = true)
             )
+            map?.let { applyCarMaxFps(it, isActiveTurnOrSwoop = navFrameLoop.isSwoopActive) }
             navFrameLoop.setHostActive(true)
             mv.onStart()
             mv.onResume()
@@ -627,6 +637,12 @@ class CarMapSurfaceRenderer(
 
     private val prefsChangeListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         when (key) {
+            MapsPrefs.KEY_HIGH_FPS_MOTION -> {
+                navFrameLoop.setBaseMinFrameIntervalMs(
+                    if (isCluster) 50L else app.prefs.resolveBaseFrameIntervalMs(isCarSurface = true)
+                )
+                map?.let { applyCarMaxFps(it, isActiveTurnOrSwoop = navFrameLoop.isSwoopActive) }
+            }
             MapsPrefs.KEY_MAP_BASE_ENGINE,
             MapsPrefs.KEY_MAP_THEME_MODE,
             MapsPrefs.KEY_THEME,
@@ -907,10 +923,24 @@ class CarMapSurfaceRenderer(
                 ) { alt, _, isSelected ->
                     formatCarEtaPill(st.alternatives, st.selectedRouteIndex, alt, isSelected)
                 }
+                val curStep = st.currentStep
+                val nextStep = st.nextStep
                 val turnPt = if (st.mode == NavMode.NAVIGATING) {
-                    st.currentStep?.takeIf { it.maneuver != ManeuverKind.ARRIVE && it.maneuver != ManeuverKind.DEPART }?.point
+                    curStep?.takeIf { it.maneuver != ManeuverKind.ARRIVE && it.maneuver != ManeuverKind.DEPART }?.point
                 } else null
-                MapRouteRenderer.updateTurnArrow(style, turnPt, st.distanceToNextStepMeters, st.traversedPointIndex, st.currentStep?.maneuver)
+                val showSplitArrow = st.mode == NavMode.NAVIGATING && curStep != null && nextStep != null &&
+                    com.sahl.maps.nav.LaneGuidancePolicy.shouldIncludeNextStep(curStep, nextStep, st.speedKmh.toDouble()) &&
+                    com.sahl.maps.nav.ManeuverZoomPolicy.isJunctionManeuver(nextStep.maneuver)
+                MapRouteRenderer.updateTurnArrow(
+                    style = style,
+                    maneuverPoint = turnPt,
+                    distanceToStepMeters = st.distanceToNextStepMeters,
+                    hintSegmentIndex = st.traversedPointIndex,
+                    maneuver = curStep?.maneuver,
+                    nextManeuverPoint = if (showSplitArrow) nextStep?.point else null,
+                    nextManeuver = if (showSplitArrow) nextStep?.maneuver else null,
+                    showNextTurnArrow = showSplitArrow
+                )
                 lastOrderedRouteLayerSig = buildOrderSig(activeStyleLoadGen, st.routeId, activeAlts.size, st.mode)
                 MapRouteRenderer.ensureAltRouteLayersOrdered(style)
                 MapRouteRenderer.ensureRouteTrafficLayersOrdered(style)
@@ -1113,13 +1143,24 @@ class CarMapSurfaceRenderer(
             ) { alt, _, isSelected ->
                 formatCarEtaPill(st.alternatives, st.selectedRouteIndex, alt, isSelected)
             }
+            val curStep = st.currentStep
+            val nextStep = st.nextStep
+            val showSplitArrow = isNav && curStep != null && nextStep != null &&
+                com.sahl.maps.nav.LaneGuidancePolicy.shouldIncludeNextStep(curStep, nextStep, st.speedKmh.toDouble()) &&
+                com.sahl.maps.nav.ManeuverZoomPolicy.isJunctionManeuver(nextStep.maneuver)
             MapRouteRenderer.updateTurnArrow(
                 style = style,
                 maneuverPoint = upcomingManeuverPoint,
                 distanceToStepMeters = st.distanceToNextStepMeters,
                 hintSegmentIndex = st.traversedPointIndex,
-                maneuver = st.currentStep?.maneuver
+                maneuver = curStep?.maneuver,
+                nextManeuverPoint = if (showSplitArrow) nextStep?.point else null,
+                nextManeuver = if (showSplitArrow) nextStep?.maneuver else null,
+                showNextTurnArrow = showSplitArrow
             )
+            val activeTurnOrSwoop = navFrameLoop.isSwoopActive ||
+                (isNav && st.distanceToNextStepMeters in 1..NavFrameThrottlePolicy.TURN_BOOST_DISTANCE_TO_STEP_M)
+            applyCarMaxFps(mlMap, isActiveTurnOrSwoop = activeTurnOrSwoop)
             val orderSig = buildOrderSig(activeStyleLoadGen, st.routeId, activeAlts.size, st.mode)
             if (orderSig != lastOrderedRouteLayerSig) {
                 lastOrderedRouteLayerSig = orderSig
@@ -1317,20 +1358,42 @@ class CarMapSurfaceRenderer(
         syncDestinationPulseAnimator()
     }
 
+    private fun applyCarMaxFps(mlMap: MapLibreMap, isActiveTurnOrSwoop: Boolean) {
+        val targetFps = NavFrameThrottlePolicy.resolveMapMaxFps(
+            highFrameRateMotion = app.prefs.highFrameRateMotion,
+            isCarSurface = true,
+            isCluster = isCluster,
+            isActiveTurnOrSwoop = isActiveTurnOrSwoop
+        )
+        if (targetFps == lastAppliedMaxFps) return
+        lastAppliedMaxFps = targetFps
+        runCatching { mapView?.setMaximumFps(targetFps) }
+    }
+
     private fun syncDestinationPulseAnimator() {
         if (!shouldRunDestinationPulse(destinationPulseActive, hostVisible)) {
             destinationPulseAnimator?.cancel()
             destinationPulseAnimator = null
+            destinationPulseStartedMs = 0L
             return
         }
         if (destinationPulseAnimator?.isRunning == true) return
         destinationPulseAnimator?.cancel()
+        destinationPulseStartedMs = android.os.SystemClock.uptimeMillis()
+        lastDestinationPulsePushMs = 0L
         destinationPulseAnimator = android.animation.ValueAnimator.ofFloat(0f, 1f).apply {
             duration = 1_400L
             repeatCount = android.animation.ValueAnimator.INFINITE
             repeatMode = android.animation.ValueAnimator.RESTART
             interpolator = android.view.animation.LinearInterpolator()
             addUpdateListener { anim ->
+                val nowMs = android.os.SystemClock.uptimeMillis()
+                if (lastMode == NavMode.ARRIVED && (nowMs - destinationPulseStartedMs) >= 15_000L) {
+                    anim.cancel()
+                    return@addUpdateListener
+                }
+                if ((nowMs - lastDestinationPulsePushMs) < 100L) return@addUpdateListener
+                lastDestinationPulsePushMs = nowMs
                 val phase = anim.animatedValue as Float
                 destinationPulsePhase = phase
                 if (hostVisible) {
@@ -1359,6 +1422,7 @@ class CarMapSurfaceRenderer(
         carCameraRefreshJob?.cancel()
         carCameraRefreshJob = null
         lastCarStyleKey = ""
+        lastAppliedMaxFps = -1
         resetOverlayDirtyKeys()
         destinationPulseAnimator?.cancel()
         destinationPulseAnimator = null

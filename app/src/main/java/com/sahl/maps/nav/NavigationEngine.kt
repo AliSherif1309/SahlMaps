@@ -179,12 +179,14 @@ class NavigationEngine(
         val speedMps: Float,
         val accuracyMeters: Float,
         val fromSimulation: Boolean,
-        val fixElapsedNanos: Long = 0L
+        val fixElapsedNanos: Long = 0L,
+        val isSeededLastKnown: Boolean = false
     )
 
     @Volatile private var lastRealFix: RealFix? = null
     @Volatile private var lastAcceptedFixElapsedNanos: Long = 0L
     @Volatile private var lastAcceptedFixWallMs: Long = 0L
+    @Volatile private var lastLiveFixWallMs: Long = 0L
     @Volatile private var lastSnappedAlongMeters: Double = -1.0
     @Volatile private var wasSnappedOnRoute: Boolean = false
     @Volatile private var prevNavFixPoint: GeoPoint? = null
@@ -213,6 +215,12 @@ class NavigationEngine(
         return if (last <= 0L) Long.MAX_VALUE else (nowWallMs - last).coerceAtLeast(0L)
     }
 
+    /** Elapsed time since the last genuine live (non-seeded, non-simulated) location fix. */
+    fun msSinceLastLiveFix(nowWallMs: Long = System.currentTimeMillis()): Long {
+        val last = lastLiveFixWallMs
+        return if (last <= 0L) Long.MAX_VALUE else (nowWallMs - last).coerceAtLeast(0L)
+    }
+
     private val locationChannel = Channel<PendingLocationFix>(Channel.CONFLATED)
 
     init {
@@ -225,7 +233,8 @@ class NavigationEngine(
                     accuracyMeters = fix.accuracyMeters,
                     fromSimulation = fix.fromSimulation,
                     hasBearing = fix.hasBearing,
-                    fixElapsedNanos = fix.fixElapsedNanos
+                    fixElapsedNanos = fix.fixElapsedNanos,
+                    isSeededLastKnown = fix.isSeededLastKnown
                 )
             }
         }
@@ -242,13 +251,23 @@ class NavigationEngine(
         accuracyMeters: Float = 15f,
         fromSimulation: Boolean = false,
         hasBearing: Boolean = bearingDeg.isFinite() && bearingDeg != 0f,
-        fixElapsedNanos: Long = 0L
+        fixElapsedNanos: Long = 0L,
+        isSeededLastKnown: Boolean = false
     ) {
         if (!fromSimulation && !GpsFixDedupe.shouldAccept(fixElapsedNanos, lastAcceptedFixElapsedNanos)) {
             return
         }
         locationChannel.trySend(
-            PendingLocationFix(point, bearingDeg, hasBearing, speedMps, accuracyMeters, fromSimulation, fixElapsedNanos)
+            PendingLocationFix(
+                point = point,
+                bearingDeg = bearingDeg,
+                hasBearing = hasBearing,
+                speedMps = speedMps,
+                accuracyMeters = accuracyMeters,
+                fromSimulation = fromSimulation,
+                fixElapsedNanos = fixElapsedNanos,
+                isSeededLastKnown = isSeededLastKnown
+            )
         )
     }
 
@@ -1074,8 +1093,8 @@ class NavigationEngine(
         if (autoStart) {
             startTunnelDeadReckoningLoop()
         }
-        // Non-blocking OSM motorway_junction enrichment for exit/ramp/fork steps missing exit numbers
-        if (OsmExitEnricher.findStepsNeedingExitEnrichment(plan.steps).isNotEmpty()) {
+        // Non-blocking OSM motorway_junction enrichment for exit/ramp/fork steps (exit numbers + adjacent exits)
+        if (OsmExitEnricher.findExitAndForkStepIndices(plan.steps).isNotEmpty()) {
             val isAr = isArabicLocale()
             computeScope.launch {
                 val enriched = runCatching { OsmExitEnricher.enrichRouteAsync(plan, preferArabic = isAr) }.getOrNull()
@@ -1255,7 +1274,8 @@ class NavigationEngine(
         accuracyMeters: Float = 15f,
         fromSimulation: Boolean = false,
         hasBearing: Boolean = bearingDeg.isFinite() && bearingDeg != 0f,
-        fixElapsedNanos: Long = 0L
+        fixElapsedNanos: Long = 0L,
+        isSeededLastKnown: Boolean = false
     ) {
         if (!point.lat.isFinite() || !point.lon.isFinite()) return
         if (!fromSimulation) {
@@ -1263,7 +1283,11 @@ class NavigationEngine(
                 return
             }
             if (fixElapsedNanos > 0L) lastAcceptedFixElapsedNanos = fixElapsedNanos
-            lastAcceptedFixWallMs = System.currentTimeMillis()
+            val nowWall = System.currentTimeMillis()
+            lastAcceptedFixWallMs = nowWall
+            if (!isSeededLastKnown) {
+                lastLiveFixWallMs = nowWall
+            }
             lastRealFix = RealFix(
                 point = point,
                 bearingDeg = if (bearingDeg.isFinite()) bearingDeg else 0f,
@@ -2998,10 +3022,10 @@ class NavigationEngine(
             minSavingsSec = minSavingsSec
         )
 
-        const val FREE_DRIVE_SPEED_LIMIT_MIN_INTERVAL_MS = 45_000L
-        const val FREE_DRIVE_MOTORWAY_SPEED_REFRESH_MS = 15_000L
+        const val FREE_DRIVE_SPEED_LIMIT_MIN_INTERVAL_MS = 60_000L
+        const val FREE_DRIVE_MOTORWAY_SPEED_REFRESH_MS = 30_000L
         const val FREE_DRIVE_SPEED_LIMIT_MAX_AGE_MS = 60_000L
-        const val FREE_DRIVE_SPEED_LIMIT_MIN_MOVE_M = 250.0
+        const val FREE_DRIVE_SPEED_LIMIT_MIN_MOVE_M = 400.0
         const val COUNTRY_DETECT_MIN_MOVE_M = 5_000.0
         const val COUNTRY_DETECT_FAIL_COOLDOWN_MS = 60_000L
 
