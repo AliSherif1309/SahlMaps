@@ -49,6 +49,7 @@ class NavigationService : Service(), LocationListener {
     private var lastGpsFixMs: Long = 0L
     private var lastCallbackElapsedMs: Long = 0L
     private var hasPriorValidFix: Boolean = false
+    private var hasPriorHighAccuracyFix: Boolean = false
     private val gpsThrottle = GpsThrottle()
     private var isForegroundStarted = false
     private var lastNotifKey: String? = null
@@ -164,7 +165,7 @@ class NavigationService : Service(), LocationListener {
                         isNavigating = isNav,
                         currentProfile = gpsThrottle.current,
                         staleMs = staleMs,
-                        hasPriorValidFix = hasPriorValidFix
+                        hasPriorValidFix = hasPriorHighAccuracyFix
                     )
                 ) {
                     val lm = locationManager ?: getSystemService(LocationManager::class.java)
@@ -183,7 +184,8 @@ class NavigationService : Service(), LocationListener {
                 } else if (shouldRecoverPrimaryProvider(
                         currentlyUsingFallback = useFallbackProvider,
                         elapsedSinceFallbackSwitchMs = (nowElapsed - lastFallbackSwitchElapsedMs).coerceAtLeast(0L),
-                        staleMs = staleMs
+                        staleMs = staleMs,
+                        isCarSessionActive = carSessionActive
                     )
                 ) {
                     val lm = locationManager ?: getSystemService(LocationManager::class.java)
@@ -420,6 +422,7 @@ class NavigationService : Service(), LocationListener {
             ServiceCompat.startForeground(this, NOTIF_ID, notification, fgType)
             isForegroundStarted = true
             _backgroundLocationBlocked.value = false
+            Log.i("NavigationService", "Promoted to location FGS")
             true
         } catch (_: SecurityException) {
             isForegroundStarted = false
@@ -435,6 +438,7 @@ class NavigationService : Service(), LocationListener {
                     ServiceCompat.startForeground(this, NOTIF_ID, fallbackNotification, fgType)
                     isForegroundStarted = true
                     _backgroundLocationBlocked.value = false
+                    Log.i("NavigationService", "Promoted to location FGS")
                     true
                 } catch (_: SecurityException) {
                     isForegroundStarted = false
@@ -507,11 +511,13 @@ class NavigationService : Service(), LocationListener {
         val minTime = when {
             isNavStationary -> GpsThrottle.NAV_STATIONARY.minTimeMs
             isNavigating -> 1000L
+            carSessionActive && (!hasPriorHighAccuracyFix || profile == GpsThrottle.MOVING) -> 1000L
             else -> profile.minTimeMs
         }
         val minDist = when {
             isNavStationary -> GpsThrottle.NAV_STATIONARY.minDistanceM
             isNavigating -> 0f
+            carSessionActive && (!hasPriorHighAccuracyFix || profile == GpsThrottle.MOVING) -> 0f
             else -> profile.minDistanceM
         }
         val looper = Looper.getMainLooper()
@@ -548,7 +554,8 @@ class NavigationService : Service(), LocationListener {
             hasFinePermission = hasFine,
             fusedEnabled = fusedEnabled,
             gpsEnabled = gpsEnabled,
-            useFallbackProvider = useFallbackProvider
+            useFallbackProvider = useFallbackProvider,
+            preferDirectGps = carSessionActive
         )
 
         fun registerSingleProvider(provider: String): Boolean = runCatching {
@@ -575,7 +582,7 @@ class NavigationService : Service(), LocationListener {
             }
         }
 
-        if (!registeredPrimary || !hasPriorValidFix) {
+        if (!registeredPrimary || !hasPriorHighAccuracyFix) {
             runCatching {
                 if (lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
                     val netTime = if (registeredPrimary) 2500L else minTime
@@ -621,15 +628,20 @@ class NavigationService : Service(), LocationListener {
             return
         }
         // Only accepted, fresh fixes prove that the active provider is healthy.
-        lastCallbackElapsedMs = SystemClock.elapsedRealtime()
+        // Do not let a coarse NETWORK_PROVIDER fix mask a stalled high-accuracy provider on AA.
         if (isGps && accuracy <= GpsFilter.MAX_ACCURACY_WHEN_RECENT_GPS_M) {
+            lastCallbackElapsedMs = SystemClock.elapsedRealtime()
             lastGpsFixMs = now
             hasPriorValidFix = true
+            hasPriorHighAccuracyFix = true
             if (networkBootstrapActive) {
                 startLocationUpdates(gpsThrottle.current)
             }
         } else {
             hasPriorValidFix = true
+            if (!carSessionActive || hasPriorHighAccuracyFix) {
+                lastCallbackElapsedMs = SystemClock.elapsedRealtime()
+            }
         }
 
         val engine = (application as? SahlMapsApp)?.navEngine ?: return
@@ -653,7 +665,7 @@ class NavigationService : Service(), LocationListener {
         }
         lastAcceptedPoint = curPoint
         lastAcceptedTimeMs = now
-        if ((!carSessionActive || hasPriorValidFix) && (hasSpeed || effectiveKmh >= GpsThrottle.MOVING_THRESHOLD_KMH)) {
+        if ((!carSessionActive || hasPriorHighAccuracyFix) && (hasSpeed || effectiveKmh >= GpsThrottle.MOVING_THRESHOLD_KMH)) {
             gpsThrottle.onSpeedSample(effectiveKmh, now)?.let { startLocationUpdates(it) }
         }
 
@@ -824,10 +836,18 @@ class NavigationService : Service(), LocationListener {
             hasFinePermission: Boolean,
             fusedEnabled: Boolean,
             gpsEnabled: Boolean,
-            useFallbackProvider: Boolean
+            useFallbackProvider: Boolean,
+            preferDirectGps: Boolean = false
         ): String? {
             if (!hasFinePermission) return null
             val supportsFused = sdkInt >= Build.VERSION_CODES.S
+            if (preferDirectGps && gpsEnabled) {
+                return if (useFallbackProvider && supportsFused && fusedEnabled) {
+                    LocationManager.FUSED_PROVIDER
+                } else {
+                    LocationManager.GPS_PROVIDER
+                }
+            }
             if (supportsFused && fusedEnabled && gpsEnabled) {
                 return if (useFallbackProvider) {
                     LocationManager.GPS_PROVIDER
@@ -861,8 +881,10 @@ class NavigationService : Service(), LocationListener {
             currentlyUsingFallback: Boolean,
             elapsedSinceFallbackSwitchMs: Long,
             staleMs: Long,
-            recoveryIntervalMs: Long = PRIMARY_RECOVERY_PROBE_MS
+            recoveryIntervalMs: Long = PRIMARY_RECOVERY_PROBE_MS,
+            isCarSessionActive: Boolean = false
         ): Boolean {
+            if (isCarSessionActive) return false
             if (!currentlyUsingFallback) return false
             if (staleMs > WATCHDOG_STALE_MS) return false
             return elapsedSinceFallbackSwitchMs >= recoveryIntervalMs
@@ -1117,6 +1139,35 @@ class NavigationService : Service(), LocationListener {
                 )
                 context.getSystemService(NotificationManager::class.java)?.createNotificationChannel(ch)
             }
+        }
+
+        internal fun buildCarFallbackNotification(context: Context): Notification {
+            ensureChannel(context)
+            val openIntent = runCatching {
+                PendingIntent.getActivity(
+                    context, 0,
+                    Intent(context, MainActivity::class.java),
+                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+                )
+            }.getOrNull()
+            return NotificationCompat.Builder(context, CHANNEL_ID)
+                .setSmallIcon(R.drawable.ic_notification_small)
+                .setColor(GOLD)
+                .setCategory(NotificationCompat.CATEGORY_NAVIGATION)
+                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
+                .setContentTitle(context.getString(R.string.notif_car_active_title))
+                .setContentText(context.getString(R.string.notif_car_active_subtitle))
+                .setOngoing(true)
+                .setOnlyAlertOnce(true)
+                .apply {
+                    if (openIntent != null) setContentIntent(openIntent)
+                }
+                .build()
+        }
+
+        internal fun onCarFallbackForegroundStarted() {
+            _backgroundLocationBlocked.value = false
         }
 
         private fun buildErrorNotification(context: Context): Notification {
