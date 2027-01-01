@@ -148,6 +148,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
     private var activeIncidentForBanner: TrafficIncident? = null
     private var lastPipMode: NavMode? = null
     private var lastPipVoiceMode: MapsPrefs.VoiceMode? = null
+    private var lastPipCarActive: Boolean? = null
     private var isPipReceiverRegistered = false
     private val pipActionReceiver = object : android.content.BroadcastReceiver() {
         override fun onReceive(context: android.content.Context?, intent: Intent?) {
@@ -160,7 +161,9 @@ class MainActivity : AppCompatActivity(), LocationListener {
                 }
                 ACTION_PIP_END_NAV -> {
                     app.navEngine.stopNavigation()
-                    updatePictureInPictureParams(app.navEngine.state.value)
+                    val cur = app.navEngine.state.value
+                    updatePictureInPictureParams(cur)
+                    dismissPictureInPictureIfNeeded(cur)
                 }
             }
         }
@@ -2615,6 +2618,9 @@ class MainActivity : AppCompatActivity(), LocationListener {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 NavigationService.carSessionActiveFlow.collect {
                     if (!isFinishing && !isDestroyed) {
+                        val cur = app.navEngine.state.value
+                        updatePictureInPictureParams(cur)
+                        if (dismissPictureInPictureIfNeeded(cur)) return@collect
                         syncPhoneMapCarCompanionState()
                     }
                 }
@@ -2623,6 +2629,13 @@ class MainActivity : AppCompatActivity(), LocationListener {
         lifecycleScope.launch {
             app.navEngine.state.collectLatest { st ->
                 if (isFinishing || isDestroyed) return@collectLatest
+                if (dismissPictureInPictureIfNeeded(st)) return@collectLatest
+                if (st.mode != lastPipMode ||
+                    st.voiceMode != lastPipVoiceMode ||
+                    NavigationService.carSessionActive != lastPipCarActive
+                ) {
+                    updatePictureInPictureParams(st)
+                }
                 if (isUiVisible) {
                     renderState(st)
                 } else if (aaCompanionOverlay.visibility == View.VISIBLE) {
@@ -2683,6 +2696,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
     }
 
     private fun renderState(st: NavState) {
+        if (dismissPictureInPictureIfNeeded(st)) return
         updateGentleRemembrance(st)
         if (aaCompanionOverlay.visibility == View.VISIBLE) {
             renderAaCompanionTripCard(st)
@@ -2744,9 +2758,10 @@ class MainActivity : AppCompatActivity(), LocationListener {
         val isArrivedSummary = st.mode == NavMode.ARRIVED && st.tripSummary != null
         val modeChanged = st.mode != lastRenderedMode
         lastRenderedMode = st.mode
-        if (st.mode != lastPipMode || st.voiceMode != lastPipVoiceMode) {
-            lastPipMode = st.mode
-            lastPipVoiceMode = st.voiceMode
+        if (st.mode != lastPipMode ||
+            st.voiceMode != lastPipVoiceMode ||
+            NavigationService.carSessionActive != lastPipCarActive
+        ) {
             updatePictureInPictureParams(st)
         }
 
@@ -2806,7 +2821,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
         NavHudTransitionHelper.setExploreSheetVisible(
             exploreBottomSheet,
             exploreSheetBehavior,
-            st.mode == NavMode.EXPLORE && !st.isCalculatingRoute
+            st.mode == NavMode.EXPLORE && !st.isCalculatingRoute && !inPip
         )
         bottomCard.visibility = if (st.mode == NavMode.EXPLORE && !st.isCalculatingRoute) View.GONE else View.VISIBLE
         routeLoadingGroup.visibility = if (st.isCalculatingRoute && !isPreview && !isNav) View.VISIBLE else View.GONE
@@ -3537,6 +3552,12 @@ class MainActivity : AppCompatActivity(), LocationListener {
         }
 
         if (inPip) {
+            exploreTopGroup.visibility = View.GONE
+            NavHudTransitionHelper.setExploreSheetVisible(exploreBottomSheet, exploreSheetBehavior, false)
+            aaCompanionOverlay.visibility = View.GONE
+            gpsOffBannerCard.visibility = View.GONE
+            offlineBannerCard.visibility = View.GONE
+            bgLocationBanner.visibility = View.GONE
             laneGuidanceRow.visibility = View.GONE
             tvLaneGuidanceCue?.visibility = View.GONE
             ivPhoneJunctionSign?.visibility = View.GONE
@@ -4562,7 +4583,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
     override fun onPause() {
         super.onPause()
         val inPip = isInPictureInPictureMode
-        if (inPip) {
+        if (inPip && !dismissPictureInPictureIfNeeded(app.navEngine.state.value)) {
             // Keep live map rendering & HUD active inside Picture-in-Picture window
             return
         }
@@ -4642,6 +4663,13 @@ class MainActivity : AppCompatActivity(), LocationListener {
     override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: android.content.res.Configuration) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
         if (isInPictureInPictureMode) {
+            if (dismissPictureInPictureIfNeeded(app.navEngine.state.value)) return
+            exploreTopGroup.visibility = View.GONE
+            NavHudTransitionHelper.setExploreSheetVisible(exploreBottomSheet, exploreSheetBehavior, false)
+            aaCompanionOverlay.visibility = View.GONE
+            gpsOffBannerCard.visibility = View.GONE
+            offlineBannerCard.visibility = View.GONE
+            bgLocationBanner.visibility = View.GONE
             rightActionRail.visibility = View.GONE
             bottomOverlayContainer.visibility = View.GONE
             bottomStartHudGroup.visibility = View.GONE
@@ -4694,7 +4722,28 @@ class MainActivity : AppCompatActivity(), LocationListener {
         isPipReceiverRegistered = false
     }
 
+    private fun dismissPictureInPictureIfNeeded(st: NavState = app.navEngine.state.value): Boolean {
+        if (!shouldDismissPictureInPicture(isInPictureInPictureMode, st.mode, NavigationService.carSessionActive)) {
+            return false
+        }
+        updatePictureInPictureParams(st)
+        isUiVisible = false
+        navFrameLoop.setHostActive(false)
+        compassProvider.stop()
+        if (phoneMapResumed) {
+            mapView.onPause()
+            phoneMapResumed = false
+        }
+        if (!isFinishing && !isDestroyed) {
+            finish()
+        }
+        return true
+    }
+
     private fun updatePictureInPictureParams(st: NavState) {
+        lastPipMode = st.mode
+        lastPipVoiceMode = st.voiceMode
+        lastPipCarActive = NavigationService.carSessionActive
         if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.S) return
         runCatching {
             val isMuted = st.voiceMode == MapsPrefs.VoiceMode.MUTED
@@ -4731,7 +4780,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
             )
             val params = android.app.PictureInPictureParams.Builder()
                 .setAspectRatio(android.util.Rational(16, 10))
-                .setAutoEnterEnabled(st.mode == NavMode.NAVIGATING)
+                .setAutoEnterEnabled(shouldAllowPictureInPicture(st.mode, NavigationService.carSessionActive))
                 .setSeamlessResizeEnabled(true)
                 .setActions(actions)
                 .build()
@@ -4798,7 +4847,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
 
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
-        if (app.navEngine.state.value.mode == NavMode.NAVIGATING &&
+        if (shouldAllowPictureInPicture(app.navEngine.state.value.mode, NavigationService.carSessionActive) &&
             !isFinishing && !isDestroyed
         ) {
             runCatching {
@@ -4860,6 +4909,17 @@ class MainActivity : AppCompatActivity(), LocationListener {
             isFollowing: Boolean,
             isOverviewMode: Boolean
         ): Boolean = mode == NavMode.NAVIGATING && (!isFollowing || isOverviewMode)
+
+        internal fun shouldAllowPictureInPicture(
+            mode: NavMode,
+            carSessionActive: Boolean
+        ): Boolean = mode == NavMode.NAVIGATING && !carSessionActive
+
+        internal fun shouldDismissPictureInPicture(
+            isInPip: Boolean,
+            mode: NavMode,
+            carSessionActive: Boolean
+        ): Boolean = isInPip && (mode != NavMode.NAVIGATING || carSessionActive)
         const val EXTRA_JUMP_BOUNDS = "extra_jump_bounds"
         const val EXTRA_TEST_CAMERA_VISIBILITY = "extra_test_camera_visibility"
         private const val ACTION_PIP_TOGGLE_MUTE = "com.sahl.maps.ACTION_PIP_TOGGLE_MUTE"

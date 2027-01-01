@@ -70,7 +70,9 @@ class NavigationService : Service(), LocationListener {
         super.onCreate()
         ensureChannel(this)
         if (!canStartForegroundLocation(this)) {
-            postLocationErrorNotification(this)
+            if (!_backgroundLocationBlocked.value) {
+                postLocationErrorNotification(this)
+            }
             stopSelf()
             return
         }
@@ -86,7 +88,9 @@ class NavigationService : Service(), LocationListener {
         )
         val initialFallback = buildPlainNotification(initialTitle, initialSub, muted = false, includeNavActions = initialIsNav)
         if (!promoteToForeground(initialNotif, initialFallback)) {
-            postLocationErrorNotification(this)
+            if (!_backgroundLocationBlocked.value) {
+                postLocationErrorNotification(this)
+            }
             stopSelf()
             return
         }
@@ -97,6 +101,8 @@ class NavigationService : Service(), LocationListener {
         }
         serviceRunning = true
         lastCallbackElapsedMs = SystemClock.elapsedRealtime()
+        syncCarWakeLock()
+        gpsThrottle.resetToMoving()
         seedLastKnownLocation()
         startLocationUpdates(gpsThrottle.current)
 
@@ -151,12 +157,14 @@ class NavigationService : Service(), LocationListener {
                     stopForegroundAndSelf()
                     return@launch
                 }
+                syncCarWakeLock()
                 val staleMs = nowElapsed - lastCallbackElapsedMs
                 if (shouldWatchdogReregisterLocation(
                         isCarSessionActive = carSessionActive,
                         isNavigating = isNav,
                         currentProfile = gpsThrottle.current,
-                        staleMs = staleMs
+                        staleMs = staleMs,
+                        hasPriorValidFix = hasPriorValidFix
                     )
                 ) {
                     val lm = locationManager ?: getSystemService(LocationManager::class.java)
@@ -253,12 +261,31 @@ class NavigationService : Service(), LocationListener {
         when (intent?.action) {
             ACTION_CAR_CONNECTED -> {
                 val sid = intent.getStringExtra(EXTRA_SESSION_ID) ?: DEFAULT_SESSION_ID
+                val forceSwitch = intent.getBooleanExtra(EXTRA_FORCE_PROVIDER_SWITCH, false)
                 activeCarSessionIds.add(sid)
                 activeMainCarSessions.set(activeCarSessionIds.size)
                 _carSessionActiveFlow.value = activeCarSessionIds.isNotEmpty()
+                syncCarWakeLock()
+                val nowElapsed = SystemClock.elapsedRealtime()
+                val elapsedSinceFix = (nowElapsed - lastCallbackElapsedMs).coerceAtLeast(0L)
+                if ((forceSwitch || elapsedSinceFix > WATCHDOG_STALE_MS) && activeHighAccuracyProvider != null) {
+                    val lm = locationManager ?: getSystemService(LocationManager::class.java)
+                    val hasFused = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                        lm != null && runCatching { lm.isProviderEnabled(LocationManager.FUSED_PROVIDER) }.getOrDefault(false)
+                    val hasGps = lm != null &&
+                        runCatching { lm.isProviderEnabled(LocationManager.GPS_PROVIDER) }.getOrDefault(false)
+                    useFallbackProvider = nextFallbackStateAfterStall(
+                        currentlyUsingFallback = useFallbackProvider,
+                        fusedEnabled = hasFused,
+                        gpsEnabled = hasGps
+                    )
+                    lastFallbackSwitchElapsedMs = nowElapsed
+                    lastCallbackElapsedMs = nowElapsed
+                }
                 val staleOrMissing = !isForegroundStarted ||
                     activeHighAccuracyProvider == null ||
-                    (SystemClock.elapsedRealtime() - lastCallbackElapsedMs) > WATCHDOG_STALE_MS
+                    forceSwitch ||
+                    elapsedSinceFix > WATCHDOG_STALE_MS
                 if (staleOrMissing) {
                     gpsThrottle.resetToMoving()
                     startLocationUpdates(gpsThrottle.current)
@@ -269,14 +296,7 @@ class NavigationService : Service(), LocationListener {
                 activeCarSessionIds.remove(sid)
                 activeMainCarSessions.set(activeCarSessionIds.size)
                 _carSessionActiveFlow.value = activeCarSessionIds.isNotEmpty()
-                if (releaseWakeLockOnDisconnectIfNeeded(
-                        wakeLock = heldWakeLock,
-                        isCarSessionActive = carSessionActive,
-                        isPhoneUiForeground = phoneUiForeground
-                    )
-                ) {
-                    heldWakeLock = null
-                }
+                syncCarWakeLock()
                 if (!shouldStayRunning(carSessionActive, engine?.state?.value?.mode)) {
                     stopForegroundAndSelf()
                     return START_NOT_STICKY
@@ -332,11 +352,43 @@ class NavigationService : Service(), LocationListener {
         return scope
     }
 
+    @SuppressLint("WakelockTimeout")
+    private fun syncCarWakeLock() {
+        if (shouldHoldCarWakeLock(carSessionActive, phoneUiForeground)) {
+            if (heldWakeLock?.isHeld != true) {
+                val pm = getSystemService(android.os.PowerManager::class.java)
+                val wl = pm?.let {
+                    runCatching {
+                        it.newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "SahlMaps:AutoNavWakeLock").apply {
+                            setReferenceCounted(false)
+                            acquire(CAR_WAKELOCK_TIMEOUT_MS)
+                        }
+                    }.getOrNull()
+                }
+                if (wl != null) {
+                    val handle = object : WakeLockHandle {
+                        override val isHeld: Boolean get() = wl.isHeld
+                        override fun release() {
+                            runCatching { wl.release() }
+                        }
+                    }
+                    heldWakeLock = handle
+                    activeWakeLockHandle = handle
+                }
+            }
+        } else {
+            releaseWakeLockSafely(heldWakeLock)
+            heldWakeLock = null
+            activeWakeLockHandle = null
+        }
+    }
+
     private fun stopForegroundAndSelf() {
         isForegroundStarted = false
         serviceRunning = false
         releaseWakeLockSafely(heldWakeLock)
         heldWakeLock = null
+        activeWakeLockHandle = null
         runCatching { locationManager?.removeUpdates(this) }
         runCatching { ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE) }
         scope.cancel()
@@ -348,6 +400,7 @@ class NavigationService : Service(), LocationListener {
         serviceRunning = false
         releaseWakeLockSafely(heldWakeLock)
         heldWakeLock = null
+        activeWakeLockHandle = null
         runCatching { locationManager?.removeUpdates(this) }
         runCatching { ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE) }
         scope.cancel()
@@ -408,14 +461,19 @@ class NavigationService : Service(), LocationListener {
             add(LocationManager.GPS_PROVIDER)
             add(LocationManager.NETWORK_PROVIDER)
         }
-        val best = providers.mapNotNull { p ->
+        val candidates = providers.mapNotNull { p ->
             runCatching { lm.getLastKnownLocation(p) }.getOrNull()
         }.filter { loc ->
             loc.latitude.isFinite() && loc.longitude.isFinite() &&
-                (nowElapsed - loc.elapsedRealtimeNanos) in 0L..120_000_000_000L &&
+                (nowElapsed - loc.elapsedRealtimeNanos) in 0L..(LAST_KNOWN_SEED_MAX_AGE_MS * 1_000_000L) &&
                 (!loc.hasAccuracy() || loc.accuracy <= GpsFilter.MAX_ACCURACY_FALLBACK_M)
-        }.minByOrNull { if (it.hasAccuracy()) it.accuracy else 60f } ?: return
-        hasPriorValidFix = true
+        }
+        val recent = candidates.filter { (nowElapsed - it.elapsedRealtimeNanos) <= 10 * 60_000_000_000L }
+        val best = recent.minByOrNull { if (it.hasAccuracy()) it.accuracy else 60f }
+            ?: candidates.maxByOrNull { it.elapsedRealtimeNanos }
+            ?: return
+        // Do NOT set hasPriorValidFix = true from a seeded last-known fix so NETWORK_PROVIDER
+        // bootstrap and the 4s cold-start stall watchdog remain active until a live fix arrives.
         val engine = (application as? SahlMapsApp)?.navEngine ?: return
         engine.submitLocationUpdate(
             point = GeoPoint(best.latitude, best.longitude),
@@ -595,7 +653,7 @@ class NavigationService : Service(), LocationListener {
         }
         lastAcceptedPoint = curPoint
         lastAcceptedTimeMs = now
-        if (hasSpeed || effectiveKmh >= GpsThrottle.MOVING_THRESHOLD_KMH) {
+        if ((!carSessionActive || hasPriorValidFix) && (hasSpeed || effectiveKmh >= GpsThrottle.MOVING_THRESHOLD_KMH)) {
             gpsThrottle.onSpeedSample(effectiveKmh, now)?.let { startLocationUpdates(it) }
         }
 
@@ -703,7 +761,11 @@ class NavigationService : Service(), LocationListener {
         private const val ACTION_CAR_CONNECTED = "com.sahl.maps.CAR_CONNECTED"
         private const val ACTION_CAR_DISCONNECTED = "com.sahl.maps.CAR_DISCONNECTED"
         private const val EXTRA_SESSION_ID = "com.sahl.maps.EXTRA_SESSION_ID"
+        private const val EXTRA_FORCE_PROVIDER_SWITCH = "com.sahl.maps.EXTRA_FORCE_PROVIDER_SWITCH"
+        private const val EXTRA_SILENT_RETRY = "com.sahl.maps.EXTRA_SILENT_RETRY"
         private const val DEFAULT_SESSION_ID = "default"
+        private const val CAR_WAKELOCK_TIMEOUT_MS = 2 * 60 * 60_000L
+        internal const val LAST_KNOWN_SEED_MAX_AGE_MS = 24 * 60 * 60_000L
         private const val NOTIF_MIN_INTERVAL_PHONE_FG_MS = 5_000L
         private const val NOTIF_MIN_INTERVAL_CAR_BG_MS = 12_000L
         private const val WATCHDOG_INTERVAL_MS = 4_000L
@@ -824,7 +886,16 @@ class NavigationService : Service(), LocationListener {
 
         fun setPhoneUiForeground(foreground: Boolean) {
             phoneUiForeground = foreground
+            if (foreground) {
+                releaseWakeLockSafely(activeWakeLockHandle)
+                activeWakeLockHandle = null
+            }
         }
+
+        internal fun shouldHoldCarWakeLock(
+            isCarSessionActive: Boolean,
+            isPhoneUiForeground: Boolean
+        ): Boolean = isCarSessionActive && !isPhoneUiForeground
 
         @Volatile
         var serviceRunning: Boolean = false
@@ -874,9 +945,11 @@ class NavigationService : Service(), LocationListener {
             isCarSessionActive: Boolean,
             isNavigating: Boolean,
             currentProfile: GpsThrottle.Profile,
-            staleMs: Long
+            staleMs: Long,
+            hasPriorValidFix: Boolean = true
         ): Boolean {
             if (!isCarSessionActive && !isNavigating) return false
+            if (isCarSessionActive && !hasPriorValidFix) return staleMs > WATCHDOG_STALE_MS
             if (isNavigating) return staleMs > WATCHDOG_STALE_MS
             if (currentProfile.minDistanceM >= GpsThrottle.STATIONARY.minDistanceM) return false
             val thresholdMs = if (currentProfile.minDistanceM > 0f) {
@@ -912,11 +985,16 @@ class NavigationService : Service(), LocationListener {
         }
 
         fun onCarSessionConnected(context: Context): Boolean =
-            onCarSessionConnected(context, DEFAULT_SESSION_ID)
+            onCarSessionConnected(context, DEFAULT_SESSION_ID, forceProviderSwitch = false, notifyOnFailure = true)
 
-        fun onCarSessionConnected(context: Context, sessionId: String): Boolean {
+        fun onCarSessionConnected(
+            context: Context,
+            sessionId: String,
+            forceProviderSwitch: Boolean = false,
+            notifyOnFailure: Boolean = true
+        ): Boolean {
             if (!canStartForegroundLocation(context)) {
-                postLocationErrorNotification(context)
+                if (notifyOnFailure) postLocationErrorNotification(context)
                 return false
             }
             activeCarSessionIds.add(sessionId)
@@ -926,20 +1004,22 @@ class NavigationService : Service(), LocationListener {
                 val intent = Intent(context, NavigationService::class.java)
                     .setAction(ACTION_CAR_CONNECTED)
                     .putExtra(EXTRA_SESSION_ID, sessionId)
+                    .putExtra(EXTRA_FORCE_PROVIDER_SWITCH, forceProviderSwitch)
+                    .putExtra(EXTRA_SILENT_RETRY, !notifyOnFailure)
                 ContextCompat.startForegroundService(context, intent)
                 _backgroundLocationBlocked.value = false
                 true
             } catch (_: SecurityException) {
                 _backgroundLocationBlocked.value = true
-                postLocationErrorNotification(context)
+                if (notifyOnFailure) postLocationErrorNotification(context)
                 false
             } catch (_: IllegalStateException) {
                 _backgroundLocationBlocked.value = !hasBackgroundLocationPermission(context)
-                postLocationErrorNotification(context)
+                if (notifyOnFailure) postLocationErrorNotification(context)
                 false
             } catch (_: RuntimeException) {
                 _backgroundLocationBlocked.value = !hasBackgroundLocationPermission(context)
-                postLocationErrorNotification(context)
+                if (notifyOnFailure) postLocationErrorNotification(context)
                 false
             }
         }
