@@ -81,6 +81,11 @@ class CarMapSurfaceRenderer(
     private var isPanMode: Boolean = false
     private var isInternalCameraMove: Boolean = false
     private var hostVisible: Boolean = true
+    private var carMapStarted: Boolean = false
+    private var carMapResumed: Boolean = false
+    private var carConnectivityMonitor: com.sahl.maps.ui.NetworkConnectivityMonitor? = null
+    private var lastStyleLoadFailed: Boolean = false
+    private var hasAutoCenteredOnFirstFix: Boolean = false
     private var destinationPulseAnimator: android.animation.ValueAnimator? = null
     private var destinationPulsePhase: Float = 0f
     private var destinationPulseActive: Boolean = false
@@ -163,6 +168,7 @@ class CarMapSurfaceRenderer(
                 isInternalCameraMove = true
                 try {
                     mlMap.moveCamera(CameraUpdateFactory.newCameraPosition(pos))
+                    mapView?.invalidate()
                 } finally {
                     isInternalCameraMove = false
                 }
@@ -271,13 +277,35 @@ class CarMapSurfaceRenderer(
         pres.window?.setBackgroundDrawable(ColorDrawable(landColor))
         container.setBackgroundColor(landColor)
         mv.setBackgroundColor(landColor)
+        syncMapLibreConnectivity(null)
+        carConnectivityMonitor?.stop()
+        carConnectivityMonitor = com.sahl.maps.ui.NetworkConnectivityMonitor(app) { online ->
+            if (!online) return@NetworkConnectivityMonitor
+            scope.launch {
+                syncMapLibreConnectivity(true)
+                val ml = map ?: return@launch
+                if (hostVisible && shouldRetryStyleOnRecovery(
+                        styleFullyLoaded = ml.style?.isFullyLoaded == true,
+                        lastStyleLoadFailed = lastStyleLoadFailed,
+                        activeStyleChainIndex = activeStyleChainIndex
+                    )
+                ) {
+                    refreshStyle(force = true)
+                } else {
+                    ml.triggerRepaint()
+                    mapView?.invalidate()
+                }
+            }
+        }.also { it.start() }
+        mv.onCreate(null)
         pres.setContentView(container)
         pres.show()
-        mv.onCreate(null)
         if (hostVisible) {
             navFrameLoop.setHostActive(true)
             mv.onStart()
+            carMapStarted = true
             mv.onResume()
+            carMapResumed = true
         } else {
             navFrameLoop.setHostActive(false)
         }
@@ -310,6 +338,7 @@ class CarMapSurfaceRenderer(
 
         mv.addOnDidFailLoadingMapListener { _ ->
             if (mapView === mv) {
+                lastStyleLoadFailed = true
                 advanceCarStyleFallback(mv)
             }
         }
@@ -349,6 +378,15 @@ class CarMapSurfaceRenderer(
             }
             refreshStyle()
             recenter()
+            if (app.navEngine.state.value.hasLocationFix) {
+                hasAutoCenteredOnFirstFix = true
+            }
+        }
+    }
+
+    private fun syncMapLibreConnectivity(online: Boolean?) {
+        runCatching {
+            org.maplibre.android.net.ConnectivityReceiver.instance(app).setConnected(online)
         }
     }
 
@@ -362,13 +400,28 @@ class CarMapSurfaceRenderer(
         syncDestinationPulseAnimator()
         val mv = mapView ?: return
         if (visible) {
+            syncMapLibreConnectivity(online = carConnectivityMonitor?.isOnline ?: true)
             navFrameLoop.setBaseMinFrameIntervalMs(
                 if (isCluster) 50L else app.prefs.resolveBaseFrameIntervalMs(isCarSurface = true)
             )
             map?.let { applyCarMaxFps(it, isActiveTurnOrSwoop = navFrameLoop.isSwoopActive) }
             navFrameLoop.setHostActive(true)
-            mv.onStart()
-            mv.onResume()
+            if (!carMapStarted) {
+                mv.onStart()
+                carMapStarted = true
+            }
+            if (!carMapResumed) {
+                mv.onResume()
+                carMapResumed = true
+            }
+            if (shouldRetryStyleOnRecovery(
+                    styleFullyLoaded = map?.style?.isFullyLoaded == true,
+                    lastStyleLoadFailed = lastStyleLoadFailed,
+                    activeStyleChainIndex = activeStyleChainIndex
+                )
+            ) {
+                refreshStyle(force = true)
+            }
             speedHudView?.setHostActive(true)
             val cur = app.navEngine.state.value
             lastMode = cur.mode
@@ -386,9 +439,17 @@ class CarMapSurfaceRenderer(
             )
             positionSpeedHudInsideSafeArea(rootFrame?.width ?: 0, rootFrame?.height ?: 0)
             recenter()
+            map?.triggerRepaint()
+            mv.invalidate()
         } else {
-            mv.onPause()
-            mv.onStop()
+            if (carMapResumed) {
+                mv.onPause()
+                carMapResumed = false
+            }
+            if (carMapStarted) {
+                mv.onStop()
+                carMapStarted = false
+            }
         }
     }
 
@@ -816,6 +877,7 @@ class CarMapSurfaceRenderer(
         runCatching {
             mlMap.setStyle(builder) { style ->
                 if (generation != activeStyleLoadGen || mapView !== mv || !style.isFullyLoaded) return@setStyle
+                lastStyleLoadFailed = false
                 if (candidate is SahlMapStyles.ResolvedStyleSource.VectorUri) {
                     MapRouteRenderer.polishTomTomVectorStyle(
                         style = style,
@@ -945,6 +1007,8 @@ class CarMapSurfaceRenderer(
                 MapRouteRenderer.ensureAltRouteLayersOrdered(style)
                 MapRouteRenderer.ensureRouteTrafficLayersOrdered(style)
                 MapRouteRenderer.ensureCameraLayerOnTop(style)
+                mlMap.triggerRepaint()
+                mv.invalidate()
             }
         }
     }
@@ -1050,7 +1114,12 @@ class CarMapSurfaceRenderer(
             fixElapsedNanos = st.lastFixElapsedNanos,
             isFreeDriveFollow = isFreeDrive
         )
-        if ((isNav || isFreeDrive) && (modeChanged || (autoRecentered && !isOverviewMode && !isPanMode))) {
+        if (st.hasLocationFix && !hasAutoCenteredOnFirstFix && st.mode == NavMode.EXPLORE && !isOverviewMode && !isPanMode) {
+            hasAutoCenteredOnFirstFix = true
+            animateCarCamera(st, forceImmediateSnap = true)
+            mlMap.triggerRepaint()
+            mapView?.invalidate()
+        } else if ((isNav || isFreeDrive) && (modeChanged || (autoRecentered && !isOverviewMode && !isPanMode))) {
             triggerCarCameraSwoop(
                 mlMap,
                 durationMs = if (modeChanged) MapRouteRenderer.DEFAULT_SWOOP_DURATION_MS else 680L,
@@ -1419,9 +1488,13 @@ class CarMapSurfaceRenderer(
 
     private fun releaseSurface() {
         app.prefs.unregisterOnChangeListener(prefsChangeListener)
+        carConnectivityMonitor?.stop()
+        carConnectivityMonitor = null
         carCameraRefreshJob?.cancel()
         carCameraRefreshJob = null
         lastCarStyleKey = ""
+        lastStyleLoadFailed = false
+        hasAutoCenteredOnFirstFix = false
         lastAppliedMaxFps = -1
         resetOverlayDirtyKeys()
         destinationPulseAnimator?.cancel()
@@ -1431,10 +1504,12 @@ class CarMapSurfaceRenderer(
         navFrameLoop.setHostActive(false)
         speedHudView?.setHostActive(false)
         mapView?.let { mv ->
-            mv.onPause()
-            mv.onStop()
+            if (carMapResumed) mv.onPause()
+            if (carMapStarted) mv.onStop()
             mv.onDestroy()
         }
+        carMapResumed = false
+        carMapStarted = false
         mapView = null
         horizonHazeView = null
         speedHudView = null
@@ -1451,6 +1526,8 @@ class CarMapSurfaceRenderer(
 
     fun release() {
         app.prefs.unregisterOnChangeListener(prefsChangeListener)
+        carConnectivityMonitor?.stop()
+        carConnectivityMonitor = null
         runCatching { carContext.getCarService(AppManager::class.java).setSurfaceCallback(null) }
         releaseSurface()
         scope.cancel()
@@ -1465,6 +1542,12 @@ class CarMapSurfaceRenderer(
             active: Boolean,
             hostVisible: Boolean
         ): Boolean = active && hostVisible
+
+        internal fun shouldRetryStyleOnRecovery(
+            styleFullyLoaded: Boolean,
+            lastStyleLoadFailed: Boolean,
+            activeStyleChainIndex: Int
+        ): Boolean = !styleFullyLoaded || lastStyleLoadFailed || activeStyleChainIndex > 0
 
         internal data class CarPaddingPlan(
             val left: Int,
