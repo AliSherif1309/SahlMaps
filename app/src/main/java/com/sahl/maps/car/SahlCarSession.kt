@@ -40,7 +40,11 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.util.UUID
 
-class SahlCarSession(private val isCluster: Boolean = false) : Session() {
+class SahlCarSession(
+    private val isCluster: Boolean = false,
+    private val onRequestCarForegroundFallback: (() -> Boolean)? = null,
+    private val onReleaseCarForegroundFallback: (() -> Unit)? = null
+) : Session() {
 
     private val sessionId: String = UUID.randomUUID().toString()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -109,13 +113,16 @@ class SahlCarSession(private val isCluster: Boolean = false) : Session() {
                                         com.sahl.maps.nav.NavigationService.onCarSessionConnected(carContext, sessionId)
                                     }
                                 }
+                                if (com.sahl.maps.nav.NavigationService.serviceRunning) {
+                                    onReleaseCarForegroundFallback?.invoke()
+                                }
                                 if (!shouldKeepBackupCarGpsActive(
                                         serviceRunning = com.sahl.maps.nav.NavigationService.serviceRunning,
                                         hasLocationFix = st.hasLocationFix,
                                         msSinceLastFix = app.navEngine.msSinceLastLiveFix()
                                     )
                                 ) {
-                                    unregisterBackupCarGps()
+                                    unregisterBackupLocationManager()
                                 }
                                 syncNavigationManager(st)
                             }
@@ -127,8 +134,21 @@ class SahlCarSession(private val isCluster: Boolean = false) : Session() {
                     mapRenderer?.setHostVisible(true)
                     if (!isCluster) {
                         com.sahl.maps.nav.NavigationService.clearBackgroundLocationBlockedIfGranted(carContext)
-                        runCatching {
+                        val started = runCatching {
                             com.sahl.maps.nav.NavigationService.onCarSessionConnected(carContext, sessionId)
+                        }.getOrDefault(false)
+                        if (!started) {
+                            onRequestCarForegroundFallback?.invoke()
+                        } else if (com.sahl.maps.nav.NavigationService.serviceRunning) {
+                            onReleaseCarForegroundFallback?.invoke()
+                        }
+                        scope.launch {
+                            delay(700L)
+                            if (com.sahl.maps.nav.NavigationService.serviceRunning) {
+                                onReleaseCarForegroundFallback?.invoke()
+                            } else {
+                                onRequestCarForegroundFallback?.invoke()
+                            }
                         }
                         maybeRegisterBackupCarGps(app)
                         startSessionLivenessWatchdog(app)
@@ -140,7 +160,8 @@ class SahlCarSession(private val isCluster: Boolean = false) : Session() {
                     if (!isCluster) {
                         sessionLivenessJob?.cancel()
                         sessionLivenessJob = null
-                        unregisterBackupCarGps()
+                        unregisterBackupLocationManager()
+                        unregisterCarHardwareLocationListener()
                     }
                 }
 
@@ -153,7 +174,9 @@ class SahlCarSession(private val isCluster: Boolean = false) : Session() {
                         isCarNavStarted = false
                     }
                     if (!isCluster) {
-                        unregisterBackupCarGps()
+                        unregisterBackupLocationManager()
+                        unregisterCarHardwareLocationListener()
+                        onReleaseCarForegroundFallback?.invoke()
                         val st = app.navEngine.state.value
                         if (app.prefs.autoSaveParkingOnCarDisconnect && st.hasLocationFix && !st.isSimulating) {
                             app.navEngine.saveParkedCarHere()
@@ -200,16 +223,19 @@ class SahlCarSession(private val isCluster: Boolean = false) : Session() {
                         isNavigating = st.mode == NavMode.NAVIGATING,
                         hasLocationFix = st.hasLocationFix,
                         msSinceLastLiveFix = app.navEngine.msSinceLastLiveFix(),
-                        backupGpsActive = backupLocationListener != null || backupCarLocationListener != null
+                        backupGpsActive = backupLocationListener != null
                     )
                 ) {
-                    runCatching {
+                    val started = runCatching {
                         com.sahl.maps.nav.NavigationService.onCarSessionConnected(
                             carContext,
                             sessionId,
                             forceProviderSwitch = true,
                             notifyOnFailure = false
                         )
+                    }.getOrDefault(false)
+                    if (!started && !com.sahl.maps.nav.NavigationService.serviceRunning) {
+                        onRequestCarForegroundFallback?.invoke()
                     }
                     maybeRegisterBackupCarGps(app)
                 }
@@ -218,7 +244,7 @@ class SahlCarSession(private val isCluster: Boolean = false) : Session() {
     }
 
     private fun maybeRegisterBackupCarGps(app: SahlMapsApp) {
-        if (backupLocationListener != null || backupCarLocationListener != null) return
+        if (backupLocationListener != null) return
         if (!com.sahl.maps.nav.NavigationService.hasLocationPermission(carContext)) return
         val needBackup = shouldUseBackupCarGps(
             serviceRunning = com.sahl.maps.nav.NavigationService.serviceRunning,
@@ -238,6 +264,12 @@ class SahlCarSession(private val isCluster: Boolean = false) : Session() {
         val bearing = if (hasBearing) location.bearing else Float.NaN
         val speedMps = if (location.hasSpeed() && location.speed.isFinite()) location.speed else -1f
         val accuracy = if (location.hasAccuracy() && location.accuracy.isFinite()) location.accuracy else 60f
+        val isHighAccuracyProvider = LocationManager.GPS_PROVIDER == location.provider ||
+            (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S &&
+                LocationManager.FUSED_PROVIDER == location.provider)
+        if (isHighAccuracyProvider && accuracy <= com.sahl.maps.nav.GpsFilter.MAX_ACCURACY_WHEN_RECENT_GPS_M) {
+            unregisterBackupNetworkListener()
+        }
         app.navEngine.submitLocationUpdate(
             point = GeoPoint(location.latitude, location.longitude),
             bearingDeg = bearing,
@@ -252,7 +284,7 @@ class SahlCarSession(private val isCluster: Boolean = false) : Session() {
                 msSinceLastFix = app.navEngine.msSinceLastLiveFix()
             )
         ) {
-            unregisterBackupCarGps()
+            unregisterBackupLocationManager()
         }
     }
 
@@ -277,10 +309,14 @@ class SahlCarSession(private val isCluster: Boolean = false) : Session() {
 
     @SuppressLint("MissingPermission")
     private fun registerBackupCarGps(app: SahlMapsApp) {
-        if (backupLocationListener != null || backupCarLocationListener != null) return
+        if (backupLocationListener != null) return
+
+        if (!com.sahl.maps.nav.NavigationService.serviceRunning) {
+            onRequestCarForegroundFallback?.invoke()
+        }
 
         // 0. Register Android Auto CarHardwareManager / CarSensors live location listener directly
-        //    from the foreground AA host to bypass Android 14/15 background cold-start restrictions.
+        //    from the foreground AA host (idempotent, independent of LocationManager backup).
         registerCarHardwareLocationListener(app)
 
         val lm = carContext.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
@@ -315,16 +351,13 @@ class SahlCarSession(private val isCluster: Boolean = false) : Session() {
             if (primaryProvider != null) {
                 requestBackupProvider(lm, primaryProvider, listener)
             }
-            if (!app.navEngine.state.value.hasLocationFix &&
+            if (app.navEngine.msSinceLastLiveFix() > BACKUP_GPS_STALE_FIX_MS &&
                 primaryProvider != LocationManager.NETWORK_PROVIDER &&
                 networkEnabled
             ) {
                 val netListener = object : LocationListener {
                     override fun onLocationChanged(location: Location) {
                         submitBackupLocation(app, location)
-                        if (app.navEngine.state.value.hasLocationFix) {
-                            unregisterBackupNetworkListener()
-                        }
                     }
                 }
                 backupNetworkListener = netListener
@@ -340,7 +373,7 @@ class SahlCarSession(private val isCluster: Boolean = false) : Session() {
             }
         }
 
-        if (backupLocationListener == null && backupCarLocationListener == null) return
+        if (backupLocationListener == null) return
 
         // 3. Watchdog: keep backup GPS alive until NavigationService is running with a fresh live fix,
         //    retry starting NavigationService rapidly on cold start (1.5s, 4s, then every 8s),
@@ -348,13 +381,18 @@ class SahlCarSession(private val isCluster: Boolean = false) : Session() {
         backupGpsTimeoutJob?.cancel()
         backupGpsTimeoutJob = scope.launch {
             var retryAttempt = 0
-            while (isActive && (backupLocationListener != null || backupCarLocationListener != null)) {
+            while (isActive && backupLocationListener != null) {
                 delay(nextBackupGpsRetryDelayMs(retryAttempt++))
                 val serviceRunning = com.sahl.maps.nav.NavigationService.serviceRunning
+                if (serviceRunning) {
+                    onReleaseCarForegroundFallback?.invoke()
+                } else {
+                    onRequestCarForegroundFallback?.invoke()
+                }
                 val hasFix = app.navEngine.state.value.hasLocationFix
                 val staleMs = app.navEngine.msSinceLastLiveFix()
                 if (!shouldKeepBackupCarGpsActive(serviceRunning, hasFix, staleMs)) {
-                    unregisterBackupCarGps()
+                    unregisterBackupLocationManager()
                     break
                 }
                 if (!serviceRunning) {
@@ -468,17 +506,10 @@ class SahlCarSession(private val isCluster: Boolean = false) : Session() {
         runCatching { backupLocationManager?.removeUpdates(netListener) }
     }
 
-    private fun unregisterBackupCarGps() {
+    private fun unregisterBackupLocationManager() {
         backupGpsTimeoutJob?.cancel()
         backupGpsTimeoutJob = null
         unregisterBackupNetworkListener()
-        val sensors = backupCarSensors
-        val carListener = backupCarLocationListener
-        if (sensors != null && carListener != null) {
-            runCatching { sensors.removeCarHardwareLocationListener(carListener) }
-        }
-        backupCarLocationListener = null
-        backupCarSensors = null
         val lm = backupLocationManager
         val listener = backupLocationListener
         if (lm != null && listener != null) {
@@ -487,6 +518,16 @@ class SahlCarSession(private val isCluster: Boolean = false) : Session() {
         backupLocationListener = null
         backupLocationManager = null
         backupPrimaryProvider = null
+    }
+
+    private fun unregisterCarHardwareLocationListener() {
+        val sensors = backupCarSensors
+        val carListener = backupCarLocationListener
+        if (sensors != null && carListener != null) {
+            runCatching { sensors.removeCarHardwareLocationListener(carListener) }
+        }
+        backupCarLocationListener = null
+        backupCarSensors = null
     }
 
     override fun onNewIntent(intent: Intent) {

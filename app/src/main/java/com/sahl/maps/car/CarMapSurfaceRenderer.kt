@@ -168,11 +168,11 @@ class CarMapSurfaceRenderer(
                 isInternalCameraMove = true
                 try {
                     mlMap.moveCamera(CameraUpdateFactory.newCameraPosition(pos))
-                    mapView?.invalidate()
                 } finally {
                     isInternalCameraMove = false
                 }
             }
+            mapView?.invalidate()
         }
     }
 
@@ -1244,6 +1244,10 @@ class CarMapSurfaceRenderer(
         if (isPreview && st.route != null && st.routeId != lastFramedPreviewRouteId) {
             lastFramedPreviewRouteId = st.routeId
             fitPreviewBounds(mlMap, st.route.points)
+        }
+        val screenOff = app.getSystemService(android.os.PowerManager::class.java)?.isInteractive == false
+        if (screenOff && st.hasLocationFix) {
+            mlMap.triggerRepaint()
         }
     }
 

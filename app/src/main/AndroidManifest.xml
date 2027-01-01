@@ -162,6 +162,7 @@
         <service
             android:name=".car.SahlCarAppService"
             android:exported="true"
+            android:foregroundServiceType="location"
             android:icon="@mipmap/ic_launcher"
             android:label="@string/app_name">
             <intent-filter>
