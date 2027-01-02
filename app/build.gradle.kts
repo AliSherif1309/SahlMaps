@@ -26,8 +26,8 @@ android {
         applicationId = "com.sahl.maps"
         minSdk = 26
         targetSdk = 35
-        versionCode = 184
-        versionName = "2.84"
+        versionCode = 185
+        versionName = "2.85"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
         buildConfigField("String", "DEFAULT_TOMTOM_API_KEY", "\"${tomtomApiKey.replace("\"", "")}\"")

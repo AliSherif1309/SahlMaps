@@ -777,4 +777,40 @@
     <string name="percent_int_fmt">%1$d%%</string>
     <string name="version_badge_fmt">v%1$s</string>
     <string name="stop_number_fmt">%1$d</string>
+
+    <!-- Feature #20: Mosques Now & Jama'ah Catch -->
+    <string name="mosques_now_title">المساجد الآن</string>
+    <string name="mosques_now_subtitle">تقدير اللحاق بالجماعة وملاحظات عملية</string>
+    <string name="mosques_prayer_next_fmt">القادمة: %1$s · بعد %2$d د</string>
+    <string name="mosques_prayer_active_fmt">وقت %1$s الآن · منذ %2$d د</string>
+    <string name="mosques_prayer_friday_badge">الجمعة</string>
+    <string name="mosques_prayer_unavailable_title">أوقات الصلاة غير متاحة</string>
+    <string name="mosques_prayer_unavailable_sub">ثبّت أو افتح أذان سهل لتقدير اللحاق بالجماعة مباشرة.</string>
+    <string name="mosques_open_sahl_adhan">فتح أذان سهل</string>
+    <string name="mosques_sahl_adhan_missing">تطبيق أذان سهل غير مثبّت على هذا الجهاز.</string>
+    <string name="mosques_section_favorites">المساجد المفضلة</string>
+    <string name="mosques_section_nearby">مساجد قريبة</string>
+    <string name="mosques_section_on_route">مساجد على الطريق</string>
+    <string name="mosques_searching">جارٍ البحث عن المساجد القريبة…</string>
+    <string name="mosques_empty_nearby">لم يُعثر على مساجد قريبة الآن.</string>
+    <string name="mosques_offline_hint">دون اتصال — عرض مساجدك المفضلة فقط.</string>
+    <string name="mosques_eta_dist_fmt">%1$s · نحو %2$d د</string>
+    <string name="mosques_badge_women">مصلى نساء</string>
+    <string name="mosques_badge_parking">مواقف</string>
+    <string name="mosques_badge_wudu">وضوء</string>
+    <string name="mosques_badge_iqamah_fmt">إقامة +%1$dد</string>
+    <string name="mosques_action_navigate">انطلق</string>
+    <string name="mosques_action_add_stop">إضافة كمحطة</string>
+    <string name="mosques_action_edit_note">تعديل الملاحظة</string>
+    <string name="mosque_note_sheet_title">ملاحظات المسجد</string>
+    <string name="mosque_note_favorite">مسجد مفضل</string>
+    <string name="mosque_note_women">مصلى نساء متاح</string>
+    <string name="mosque_note_parking">مواقف متوفرة</string>
+    <string name="mosque_note_wudu">وضوء متاح</string>
+    <string name="mosque_note_iqamah_label">الإقامة بعد الأذان</string>
+    <string name="mosque_note_iqamah_value_fmt">%1$d د</string>
+    <string name="mosque_note_custom_hint">ملاحظة (مثال: إقامة العصر 15 د، مدخل النساء شمالاً)</string>
+    <string name="mosque_note_save">حفظ</string>
+    <string name="mosque_note_saved_toast">تم حفظ ملاحظات المسجد</string>
+    <string name="mosques_now_entry_btn">المساجد الآن</string>
 </resources>
