@@ -725,4 +725,40 @@
     <string name="percent_int_fmt">%1$d%%</string>
     <string name="version_badge_fmt">v%1$s</string>
     <string name="stop_number_fmt">%1$d</string>
+
+    <!-- Feature #20: Mosques Now & Jama'ah Catch -->
+    <string name="mosques_now_title">Mosques Now</string>
+    <string name="mosques_now_subtitle">Live Jama\'ah catch estimates &amp; practical notes</string>
+    <string name="mosques_prayer_next_fmt">Next: %1$s · in %2$d min</string>
+    <string name="mosques_prayer_active_fmt">%1$s window active · %2$d min ago</string>
+    <string name="mosques_prayer_friday_badge">Friday</string>
+    <string name="mosques_prayer_unavailable_title">Prayer times unavailable</string>
+    <string name="mosques_prayer_unavailable_sub">Install or open SahlAdhan for live Jama\'ah catch estimates.</string>
+    <string name="mosques_open_sahl_adhan">Open SahlAdhan</string>
+    <string name="mosques_sahl_adhan_missing">SahlAdhan is not installed on this device.</string>
+    <string name="mosques_section_favorites">Favorite Mosques</string>
+    <string name="mosques_section_nearby">Nearby Mosques</string>
+    <string name="mosques_section_on_route">Mosques on Route</string>
+    <string name="mosques_searching">Finding nearby mosques…</string>
+    <string name="mosques_empty_nearby">No nearby mosques found right now.</string>
+    <string name="mosques_offline_hint">Offline — showing your favorite mosques only.</string>
+    <string name="mosques_eta_dist_fmt">%1$s · ~%2$d min</string>
+    <string name="mosques_badge_women">Women</string>
+    <string name="mosques_badge_parking">Parking</string>
+    <string name="mosques_badge_wudu">Wudu</string>
+    <string name="mosques_badge_iqamah_fmt">Iqamah +%1$dm</string>
+    <string name="mosques_action_navigate">Navigate</string>
+    <string name="mosques_action_add_stop">Add Stop</string>
+    <string name="mosques_action_edit_note">Edit note</string>
+    <string name="mosque_note_sheet_title">Mosque Notes</string>
+    <string name="mosque_note_favorite">Favorite mosque</string>
+    <string name="mosque_note_women">Women\'s prayer section</string>
+    <string name="mosque_note_parking">Parking available</string>
+    <string name="mosque_note_wudu">Wudu facilities</string>
+    <string name="mosque_note_iqamah_label">Iqamah after Adhan</string>
+    <string name="mosque_note_iqamah_value_fmt">%1$d min</string>
+    <string name="mosque_note_custom_hint">Note (e.g. Asr iqamah 15m, north entrance for women)</string>
+    <string name="mosque_note_save">Save</string>
+    <string name="mosque_note_saved_toast">Mosque notes saved</string>
+    <string name="mosques_now_entry_btn">Mosques Now</string>
 </resources>

@@ -10,6 +10,7 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="com.sahl.permission.UNION_READ" />
 
     <!-- Android Auto Car App Library Navigation Permissions -->
     <uses-permission android:name="androidx.car.app.NAVIGATION_TEMPLATES" />
@@ -17,6 +18,7 @@
     <uses-permission android:name="androidx.car.app.ACCESS_SURFACE" />
 
     <queries>
+        <package android:name="com.sahl.adhan" />
         <intent>
             <action android:name="com.sahl.action.UNION_APP" />
         </intent>

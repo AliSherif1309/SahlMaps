@@ -7,6 +7,7 @@ import com.sahl.maps.data.CameraStore
 import com.sahl.maps.data.CloudSyncManager
 import com.sahl.maps.data.CrashLogStore
 import com.sahl.maps.data.MapsPrefs
+import com.sahl.maps.data.MosqueNotesStore
 import com.sahl.maps.data.PlaceDetailsRepository
 import com.sahl.maps.data.PrefsPlaceDetailsCache
 import com.sahl.maps.data.RoadReportsStore
@@ -37,6 +38,9 @@ class SahlMapsApp : Application() {
         private set
 
     lateinit var savedBumps: SavedBumpsStore
+        private set
+
+    lateinit var mosqueNotes: MosqueNotesStore
         private set
 
     lateinit var placeDetailsRepository: PlaceDetailsRepository
@@ -78,6 +82,7 @@ class SahlMapsApp : Application() {
         prefs.warmUpSecurePrefsAsync(appIoScope)
         cameraStore.warmUpAsync(appIoScope)
         savedBumps = SavedBumpsStore(this)
+        mosqueNotes = MosqueNotesStore(this)
         val certSha1 = com.sahl.maps.data.FederatedSearchEngine.readSigningCertSha1(this, packageName)
         com.sahl.maps.data.GoogleRoutesClient.configureAndroidIdentity(packageName, certSha1)
         placeDetailsRepository = PlaceDetailsRepository(

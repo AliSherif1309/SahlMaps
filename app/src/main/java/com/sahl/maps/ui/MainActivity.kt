@@ -1870,9 +1870,9 @@ class MainActivity : AppCompatActivity(), LocationListener {
             true
         }
 
-        // Tappable Prayer-Aware ETA pill immediately opens Mosques along the active route
+        // Tappable Prayer-Aware ETA pill opens Mosques Now with Jama'ah catch estimates
         prayerEtaPillCard.setOnClickListener {
-            showAddStopSheet(initialCategory = "mosque")
+            showMosqueFinderSheet(onRouteMode = true)
         }
 
         // One-tap "Mosque on route" stop button adds minimal-detour mosque as an intermediate waypoint
@@ -1956,7 +1956,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
         }
 
         chipMosque.setOnClickListener {
-            runCategorySearch("mosque")
+            showMosqueFinderSheet(onRouteMode = false)
         }
 
         chipFuel.setOnClickListener {
